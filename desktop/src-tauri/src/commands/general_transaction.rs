@@ -313,6 +313,37 @@ pub async fn create_transfer_in(
     })
 }
 
+/// Distância máxima, em dias, entre a data da transferência e o ponto do histórico que serve de
+/// referência: mais longe que isso, é melhor não sugerir nada do que sugerir um número enganoso.
+const REFERENCE_MAX_GAP_DAYS: i64 = 3;
+
+/// Taxa de referência para estimar o spread de uma transferência: quanto vale 1 `from_currency` em
+/// `to_currency` na `date` (`"YYYY-MM-DD"`), pelo fechamento diário já coletado. `None` quando o par
+/// não tem série (direta, inversa ou via USD) ou o ponto mais próximo passa de
+/// `REFERENCE_MAX_GAP_DAYS`. Só sugere: o campo do diálogo é editável e nada disso é gravado.
+#[tauri::command]
+pub async fn suggest_fx_reference(
+    db: tauri::State<'_, DatabaseConnection>,
+    from_currency: String,
+    to_currency: String,
+    date: String,
+) -> Result<Option<f64>, AppError> {
+    suggest_fx_reference_in(db.inner(), &from_currency, &to_currency, &date).await
+}
+
+pub async fn suggest_fx_reference_in(
+    db: &DatabaseConnection,
+    from_currency: &str,
+    to_currency: &str,
+    date: &str,
+) -> Result<Option<f64>, AppError> {
+    let date = NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map_err(|e| AppError::InvalidInput(format!("date inválida: {e}")))?;
+    let (from, to) = (from_currency.to_uppercase(), to_currency.to_uppercase());
+    let history = load_fx_history(db, &to, &HashSet::from([from.clone()])).await?;
+    Ok(history.rate_on_within(&from, &to, date, REFERENCE_MAX_GAP_DAYS))
+}
+
 /// Lançamento com a moeda da conta e o valor na moeda base do Workspace, pela
 /// taxa do dia do lançamento (o mesmo critério do orçamento). `valor_in_base`
 /// é `None` quando não há rota de câmbio para o par.

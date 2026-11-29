@@ -1,5 +1,5 @@
 import { $$, browser, expect } from "@wdio/globals";
-import { byId, enterWorkspace, pickOption, snap, textOf, waitForText } from "./helpers.mjs";
+import { byId, enterWorkspace, pickOption, snap, sql, textOf, waitForText } from "./helpers.mjs";
 
 // `$$` devolve um objeto que não é iterável; `Array.from` dá a lista de verdade.
 async function elementsOf(selector) {
@@ -252,5 +252,102 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
       { timeout: 10000, timeoutMsg: "a linha da nova transferência deveria mostrar o IOF calculado (11,00 BRL)" },
     );
     expect((await elementsOf('[data-testid="transfer-row"]')).length).toBe(3);
+  });
+
+  // Spread estimado: a taxa efetiva (recebido ÷ enviado) contra uma referência. O spread já está dentro dos valores,
+  // então é só informação: nada é gravado. O banco do E2E não tem histórico de câmbio (a Home avisa "never fetched"),
+  // então a referência chega sempre digitada; a sugestão do histórico é coberta no backend (flow_tests.rs).
+  // Números escolhidos para que % e valor não coincidam: efetiva 36000 ÷ 200 = 180; contra 190, 1 − 180/190 = 5,26%
+  // (a fórmula invertida daria 5,56%) e 200 − 36000/190 = 10,53 BRL.
+  async function fillSpreadTransfer({ out, incoming, reference }) {
+    await openCleanTransferDialog();
+    await pickOption(byId("transfer-from"), "Nubank (Me) · BRL");
+    await pickOption(byId("transfer-to"), "Banco Nación (Me) · ARS");
+    await byId("transfer-amount-out").setValue(out);
+    await byId("transfer-amount-in").setValue(incoming);
+    // `null` = não mexe no campo. Limpar um campo já digitado não serve: o `clearValue` do wdio não dispara o
+    // `onChange` do React e o rascunho antigo continua valendo (a 1ª rodada do CI mostrou o spread de volta).
+    if (reference !== null) await byId("transfer-reference").setValue(reference);
+  }
+
+  // Tem de rodar antes de qualquer digitação no campo: o rascunho só zera quando a transferência é gravada, e o
+  // banco do E2E não tem histórico, então sem digitar a referência fica vazia. Não cobre "o usuário apagou o campo".
+  it("sem referência o diálogo não mostra spread nem custo total", async () => {
+    await fillSpreadTransfer({ out: "200", incoming: "36000", reference: null });
+    expect(await byId("transfer-reference").getValue()).toBe("");
+    expect((await elementsOf('[data-testid="transfer-spread"]')).length).toBe(0);
+    expect((await elementsOf('[data-testid="transfer-total-cost"]')).length).toBe(0);
+    await browser.keys("Escape");
+  });
+
+  // Semeia o fechamento do dia do par BRLARS como o app o grava (código do par, tabela `stock_price_history`).
+  // Roda antes de qualquer digitação na referência, pelo mesmo motivo do teste acima. O dia é o de hoje em UTC,
+  // o mesmo que o diálogo usa como data padrão.
+  it("com o câmbio do dia no histórico, a referência vem sugerida e o que o usuário digita vale mais", async () => {
+    sql(
+      "INSERT INTO stock_price_history (ticker, price_date, close_price, source, fetched_at) " +
+        "VALUES ('BRLARS', date('now'), 190.0, 'test', '2026-01-01T00:00:00Z')",
+    );
+    await fillSpreadTransfer({ out: "200", incoming: "36000", reference: null });
+    await browser.waitUntil(async () => (await byId("transfer-reference").getValue()) === "190.0000", {
+      timeoutMsg: "a referência deveria vir sugerida do histórico (190,0000)",
+    });
+    await waitForText(
+      byId("transfer-spread"),
+      (text) => text.startsWith("Estimated spread: 5.26%") && text.includes("≈ 10.53 BRL"),
+      "com a sugestão, o spread deveria aparecer sem ninguém digitar a referência",
+    );
+    await waitForText(
+      byId("transfer-reference-hint"),
+      (text) => text.includes("Suggested"),
+      "o aviso deveria dizer que a referência foi sugerida",
+    );
+
+    // Digitar vale mais que a sugestão, e mudar o valor enviado não a traz de volta.
+    await byId("transfer-reference").setValue("180");
+    await waitForText(byId("transfer-spread"), (text) => text.includes("0.00%"), "efetiva 180 contra referência 180: 0,00%");
+    await byId("transfer-amount-out").setValue("400");
+    await waitForText(
+      byId("transfer-spread"),
+      (text) => text.includes("50.00%"),
+      "efetiva 90 contra a referência digitada 180: 50,00% (não contra a sugestão 190)",
+    );
+    expect(await byId("transfer-reference").getValue()).toBe("180");
+    await browser.keys("Escape");
+  });
+
+  it("com a referência digitada, o diálogo mostra o spread estimado em % e em moeda de origem", async () => {
+    await fillSpreadTransfer({ out: "200", incoming: "36000", reference: "190" });
+    await waitForText(
+      byId("transfer-spread"),
+      (text) => text.startsWith("Estimated spread: 5.26%") && text.includes("≈ 10.53 BRL"),
+      "o spread (1 − 180/190) deveria aparecer como 5,26% e 10,53 BRL, sem sinal de menos",
+    );
+    await browser.keys("Escape");
+  });
+
+  it("o custo total estimado soma o spread e os custos explícitos da transferência", async () => {
+    await fillSpreadTransfer({ out: "200", incoming: "36000", reference: "190" });
+    await byId("transfer-cost-add").click();
+    await byId("transfer-cost-valor-0").setValue("3.00");
+    await waitForText(
+      byId("transfer-total-cost"),
+      (text) => text.includes("13.53 BRL"),
+      "o custo total deveria ser 10,53 (spread) + 3,00 (IOF) = 13,53 BRL",
+    );
+    await browser.keys("Escape");
+  });
+
+  it("a referência digitada continua ao mudar o valor enviado, e o spread acompanha", async () => {
+    await fillSpreadTransfer({ out: "200", incoming: "36000", reference: "190" });
+    await byId("transfer-amount-out").setValue("400");
+    // Efetiva 36000 ÷ 400 = 90; contra 190, 1 − 90/190 = 52,63%.
+    await waitForText(
+      byId("transfer-spread"),
+      (text) => text.includes("52.63%"),
+      "mudar o valor enviado deveria recalcular o spread com a mesma referência",
+    );
+    expect(await byId("transfer-reference").getValue()).toBe("190");
+    await browser.keys("Escape");
   });
 });
