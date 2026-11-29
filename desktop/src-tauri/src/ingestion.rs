@@ -15,7 +15,7 @@ use sea_orm::{
 };
 use tauri::Manager;
 
-use crate::commands::collector::{collect_asset, CollectorGuard};
+use crate::collection::{collect_asset, CollectorGuard};
 use crate::workspace_currency::{base_currency, workspace_asset_currencies};
 use crate::domain::position_pricing::ASSET_CLASSES_WITH_AUTO_QUOTE;
 use crate::entity::{
