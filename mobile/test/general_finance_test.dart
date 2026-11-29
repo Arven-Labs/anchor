@@ -22,6 +22,18 @@ void main() {
   const receita = GeneralTransactionType.receita;
   const despesa = GeneralTransactionType.despesa;
 
+  group('suggestIof', () {
+    test('enviado vezes taxa dividido por 100, com vírgula em pt e ponto em en', () {
+      expect(suggestIof(1000, 0.38, locale: 'pt'), '3,80');
+      expect(suggestIof(1000, 0.38, locale: 'en'), '3.80');
+    });
+
+    test('arredonda ao centavo', () {
+      // 120,5 x 0,38 / 100 = 0,4579
+      expect(suggestIof(120.5, 0.38, locale: 'pt'), '0,46');
+    });
+  });
+
   group('saldo', () {
     test('despesa sai e receita entra', () {
       expect(signedValor(receita, 100), 100);

@@ -24,6 +24,9 @@ double? parseAmount(String text) {
   return value != null && value.isFinite && value > 0 ? value : null;
 }
 
+/// Sugestão de IOF (esqueleto: ainda sem implementação).
+String suggestIof(double sent, double ratePercent, {required String locale}) => '';
+
 /// Tipo de um custo digitado numa transferência: `iof` vai para a categoria Taxes e `fee`
 /// (tarifa, remessa) para Fees (o mesmo critério do desktop).
 enum TransferCostKind { iof, fee }

@@ -368,6 +368,141 @@ void main() {
     expect(submit().onPressed, isNotNull);
   });
 
+  group('IOF sugerido por taxa digitada', () {
+    Future<void> openWithIofCost(WidgetTester tester, {String sent = '1000'}) async {
+      await tester.tap(find.byTooltip('Transferir'));
+      await tester.pumpAndSettle();
+      if (sent.isNotEmpty) {
+        await tester.enterText(find.byKey(const Key('financas-transfer-out')), sent);
+      }
+      await tester.tap(find.byKey(const Key('financas-transfer-cost-add')));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> twoBrlAccounts(WidgetTester tester) async {
+      await tester.runAsync(() async {
+        await account('Alfa', 'BRL');
+        await account('Beta', 'BRL');
+      });
+      await pumpScreen(tester);
+    }
+
+    Finder calc() => find.byKey(const Key('financas-transfer-cost-calc-0'));
+    Finder rateField() => find.byKey(const Key('financas-transfer-cost-rate-0'));
+    Finder valueField() => find.byKey(const Key('financas-transfer-cost-valor-0'));
+    String valueText(WidgetTester tester) => tester.widget<TextField>(valueField()).controller!.text;
+
+    testWidgets('Calcular preenche o valor com enviado x taxa / 100', (tester) async {
+      await twoBrlAccounts(tester);
+      await openWithIofCost(tester);
+      await tester.enterText(rateField(), '0,38');
+      await tester.pump();
+      await tester.tap(calc());
+      await tester.pump();
+      expect(valueText(tester), '3,80');
+    });
+
+    testWidgets('Calcular fica desligado sem taxa e sem valor enviado', (tester) async {
+      await twoBrlAccounts(tester);
+      await openWithIofCost(tester, sent: '');
+      await tester.enterText(rateField(), '0,38');
+      await tester.pump();
+      expect(tester.widget<OutlinedButton>(calc()).onPressed, isNull, reason: 'sem valor enviado');
+
+      await tester.enterText(find.byKey(const Key('financas-transfer-out')), '500');
+      await tester.pump();
+      expect(tester.widget<OutlinedButton>(calc()).onPressed, isNotNull);
+
+      await tester.enterText(rateField(), '');
+      await tester.pump();
+      expect(tester.widget<OutlinedButton>(calc()).onPressed, isNull, reason: 'sem taxa');
+      await tester.enterText(rateField(), '0');
+      await tester.pump();
+      expect(tester.widget<OutlinedButton>(calc()).onPressed, isNull, reason: 'taxa zero');
+    });
+
+    testWidgets('o valor sugerido segue editável e não recalcula sozinho', (tester) async {
+      await twoBrlAccounts(tester);
+      await openWithIofCost(tester);
+      await tester.enterText(rateField(), '0,38');
+      await tester.pump();
+      await tester.tap(calc());
+      await tester.pump();
+      await tester.enterText(find.byKey(const Key('financas-transfer-out')), '2000');
+      await tester.pump();
+      expect(valueText(tester), '3,80', reason: 'mudar o enviado não recalcula');
+      await tester.enterText(valueField(), '5');
+      await tester.pump();
+      expect(valueText(tester), '5');
+    });
+
+    testWidgets('tarifa não tem campo de taxa nem botão', (tester) async {
+      await twoBrlAccounts(tester);
+      await openWithIofCost(tester);
+      expect(rateField(), findsOneWidget);
+      await tester.tap(find.byKey(const Key('financas-transfer-cost-kind-0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tarifa / remessa').last);
+      await tester.pumpAndSettle();
+      expect(rateField(), findsNothing);
+      expect(calc(), findsNothing);
+    });
+
+    testWidgets('origem fora do BRL mostra o aviso da base; origem BRL não', (tester) async {
+      await tester.runAsync(() async {
+        await account('Chase', 'USD');
+        await account('Beta', 'BRL');
+      });
+      await pumpScreen(tester);
+      await openWithIofCost(tester);
+      expect(find.byKey(const Key('financas-transfer-iof-base-hint')), findsOneWidget);
+    });
+
+    testWidgets('origem BRL não mostra o aviso da base', (tester) async {
+      await twoBrlAccounts(tester);
+      await openWithIofCost(tester);
+      expect(find.byKey(const Key('financas-transfer-iof-base-hint')), findsNothing);
+    });
+
+    testWidgets('transferir com o IOF calculado grava só o valor, em Taxes', (tester) async {
+      late int a;
+      await tester.runAsync(() async {
+        a = await account('Alfa', 'BRL');
+        await account('Beta', 'BRL');
+        await add(a, GeneralTransactionType.receita, 500, '2026-01-02');
+      });
+      await pumpScreen(tester);
+      await openWithIofCost(tester, sent: '120,5');
+      await tester.enterText(rateField(), '0,38');
+      await tester.pump();
+      await tester.tap(calc());
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Transferir'));
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 200; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+        await tester.pump();
+        if (find.byType(CircularProgressIndicator).evaluate().isEmpty &&
+            find.text('BRL 379,04').evaluate().isNotEmpty) {
+          break;
+        }
+      }
+
+      late List<GeneralTransaction> txs;
+      late List<GeneralTransactionCategory> categories;
+      await tester.runAsync(() async {
+        txs = await repository.listTransactions();
+        categories = await repository.listCategories();
+      });
+      expect(txs, hasLength(4), reason: 'lançamentos gravados: $txs');
+      final cost = txs.singleWhere((t) => t.type == GeneralTransactionType.despesa);
+      expect(cost.valor, 0.46);
+      expect(categories.singleWhere((c) => c.id == cost.categoryId).nome, 'Taxes');
+      // 500 - 120,50 enviados - 0,46 de IOF.
+      expect(textOf(tester, 'financas-balance-$a').data, 'BRL 379,04');
+    });
+  });
+
   group('conciliar saldo', () {
     Future<int> openReconcile(WidgetTester tester) async {
       late int id;
