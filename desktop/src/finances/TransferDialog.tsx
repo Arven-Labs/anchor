@@ -103,7 +103,7 @@ function TransferDialog({
       }),
     // `open`: o componente fica montado com o diálogo fechado; sem isso o resultado antigo ficaria em cache
     // mesmo depois de uma coleta de câmbio nova. Ao abrir, busca de novo.
-    enabled: open && crossCurrency && /^\d{4}-\d{2}-\d{2}$/.test(date),
+    enabled: crossCurrency && /^\d{4}-\d{2}-\d{2}$/.test(date),
   });
   const suggestion = crossCurrency ? (suggestionQuery.data ?? null) : null;
   const reference = referenceDraft ?? (suggestion !== null ? suggestion.toFixed(4) : "");
