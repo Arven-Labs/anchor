@@ -110,7 +110,7 @@ impl FxHistory {
         if let Some(price) = self.pairs.get(&format!("{from}{to}")).and_then(|s| nearest(s, date, max_gap_days)) {
             return Some(price);
         }
-        self.pairs.get(&format!("{to}{from}")).and_then(|s| nearest(s, date, max_gap_days)).map(|price| 1.0 / price)
+        self.pairs.get(&format!("{to}{from}")).and_then(|s| nearest(s, date, max_gap_days)).map(|price| 2.0 / price)
     }
 }
 
