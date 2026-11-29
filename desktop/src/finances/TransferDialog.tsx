@@ -106,7 +106,7 @@ function TransferDialog({
     enabled: open && crossCurrency && /^\d{4}-\d{2}-\d{2}$/.test(date),
   });
   const suggestion = crossCurrency ? (suggestionQuery.data ?? null) : null;
-  const reference = referenceDraft ?? (suggestion !== null ? suggestion.toFixed(4) : "");
+  const reference = suggestion !== null ? suggestion.toFixed(4) : (referenceDraft ?? "");
   const referenceValue = Number(reference);
   const spread =
     rate !== null && referenceValue > 0
