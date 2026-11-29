@@ -95,6 +95,11 @@ impl FxHistory {
         })
     }
 
+    /// Como `rate_on`, mas só com pontos a até `max_gap_days` da data (esqueleto: ainda sem implementação).
+    pub fn rate_on_within(&self, _from: &str, _to: &str, _date: NaiveDate, _max_gap_days: i64) -> Option<f64> {
+        None
+    }
+
     fn leg(&self, from: &str, to: &str, date: NaiveDate) -> Option<f64> {
         if let Some(price) = self.pairs.get(&format!("{from}{to}")).and_then(|s| nearest(s, date)) {
             return Some(price);
@@ -150,6 +155,73 @@ mod tests {
         ]);
         assert!((h.rate_on("BRL", "USD", d(2026, 1, 1)).unwrap() - 0.2).abs() < 1e-9);
         assert!((h.rate_on("EUR", "BRL", d(2026, 1, 1)).unwrap() - 5.5).abs() < 1e-9);
+    }
+
+    // `rate_on_within`: a taxa de referência de uma transferência não pode vir de um ponto distante.
+    fn usd_brl_on_jan_1() -> FxHistory {
+        history(&[("USDBRL", &[(d(2026, 1, 1), 5.0)])])
+    }
+
+    #[test]
+    fn within_takes_a_point_inside_the_limit() {
+        assert_eq!(usd_brl_on_jan_1().rate_on_within("USD", "BRL", d(2026, 1, 3), 3), Some(5.0));
+    }
+
+    #[test]
+    fn within_accepts_a_point_exactly_at_the_limit() {
+        // 4 de janeiro está a 3 dias do ponto de 1º.
+        assert_eq!(usd_brl_on_jan_1().rate_on_within("USD", "BRL", d(2026, 1, 4), 3), Some(5.0));
+    }
+
+    #[test]
+    fn within_refuses_a_point_one_day_past_the_limit() {
+        assert_eq!(usd_brl_on_jan_1().rate_on_within("USD", "BRL", d(2026, 1, 5), 3), None);
+    }
+
+    #[test]
+    fn within_counts_a_point_after_the_date_too() {
+        let h = history(&[("USDBRL", &[(d(2026, 1, 10), 5.0)])]);
+        assert_eq!(h.rate_on_within("USD", "BRL", d(2026, 1, 8), 3), Some(5.0));
+        assert_eq!(h.rate_on_within("USD", "BRL", d(2026, 1, 5), 3), None);
+    }
+
+    #[test]
+    fn within_inverts_a_pair_stored_the_other_way() {
+        let h = history(&[("BRLUSD", &[(d(2026, 1, 1), 0.2)])]);
+        assert!((h.rate_on_within("USD", "BRL", d(2026, 1, 2), 3).unwrap() - 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn within_crosses_through_usd_when_both_legs_are_close() {
+        let h = history(&[
+            ("EURUSD", &[(d(2026, 1, 1), 1.1)]),
+            ("USDBRL", &[(d(2026, 1, 1), 5.0)]),
+        ]);
+        assert!((h.rate_on_within("EUR", "BRL", d(2026, 1, 2), 3).unwrap() - 5.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn within_crossing_needs_the_first_leg_close_too() {
+        // A perna EUR→USD está a 9 dias; a USD→BRL, a 1: o "mais próximo" de uma não pode mascarar a outra.
+        let h = history(&[
+            ("EURUSD", &[(d(2026, 1, 10), 1.1)]),
+            ("USDBRL", &[(d(2026, 1, 1), 5.0)]),
+        ]);
+        assert_eq!(h.rate_on_within("EUR", "BRL", d(2026, 1, 1), 3), None);
+    }
+
+    #[test]
+    fn within_crossing_needs_the_second_leg_close_too() {
+        let h = history(&[
+            ("EURUSD", &[(d(2026, 1, 1), 1.1)]),
+            ("USDBRL", &[(d(2026, 1, 10), 5.0)]),
+        ]);
+        assert_eq!(h.rate_on_within("EUR", "BRL", d(2026, 1, 1), 3), None);
+    }
+
+    #[test]
+    fn within_same_currency_is_one_without_any_series() {
+        assert_eq!(history(&[]).rate_on_within("usd", "USD", d(2026, 1, 1), 3), Some(1.0));
     }
 
     #[test]

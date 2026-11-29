@@ -253,4 +253,61 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
     );
     expect((await elementsOf('[data-testid="transfer-row"]')).length).toBe(3);
   });
+
+  // Spread estimado: a taxa efetiva (recebido ÷ enviado) contra uma referência. O spread já está dentro dos valores,
+  // então é só informação: nada é gravado. O banco do E2E não tem histórico de câmbio (a Home avisa "never fetched"),
+  // então a referência chega sempre digitada; a sugestão do histórico é coberta no backend (flow_tests.rs).
+  // Números escolhidos para que % e valor não coincidam: efetiva 36000 ÷ 200 = 180; contra 190, 1 − 180/190 = 5,26%
+  // (a fórmula invertida daria 5,56%) e 200 − 36000/190 = 10,53 BRL.
+  async function fillSpreadTransfer({ out, incoming, reference }) {
+    await openCleanTransferDialog();
+    await pickOption(byId("transfer-from"), "Nubank (Me) · BRL");
+    await pickOption(byId("transfer-to"), "Banco Nación (Me) · ARS");
+    await byId("transfer-amount-out").setValue(out);
+    await byId("transfer-amount-in").setValue(incoming);
+    await byId("transfer-reference").clearValue();
+    if (reference !== "") await byId("transfer-reference").setValue(reference);
+  }
+
+  it("com a referência digitada, o diálogo mostra o spread estimado em % e em moeda de origem", async () => {
+    await fillSpreadTransfer({ out: "200", incoming: "36000", reference: "190" });
+    await waitForText(
+      byId("transfer-spread"),
+      (text) => text.includes("5.26%") && text.includes("10.53 BRL"),
+      "o spread (1 − 180/190) deveria aparecer como 5,26% e 10,53 BRL",
+    );
+    await browser.keys("Escape");
+  });
+
+  it("o custo total estimado soma o spread e os custos explícitos da transferência", async () => {
+    await fillSpreadTransfer({ out: "200", incoming: "36000", reference: "190" });
+    await byId("transfer-cost-add").click();
+    await byId("transfer-cost-valor-0").setValue("3.00");
+    await waitForText(
+      byId("transfer-total-cost"),
+      (text) => text.includes("13.53 BRL"),
+      "o custo total deveria ser 10,53 (spread) + 3,00 (IOF) = 13,53 BRL",
+    );
+    await browser.keys("Escape");
+  });
+
+  it("sem referência o diálogo não mostra spread nem custo total", async () => {
+    await fillSpreadTransfer({ out: "200", incoming: "36000", reference: "" });
+    expect((await elementsOf('[data-testid="transfer-spread"]')).length).toBe(0);
+    expect((await elementsOf('[data-testid="transfer-total-cost"]')).length).toBe(0);
+    await browser.keys("Escape");
+  });
+
+  it("a referência digitada continua ao mudar o valor enviado, e o spread acompanha", async () => {
+    await fillSpreadTransfer({ out: "200", incoming: "36000", reference: "190" });
+    await byId("transfer-amount-out").setValue("400");
+    // Efetiva 36000 ÷ 400 = 90; contra 190, 1 − 90/190 = 52,63%.
+    await waitForText(
+      byId("transfer-spread"),
+      (text) => text.includes("52.63%"),
+      "mudar o valor enviado deveria recalcular o spread com a mesma referência",
+    );
+    expect(await byId("transfer-reference").getValue()).toBe("190");
+    await browser.keys("Escape");
+  });
 });

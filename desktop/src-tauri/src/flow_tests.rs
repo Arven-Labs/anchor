@@ -1633,6 +1633,52 @@ async fn invalid_transfers_are_rejected_and_a_transfer_cannot_be_edited() {
     assert!(update_general_transaction_in(&db, edit).await.is_err());
 }
 
+// Taxa de referência do spread: sugerida do histórico já coletado, só com ponto a até 3 dias.
+use crate::commands::general_transaction::suggest_fx_reference_in;
+
+#[tokio::test]
+async fn a_fx_reference_comes_from_the_history_of_the_pair() {
+    let db = memory_db().await;
+    seed_price(&db, "USDBRL", "2026-03-01", 5.10).await;
+    let rate = suggest_fx_reference_in(&db, "USD", "BRL", "2026-03-02").await.unwrap();
+    assert!(close(rate.expect("há ponto a 1 dia"), 5.10));
+}
+
+#[tokio::test]
+async fn the_fx_reference_is_in_destination_units_per_one_origin_unit() {
+    let db = memory_db().await;
+    seed_price(&db, "USDBRL", "2026-03-01", 5.10).await;
+    // BRL → USD é o inverso do par gravado: 1 / 5,10.
+    let rate = suggest_fx_reference_in(&db, "BRL", "USD", "2026-03-01").await.unwrap();
+    assert!(close(rate.expect("par inverso"), 1.0 / 5.10));
+    // Minúsculas valem como maiúsculas.
+    let lower = suggest_fx_reference_in(&db, "usd", "brl", "2026-03-01").await.unwrap();
+    assert!(close(lower.expect("minúsculas"), 5.10));
+}
+
+#[tokio::test]
+async fn the_fx_reference_stops_three_days_from_the_last_point() {
+    let db = memory_db().await;
+    seed_price(&db, "USDBRL", "2026-03-01", 5.10).await;
+    // 3 dias: ainda serve. 4 dias e 10 dias: nada.
+    assert!(suggest_fx_reference_in(&db, "USD", "BRL", "2026-03-04").await.unwrap().is_some());
+    assert!(suggest_fx_reference_in(&db, "USD", "BRL", "2026-03-05").await.unwrap().is_none());
+    assert!(suggest_fx_reference_in(&db, "USD", "BRL", "2026-03-11").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_pair_without_history_has_no_fx_reference() {
+    let db = memory_db().await;
+    seed_price(&db, "USDBRL", "2026-03-01", 5.10).await;
+    assert!(suggest_fx_reference_in(&db, "USD", "ARS", "2026-03-01").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_malformed_date_is_refused_for_the_fx_reference() {
+    let db = memory_db().await;
+    assert!(suggest_fx_reference_in(&db, "USD", "BRL", "01/03/2026").await.is_err());
+}
+
 async fn all_general_rows(db: &sea_orm::DatabaseConnection) -> Vec<crate::entity::general_transaction::Model> {
     crate::entity::general_transaction::Entity::find().all(db).await.unwrap()
 }
