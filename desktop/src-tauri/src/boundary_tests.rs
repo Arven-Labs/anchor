@@ -183,11 +183,9 @@ const DOMAIN_OF: &[(Domain, Prefix)] = &[
 ];
 
 /// Arestas proibidas entre domínios: (de, para). A carteira não depende das finanças (Sessão 409).
-#[allow(dead_code)]
 const FORBIDDEN_EDGES: &[(Domain, Domain)] = &[(Domain::Carteira, Domain::Financas)];
 
 /// Domínios que só eles mesmos (e os arquivos de registração) podem referenciar.
-#[allow(dead_code)]
 const NO_INBOUND: &[Domain] = &[Domain::Importacao];
 
 struct SourceFile {
@@ -300,6 +298,24 @@ fn crate_refs(source: &str) -> Vec<Vec<String>> {
     refs
 }
 
+/// Arestas entre domínios (`FORBIDDEN_EDGES` e `NO_INBOUND`). Arquivo de registração só lista módulos
+/// e não conta como dependência de entrada.
+fn domain_violations(file: &SourceFile) -> Vec<String> {
+    let own = domain_of(&path_segments(&file.rel));
+    let mut found = Vec::new();
+    for path in crate_refs(&file.source) {
+        let Some(target) = domain_of(&path) else { continue };
+        let reference = path.join("::");
+        if own.is_some_and(|from| FORBIDDEN_EDGES.contains(&(from, target))) {
+            let from = own.map_or("", Domain::name);
+            found.push(format!("{}: forbidden edge: {from} -> {}: crate::{reference}", file.rel, target.name()));
+        } else if NO_INBOUND.contains(&target) && own != Some(target) && !is_registration(&file.rel) {
+            found.push(format!("{}: forbidden edge: depends on {}: crate::{reference}", file.rel, target.name()));
+        }
+    }
+    found
+}
+
 /// Quebras de fronteira, uma linha cada. Vazio quando tudo respeita as regras.
 fn violations(files: &[SourceFile]) -> Vec<String> {
     let mut found = Vec::new();
@@ -325,6 +341,7 @@ fn violations(files: &[SourceFile]) -> Vec<String> {
                 found.push(format!("{}: {side}: crate::{}", file.rel, path.join("::")));
             }
         }
+        found.extend(domain_violations(file));
         let code = production_code(&file.source);
         for (_, token) in FORBIDDEN.iter().filter(|(rel, _)| *rel == file.rel) {
             if code.contains(token) {
