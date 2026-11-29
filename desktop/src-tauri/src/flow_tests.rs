@@ -2660,23 +2660,23 @@ async fn preview_csv(
     db: &sea_orm::DatabaseConnection,
     portfolio_id: i32,
     text: &str,
-) -> Vec<crate::commands::portfolio_io::ImportRow> {
-    use crate::commands::portfolio_io::{parse_anchor_csv, preview_rows};
+) -> Vec<crate::importacao::portfolio_io::ImportRow> {
+    use crate::importacao::portfolio_io::{parse_anchor_csv, preview_rows};
     preview_rows(db, portfolio_id, parse_anchor_csv(text)).await.unwrap()
 }
 
 fn commit_items(
-    rows: &[crate::commands::portfolio_io::ImportRow],
-) -> Vec<crate::commands::portfolio_io::CommitItem> {
+    rows: &[crate::importacao::portfolio_io::ImportRow],
+) -> Vec<crate::importacao::portfolio_io::CommitItem> {
     rows.iter()
         .filter_map(|r| r.proposed.clone())
-        .map(|proposed| crate::commands::portfolio_io::CommitItem { proposed, asset_class: None })
+        .map(|proposed| crate::importacao::portfolio_io::CommitItem { proposed, asset_class: None })
         .collect()
 }
 
 #[tokio::test]
 async fn importing_a_csv_creates_assets_custody_and_the_right_position() {
-    use crate::commands::portfolio_io::{commit_rows, ImportStatus};
+    use crate::importacao::portfolio_io::{commit_rows, ImportStatus};
     use crate::commands::transaction::compute_positions;
 
     let db = memory_db().await;
@@ -2707,7 +2707,7 @@ async fn importing_a_csv_creates_assets_custody_and_the_right_position() {
 
 #[tokio::test]
 async fn importing_the_same_file_twice_adds_nothing() {
-    use crate::commands::portfolio_io::{commit_rows, ImportStatus};
+    use crate::importacao::portfolio_io::{commit_rows, ImportStatus};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Import twice").await;
@@ -2725,7 +2725,7 @@ async fn importing_the_same_file_twice_adds_nothing() {
 
 #[tokio::test]
 async fn two_identical_trades_on_the_same_day_are_not_collapsed() {
-    use crate::commands::portfolio_io::{commit_rows, ImportStatus};
+    use crate::importacao::portfolio_io::{commit_rows, ImportStatus};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Same day").await;
@@ -2745,7 +2745,7 @@ async fn two_identical_trades_on_the_same_day_are_not_collapsed() {
 
 #[tokio::test]
 async fn an_unknown_ambiguous_ticker_asks_for_the_class_and_a_bad_row_cancels_everything() {
-    use crate::commands::portfolio_io::{commit_rows, CommitItem, ImportStatus};
+    use crate::importacao::portfolio_io::{commit_rows, CommitItem, ImportStatus};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Import errors").await;
@@ -2775,7 +2775,7 @@ data-ruim,compra,PETR4,10,30,300\n";
 
 #[tokio::test]
 async fn a_sale_beyond_the_balance_in_the_file_rolls_the_whole_import_back() {
-    use crate::commands::portfolio_io::commit_rows;
+    use crate::importacao::portfolio_io::commit_rows;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Import oversell").await;
@@ -2792,7 +2792,7 @@ async fn a_sale_beyond_the_balance_in_the_file_rolls_the_whole_import_back() {
 
 #[tokio::test]
 async fn exporting_and_importing_into_another_portfolio_reproduces_the_position() {
-    use crate::commands::portfolio_io::{
+    use crate::importacao::portfolio_io::{
         commit_rows, export_transactions_csv_text, parse_anchor_csv, preview_rows, proposed_from_portfolio,
     };
     use crate::commands::transaction::compute_positions;
@@ -2841,7 +2841,7 @@ async fn fund_detail_of_ticker(db: &sea_orm::DatabaseConnection, ticker: &str) -
 
 #[tokio::test]
 async fn the_fund_csv_round_trips_credit_and_fund_details_into_a_fresh_database() {
-    use crate::commands::portfolio_io::{
+    use crate::importacao::portfolio_io::{
         commit_rows, export_transactions_csv_text, parse_anchor_csv, preview_rows, proposed_from_portfolio,
     };
     use sea_orm::EntityTrait;
@@ -2877,7 +2877,7 @@ async fn the_fund_csv_round_trips_credit_and_fund_details_into_a_fresh_database(
 
 #[tokio::test]
 async fn importing_fund_columns_keeps_the_fund_details_the_user_already_set() {
-    use crate::commands::portfolio_io::commit_rows;
+    use crate::importacao::portfolio_io::commit_rows;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Fundos").await;
@@ -2897,7 +2897,7 @@ async fn importing_fund_columns_keeps_the_fund_details_the_user_already_set() {
 
 #[tokio::test]
 async fn bad_fund_columns_fail_the_import_with_the_line() {
-    use crate::commands::portfolio_io::commit_rows;
+    use crate::importacao::portfolio_io::commit_rows;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Fundos").await;
@@ -3082,14 +3082,14 @@ async fn stage_csv(
     db: &sea_orm::DatabaseConnection,
     portfolio_id: i32,
     text: &str,
-) -> crate::commands::portfolio_io::StageResult {
-    use crate::commands::portfolio_io::{parse_anchor_csv, stage_parsed};
+) -> crate::importacao::portfolio_io::StageResult {
+    use crate::importacao::portfolio_io::{parse_anchor_csv, stage_parsed};
     stage_parsed(db, portfolio_id, "anchor_csv", parse_anchor_csv(text)).await.unwrap()
 }
 
 #[tokio::test]
 async fn staging_keeps_new_rows_and_reports_unreadable_ones_apart() {
-    use crate::commands::portfolio_io::list_import_pending_in;
+    use crate::importacao::portfolio_io::list_import_pending_in;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Stage").await;
@@ -3109,7 +3109,7 @@ async fn staging_keeps_new_rows_and_reports_unreadable_ones_apart() {
 
 #[tokio::test]
 async fn confirming_a_pending_item_writes_it_and_leaves_the_queue() {
-    use crate::commands::portfolio_io::{confirm_import_pending_in, list_import_pending_in};
+    use crate::importacao::portfolio_io::{confirm_import_pending_in, list_import_pending_in};
     use crate::commands::transaction::compute_positions;
 
     let db = memory_db().await;
@@ -3137,7 +3137,7 @@ async fn confirming_a_pending_item_writes_it_and_leaves_the_queue() {
 
 #[tokio::test]
 async fn a_pending_sale_beyond_the_balance_stays_pending() {
-    use crate::commands::portfolio_io::{confirm_import_pending_in, list_import_pending_in};
+    use crate::importacao::portfolio_io::{confirm_import_pending_in, list_import_pending_in};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Oversell pending").await;
@@ -3162,7 +3162,7 @@ async fn a_pending_sale_beyond_the_balance_stays_pending() {
 
 #[tokio::test]
 async fn a_discarded_item_is_gone_from_the_queue_and_never_comes_back() {
-    use crate::commands::portfolio_io::{discard_import_pending_in, list_import_pending_in};
+    use crate::importacao::portfolio_io::{discard_import_pending_in, list_import_pending_in};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Discard").await;
@@ -3182,7 +3182,7 @@ async fn a_discarded_item_is_gone_from_the_queue_and_never_comes_back() {
 
 #[tokio::test]
 async fn an_approved_item_is_a_duplicate_on_reimport_through_the_ledger() {
-    use crate::commands::portfolio_io::{confirm_import_pending_in, list_import_pending_in};
+    use crate::importacao::portfolio_io::{confirm_import_pending_in, list_import_pending_in};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Approved reimport").await;
@@ -3199,7 +3199,7 @@ async fn an_approved_item_is_a_duplicate_on_reimport_through_the_ledger() {
 
 #[tokio::test]
 async fn a_movement_sheet_stages_the_dividend_and_confirming_it_records_a_provento() {
-    use crate::commands::portfolio_io::{
+    use crate::importacao::portfolio_io::{
         confirm_import_pending_in, list_import_pending_in, parse_b3_movimentacao_rows, stage_parsed,
     };
     use crate::commands::proventos::proventos_summary_in;
@@ -3251,7 +3251,7 @@ async fn a_movement_sheet_stages_the_dividend_and_confirming_it_records_a_proven
 
 #[tokio::test]
 async fn a_jcp_from_the_movement_sheet_is_booked_gross_and_reads_back_as_the_net_the_b3_paid() {
-    use crate::commands::portfolio_io::{
+    use crate::importacao::portfolio_io::{
         confirm_import_pending_in, list_import_pending_in, parse_b3_movimentacao_rows, stage_parsed,
     };
     use crate::commands::proventos::proventos_summary_in;
@@ -3285,7 +3285,7 @@ async fn a_jcp_from_the_movement_sheet_is_booked_gross_and_reads_back_as_the_net
 
 #[test]
 fn the_tax_hint_follows_the_class_chosen_for_an_eleven_ticker() {
-    use crate::commands::portfolio_io::class_tax_hint_text;
+    use crate::importacao::portfolio_io::class_tax_hint_text;
     assert_ne!(class_tax_hint_text("fii", "TAEE11"), class_tax_hint_text("acao_br", "TAEE11"));
     assert!(class_tax_hint_text("acao_br", "TAEE11").contains("never exempt"));
     assert!(class_tax_hint_text("etf_br", "WXYZ11").contains("never exempt"));
@@ -3308,8 +3308,8 @@ const STATEMENT_OFX: &str = "<OFX><BANKTRANLIST>\n\
 <STMTTRN>\n<DTPOSTED>20250120\n<TRNAMT>50.00\n<FITID>4\n<NAME>Cdb Porquinho Banco X\n<MEMO>Resgate: \"x\"\n</STMTTRN>\n\
 </BANKTRANLIST></OFX>\n";
 
-fn edited_from(item: &crate::commands::statement_io::StatementPendingView) -> crate::commands::statement_io::EditedBankItem {
-    crate::commands::statement_io::EditedBankItem {
+fn edited_from(item: &crate::importacao::statement_io::StatementPendingView) -> crate::importacao::statement_io::EditedBankItem {
+    crate::importacao::statement_io::EditedBankItem {
         transaction_date: item.proposed.transaction_date.clone(),
         transaction_type: item.suggested_type.clone(),
         valor: item.proposed.valor.abs(),
@@ -3319,7 +3319,7 @@ fn edited_from(item: &crate::commands::statement_io::StatementPendingView) -> cr
 }
 
 async fn confirm_all_statement_items(db: &sea_orm::DatabaseConnection, workspace_id: i32) {
-    use crate::commands::statement_io::{confirm_statement_pending_in, list_statement_pending_in};
+    use crate::importacao::statement_io::{confirm_statement_pending_in, list_statement_pending_in};
     for item in list_statement_pending_in(db, workspace_id).await.unwrap() {
         confirm_statement_pending_in(db, workspace_id, item.id, edited_from(&item)).await.unwrap();
     }
@@ -3327,7 +3327,7 @@ async fn confirm_all_statement_items(db: &sea_orm::DatabaseConnection, workspace
 
 #[tokio::test]
 async fn a_statement_moves_balances_and_the_porquinho_legs_keep_the_total_cash() {
-    use crate::commands::statement_io::{list_statement_pending_in, parse_inter_csv, stage_statement_parsed};
+    use crate::importacao::statement_io::{list_statement_pending_in, parse_inter_csv, stage_statement_parsed};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Statement").await;
@@ -3361,7 +3361,7 @@ async fn a_statement_moves_balances_and_the_porquinho_legs_keep_the_total_cash()
 
 #[tokio::test]
 async fn the_ofx_and_the_csv_of_the_same_statement_do_not_duplicate_each_other() {
-    use crate::commands::statement_io::{parse_inter_csv, parse_ofx, stage_statement_parsed};
+    use crate::importacao::statement_io::{parse_inter_csv, parse_ofx, stage_statement_parsed};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Both formats").await;
@@ -3382,7 +3382,7 @@ async fn the_ofx_and_the_csv_of_the_same_statement_do_not_duplicate_each_other()
 
 #[tokio::test]
 async fn identical_entries_on_the_same_day_count_as_many_as_there_are() {
-    use crate::commands::statement_io::{
+    use crate::importacao::statement_io::{
         confirm_statement_pending_in, list_statement_pending_in, parse_inter_csv, stage_statement_parsed,
     };
 
@@ -3403,7 +3403,7 @@ async fn identical_entries_on_the_same_day_count_as_many_as_there_are() {
 
 #[tokio::test]
 async fn editing_discarding_and_refusing_work_on_the_statement_queue() {
-    use crate::commands::statement_io::{
+    use crate::importacao::statement_io::{
         confirm_statement_pending_in, discard_statement_pending_in, list_statement_pending_in, parse_inter_csv,
         stage_statement_parsed,
     };
@@ -3464,7 +3464,7 @@ async fn editing_discarding_and_refusing_work_on_the_statement_queue() {
 
 #[tokio::test]
 async fn deleting_the_account_clears_its_pending_items() {
-    use crate::commands::statement_io::{list_statement_pending_in, parse_inter_csv, stage_statement_parsed};
+    use crate::importacao::statement_io::{list_statement_pending_in, parse_inter_csv, stage_statement_parsed};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Cascade").await;
@@ -3489,7 +3489,7 @@ fn movement_sheet(lines: &[&[&str]]) -> Vec<Vec<String>> {
 
 /// Conta e Porquinho com o extrato aprovado: aplicação de 100,00 e resgate de 50,31 (o que caiu líquido).
 async fn pocket_with_statement(db: &sea_orm::DatabaseConnection) -> (i32, crate::entity::bank_account::Model, crate::entity::bank_account::Model) {
-    use crate::commands::statement_io::{parse_inter_csv, stage_statement_parsed};
+    use crate::importacao::statement_io::{parse_inter_csv, stage_statement_parsed};
     let ws = workspace(db, "Yield").await;
     let checking = crate::test_support::bank_account(db, ws.id, "Checking").await;
     let csv = "Data Lançamento;Histórico;Descrição;Valor;Saldo\n\
@@ -3518,8 +3518,8 @@ const CDB_SHEET: [&[&str]; 2] = [
 
 #[tokio::test]
 async fn a_cdb_yield_adds_gross_and_ir_and_the_pocket_ends_at_the_remaining_principal() {
-    use crate::commands::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
-    use crate::commands::statement_io::list_statement_pending_in;
+    use crate::importacao::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
+    use crate::importacao::statement_io::list_statement_pending_in;
     use crate::commands::tax::load_rule_set;
 
     let db = memory_db().await;
@@ -3571,8 +3571,8 @@ async fn a_cdb_yield_adds_gross_and_ir_and_the_pocket_ends_at_the_remaining_prin
 
 #[tokio::test]
 async fn a_short_cdb_holding_records_gross_iof_and_ir_as_three_lines() {
-    use crate::commands::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
-    use crate::commands::statement_io::list_statement_pending_in;
+    use crate::importacao::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
+    use crate::importacao::statement_io::list_statement_pending_in;
     use crate::commands::tax::load_rule_set;
 
     let db = memory_db().await;
@@ -3626,8 +3626,8 @@ async fn a_short_cdb_holding_records_gross_iof_and_ir_as_three_lines() {
 
 #[tokio::test]
 async fn an_exempt_instrument_records_only_the_gross_line() {
-    use crate::commands::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
-    use crate::commands::statement_io::list_statement_pending_in;
+    use crate::importacao::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
+    use crate::importacao::statement_io::list_statement_pending_in;
     use crate::commands::tax::load_rule_set;
 
     let db = memory_db().await;
@@ -3661,8 +3661,8 @@ async fn an_exempt_instrument_records_only_the_gross_line() {
 
 #[tokio::test]
 async fn editing_the_tax_rate_changes_the_proposal_and_a_bad_ir_is_refused() {
-    use crate::commands::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
-    use crate::commands::statement_io::list_statement_pending_in;
+    use crate::importacao::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
+    use crate::importacao::statement_io::list_statement_pending_in;
     use crate::commands::tax::load_rule_set;
     use sea_orm::{ActiveModelTrait, Set};
 
@@ -3694,8 +3694,8 @@ async fn editing_the_tax_rate_changes_the_proposal_and_a_bad_ir_is_refused() {
 
 #[tokio::test]
 async fn reimporting_the_yields_never_duplicates_even_after_editing_the_gross() {
-    use crate::commands::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
-    use crate::commands::statement_io::list_statement_pending_in;
+    use crate::importacao::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
+    use crate::importacao::statement_io::list_statement_pending_in;
     use crate::commands::tax::load_rule_set;
 
     let db = memory_db().await;
@@ -3781,8 +3781,8 @@ async fn import_movimentacao(
     db: &sea_orm::DatabaseConnection,
     portfolio_id: i32,
     lines: &[&[&str]],
-) -> crate::commands::portfolio_io::CommitResult {
-    use crate::commands::portfolio_io::{commit_rows, parse_b3_movimentacao_rows, CommitItem};
+) -> crate::importacao::portfolio_io::CommitResult {
+    use crate::importacao::portfolio_io::{commit_rows, parse_b3_movimentacao_rows, CommitItem};
     let mut rows: Vec<Vec<String>> = vec![[
         "Entrada/Saída",
         "Data",
@@ -3858,7 +3858,7 @@ async fn an_imported_fixed_income_position_is_not_counted_twice_when_the_account
 
 #[tokio::test]
 async fn a_fixed_income_etf_is_a_class_of_its_own_outside_the_mirrored_cash_and_the_tax_assessment() {
-    use crate::commands::portfolio_io::{class_tax_hint_text, commit_rows, CommitItem, ImportStatus};
+    use crate::importacao::portfolio_io::{class_tax_hint_text, commit_rows, CommitItem, ImportStatus};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Family").await;
@@ -3926,7 +3926,7 @@ async fn the_cash_never_goes_negative_when_the_portfolio_has_more_than_the_marke
 
 #[tokio::test]
 async fn a_redemption_without_its_position_is_refused_instead_of_going_negative() {
-    use crate::commands::portfolio_io::{commit_rows, parse_b3_movimentacao_rows, CommitItem};
+    use crate::importacao::portfolio_io::{commit_rows, parse_b3_movimentacao_rows, CommitItem};
     let db = memory_db().await;
     let ws = workspace(&db, "Family").await;
     let pf = portfolio(&db, ws.id, "B3").await;
@@ -4134,8 +4134,8 @@ async fn pocket_leg(db: &sea_orm::DatabaseConnection, ws: i32, account: i32, kin
     .unwrap();
 }
 
-fn estimate_request(account: i32, pct: f64) -> crate::commands::porquinho_estimate::EstimateRequest {
-    crate::commands::porquinho_estimate::EstimateRequest { bank_account_id: account, pct_of_cdi: pct }
+fn estimate_request(account: i32, pct: f64) -> crate::importacao::porquinho_estimate::EstimateRequest {
+    crate::importacao::porquinho_estimate::EstimateRequest { bank_account_id: account, pct_of_cdi: pct }
 }
 
 /// Porquinho com 1.000 aplicados em 03/03/2025 e 250,00 pagos num resgate em 03/06/2025.
@@ -4150,8 +4150,8 @@ async fn porquinho_for_estimate(db: &sea_orm::DatabaseConnection) -> (crate::ent
 #[tokio::test]
 async fn the_estimate_queues_a_yield_for_the_redemption_and_approving_it_leaves_the_principal_in_the_account() {
     use crate::commands::bank_account::balance_on;
-    use crate::commands::fixed_income_io::{confirm_yield_pending_in, EditedYield, YieldPayload};
-    use crate::commands::porquinho_estimate::stage_porquinho_yield_estimate_in;
+    use crate::importacao::fixed_income_io::{confirm_yield_pending_in, EditedYield, YieldPayload};
+    use crate::importacao::porquinho_estimate::stage_porquinho_yield_estimate_in;
     let db = memory_db().await;
     let (ws, account) = porquinho_for_estimate(&db).await;
     seed_selic_meta(&db, "2024-01-01").await;
@@ -4193,7 +4193,7 @@ async fn the_estimate_queues_a_yield_for_the_redemption_and_approving_it_leaves_
 
 #[tokio::test]
 async fn a_day_that_already_has_a_yield_is_skipped_and_running_twice_does_not_duplicate() {
-    use crate::commands::porquinho_estimate::stage_porquinho_yield_estimate_in;
+    use crate::importacao::porquinho_estimate::stage_porquinho_yield_estimate_in;
     let db = memory_db().await;
     let (ws, account) = porquinho_for_estimate(&db).await;
     seed_selic_meta(&db, "2024-01-01").await;
@@ -4206,7 +4206,7 @@ async fn a_day_that_already_has_a_yield_is_skipped_and_running_twice_does_not_du
 
 #[tokio::test]
 async fn running_the_estimate_twice_leaves_one_item_in_the_queue() {
-    use crate::commands::porquinho_estimate::stage_porquinho_yield_estimate_in;
+    use crate::importacao::porquinho_estimate::stage_porquinho_yield_estimate_in;
     let db = memory_db().await;
     let (_, account) = porquinho_for_estimate(&db).await;
     seed_selic_meta(&db, "2024-01-01").await;
@@ -4220,7 +4220,7 @@ async fn running_the_estimate_twice_leaves_one_item_in_the_queue() {
 #[tokio::test]
 async fn a_reconciliation_yield_does_not_mark_its_day_as_covered() {
     use crate::commands::balance_reconciliation::{confirm_balance_reconciliation_in, ReconcileRequest};
-    use crate::commands::porquinho_estimate::stage_porquinho_yield_estimate_in;
+    use crate::importacao::porquinho_estimate::stage_porquinho_yield_estimate_in;
     let db = memory_db().await;
     let (_, account) = porquinho_for_estimate(&db).await;
     seed_selic_meta(&db, "2024-01-01").await;
@@ -4238,7 +4238,7 @@ async fn a_reconciliation_yield_does_not_mark_its_day_as_covered() {
 
 #[tokio::test]
 async fn a_selic_history_that_does_not_reach_the_first_application_is_refused() {
-    use crate::commands::porquinho_estimate::stage_porquinho_yield_estimate_in;
+    use crate::importacao::porquinho_estimate::stage_porquinho_yield_estimate_in;
     let db = memory_db().await;
     let (_, account) = porquinho_for_estimate(&db).await;
     seed_selic_meta(&db, "2025-05-01").await;
@@ -4250,7 +4250,7 @@ async fn a_selic_history_that_does_not_reach_the_first_application_is_refused() 
 
 #[tokio::test]
 async fn the_estimate_refuses_an_out_of_range_percentage_and_does_nothing_without_redemptions() {
-    use crate::commands::porquinho_estimate::stage_porquinho_yield_estimate_in;
+    use crate::importacao::porquinho_estimate::stage_porquinho_yield_estimate_in;
     let db = memory_db().await;
     let ws = workspace(&db, "Family").await;
     let empty = bank_account(&db, ws.id, "Porquinho").await;
@@ -4275,8 +4275,8 @@ async fn queued_yields(db: &sea_orm::DatabaseConnection) -> Vec<crate::entity::i
 }
 
 /// Uma proposta de rendimento como a da B3, só com o que os testes olham.
-fn b3_yield(date: &str, gross: f64) -> crate::commands::fixed_income_io::ProposedYield {
-    crate::commands::fixed_income_io::ProposedYield {
+fn b3_yield(date: &str, gross: f64) -> crate::importacao::fixed_income_io::ProposedYield {
+    crate::importacao::fixed_income_io::ProposedYield {
         line: 1,
         transaction_date: date.to_string(),
         instrument: "cdb".to_string(),
@@ -4302,8 +4302,8 @@ fn b3_yield(date: &str, gross: f64) -> crate::commands::fixed_income_io::Propose
 async fn statement_reviewed_up_to_the_last_item(
     db: &sea_orm::DatabaseConnection,
     ws: i32,
-) -> (crate::entity::bank_account::Model, crate::commands::statement_io::StatementPendingView) {
-    use crate::commands::statement_io::{confirm_statement_pending_in, list_statement_pending_in, parse_inter_csv, stage_statement_parsed};
+) -> (crate::entity::bank_account::Model, crate::importacao::statement_io::StatementPendingView) {
+    use crate::importacao::statement_io::{confirm_statement_pending_in, list_statement_pending_in, parse_inter_csv, stage_statement_parsed};
     let checking = crate::test_support::bank_account(db, ws, "Checking").await;
     stage_statement_parsed(db, ws, checking.id, None, true, "inter_csv", parse_inter_csv(STATEMENT_CSV)).await.unwrap();
     let mut items = list_statement_pending_in(db, ws).await.unwrap();
@@ -4318,7 +4318,7 @@ async fn statement_reviewed_up_to_the_last_item(
 
 #[tokio::test]
 async fn finishing_the_statement_review_estimates_the_porquinho_yield_by_itself() {
-    use crate::commands::statement_io::confirm_statement_pending_in;
+    use crate::importacao::statement_io::confirm_statement_pending_in;
     let db = memory_db().await;
     let ws = workspace(&db, "Auto").await;
     seed_selic_meta(&db, "2024-01-01").await;
@@ -4338,7 +4338,7 @@ async fn finishing_the_statement_review_estimates_the_porquinho_yield_by_itself(
 
 #[tokio::test]
 async fn an_account_without_the_mark_is_not_estimated() {
-    use crate::commands::statement_io::confirm_statement_pending_in;
+    use crate::importacao::statement_io::confirm_statement_pending_in;
     let db = memory_db().await;
     let ws = workspace(&db, "Off").await;
     seed_selic_meta(&db, "2024-01-01").await;
@@ -4364,20 +4364,20 @@ async fn an_account_without_the_mark_is_not_estimated() {
 
 #[tokio::test]
 async fn a_failing_estimate_never_fails_the_approval() {
-    use crate::commands::statement_io::confirm_statement_pending_in;
+    use crate::importacao::statement_io::confirm_statement_pending_in;
     let db = memory_db().await;
     let ws = workspace(&db, "NoSelic").await;
     // Sem Selic gravada, a estimativa não tem como rodar: a aprovação do último item segue valendo.
     let (_, last) = statement_reviewed_up_to_the_last_item(&db, ws.id).await;
     confirm_statement_pending_in(&db, ws.id, last.id, edited_from(&last)).await.unwrap();
     assert!(queued_yields(&db).await.is_empty());
-    assert!(crate::commands::statement_io::list_statement_pending_in(&db, ws.id).await.unwrap().is_empty());
+    assert!(crate::importacao::statement_io::list_statement_pending_in(&db, ws.id).await.unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn the_b3_value_replaces_a_pending_estimate_of_the_same_day() {
-    use crate::commands::fixed_income_io::stage_yield_parsed;
-    use crate::commands::statement_io::confirm_statement_pending_in;
+    use crate::importacao::fixed_income_io::stage_yield_parsed;
+    use crate::importacao::statement_io::confirm_statement_pending_in;
     let db = memory_db().await;
     let ws = workspace(&db, "B3 after").await;
     seed_selic_meta(&db, "2024-01-01").await;
@@ -4394,8 +4394,8 @@ async fn the_b3_value_replaces_a_pending_estimate_of_the_same_day() {
 
 #[tokio::test]
 async fn the_b3_value_skips_a_day_whose_estimate_was_already_booked() {
-    use crate::commands::fixed_income_io::{confirm_yield_pending_in, stage_yield_parsed, EditedYield, YieldPayload};
-    use crate::commands::statement_io::confirm_statement_pending_in;
+    use crate::importacao::fixed_income_io::{confirm_yield_pending_in, stage_yield_parsed, EditedYield, YieldPayload};
+    use crate::importacao::statement_io::confirm_statement_pending_in;
     let db = memory_db().await;
     let ws = workspace(&db, "B3 late").await;
     seed_selic_meta(&db, "2024-01-01").await;
@@ -4479,7 +4479,7 @@ fn settlement_sheet() -> Vec<Vec<String>> {
 
 #[tokio::test]
 async fn without_a_brokerage_account_the_bank_transfers_stay_income_and_expenses() {
-    use crate::commands::statement_io::{list_statement_pending_in, parse_inter_csv, stage_statement_parsed};
+    use crate::importacao::statement_io::{list_statement_pending_in, parse_inter_csv, stage_statement_parsed};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Plain").await;
@@ -4492,8 +4492,8 @@ async fn without_a_brokerage_account_the_bank_transfers_stay_income_and_expenses
 
 #[tokio::test]
 async fn broker_transfers_and_b3_settlements_move_the_brokerage_cash_without_double_counting() {
-    use crate::commands::broker_settlement_io::parse_b3_settlements;
-    use crate::commands::statement_io::{list_statement_pending_in, parse_inter_csv, stage_statement_parsed, stage_statement_with_broker};
+    use crate::importacao::broker_settlement_io::parse_b3_settlements;
+    use crate::importacao::statement_io::{list_statement_pending_in, parse_inter_csv, stage_statement_parsed, stage_statement_with_broker};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Broker").await;
@@ -4527,7 +4527,7 @@ async fn broker_transfers_and_b3_settlements_move_the_brokerage_cash_without_dou
 
 #[tokio::test]
 async fn a_brokerage_account_has_to_be_another_account() {
-    use crate::commands::statement_io::{parse_inter_csv, stage_statement_with_broker};
+    use crate::importacao::statement_io::{parse_inter_csv, stage_statement_with_broker};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Same").await;
@@ -6959,7 +6959,7 @@ const FX_CSV_HEADER: &str = "date,type,ticker,asset_class,currency,quantity,unit
 
 #[tokio::test]
 async fn importing_a_csv_with_a_typed_rate_saves_it_and_an_old_csv_still_imports() {
-    use crate::commands::portfolio_io::commit_rows;
+    use crate::importacao::portfolio_io::commit_rows;
     use crate::commands::transaction::list_transactions_in;
 
     let db = memory_db().await;
@@ -6989,7 +6989,7 @@ async fn importing_a_csv_with_a_typed_rate_saves_it_and_an_old_csv_still_imports
 
 #[tokio::test]
 async fn a_csv_line_with_an_invalid_or_misplaced_typed_rate_fails_that_line_and_writes_nothing() {
-    use crate::commands::portfolio_io::commit_rows;
+    use crate::importacao::portfolio_io::commit_rows;
     use crate::commands::transaction::list_transactions_in;
 
     let db = memory_db().await;
@@ -7012,7 +7012,7 @@ async fn a_csv_line_with_an_invalid_or_misplaced_typed_rate_fails_that_line_and_
 
 #[tokio::test]
 async fn exporting_the_portfolio_carries_the_typed_rate() {
-    use crate::commands::portfolio_io::{export_transactions_csv_text, proposed_from_portfolio};
+    use crate::importacao::portfolio_io::{export_transactions_csv_text, proposed_from_portfolio};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Export cambio").await;

@@ -498,7 +498,7 @@ pub fn parse_b3_movimentacao_rows(rows: &[Vec<String>], rules: &RuleSet) -> Pars
     };
 
     let mut out = Vec::new();
-    let mut positions = crate::commands::fixed_income_io::parse_fixed_income_positions(rows);
+    let mut positions = crate::importacao::fixed_income_io::parse_fixed_income_positions(rows);
     for (index, row) in rows.iter().enumerate().skip(1) {
         let line = index;
         if row.iter().all(|c| c.trim().is_empty()) {

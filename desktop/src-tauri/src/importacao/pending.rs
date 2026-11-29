@@ -4,9 +4,9 @@
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QuerySelect};
 use serde::Serialize;
 
-use crate::commands::fixed_income_io::KIND_YIELD;
-use crate::commands::portfolio_io::{KIND_TRANSACTION, STATUS_PENDING};
-use crate::commands::statement_io::KIND_BANK;
+use crate::importacao::fixed_income_io::KIND_YIELD;
+use crate::importacao::portfolio_io::{KIND_TRANSACTION, STATUS_PENDING};
+use crate::importacao::statement_io::KIND_BANK;
 use crate::entity::{import_pending, portfolio, suggested_dividends};
 use crate::error::AppError;
 

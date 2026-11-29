@@ -9,7 +9,7 @@
 // Cada resgate consome as aplicações mais antigas primeiro (PEPS). O valor pago `X` é líquido de IOF e IR, e
 // cada lote rende `k = 1 + g × (1 − iof) × (1 − ir)` por real de principal (g = fator − 1), então o principal
 // de cada lote sai de `X ÷ k` e o resto da conta é direta. IOF pela tabela do decreto (`domain::tax::iof`) e IR pela
-// regra do papel, sobre o que sobra do IOF, como em `commands::fixed_income_io`.
+// regra do papel, sobre o que sobra do IOF, como em `importacao::fixed_income_io`.
 use std::collections::VecDeque;
 
 use chrono::{Duration, NaiveDate};

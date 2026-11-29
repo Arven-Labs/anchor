@@ -15,11 +15,11 @@
 use chrono::NaiveDate;
 use sea_orm::DatabaseConnection;
 
-use crate::commands::portfolio_io::{
+use crate::importacao::portfolio_io::{
     movimentacao_columns, normalize_header, parse_date, parse_number, ParseIssue, MOVIMENTACAO_COLUMNS_MESSAGE,
 };
 use crate::commands::spreadsheet::read_xlsx_rows;
-use crate::commands::statement_io::{stage_statement_parsed, ParsedStatement, ProposedBankTransaction, StatementStageResult};
+use crate::importacao::statement_io::{stage_statement_parsed, ParsedStatement, ProposedBankTransaction, StatementStageResult};
 use crate::error::AppError;
 
 const SOURCE: &str = "b3_settlement";
