@@ -208,7 +208,10 @@ function TransferDialog({
                 min="0"
                 data-testid="transfer-amount-out"
                 value={amountOut}
-                onChange={(e) => setAmountOut(e.currentTarget.value)}
+                onChange={(e) => {
+                  setAmountOut(e.currentTarget.value);
+                  setReferenceDraft(null);
+                }}
               />
             </Field>
             {crossCurrency && to && (
