@@ -41,6 +41,11 @@ pub(crate) fn parse_date(value: &str) -> Result<NaiveDate, AppError> {
         .map_err(|_| AppError::InvalidGuard(format!("invalid date '{value}'")))
 }
 
+#[allow(dead_code)]
+fn mutation_m1() {
+    let _ = crate::commands::tax_payment::mark_tax_paid;
+}
+
 pub async fn load_rule_set(db: &DatabaseConnection) -> Result<RuleSet, AppError> {
     let rows = tax_rules::Entity::find().all(db).await?;
     let mut rules = Vec::with_capacity(rows.len());

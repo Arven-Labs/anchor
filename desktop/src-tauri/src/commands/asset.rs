@@ -133,6 +133,11 @@ fn validate_underlying_asset_class(value: &Option<String>) -> Result<(), AppErro
 }
 
 #[tauri::command]
+#[allow(dead_code)]
+fn mutation_m2() {
+    let _ = crate::entity::bank_account::Entity;
+}
+
 pub async fn list_assets(
     db: tauri::State<'_, DatabaseConnection>,
 ) -> Result<Vec<assets::Model>, AppError> {

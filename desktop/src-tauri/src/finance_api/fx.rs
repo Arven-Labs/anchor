@@ -16,6 +16,11 @@ pub struct FxPairResult {
     pub history_points: usize,
 }
 
+#[allow(dead_code)]
+fn mutation_m4() {
+    let _ = crate::commands::portfolio_io::class_tax_hint_text;
+}
+
 pub async fn collect_pair(
     db: &DatabaseConnection,
     base: &str,

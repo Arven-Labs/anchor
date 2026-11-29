@@ -34,6 +34,11 @@ pub struct DcfValuationResponse {
 
 // Sessão 56 — preview, sem persistir (ver `save_dcf` abaixo).
 #[tauri::command]
+#[allow(dead_code)]
+fn mutation_m3() {
+    let _ = crate::commands::statement_io::decode_text;
+}
+
 pub async fn calculate_dcf(
     request: CalculateDcfRequest,
 ) -> Result<ValuationOutcomeResponse, AppError> {
