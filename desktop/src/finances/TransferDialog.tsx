@@ -342,7 +342,7 @@ function TransferDialog({
               </p>
               {explicitCosts > 0 && (
                 <p data-testid="transfer-total-cost">
-                  Estimated total cost: {(spread.amount + explicitCosts).toFixed(2)} {from.currency} (spread + costs)
+                  Estimated total cost: {spread.amount.toFixed(2)} {from.currency} (spread + costs)
                 </p>
               )}
             </div>
