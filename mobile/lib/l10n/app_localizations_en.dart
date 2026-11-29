@@ -765,6 +765,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get finCostFee => 'Fee / remittance';
 
   @override
+  String get finCostIofRate => 'IOF rate (%)';
+
+  @override
+  String get finCostCalculate => 'Calculate';
+
+  @override
+  String finCostIofBaseHint(String currency) {
+    return 'The suggestion uses the amount sent ($currency). IOF applies to the value of the exchange in BRL, so adjust the amount if your statement differs.';
+  }
+
+  @override
   String get finNotes => 'Notes';
 
   @override

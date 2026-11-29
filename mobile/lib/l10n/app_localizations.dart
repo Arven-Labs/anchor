@@ -1334,6 +1334,24 @@ abstract class AppLocalizations {
   /// **'Fee / remittance'**
   String get finCostFee;
 
+  /// No description provided for @finCostIofRate.
+  ///
+  /// In en, this message translates to:
+  /// **'IOF rate (%)'**
+  String get finCostIofRate;
+
+  /// No description provided for @finCostCalculate.
+  ///
+  /// In en, this message translates to:
+  /// **'Calculate'**
+  String get finCostCalculate;
+
+  /// No description provided for @finCostIofBaseHint.
+  ///
+  /// In en, this message translates to:
+  /// **'The suggestion uses the amount sent ({currency}). IOF applies to the value of the exchange in BRL, so adjust the amount if your statement differs.'**
+  String finCostIofBaseHint(String currency);
+
   /// No description provided for @finNotes.
   ///
   /// In en, this message translates to:

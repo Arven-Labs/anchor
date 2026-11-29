@@ -24,6 +24,14 @@ double? parseAmount(String text) {
   return value != null && value.isFinite && value > 0 ? value : null;
 }
 
+/// Sugestão de IOF de uma transferência: valor enviado × taxa digitada ÷ 100, ao centavo, como
+/// texto para o campo (vírgula em pt, ponto nos demais). O app não afirma alíquota nenhuma:
+/// a taxa é do usuário e o valor segue editável (o mesmo do desktop).
+String suggestIof(double sent, double ratePercent, {required String locale}) {
+  final text = _round2(sent * ratePercent / 100).toStringAsFixed(2);
+  return locale.startsWith('pt') ? text.replaceAll('.', ',') : text;
+}
+
 /// Tipo de um custo digitado numa transferência: `iof` vai para a categoria Taxes e `fee`
 /// (tarifa, remessa) para Fees (o mesmo critério do desktop).
 enum TransferCostKind { iof, fee }
