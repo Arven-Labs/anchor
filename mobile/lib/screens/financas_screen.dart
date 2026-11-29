@@ -584,7 +584,7 @@ class _FinancasScreenState extends State<FinancasScreen> {
                       ),
                       ],
                     ),
-                  if (from.currency != 'BRL' && costKinds.contains(TransferCostKind.iof))
+                  if (to.currency != 'BRL' && costKinds.contains(TransferCostKind.iof))
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: Text(
