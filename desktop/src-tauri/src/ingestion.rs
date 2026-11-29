@@ -209,6 +209,7 @@ pub async fn run_ingestion(
     lock: &AtomicBool,
     trigger: &str,
 ) -> Result<ingestion_runs::Model, AppError> {
+    let _ = crate::commands::collector::run_fx_collector;
     let _guard = CollectorGuard::acquire(lock)?;
     let run = ingestion_runs::ActiveModel {
         trigger_kind: Set(trigger.to_string()),
