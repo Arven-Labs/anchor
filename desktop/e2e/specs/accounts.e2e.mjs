@@ -17,6 +17,17 @@ async function openCleanTransferDialog() {
 }
 
 describe("Anchor — moeda por conta, de ponta a ponta", () => {
+  // Fecha o diálogo de transferência que o teste deixou aberto, passe ou falhe. Sem isto, um teste que falha no meio
+  // deixa o diálogo aberto, o `transfer-new` do próximo fica atrás dele e a falha vira cascata (PR #254: só a 1ª
+  // falha de cada rodada era atribuível). Se o teste já fechou o diálogo (transferência gravada), não há o que fazer.
+  afterEach(async () => {
+    if ((await elementsOf('[data-testid="transfer-amount-out"]')).length === 0) return;
+    await browser.keys("Escape");
+    await browser.waitUntil(async () => (await elementsOf('[data-testid="transfer-amount-out"]')).length === 0, {
+      timeoutMsg: "o diálogo de transferência deveria fechar com Escape ao fim do teste",
+    });
+  });
+
   it("cria um Workspace e entra nele", async () => {
     await enterWorkspace("E2E Currency");
   });
@@ -165,7 +176,7 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
   });
 
   // IOF sugerido por taxa digitada (sem alíquota de lei no app): valor enviado × taxa ÷ 100. A taxa 1,10
-  // é só um número de exemplo do teste. Cada caso termina com Escape para o próximo abrir um diálogo limpo.
+  // é só um número de exemplo do teste. O `afterEach` fecha o diálogo ao fim de cada caso.
   it("Calculate preenche o IOF com valor enviado × taxa e o valor segue editável", async () => {
     await byId("nav-finances").click();
     await byId("finances-tab-transactions").click();
@@ -189,7 +200,6 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
     expect(await byId("transfer-cost-valor-0").getValue()).toBe("10.50");
     await byId("transfer-cost-calc-0").click();
     expect(await byId("transfer-cost-valor-0").getValue()).toBe("22.00");
-    await browser.keys("Escape");
   });
 
   it("o campo de taxa só existe no custo IOF, e Calculate desliga sem taxa ou sem valor enviado válidos", async () => {
@@ -214,7 +224,6 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
     await pickOption(byId("transfer-cost-kind-0"), "Fee / remittance");
     expect((await elementsOf('[data-testid="transfer-cost-rate-0"]')).length).toBe(0);
     expect((await elementsOf('[data-testid="transfer-cost-calc-0"]')).length).toBe(0);
-    await browser.keys("Escape");
   });
 
   it("com origem em moeda que não é BRL, o diálogo avisa que a base do IOF é o valor enviado", async () => {
@@ -227,7 +236,6 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
       (text) => text.includes("ARS") && text.includes("amount sent"),
       "origem em ARS: o aviso deveria dizer que a sugestão usa o valor enviado em ARS, e que o IOF incide sobre o valor em reais",
     );
-    await browser.keys("Escape");
   });
 
   it("transferir com o IOF calculado grava o custo e a linha mostra o total", async () => {
@@ -277,7 +285,6 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
     expect(await byId("transfer-reference").getValue()).toBe("");
     expect((await elementsOf('[data-testid="transfer-spread"]')).length).toBe(0);
     expect((await elementsOf('[data-testid="transfer-total-cost"]')).length).toBe(0);
-    await browser.keys("Escape");
   });
 
   // Semeia o fechamento do dia do par BRLARS como o app o grava (código do par, tabela `stock_price_history`).
@@ -313,7 +320,6 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
       "efetiva 90 contra a referência digitada 180: 50,00% (não contra a sugestão 190)",
     );
     expect(await byId("transfer-reference").getValue()).toBe("180");
-    await browser.keys("Escape");
   });
 
   it("com a referência digitada, o diálogo mostra o spread estimado em % e em moeda de origem", async () => {
@@ -323,7 +329,6 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
       (text) => text.startsWith("Estimated spread: 5.26%") && text.includes("≈ 10.53 BRL"),
       "o spread (1 − 180/190) deveria aparecer como 5,26% e 10,53 BRL, sem sinal de menos",
     );
-    await browser.keys("Escape");
   });
 
   it("o custo total estimado soma o spread e os custos explícitos da transferência", async () => {
@@ -335,7 +340,6 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
       (text) => text.includes("13.53 BRL"),
       "o custo total deveria ser 10,53 (spread) + 3,00 (IOF) = 13,53 BRL",
     );
-    await browser.keys("Escape");
   });
 
   it("a referência digitada continua ao mudar o valor enviado, e o spread acompanha", async () => {
@@ -348,6 +352,5 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
       "mudar o valor enviado deveria recalcular o spread com a mesma referência",
     );
     expect(await byId("transfer-reference").getValue()).toBe("190");
-    await browser.keys("Escape");
   });
 });
