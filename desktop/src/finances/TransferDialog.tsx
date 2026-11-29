@@ -111,7 +111,7 @@ function TransferDialog({
   const spread =
     rate !== null && referenceValue > 0
       ? {
-          percent: (1 - rate / referenceValue) * 100,
+          percent: (1 - referenceValue / rate) * 100,
           // Quanto a moeda de origem perdeu para o spread: o que saiu menos o que o recebido valeria à referência.
           amount: out - incoming / referenceValue,
         }
