@@ -341,7 +341,7 @@ pub async fn suggest_fx_reference_in(
         .map_err(|e| AppError::InvalidInput(format!("date inválida: {e}")))?;
     let (from, to) = (from_currency.to_uppercase(), to_currency.to_uppercase());
     let history = load_fx_history(db, &to, &HashSet::from([from.clone()])).await?;
-    Ok(history.rate_on_within(&from, &to, date, REFERENCE_MAX_GAP_DAYS))
+    Ok(history.rate_on_within(&to, &from, date, REFERENCE_MAX_GAP_DAYS))
 }
 
 /// Lançamento com a moeda da conta e o valor na moeda base do Workspace, pela
