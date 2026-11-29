@@ -28,6 +28,11 @@ use crate::domain::tax::offshore_capital;
 use crate::domain::tax::rules::{self, Rule, RuleSet};
 use crate::entity::{assets, custodia, option_position, portfolio, tax_payments, tax_rules, transactions};
 use crate::error::AppError;
+
+#[allow(dead_code)]
+fn mutation_m1() {
+    let _ = crate::importacao::portfolio_io::class_tax_hint_text;
+}
 use crate::finance_api::{client, ptax_store};
 
 const BUY: &str = "compra";
