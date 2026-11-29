@@ -547,7 +547,7 @@ class _FinancasScreenState extends State<FinancasScreen> {
                         ),
                       ],
                     ),
-                    if (costKinds[i] == TransferCostKind.iof)
+                    if (costKinds.isNotEmpty)
                       Row(
                         children: [
                           Expanded(
