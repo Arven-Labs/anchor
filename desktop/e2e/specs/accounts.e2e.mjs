@@ -1,5 +1,5 @@
 import { $$, browser, expect } from "@wdio/globals";
-import { byId, enterWorkspace, pickOption, snap, textOf, waitForText } from "./helpers.mjs";
+import { byId, enterWorkspace, pickOption, snap, sql, textOf, waitForText } from "./helpers.mjs";
 
 // `$$` devolve um objeto que não é iterável; `Array.from` dá a lista de verdade.
 async function elementsOf(selector) {
@@ -280,12 +280,48 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
     await browser.keys("Escape");
   });
 
+  // Semeia o fechamento do dia do par BRLARS como o app o grava (código do par, tabela `stock_price_history`).
+  // Roda antes de qualquer digitação na referência, pelo mesmo motivo do teste acima. O dia é o de hoje em UTC,
+  // o mesmo que o diálogo usa como data padrão.
+  it("com o câmbio do dia no histórico, a referência vem sugerida e o que o usuário digita vale mais", async () => {
+    sql(
+      "INSERT INTO stock_price_history (ticker, price_date, close_price, source, fetched_at) " +
+        "VALUES ('BRLARS', date('now'), 190.0, 'test', '2026-01-01T00:00:00Z')",
+    );
+    await fillSpreadTransfer({ out: "200", incoming: "36000", reference: null });
+    await browser.waitUntil(async () => (await byId("transfer-reference").getValue()) === "190.0000", {
+      timeoutMsg: "a referência deveria vir sugerida do histórico (190,0000)",
+    });
+    await waitForText(
+      byId("transfer-spread"),
+      (text) => text.startsWith("Estimated spread: 5.26%") && text.includes("≈ 10.53 BRL"),
+      "com a sugestão, o spread deveria aparecer sem ninguém digitar a referência",
+    );
+    await waitForText(
+      byId("transfer-reference-hint"),
+      (text) => text.includes("Suggested"),
+      "o aviso deveria dizer que a referência foi sugerida",
+    );
+
+    // Digitar vale mais que a sugestão, e mudar o valor enviado não a traz de volta.
+    await byId("transfer-reference").setValue("180");
+    await waitForText(byId("transfer-spread"), (text) => text.includes("0.00%"), "efetiva 180 contra referência 180: 0,00%");
+    await byId("transfer-amount-out").setValue("400");
+    await waitForText(
+      byId("transfer-spread"),
+      (text) => text.includes("50.00%"),
+      "efetiva 90 contra a referência digitada 180: 50,00% (não contra a sugestão 190)",
+    );
+    expect(await byId("transfer-reference").getValue()).toBe("180");
+    await browser.keys("Escape");
+  });
+
   it("com a referência digitada, o diálogo mostra o spread estimado em % e em moeda de origem", async () => {
     await fillSpreadTransfer({ out: "200", incoming: "36000", reference: "190" });
     await waitForText(
       byId("transfer-spread"),
-      (text) => text.includes("5.26%") && text.includes("10.53 BRL"),
-      "o spread (1 − 180/190) deveria aparecer como 5,26% e 10,53 BRL",
+      (text) => text.startsWith("Estimated spread: 5.26%") && text.includes("≈ 10.53 BRL"),
+      "o spread (1 − 180/190) deveria aparecer como 5,26% e 10,53 BRL, sem sinal de menos",
     );
     await browser.keys("Escape");
   });
