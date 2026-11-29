@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder};
 use serde::{Deserialize, Serialize};
 
-use crate::commands::collector::CollectorSummary;
+use crate::collection::CollectorSummary;
 use crate::entity::{fii_cvm_monthly, fii_cvm_properties};
 use crate::error::AppError;
 use crate::finance_api::fii as finance_api_fii;
