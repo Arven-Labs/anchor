@@ -29,7 +29,7 @@ double? parseAmount(String text) {
 /// a taxa é do usuário e o valor segue editável (o mesmo do desktop).
 String suggestIof(double sent, double ratePercent, {required String locale}) {
   final text = _round2(sent * ratePercent / 100).toStringAsFixed(2);
-  return locale.startsWith('pt') ? text.replaceAll('.', ',') : text;
+  return locale.startsWith('pt') ? text : text;
 }
 
 /// Tipo de um custo digitado numa transferência: `iof` vai para a categoria Taxes e `fee`
