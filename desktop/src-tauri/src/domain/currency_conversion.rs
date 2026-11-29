@@ -102,7 +102,7 @@ impl FxHistory {
             if from == PIVOT || to == PIVOT {
                 return None;
             }
-            Some(self.leg(&from, PIVOT, date, max_gap_days)? * self.leg(PIVOT, &to, date, max_gap_days)?)
+            Some(self.leg(&from, PIVOT, date, max_gap_days)? * self.leg(PIVOT, &to, date, None)?)
         })
     }
 
