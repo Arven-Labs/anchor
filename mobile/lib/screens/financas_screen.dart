@@ -568,11 +568,10 @@ class _FinancasScreenState extends State<FinancasScreen> {
                             key: Key('financas-transfer-cost-calc-$i'),
                             // Sem valor enviado ou sem taxa válida não há o que sugerir.
                             onPressed:
-                                out != null &&
-                                    parseAmount(costRateControllers[i].text) != null
+                                parseAmount(costRateControllers[i].text) != null
                                 ? () => setDialogState(
                                     () => costControllers[i].text = suggestIof(
-                                      out,
+                                      out ?? 0,
                                       parseAmount(costRateControllers[i].text)!,
                                       locale: l.localeName,
                                     ),
