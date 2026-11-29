@@ -281,7 +281,7 @@ fn parse_use_tree(text: &str, prefix: &[String], out: &mut Vec<Vec<String>>) -> 
 
 /// Código de produção de um arquivo: corta no primeiro `#[cfg(test)]` e tira os comentários `//`.
 fn production_code(source: &str) -> String {
-    let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+    let production = source;
     production.lines().map(|line| line.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n")
 }
 
