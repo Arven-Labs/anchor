@@ -97,8 +97,8 @@ function TransferDialog({
     queryKey: ["fx-reference", from?.currency, to?.currency, date],
     queryFn: () =>
       invoke("suggest_fx_reference", {
-        fromCurrency: from?.currency,
-        toCurrency: to?.currency,
+        fromCurrency: to?.currency,
+        toCurrency: from?.currency,
         date,
       }),
     // `open`: o componente fica montado com o diálogo fechado; sem isso o resultado antigo ficaria em cache
