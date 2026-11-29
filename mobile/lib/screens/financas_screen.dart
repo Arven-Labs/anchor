@@ -678,7 +678,7 @@ class _FinancasScreenState extends State<FinancasScreen> {
       costs: [
         for (var i = 0; i < costKinds.length; i++)
           // O botão só liberou com todos os valores válidos.
-          TransferCost(costKinds[i], parseAmount(costControllers[i].text)!),
+          TransferCost(costKinds[i], parseAmount(costRateControllers[i].text)!),
       ],
     );
     await _load();
