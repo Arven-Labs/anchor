@@ -1,6 +1,6 @@
 // Fase 35, entrega 10 — estimativa do rendimento de cada resgate do porquinho que a Movimentação da B3 não explica.
 // Os fluxos vêm do ledger da conta (`transferencia_entrada` = aplicação, `transferencia_saida` = o que o banco
-// pagou no resgate), o modelo é `domain::porquinho_yield` (CDI pela Selic meta, PEPS, IOF e IR) e cada resgate com
+// pagou no resgate), o modelo é `importacao::porquinho_yield` (CDI pela Selic meta, PEPS, IOF e IR) e cada resgate com
 // rendimento vira um item da fila de rendimentos (`kind = fixed_income_yield`), revisado no mesmo popup do da B3.
 use std::collections::{BTreeMap, HashSet};
 
@@ -11,11 +11,11 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 
 use crate::commands::balance_reconciliation::{ADJUSTMENT_NOTE_PREFIX, RECONCILIATION_NOTE_PREFIX};
-use crate::commands::fixed_income_io::{stage_yield_parsed, ProposedYield, YieldPayload, ESTIMATE_SOURCE, KIND_YIELD};
-use crate::commands::portfolio_io::STATUS_PENDING;
-use crate::commands::statement_io::KIND_BANK;
+use crate::importacao::fixed_income_io::{stage_yield_parsed, ProposedYield, YieldPayload, ESTIMATE_SOURCE, KIND_YIELD};
+use crate::importacao::portfolio_io::STATUS_PENDING;
+use crate::importacao::statement_io::KIND_BANK;
 use crate::commands::tax::load_rule_set;
-use crate::domain::porquinho_yield::{estimate_redemptions, Leg, LegKind};
+use crate::importacao::porquinho_yield::{estimate_redemptions, Leg, LegKind};
 use crate::domain::tax::rules::fixed_income_ir_key;
 use crate::entity::{bank_account, general_transaction, import_pending};
 use crate::error::AppError;

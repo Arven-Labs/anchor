@@ -172,13 +172,7 @@ const DOMAIN_OF: &[(Domain, Prefix)] = &[
     (Domain::Financas, &["entity", "liability_installment"]),
     (Domain::Financas, &["entity", "loan"]),
     (Domain::Financas, &["entity", "loan_repayment"]),
-    (Domain::Importacao, &["commands", "statement_io"]),
-    (Domain::Importacao, &["commands", "fixed_income_io"]),
-    (Domain::Importacao, &["commands", "broker_settlement_io"]),
-    (Domain::Importacao, &["commands", "pending"]),
-    (Domain::Importacao, &["commands", "porquinho_estimate"]),
-    (Domain::Importacao, &["commands", "portfolio_io"]),
-    (Domain::Importacao, &["domain", "porquinho_yield"]),
+    (Domain::Importacao, &["importacao"]),
     (Domain::Importacao, &["entity", "import_pending"]),
 ];
 
@@ -549,10 +543,10 @@ mod tests {
 
     #[test]
     fn a_file_outside_importacao_importing_it_is_flagged() {
-        let from_teses = [file("commands/dcf.rs", "use crate::commands::statement_io::ParsedRow;\n")];
+        let from_teses = [file("commands/dcf.rs", "use crate::importacao::statement_io::ParsedRow;\n")];
         assert!(found(&from_teses).contains("commands/dcf.rs: forbidden edge: depends on importacao"), "{}", found(&from_teses));
 
-        let from_mercado = [file("finance_api/yahoo.rs", "use crate::commands::portfolio_io::class_tax_hint;\n")];
+        let from_mercado = [file("finance_api/yahoo.rs", "use crate::importacao::portfolio_io::class_tax_hint;\n")];
         assert!(found(&from_mercado).contains("finance_api/yahoo.rs: forbidden edge: depends on importacao"), "{}", found(&from_mercado));
 
         let from_financas = [file("commands/loan.rs", "use crate::entity::import_pending;\n")];
@@ -562,7 +556,7 @@ mod tests {
     #[test]
     fn importacao_file_importing_carteira_and_financas_passes() {
         let files = [file(
-            "commands/portfolio_io.rs",
+            "importacao/portfolio_io.rs",
             "use crate::commands::transaction::compute_positions;\nuse crate::commands::bank_account::list_bank_accounts;\nuse crate::entity::import_pending;\n",
         )];
         assert_eq!(found(&files), "");
@@ -571,8 +565,8 @@ mod tests {
     #[test]
     fn registration_files_comments_and_test_code_may_name_a_restricted_domain() {
         let registration = [
-            file("lib.rs", "use crate::commands::portfolio_io::commit_import;\n"),
-            file("commands/mod.rs", "use crate::commands::statement_io::Row;\n"),
+            file("lib.rs", "use crate::importacao::portfolio_io::commit_import;\n"),
+            file("commands/mod.rs", "use crate::importacao::statement_io::Row;\n"),
             file("entity/prelude.rs", "pub use crate::entity::import_pending::Entity as ImportPending;\n"),
         ];
         assert_eq!(found(&registration), "");
@@ -580,7 +574,7 @@ mod tests {
         let comment = [file("commands/tax.rs", "// veja crate::commands::tax_payment::mark_tax_paid\nfn run() {}\n")];
         assert_eq!(found(&comment), "");
 
-        let test_code = [file("commands/dcf.rs", "fn run() {}\n#[cfg(test)]\nmod tests {\n    use crate::commands::statement_io::Row;\n}\n")];
+        let test_code = [file("commands/dcf.rs", "fn run() {}\n#[cfg(test)]\nmod tests {\n    use crate::importacao::statement_io::Row;\n}\n")];
         assert_eq!(found(&test_code), "");
     }
 
@@ -592,7 +586,7 @@ mod tests {
             let count = files.iter().filter(|f| leaf_of(&path_segments(&f.rel)) == Some(leaf)).count();
             assert!(count >= 3, "{leaf:?} owns only {count} files: the ownership table is stale");
         }
-        for (domain, floor) in [(Domain::Carteira, 40), (Domain::Financas, 15), (Domain::Importacao, 6)] {
+        for (domain, floor) in [(Domain::Carteira, 40), (Domain::Financas, 15), (Domain::Importacao, 8)] {
             let count = files.iter().filter(|f| domain_of(&path_segments(&f.rel)) == Some(domain)).count();
             assert!(count >= floor, "{} owns only {count} files (expected at least {floor}): the domain table is stale", domain.name());
         }

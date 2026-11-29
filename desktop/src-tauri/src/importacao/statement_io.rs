@@ -21,10 +21,10 @@ use crate::commands::bank_account::{create_bank_account_in, signed_valor, Create
 use crate::commands::general_transaction::{
     create_general_transaction_in, create_transfer_in, CreateGeneralTransactionRequest, CreateTransferRequest,
 };
-use crate::commands::fixed_income_io::{bank_totals_by_day, YieldPayload, KIND_YIELD};
+use crate::importacao::fixed_income_io::{bank_totals_by_day, YieldPayload, KIND_YIELD};
 use crate::commands::loan::ensure_account_in_workspace;
-use crate::commands::porquinho_estimate::{enable_auto_yield_if_unset, run_auto_estimates};
-use crate::commands::portfolio_io::{
+use crate::importacao::porquinho_estimate::{enable_auto_yield_if_unset, run_auto_estimates};
+use crate::importacao::portfolio_io::{
     normalize_header, parse_date, parse_number, ParseIssue, STATUS_CONFIRMED, STATUS_DISCARDED, STATUS_PENDING,
 };
 use crate::entity::{bank_account, general_transaction, import_pending};

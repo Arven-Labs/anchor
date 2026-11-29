@@ -18,12 +18,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::general_transaction::{create_general_transaction_in, CreateGeneralTransactionRequest};
 use crate::commands::loan::ensure_account_in_workspace;
-use crate::commands::portfolio_io::{
+use crate::importacao::portfolio_io::{
     movimentacao_columns, normalize_header, parse_date, parse_number, MovimentacaoColumns, ParseIssue,
     ProposedTransaction, MOVIMENTACAO_COLUMNS_MESSAGE, STATUS_PENDING,
 };
 use crate::commands::spreadsheet::read_xlsx_rows;
-use crate::commands::statement_io::{dedup_key, finish_pending, statement_row};
+use crate::importacao::statement_io::{dedup_key, finish_pending, statement_row};
 use crate::commands::general_transaction_category::{ensure_taxes_category, ensure_yield_category};
 use crate::commands::tax::load_rule_set;
 use crate::domain::tax::iof::iof_rate_for_days;
@@ -994,7 +994,7 @@ mod tests {
         // (principal + rendimento depois de IOF e IR) com o resgate mais próximo do extrato, em até
         // 3 dias. Só vale para quem tem a aplicação no arquivo (`full`): o resto não tem IOF.
         if let Ok(statement_path) = std::env::var("ANCHOR_INTER_CSV") {
-            use crate::commands::statement_io::{decode_text, parse_inter_csv};
+            use crate::importacao::statement_io::{decode_text, parse_inter_csv};
             let statement = parse_inter_csv(&decode_text(&std::fs::read(statement_path).expect("extrato abre")));
             let redemptions: Vec<(NaiveDate, f64)> = statement
                 .rows
