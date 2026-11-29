@@ -462,7 +462,21 @@ class _FinancasScreenState extends State<FinancasScreen> {
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
-                    onChanged: (_) => setDialogState(() {}),
+                    onChanged: (_) => setDialogState(() {
+                      final sent = parseAmount(outController.text);
+                      for (var i = 0; i < costKinds.length; i++) {
+                        final rate = parseAmount(costRateControllers[i].text);
+                        if (sent != null &&
+                            rate != null &&
+                            costKinds[i] == TransferCostKind.iof) {
+                          costControllers[i].text = suggestIof(
+                            sent,
+                            rate,
+                            locale: l.localeName,
+                          );
+                        }
+                      }
+                    }),
                     decoration: InputDecoration(
                       labelText: cross
                           ? l.finAmountSent(from.currency)
