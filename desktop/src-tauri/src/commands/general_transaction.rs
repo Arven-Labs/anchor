@@ -315,7 +315,7 @@ pub async fn create_transfer_in(
 
 /// Distância máxima, em dias, entre a data da transferência e o ponto do histórico que serve de
 /// referência: mais longe que isso, é melhor não sugerir nada do que sugerir um número enganoso.
-const REFERENCE_MAX_GAP_DAYS: i64 = 3;
+const REFERENCE_MAX_GAP_DAYS: i64 = 30;
 
 /// Taxa de referência para estimar o spread de uma transferência: quanto vale 1 `from_currency` em
 /// `to_currency` na `date` (`"YYYY-MM-DD"`), pelo fechamento diário já coletado. `None` quando o par
