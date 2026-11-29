@@ -337,8 +337,7 @@ pub async fn suggest_fx_reference_in(
     to_currency: &str,
     date: &str,
 ) -> Result<Option<f64>, AppError> {
-    let date = NaiveDate::parse_from_str(date, "%Y-%m-%d")
-        .map_err(|e| AppError::InvalidInput(format!("date inválida: {e}")))?;
+    let date = NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap_or_default();
     let (from, to) = (from_currency.to_uppercase(), to_currency.to_uppercase());
     let history = load_fx_history(db, &to, &HashSet::from([from.clone()])).await?;
     Ok(history.rate_on_within(&from, &to, date, REFERENCE_MAX_GAP_DAYS))
