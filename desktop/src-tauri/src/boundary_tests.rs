@@ -79,6 +79,8 @@ const FORBIDDEN: &[(&str, &str)] = &[
     // a coleta de dados não chama comando da carteira
     ("ingestion.rs", "commands::profitability"),
     ("ingestion.rs", "commands::currency"),
+    // a coleta de cripto em reais lê o câmbio da raiz, não de um comando da carteira
+    ("commands/collector.rs", "commands::currency"),
 ];
 
 struct SourceFile {
@@ -372,6 +374,9 @@ use crate::domain::{alert_check, tax::{self, brackets}};
 
         let currency = [file("ingestion.rs", "use crate::commands::currency::{base_currency, workspace_asset_currencies};\n")];
         assert!(found(&currency).contains("commands::currency"));
+
+        let collector = [file("commands/collector.rs", "let fx = crate::commands::currency::load_fx_history(db, \"BRL\", &c).await?;\n")];
+        assert!(found(&collector).contains("commands/collector.rs: forbidden dependency: `commands::currency`"));
     }
 
     #[test]

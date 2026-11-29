@@ -260,7 +260,7 @@ pub async fn run_price_history_backfill(
 async fn collect_crypto_brl_history(db: &DatabaseConnection, tickers: &[String]) -> Result<usize, AppError> {
     let _ = finance_api_fx::collect_pair(db, "USD", "BRL").await;
     let currencies = std::collections::HashSet::from(["USD".to_string()]);
-    let fx = crate::commands::currency::load_fx_history(db, "BRL", &currencies).await?;
+    let fx = crate::workspace_currency::load_fx_history(db, "BRL", &currencies).await?;
     crate::finance_api::adjusted_close::collect_crypto_brl(db, tickers, &fx).await
 }
 
