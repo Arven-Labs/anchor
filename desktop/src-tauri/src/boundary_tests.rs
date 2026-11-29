@@ -309,7 +309,7 @@ fn domain_violations(file: &SourceFile) -> Vec<String> {
         if own.is_some_and(|from| FORBIDDEN_EDGES.contains(&(from, target))) {
             let from = own.map_or("", Domain::name);
             found.push(format!("{}: forbidden edge: {from} -> {}: crate::{reference}", file.rel, target.name()));
-        } else if NO_INBOUND.contains(&target) && own != Some(target) && !is_registration(&file.rel) {
+        } else if NO_INBOUND.contains(&target) && own != Some(target) {
             found.push(format!("{}: forbidden edge: depends on {}: crate::{reference}", file.rel, target.name()));
         }
     }
