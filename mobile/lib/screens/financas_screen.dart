@@ -412,6 +412,9 @@ class _FinancasScreenState extends State<FinancasScreen> {
     // IOF e tarifa digitados, debitados da origem além do que saiu (o mesmo do desktop).
     final costKinds = <TransferCostKind>[];
     final costControllers = <TextEditingController>[];
+    // Taxa de IOF digitada (%), só para sugerir o valor: não vai para o repositório. Anda em
+    // lista paralela a `costKinds` e `costControllers` (adiciona e remove junto).
+    final costRateControllers = <TextEditingController>[];
 
     final saved = await showDialog<bool>(
       context: context,
@@ -496,6 +499,8 @@ class _FinancasScreenState extends State<FinancasScreen> {
                     ),
                   ),
                   for (var i = 0; i < costKinds.length; i++)
+                    Column(
+                      children: [
                     Row(
                       children: [
                         DropdownButton<TransferCostKind>(
@@ -537,9 +542,56 @@ class _FinancasScreenState extends State<FinancasScreen> {
                             costKinds.removeAt(i);
                             // Sem `dispose()`, como os outros campos deste diálogo.
                             costControllers.removeAt(i);
+                            costRateControllers.removeAt(i);
                           }),
                         ),
                       ],
+                    ),
+                    if (costKinds[i] == TransferCostKind.iof)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              key: Key('financas-transfer-cost-rate-$i'),
+                              controller: costRateControllers[i],
+                              keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              onChanged: (_) => setDialogState(() {}),
+                              decoration: InputDecoration(
+                                labelText: l.finCostIofRate,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            key: Key('financas-transfer-cost-calc-$i'),
+                            // Sem valor enviado ou sem taxa válida não há o que sugerir.
+                            onPressed:
+                                out != null &&
+                                    parseAmount(costRateControllers[i].text) != null
+                                ? () => setDialogState(
+                                    () => costControllers[i].text = suggestIof(
+                                      out,
+                                      parseAmount(costRateControllers[i].text)!,
+                                      locale: l.localeName,
+                                    ),
+                                  )
+                                : null,
+                            child: Text(l.finCostCalculate),
+                          ),
+                        ],
+                      ),
+                      ],
+                    ),
+                  if (from.currency != 'BRL' && costKinds.contains(TransferCostKind.iof))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        l.finCostIofBaseHint(from.currency),
+                        key: const Key('financas-transfer-iof-base-hint'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     ),
                   Align(
                     alignment: Alignment.centerLeft,
@@ -550,6 +602,7 @@ class _FinancasScreenState extends State<FinancasScreen> {
                       onPressed: () => setDialogState(() {
                         costKinds.add(TransferCostKind.iof);
                         costControllers.add(TextEditingController());
+                        costRateControllers.add(TextEditingController());
                       }),
                     ),
                   ),

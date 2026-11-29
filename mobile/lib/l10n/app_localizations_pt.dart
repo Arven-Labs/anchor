@@ -764,6 +764,17 @@ class AppLocalizationsPt extends AppLocalizations {
   String get finCostFee => 'Tarifa / remessa';
 
   @override
+  String get finCostIofRate => 'Taxa de IOF (%)';
+
+  @override
+  String get finCostCalculate => 'Calcular';
+
+  @override
+  String finCostIofBaseHint(String currency) {
+    return 'A sugestão usa o valor enviado ($currency). O IOF incide sobre o valor do câmbio em reais, então ajuste o valor se o seu extrato for diferente.';
+  }
+
+  @override
   String get finNotes => 'Observação';
 
   @override
