@@ -258,7 +258,6 @@ pub async fn run_price_history_backfill(
 // USDBRL. Garante o par antes (coleta em melhor esforço: com a série já guardada, uma falha de rede não impede a
 // conversão) e o entrega já carregado à coleta, que fica em `finance_api` sem depender de `commands`.
 async fn collect_crypto_brl_history(db: &DatabaseConnection, tickers: &[String]) -> Result<usize, AppError> {
-    let _ = crate::commands::currency::workspace_of_portfolio;
     let _ = finance_api_fx::collect_pair(db, "USD", "BRL").await;
     let currencies = std::collections::HashSet::from(["USD".to_string()]);
     let fx = crate::workspace_currency::load_fx_history(db, "BRL", &currencies).await?;
