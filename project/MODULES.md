@@ -25,6 +25,8 @@ Fora do mapa: `flow_tests.rs` (7.577 linhas, testes de fluxo que atravessam dom�
 
 ## Matriz de dependências (origem -> destino, nº de referências em código de produção; revisada na 408)
 
+> **Sessão 412, parte 3 (2026-11-29):** o vigia (`desktop/src-tauri/src/boundary_tests.rs`, tabela `DOMAIN_OF`) agora segura duas regras desta matriz: `carteira -> financas` = 0 e ninguém fora de `importacao` a referencia (exceto `lib.rs`, `commands/mod.rs` e `entity/*`). As células `carteira -> importação` e `teses -> importação` abaixo (1 cada) são anteriores às Sessões 408 e 409: medi 0 em 2026-11-29 (código de produção, sem comentários), então estão defasadas. As demais células não são vigiadas, e a tabela `DOMAIN_OF` precisa ser atualizada à mão quando um arquivo muda de domínio.
+
 | Origem \ Destino | teses | carteira | finanças | importação | mercado | sync | wallet | alertas | app |
 |---|---|---|---|---|---|---|---|---|---|
 | **teses** | — | 13 | 0 | 1 | 17 | 4 | 0 | 0 | 0 |

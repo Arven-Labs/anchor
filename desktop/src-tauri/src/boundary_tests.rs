@@ -84,6 +84,110 @@ const FORBIDDEN: &[(&str, &str)] = &[
     ("commands/collector.rs", "commands::currency"),
 ];
 
+/// Domínios do núcleo com regra de dependência própria (ADR 0007, "Regra de dependência"). Não são
+/// folhas: a folha restringe o que ela importa; estes só proíbem arestas (`FORBIDDEN_EDGES`) e
+/// entradas (`NO_INBOUND`). Arquivo fora de `DOMAIN_OF` não tem regra de domínio.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Domain {
+    Carteira,
+    Financas,
+    Importacao,
+}
+
+impl Domain {
+    fn name(self) -> &'static str {
+        match self {
+            Domain::Carteira => "carteira",
+            Domain::Financas => "financas",
+            Domain::Importacao => "importacao",
+        }
+    }
+}
+
+/// Quem é de qual domínio, na mesma forma de `OWNED`. Fonte: `project/MODULES.md` (Sessões 408 e 409).
+const DOMAIN_OF: &[(Domain, Prefix)] = &[
+    (Domain::Carteira, &["commands", "asset"]),
+    (Domain::Carteira, &["commands", "currency"]),
+    (Domain::Carteira, &["commands", "custodia"]),
+    (Domain::Carteira, &["commands", "dividend_suggestion"]),
+    (Domain::Carteira, &["commands", "fund"]),
+    (Domain::Carteira, &["commands", "offshore"]),
+    (Domain::Carteira, &["commands", "option_position"]),
+    (Domain::Carteira, &["commands", "options"]),
+    (Domain::Carteira, &["commands", "pension"]),
+    (Domain::Carteira, &["commands", "portfolio"]),
+    (Domain::Carteira, &["commands", "portfolio_summary"]),
+    (Domain::Carteira, &["commands", "profitability"]),
+    (Domain::Carteira, &["commands", "property"]),
+    (Domain::Carteira, &["commands", "proventos"]),
+    (Domain::Carteira, &["commands", "tax"]),
+    (Domain::Carteira, &["commands", "transaction"]),
+    (Domain::Carteira, &["commands", "watchlist"]),
+    (Domain::Carteira, &["domain", "calendar"]),
+    (Domain::Carteira, &["domain", "cost_basis"]),
+    (Domain::Carteira, &["domain", "currency_conversion"]),
+    (Domain::Carteira, &["domain", "dividend_suggestion"]),
+    (Domain::Carteira, &["domain", "option_payoff"]),
+    (Domain::Carteira, &["domain", "option_position"]),
+    (Domain::Carteira, &["domain", "position_pricing"]),
+    (Domain::Carteira, &["domain", "proventos"]),
+    (Domain::Carteira, &["domain", "tax"]),
+    (Domain::Carteira, &["domain", "transaction_ledger"]),
+    (Domain::Carteira, &["domain", "twr"]),
+    (Domain::Carteira, &["entity", "asset_attachments"]),
+    (Domain::Carteira, &["entity", "asset_favorites"]),
+    (Domain::Carteira, &["entity", "assets"]),
+    (Domain::Carteira, &["entity", "custodia"]),
+    (Domain::Carteira, &["entity", "fund_detail"]),
+    (Domain::Carteira, &["entity", "fund_quota_value"]),
+    (Domain::Carteira, &["entity", "offshore_capital_event"]),
+    (Domain::Carteira, &["entity", "offshore_distribution"]),
+    (Domain::Carteira, &["entity", "offshore_entity"]),
+    (Domain::Carteira, &["entity", "offshore_result"]),
+    (Domain::Carteira, &["entity", "option_position"]),
+    (Domain::Carteira, &["entity", "portfolio"]),
+    (Domain::Carteira, &["entity", "stock_dividend_payments"]),
+    (Domain::Carteira, &["entity", "suggested_dividends"]),
+    (Domain::Carteira, &["entity", "tax_payments"]),
+    (Domain::Carteira, &["entity", "tax_rules"]),
+    (Domain::Carteira, &["entity", "transactions"]),
+    (Domain::Carteira, &["entity", "watchlist_items"]),
+    (Domain::Carteira, &["entity", "watchlists"]),
+    (Domain::Financas, &["commands", "balance_reconciliation"]),
+    (Domain::Financas, &["commands", "bank_account"]),
+    (Domain::Financas, &["commands", "general_transaction"]),
+    (Domain::Financas, &["commands", "general_transaction_category"]),
+    (Domain::Financas, &["commands", "liability"]),
+    (Domain::Financas, &["commands", "loan"]),
+    (Domain::Financas, &["commands", "net_worth"]),
+    (Domain::Financas, &["commands", "tax_payment"]),
+    (Domain::Financas, &["domain", "liability"]),
+    (Domain::Financas, &["domain", "loan"]),
+    (Domain::Financas, &["domain", "net_worth"]),
+    (Domain::Financas, &["entity", "bank_account"]),
+    (Domain::Financas, &["entity", "borrower"]),
+    (Domain::Financas, &["entity", "general_transaction"]),
+    (Domain::Financas, &["entity", "general_transaction_category"]),
+    (Domain::Financas, &["entity", "liability"]),
+    (Domain::Financas, &["entity", "liability_installment"]),
+    (Domain::Financas, &["entity", "loan"]),
+    (Domain::Financas, &["entity", "loan_repayment"]),
+    (Domain::Importacao, &["commands", "statement_io"]),
+    (Domain::Importacao, &["commands", "fixed_income_io"]),
+    (Domain::Importacao, &["commands", "broker_settlement_io"]),
+    (Domain::Importacao, &["commands", "pending"]),
+    (Domain::Importacao, &["commands", "porquinho_estimate"]),
+    (Domain::Importacao, &["commands", "portfolio_io"]),
+    (Domain::Importacao, &["domain", "porquinho_yield"]),
+    (Domain::Importacao, &["entity", "import_pending"]),
+];
+
+/// Arestas proibidas entre domínios: (de, para). A carteira não depende das finanças (Sessão 409).
+const FORBIDDEN_EDGES: &[(Domain, Domain)] = &[(Domain::Carteira, Domain::Financas)];
+
+/// Domínios que só eles mesmos (e os arquivos de registração) podem referenciar.
+const NO_INBOUND: &[Domain] = &[Domain::Importacao];
+
 struct SourceFile {
     /// Caminho relativo a `src/`, com `/`.
     rel: String,
@@ -105,6 +209,10 @@ fn starts_with(path: &[String], prefix: &[&str]) -> bool {
 
 fn leaf_of(path: &[String]) -> Option<Leaf> {
     OWNED.iter().find(|(_, prefix)| starts_with(path, prefix)).map(|(leaf, _)| *leaf)
+}
+
+fn domain_of(path: &[String]) -> Option<Domain> {
+    DOMAIN_OF.iter().find(|(_, prefix)| starts_with(path, prefix)).map(|(domain, _)| *domain)
 }
 
 /// Testes não contam como dependência (como na medição do `MODULES.md`).
@@ -190,6 +298,24 @@ fn crate_refs(source: &str) -> Vec<Vec<String>> {
     refs
 }
 
+/// Arestas entre domínios (`FORBIDDEN_EDGES` e `NO_INBOUND`). Arquivo de registração só lista módulos
+/// e não conta como dependência de entrada.
+fn domain_violations(file: &SourceFile) -> Vec<String> {
+    let own = domain_of(&path_segments(&file.rel));
+    let mut found = Vec::new();
+    for path in crate_refs(&file.source) {
+        let Some(target) = domain_of(&path) else { continue };
+        let reference = path.join("::");
+        if own.is_some_and(|from| FORBIDDEN_EDGES.contains(&(from, target))) {
+            let from = own.map_or("", Domain::name);
+            found.push(format!("{}: forbidden edge: {from} -> {}: crate::{reference}", file.rel, target.name()));
+        } else if NO_INBOUND.contains(&target) && own != Some(target) && !is_registration(&file.rel) {
+            found.push(format!("{}: forbidden edge: depends on {}: crate::{reference}", file.rel, target.name()));
+        }
+    }
+    found
+}
+
 /// Quebras de fronteira, uma linha cada. Vazio quando tudo respeita as regras.
 fn violations(files: &[SourceFile]) -> Vec<String> {
     let mut found = Vec::new();
@@ -215,6 +341,7 @@ fn violations(files: &[SourceFile]) -> Vec<String> {
                 found.push(format!("{}: {side}: crate::{}", file.rel, path.join("::")));
             }
         }
+        found.extend(domain_violations(file));
         let code = production_code(&file.source);
         for (_, token) in FORBIDDEN.iter().filter(|(rel, _)| *rel == file.rel) {
             if code.contains(token) {
@@ -400,12 +527,74 @@ mod tests {
     }
 
     #[test]
+    fn carteira_file_importing_financas_is_flagged_through_command_entity_and_domain() {
+        let by_command = [file("commands/tax.rs", "use crate::commands::tax_payment::mark_tax_paid;\n")];
+        assert!(found(&by_command).contains("commands/tax.rs: forbidden edge: carteira -> financas"), "{}", found(&by_command));
+
+        let by_entity = [file("commands/asset.rs", "use crate::entity::bank_account;\n")];
+        assert!(found(&by_entity).contains("commands/asset.rs: forbidden edge: carteira -> financas"), "{}", found(&by_entity));
+
+        let by_domain = [file("domain/twr.rs", "use crate::domain::net_worth::NetWorth;\n")];
+        assert!(found(&by_domain).contains("domain/twr.rs: forbidden edge: carteira -> financas"), "{}", found(&by_domain));
+
+        let in_a_brace_list = [file("commands/transaction.rs", "use crate::entity::{assets, loan};\n")];
+        assert!(found(&in_a_brace_list).contains("forbidden edge: carteira -> financas"), "{}", found(&in_a_brace_list));
+    }
+
+    #[test]
+    fn financas_file_importing_carteira_passes() {
+        let files = [file("commands/net_worth.rs", "use crate::commands::tax::PAYMENT_KIND_DARF;\nuse crate::entity::transactions;\n")];
+        assert_eq!(found(&files), "");
+    }
+
+    #[test]
+    fn a_file_outside_importacao_importing_it_is_flagged() {
+        let from_teses = [file("commands/dcf.rs", "use crate::commands::statement_io::ParsedRow;\n")];
+        assert!(found(&from_teses).contains("commands/dcf.rs: forbidden edge: depends on importacao"), "{}", found(&from_teses));
+
+        let from_mercado = [file("finance_api/yahoo.rs", "use crate::commands::portfolio_io::class_tax_hint;\n")];
+        assert!(found(&from_mercado).contains("finance_api/yahoo.rs: forbidden edge: depends on importacao"), "{}", found(&from_mercado));
+
+        let from_financas = [file("commands/loan.rs", "use crate::entity::import_pending;\n")];
+        assert!(found(&from_financas).contains("commands/loan.rs: forbidden edge: depends on importacao"), "{}", found(&from_financas));
+    }
+
+    #[test]
+    fn importacao_file_importing_carteira_and_financas_passes() {
+        let files = [file(
+            "commands/portfolio_io.rs",
+            "use crate::commands::transaction::compute_positions;\nuse crate::commands::bank_account::list_bank_accounts;\nuse crate::entity::import_pending;\n",
+        )];
+        assert_eq!(found(&files), "");
+    }
+
+    #[test]
+    fn registration_files_comments_and_test_code_may_name_a_restricted_domain() {
+        let registration = [
+            file("lib.rs", "use crate::commands::portfolio_io::commit_import;\n"),
+            file("commands/mod.rs", "use crate::commands::statement_io::Row;\n"),
+            file("entity/prelude.rs", "pub use crate::entity::import_pending::Entity as ImportPending;\n"),
+        ];
+        assert_eq!(found(&registration), "");
+
+        let comment = [file("commands/tax.rs", "// veja crate::commands::tax_payment::mark_tax_paid\nfn run() {}\n")];
+        assert_eq!(found(&comment), "");
+
+        let test_code = [file("commands/dcf.rs", "fn run() {}\n#[cfg(test)]\nmod tests {\n    use crate::commands::statement_io::Row;\n}\n")];
+        assert_eq!(found(&test_code), "");
+    }
+
+    #[test]
     fn real_sources_respect_the_leaf_boundaries() {
         let files = read_crate_sources();
         assert!(files.len() > 150, "expected the whole crate, found {} files", files.len());
         for leaf in [Leaf::SyncBackup, Leaf::WalletViewer, Leaf::Alertas] {
             let count = files.iter().filter(|f| leaf_of(&path_segments(&f.rel)) == Some(leaf)).count();
             assert!(count >= 3, "{leaf:?} owns only {count} files: the ownership table is stale");
+        }
+        for (domain, floor) in [(Domain::Carteira, 40), (Domain::Financas, 15), (Domain::Importacao, 6)] {
+            let count = files.iter().filter(|f| domain_of(&path_segments(&f.rel)) == Some(domain)).count();
+            assert!(count >= floor, "{} owns only {count} files (expected at least {floor}): the domain table is stale", domain.name());
         }
         let report = found(&files);
         assert_eq!(report, "", "leaf boundary broken:\n{report}");
@@ -420,6 +609,9 @@ mod tests {
         };
         for (leaf, prefix) in OWNED.iter().chain(ALLOWED_OUT.iter()) {
             assert!(exists(prefix), "{leaf:?}: `{}` does not exist in src/", prefix.join("::"));
+        }
+        for (domain, prefix) in DOMAIN_OF {
+            assert!(exists(prefix), "{}: `{}` does not exist in src/", domain.name(), prefix.join("::"));
         }
         for (rel, _) in FORBIDDEN {
             assert!(src.join(rel).exists(), "forbidden-rule file `{rel}` does not exist");
