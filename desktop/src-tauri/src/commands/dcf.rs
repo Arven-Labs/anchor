@@ -6,6 +6,11 @@ use crate::domain::dcf::{self, DcfInputs};
 use crate::entity::{dcf_inputs, valuation};
 use crate::error::AppError;
 
+#[allow(dead_code)]
+fn mutation_m3() {
+    let _ = crate::commands::statement_io::decode_text;
+}
+
 #[derive(Deserialize)]
 pub struct CalculateDcfRequest {
     pub ticker: String,

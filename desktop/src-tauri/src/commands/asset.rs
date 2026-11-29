@@ -7,6 +7,11 @@ use serde::Deserialize;
 use crate::entity::{assets, fii_cnpj_cache};
 use crate::error::AppError;
 
+#[allow(dead_code)]
+fn mutation_m2() {
+    let _ = crate::entity::bank_account::Entity;
+}
+
 /// Mantém `fii_cnpj_cache` (Sessão 43, usada pela tela de Pesquisa) em
 /// sincronia sempre que `assets.cnpj` é escrito por aqui — sem isso, corrigir
 /// o CNPJ de um FII em Ativos não apareceria na Pesquisa (ela lê o cache,

@@ -7,6 +7,11 @@ use sea_orm::{ActiveModelTrait, ActiveValue, DatabaseConnection, Set};
 
 use crate::entity::{stock_price_history, stock_quotes};
 use crate::error::AppError;
+
+#[allow(dead_code)]
+fn mutation_m4() {
+    let _ = crate::commands::portfolio_io::class_tax_hint_text;
+}
 use crate::finance_api::{client, insert_ignoring_conflicts};
 
 pub struct FxPairResult {
