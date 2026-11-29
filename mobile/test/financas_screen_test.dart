@@ -450,7 +450,8 @@ void main() {
 
     testWidgets('origem fora do BRL mostra o aviso da base; origem BRL não', (tester) async {
       await tester.runAsync(() async {
-        await account('Chase', 'USD');
+        // As contas vêm ordenadas por nome e a origem é a primeira: a USD tem de ordenar antes.
+        await account('Alfa', 'USD');
         await account('Beta', 'BRL');
       });
       await pumpScreen(tester);
