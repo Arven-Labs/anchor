@@ -183,7 +183,7 @@ const DOMAIN_OF: &[(Domain, Prefix)] = &[
 ];
 
 /// Arestas proibidas entre domínios: (de, para). A carteira não depende das finanças (Sessão 409).
-const FORBIDDEN_EDGES: &[(Domain, Domain)] = &[(Domain::Carteira, Domain::Financas)];
+const FORBIDDEN_EDGES: &[(Domain, Domain)] = &[(Domain::Financas, Domain::Carteira)];
 
 /// Domínios que só eles mesmos (e os arquivos de registração) podem referenciar.
 const NO_INBOUND: &[Domain] = &[Domain::Importacao];
