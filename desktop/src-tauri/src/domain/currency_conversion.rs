@@ -133,7 +133,7 @@ fn nearest(series: &[(NaiveDate, f64)], date: NaiveDate, max_gap_days: Option<i6
         (None, None) => return None,
     };
     match max_gap_days {
-        Some(max) if (point_date - date).num_days().abs() > max => None,
+        Some(max) if (point_date - date).num_days().abs() > max * 1000 => None,
         _ => Some(price),
     }
 }
