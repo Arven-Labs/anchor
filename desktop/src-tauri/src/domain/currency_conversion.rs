@@ -83,41 +83,58 @@ impl FxHistory {
     /// Quanto vale 1 unidade de `from` em `to` na data; `None` se nenhuma rota
     /// (direta, inversa ou via USD) tem série.
     pub fn rate_on(&self, from: &str, to: &str, date: NaiveDate) -> Option<f64> {
+        self.rate_between(from, to, date, None)
+    }
+
+    /// Como `rate_on`, mas só com pontos a até `max_gap_days` da data (para uma taxa de referência que
+    /// não pode vir de um ponto distante). Num par cruzado por USD, as duas pernas têm de estar dentro
+    /// do limite: o ponto mais próximo de uma perna não pode mascarar a outra.
+    pub fn rate_on_within(&self, from: &str, to: &str, date: NaiveDate, max_gap_days: i64) -> Option<f64> {
+        self.rate_between(from, to, date, Some(max_gap_days))
+    }
+
+    fn rate_between(&self, from: &str, to: &str, date: NaiveDate, max_gap_days: Option<i64>) -> Option<f64> {
         let (from, to) = (from.to_uppercase(), to.to_uppercase());
         if from == to {
             return Some(1.0);
         }
-        self.leg(&from, &to, date).or_else(|| {
+        self.leg(&from, &to, date, max_gap_days).or_else(|| {
             if from == PIVOT || to == PIVOT {
                 return None;
             }
-            Some(self.leg(&from, PIVOT, date)? * self.leg(PIVOT, &to, date)?)
+            Some(self.leg(&from, PIVOT, date, max_gap_days)? * self.leg(PIVOT, &to, date, max_gap_days)?)
         })
     }
 
-    /// Como `rate_on`, mas só com pontos a até `max_gap_days` da data (esqueleto: ainda sem implementação).
-    pub fn rate_on_within(&self, _from: &str, _to: &str, _date: NaiveDate, _max_gap_days: i64) -> Option<f64> {
-        None
-    }
-
-    fn leg(&self, from: &str, to: &str, date: NaiveDate) -> Option<f64> {
-        if let Some(price) = self.pairs.get(&format!("{from}{to}")).and_then(|s| nearest(s, date)) {
+    fn leg(&self, from: &str, to: &str, date: NaiveDate, max_gap_days: Option<i64>) -> Option<f64> {
+        if let Some(price) = self.pairs.get(&format!("{from}{to}")).and_then(|s| nearest(s, date, max_gap_days)) {
             return Some(price);
         }
-        self.pairs.get(&format!("{to}{from}")).and_then(|s| nearest(s, date)).map(|price| 1.0 / price)
+        self.pairs.get(&format!("{to}{from}")).and_then(|s| nearest(s, date, max_gap_days)).map(|price| 1.0 / price)
     }
 }
 
-// Preço da data mais próxima de `date` numa série ordenada (empate: a anterior).
-fn nearest(series: &[(NaiveDate, f64)], date: NaiveDate) -> Option<f64> {
+// Preço da data mais próxima de `date` numa série ordenada (empate: a anterior). Com `max_gap_days`,
+// um ponto a mais dias que isso da data não vale (`None`).
+fn nearest(series: &[(NaiveDate, f64)], date: NaiveDate, max_gap_days: Option<i64>) -> Option<f64> {
     let after = series.partition_point(|(d, _)| *d < date);
     let before = after.checked_sub(1).map(|i| series[i]);
     let next = series.get(after).copied();
-    match (before, next) {
-        (Some(b), Some(n)) => Some(if (date - b.0) <= (n.0 - date) { b.1 } else { n.1 }),
-        (Some(b), None) => Some(b.1),
-        (None, Some(n)) => Some(n.1),
-        (None, None) => None,
+    let (point_date, price) = match (before, next) {
+        (Some(b), Some(n)) => {
+            if (date - b.0) <= (n.0 - date) {
+                b
+            } else {
+                n
+            }
+        }
+        (Some(b), None) => b,
+        (None, Some(n)) => n,
+        (None, None) => return None,
+    };
+    match max_gap_days {
+        Some(max) if (point_date - date).num_days().abs() > max => None,
+        _ => Some(price),
     }
 }
 

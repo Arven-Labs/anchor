@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type { AppError } from "../types";
 import type { BankAccountView } from "./types";
 import {
@@ -82,6 +82,8 @@ function TransferDialog({
   const [date, setDate] = useState(todayIso());
   const [notes, setNotes] = useState("");
   const [costs, setCosts] = useState<CostDraft[]>([]);
+  // Taxa de referência digitada; `null` = ainda não mexeu, vale a sugestão do histórico (se houver).
+  const [referenceDraft, setReferenceDraft] = useState<string | null>(null);
 
   const from =accounts.find((a) => String(a.id) === fromId);
   const to = accounts.find((a) => String(a.id) === toId);
@@ -89,6 +91,30 @@ function TransferDialog({
   const out = Number(amountOut);
   const incoming = crossCurrency ? Number(amountIn) : out;
   const rate = crossCurrency && out > 0 && incoming > 0 ? incoming / out : null;
+
+  // Sugestão de referência: fechamento diário do par, só com ponto a até 3 dias da data (senão `null`).
+  const suggestionQuery = useQuery<number | null, AppError>({
+    queryKey: ["fx-reference", from?.currency, to?.currency, date],
+    queryFn: () =>
+      invoke("suggest_fx_reference", {
+        fromCurrency: from?.currency,
+        toCurrency: to?.currency,
+        date,
+      }),
+    enabled: crossCurrency && /^\d{4}-\d{2}-\d{2}$/.test(date),
+  });
+  const suggestion = crossCurrency ? (suggestionQuery.data ?? null) : null;
+  const reference = referenceDraft ?? (suggestion !== null ? suggestion.toFixed(4) : "");
+  const referenceValue = Number(reference);
+  const spread =
+    rate !== null && referenceValue > 0
+      ? {
+          percent: (1 - rate / referenceValue) * 100,
+          // Quanto a moeda de origem perdeu para o spread: o que saiu menos o que o recebido valeria à referência.
+          amount: out - incoming / referenceValue,
+        }
+      : null;
+  const explicitCosts = costs.reduce((sum, c) => sum + (Number(c.valor) > 0 ? Number(c.valor) : 0), 0);
 
   const mutation = useMutation<TransferResult, AppError, CreateTransferRequest>({
     mutationFn: (request) => invoke("create_transfer", { request }),
@@ -100,6 +126,7 @@ function TransferDialog({
       setAmountIn("");
       setNotes("");
       setCosts([]);
+      setReferenceDraft(null);
       onOpenChange(false);
     },
   });
@@ -203,6 +230,24 @@ function TransferDialog({
             </p>
           )}
 
+          {crossCurrency && from && to && (
+            <Field label={`Reference rate (1 ${from.currency} = ? ${to.currency}), optional`}>
+              <Input
+                type="number"
+                step="any"
+                min="0"
+                data-testid="transfer-reference"
+                value={reference}
+                onChange={(e) => setReferenceDraft(e.currentTarget.value)}
+              />
+              <p className="text-xs text-muted-foreground" data-testid="transfer-reference-hint">
+                {referenceDraft === null && suggestion !== null
+                  ? "Suggested from the daily close of the pair, which can differ from the rate you got: type the rate you saw to estimate the spread."
+                  : "Used only to estimate the spread. Nothing is saved."}
+              </p>
+            </Field>
+          )}
+
           <div className="flex flex-col gap-2" data-testid="transfer-costs">
             <p className="text-sm text-muted-foreground">
               Costs{from ? ` (${from.currency}, charged to the origin account)` : ""}: IOF, fees or
@@ -285,6 +330,21 @@ function TransferDialog({
               Add cost
             </Button>
           </div>
+
+          {spread !== null && from && (
+            <div className="flex flex-col gap-1 text-sm" data-testid="transfer-spread-box">
+              <p data-testid="transfer-spread">
+                {spread.percent >= 0
+                  ? `Estimated spread: ${spread.percent.toFixed(2)}% (≈ ${spread.amount.toFixed(2)} ${from.currency}, already inside the amounts)`
+                  : `Better than the reference by ${Math.abs(spread.percent).toFixed(2)}% (≈ ${Math.abs(spread.amount).toFixed(2)} ${from.currency})`}
+              </p>
+              {explicitCosts > 0 && (
+                <p data-testid="transfer-total-cost">
+                  Estimated total cost: {(spread.amount + explicitCosts).toFixed(2)} {from.currency} (spread + costs)
+                </p>
+              )}
+            </div>
+          )}
 
           <Field label="Date">
             <Input
