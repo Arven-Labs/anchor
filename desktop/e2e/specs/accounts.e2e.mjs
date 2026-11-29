@@ -265,9 +265,20 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
     await pickOption(byId("transfer-to"), "Banco Nación (Me) · ARS");
     await byId("transfer-amount-out").setValue(out);
     await byId("transfer-amount-in").setValue(incoming);
-    await byId("transfer-reference").clearValue();
-    if (reference !== "") await byId("transfer-reference").setValue(reference);
+    // `null` = não mexe no campo. Limpar um campo já digitado não serve: o `clearValue` do wdio não dispara o
+    // `onChange` do React e o rascunho antigo continua valendo (a 1ª rodada do CI mostrou o spread de volta).
+    if (reference !== null) await byId("transfer-reference").setValue(reference);
   }
+
+  // Tem de rodar antes de qualquer digitação no campo: o rascunho só zera quando a transferência é gravada, e o
+  // banco do E2E não tem histórico, então sem digitar a referência fica vazia. Não cobre "o usuário apagou o campo".
+  it("sem referência o diálogo não mostra spread nem custo total", async () => {
+    await fillSpreadTransfer({ out: "200", incoming: "36000", reference: null });
+    expect(await byId("transfer-reference").getValue()).toBe("");
+    expect((await elementsOf('[data-testid="transfer-spread"]')).length).toBe(0);
+    expect((await elementsOf('[data-testid="transfer-total-cost"]')).length).toBe(0);
+    await browser.keys("Escape");
+  });
 
   it("com a referência digitada, o diálogo mostra o spread estimado em % e em moeda de origem", async () => {
     await fillSpreadTransfer({ out: "200", incoming: "36000", reference: "190" });
@@ -288,13 +299,6 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
       (text) => text.includes("13.53 BRL"),
       "o custo total deveria ser 10,53 (spread) + 3,00 (IOF) = 13,53 BRL",
     );
-    await browser.keys("Escape");
-  });
-
-  it("sem referência o diálogo não mostra spread nem custo total", async () => {
-    await fillSpreadTransfer({ out: "200", incoming: "36000", reference: "" });
-    expect((await elementsOf('[data-testid="transfer-spread"]')).length).toBe(0);
-    expect((await elementsOf('[data-testid="transfer-total-cost"]')).length).toBe(0);
     await browser.keys("Escape");
   });
 
