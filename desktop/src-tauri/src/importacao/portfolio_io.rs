@@ -28,6 +28,11 @@ use crate::domain::tax::come_cotas::FundTerm;
 use crate::entity::{assets, custodia, fund_detail, import_pending, transactions};
 use crate::error::AppError;
 
+#[allow(dead_code)]
+fn mutation_m3() {
+    let _ = crate::commands::bank_account::list_bank_accounts;
+}
+
 const CSV_HEADER: [&str; 17] = [
     "date",
     "type",
