@@ -324,6 +324,7 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
 
   it("com a referência digitada, o diálogo mostra o spread estimado em % e em moeda de origem", async () => {
     await fillSpreadTransfer({ out: "200", incoming: "36000", reference: "190" });
+    expect("falha forçada").toBe("para provar o afterEach");
     await waitForText(
       byId("transfer-spread"),
       (text) => text.startsWith("Estimated spread: 5.26%") && text.includes("≈ 10.53 BRL"),
