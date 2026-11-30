@@ -106,7 +106,6 @@ impl Domain {
 
 /// Quem é de qual domínio, na mesma forma de `OWNED`. Fonte: `project/MODULES.md` (Sessões 408 e 409).
 const DOMAIN_OF: &[(Domain, Prefix)] = &[
-    (Domain::Carteira, &["carteira"]),
     (Domain::Carteira, &["commands", "asset"]),
     (Domain::Carteira, &["commands", "currency"]),
     (Domain::Carteira, &["commands", "custodia"]),
