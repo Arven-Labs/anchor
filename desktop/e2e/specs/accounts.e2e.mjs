@@ -394,4 +394,38 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
       { timeout: 10000, timeoutMsg: "a linha deveria mostrar 'Better than the reference by 5.26%'" },
     );
   });
+
+  // O usuário digita a referência numa transferência entre moedas e depois troca o destino por uma conta na mesma
+  // moeda: o campo some, mas o valor digitado continua no estado. O backend recusa referência em mesma moeda, então o
+  // diálogo não pode enviá-la. Cria uma 3ª conta (BRL), por isso é o último teste do arquivo.
+  it("trocar o destino para uma conta na mesma moeda grava a transferência sem a referência digitada", async () => {
+    await byId("finances-tab-accounts").click();
+    await byId("account-new").click();
+    await byId("account-name").setValue("Itaú");
+    await byId("account-holder").setValue("Me");
+    await byId("account-create").click();
+    await browser.waitUntil(async () => (await elementsOf('[data-testid="account-currency"]')).length === 3, {
+      timeout: 20_000,
+      timeoutMsg: "a 3ª conta (Itaú, BRL) deveria aparecer na lista",
+    });
+    await byId("finances-tab-transactions").click();
+
+    const spreadsBefore = (await spreadTexts()).length;
+    await fillSpreadTransfer({ out: "200", incoming: "36000", reference: "190" });
+    await pickOption(byId("transfer-to"), "Itaú (Me) · BRL");
+    await byId("transfer-submit").click();
+
+    // Na mesma moeda a linha mostra só o valor enviado ("200.00 BRL"), sem "→".
+    await browser.waitUntil(
+      async () => {
+        const values = await Promise.all(
+          (await elementsOf('[data-testid="transfer-value"]')).map((el) => el.getText()),
+        );
+        return values.includes("200.00 BRL");
+      },
+      { timeout: 10000, timeoutMsg: "a transferência na mesma moeda deveria ser gravada (200.00 BRL)" },
+    );
+    // E nenhuma referência ficou gravada nela: a lista tem os mesmos spreads de antes.
+    expect((await spreadTexts()).length).toBe(spreadsBefore);
+  });
 });
