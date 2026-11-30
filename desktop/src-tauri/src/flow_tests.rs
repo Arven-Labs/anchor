@@ -1495,6 +1495,7 @@ fn transfer_request(
         transaction_date: "2026-03-01".to_string(),
         notes: None,
         costs: Vec::new(),
+        fx_reference: None,
     }
 }
 
@@ -1631,6 +1632,113 @@ async fn invalid_transfers_are_rejected_and_a_transfer_cannot_be_edited() {
         notes: None,
     };
     assert!(update_general_transaction_in(&db, edit).await.is_err());
+}
+
+// Referência de câmbio gravada na transferência (só informação: o spread já está em `valor_entrada`).
+// `all_general_rows` é o helper que já existe mais abaixo neste arquivo.
+#[tokio::test]
+async fn a_cross_currency_transfer_keeps_its_reference_on_the_out_leg() {
+    let db = memory_db().await;
+    let ws = workspace(&db, "Move").await;
+    let brl = bank_account(&db, ws.id, "Nubank").await;
+    let ars = bank_account_in(&db, ws.id, "Banco Nación", "ARS").await;
+    let mut request = transfer_request(ws.id, brl.id, ars.id, 200.0, 36000.0);
+    request.fx_reference = Some(190.0);
+    request.costs = vec![cost("iof", 3.0)];
+    let id = create_transfer_in(&db, request).await.unwrap().transfer_id;
+
+    let rows = all_general_rows(&db).await;
+    let of_type = |kind: &str| rows.iter().filter(|r| r.transaction_type == kind).collect::<Vec<_>>();
+    let out = of_type("transferencia_saida");
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].id, id, "a perna de saída é a que dá o transfer_id");
+    assert_eq!(out[0].fx_reference_rate, Some(190.0));
+    // A referência não se repete na entrada nem no custo: uma fonte só.
+    assert_eq!(of_type("transferencia_entrada")[0].fx_reference_rate, None);
+    assert_eq!(of_type("despesa")[0].fx_reference_rate, None);
+}
+
+#[tokio::test]
+async fn a_transfer_without_reference_keeps_none() {
+    let db = memory_db().await;
+    let ws = workspace(&db, "Move").await;
+    let brl = bank_account(&db, ws.id, "Nubank").await;
+    let ars = bank_account_in(&db, ws.id, "Banco Nación", "ARS").await;
+    create_transfer_in(&db, transfer_request(ws.id, brl.id, ars.id, 200.0, 36000.0)).await.unwrap();
+
+    let rows = all_general_rows(&db).await;
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r.fx_reference_rate.is_none()));
+}
+
+#[tokio::test]
+async fn a_reference_that_is_not_positive_is_refused() {
+    let db = memory_db().await;
+    let ws = workspace(&db, "Move").await;
+    let brl = bank_account(&db, ws.id, "Nubank").await;
+    let ars = bank_account_in(&db, ws.id, "Banco Nación", "ARS").await;
+    // Zero é o caso que separa `> 0` de `>= 0`; os outros são valores sem sentido como taxa.
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let mut request = transfer_request(ws.id, brl.id, ars.id, 200.0, 36000.0);
+        request.fx_reference = Some(bad);
+        let err = create_transfer_in(&db, request).await.err();
+        assert!(
+            matches!(err, Some(crate::error::AppError::InvalidInput(_))),
+            "referência {bad} deveria ser InvalidInput, veio {err:?}"
+        );
+    }
+    assert!(all_general_rows(&db).await.is_empty(), "uma recusa não pode deixar nenhuma linha");
+}
+
+#[tokio::test]
+async fn a_reference_on_a_same_currency_transfer_is_refused() {
+    let db = memory_db().await;
+    let ws = workspace(&db, "Move").await;
+    let a = bank_account(&db, ws.id, "Nubank").await;
+    let b = bank_account(&db, ws.id, "Itaú").await;
+    let mut request = transfer_request(ws.id, a.id, b.id, 300.0, 300.0);
+    request.fx_reference = Some(1.0);
+    let err = create_transfer_in(&db, request).await.err();
+    assert!(matches!(err, Some(crate::error::AppError::InvalidInput(_))), "esperava InvalidInput, veio {err:?}");
+    assert!(all_general_rows(&db).await.is_empty());
+}
+
+#[tokio::test]
+async fn the_reference_does_not_change_balances() {
+    let db = memory_db().await;
+    let ws = workspace(&db, "Move").await;
+    let brl = bank_account(&db, ws.id, "Nubank").await;
+    let ars = bank_account_in(&db, ws.id, "Banco Nación", "ARS").await;
+    cash_in(&db, ws.id, brl.id, 1000.0, "2026-01-01").await;
+    create_transfer_in(&db, transfer_request(ws.id, brl.id, ars.id, 200.0, 36000.0)).await.unwrap();
+    let balance_of = |accounts: &[crate::commands::bank_account::BankAccountView], id: i32| {
+        accounts.iter().find(|a| a.id == id).unwrap().balance
+    };
+    let without = list_bank_accounts_view(&db, ws.id).await.unwrap();
+
+    let mut request = transfer_request(ws.id, brl.id, ars.id, 200.0, 36000.0);
+    request.fx_reference = Some(190.0);
+    create_transfer_in(&db, request).await.unwrap();
+    let with = list_bank_accounts_view(&db, ws.id).await.unwrap();
+
+    // A 2ª transferência move o mesmo tanto que a 1ª, que não tinha referência: o saldo anda em passos iguais.
+    assert!(close(balance_of(&with, brl.id), balance_of(&without, brl.id) - 200.0));
+    assert!(close(balance_of(&with, ars.id), balance_of(&without, ars.id) + 36000.0));
+}
+
+#[tokio::test]
+async fn deleting_a_transfer_removes_the_reference() {
+    let db = memory_db().await;
+    let ws = workspace(&db, "Move").await;
+    let brl = bank_account(&db, ws.id, "Nubank").await;
+    let ars = bank_account_in(&db, ws.id, "Banco Nación", "ARS").await;
+    let mut request = transfer_request(ws.id, brl.id, ars.id, 200.0, 36000.0);
+    request.fx_reference = Some(190.0);
+    create_transfer_in(&db, request).await.unwrap();
+    let entrada = all_general_rows(&db).await.into_iter().find(|r| r.transaction_type == "transferencia_entrada").unwrap();
+
+    delete_general_transaction_in(&db, entrada.id).await.unwrap();
+    assert!(all_general_rows(&db).await.is_empty(), "apagar a entrada leva a saída, e a referência junto");
 }
 
 // Taxa de referência do spread: sugerida do histórico já coletado, só com ponto a até 3 dias.

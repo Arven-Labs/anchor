@@ -208,6 +208,10 @@ pub struct CreateTransferRequest {
     /// além de `valor_saida`. Vazio por padrão: quem não manda o campo segue como antes.
     #[serde(default)]
     pub costs: Vec<TransferCost>,
+    /// Taxa de referência usada para estimar o spread (destino por 1 de origem), só entre moedas
+    /// diferentes. Informação: fica gravada na perna de saída e não muda nenhum saldo.
+    #[serde(default)]
+    pub fx_reference: Option<f64>,
 }
 
 /// Um custo digitado pelo usuário, na moeda da conta de origem.
@@ -250,6 +254,11 @@ pub async fn create_transfer_in(
     if request.from_account_id == request.to_account_id {
         return Err(AppError::InvalidInput("choose two different accounts".to_string()));
     }
+    if let Some(reference) = request.fx_reference {
+        if !reference.is_finite() || reference <= 0.0 {
+            return Err(AppError::InvalidInput("fx_reference must be positive".to_string()));
+        }
+    }
     for cost in &request.costs {
         if !matches!(cost.kind.as_str(), COST_IOF | COST_FEE) {
             return Err(AppError::InvalidInput(format!("unknown cost kind '{}'", cost.kind)));
@@ -267,6 +276,9 @@ pub async fn create_transfer_in(
             "accounts in the same currency must receive exactly what left".to_string(),
         ));
     }
+    if from.currency == to.currency && request.fx_reference.is_some() {
+        return Err(AppError::InvalidInput("a reference rate only applies between different currencies".to_string()));
+    }
 
     let leg = |account_id: i32, kind: &str, valor: f64| general_transaction::ActiveModel {
         workspace_id: Set(request.workspace_id),
@@ -279,7 +291,10 @@ pub async fn create_transfer_in(
         created_at: Set(chrono::Utc::now().to_rfc3339()),
         ..Default::default()
     };
-    let out = leg(from.id, TRANSFER_OUT, request.valor_saida).insert(&txn).await?;
+    // A referência fica só na perna de saída (a que dá o `transfer_id`): uma fonte, sem duas cópias que divirjam.
+    let mut out_leg = leg(from.id, TRANSFER_OUT, request.valor_saida);
+    out_leg.fx_reference_rate = Set(request.fx_reference);
+    let out = out_leg.insert(&txn).await?;
     let transfer_id = out.id;
     let mut out: general_transaction::ActiveModel = out.into();
     out.transfer_id = Set(Some(transfer_id));

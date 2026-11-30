@@ -43,6 +43,9 @@ export type GeneralTransaction = {
   created_at: string;
   // Fase 19 — as duas pernas de uma transferência compartilham este id.
   transfer_id: number | null;
+  // Taxa de referência do câmbio (destino por 1 de origem) gravada na perna de saída de uma transferência entre
+  // moedas; `null` nas demais linhas e nas transferências sem referência.
+  fx_reference_rate: number | null;
   // Moeda da conta e o valor na moeda base pela taxa do dia (`null` sem câmbio).
   currency: string;
   valor_in_base: number | null;

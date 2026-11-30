@@ -353,4 +353,79 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
     );
     expect(await byId("transfer-reference").getValue()).toBe("190");
   });
+
+  // A referência gravada na transferência aparece como spread estimado na linha da lista (só informação: o saldo
+  // não muda). Estes testes gravam de verdade e ficam por último; cada um usa a própria referência.
+  async function spreadTexts() {
+    return Promise.all((await elementsOf('[data-testid="transfer-row-spread"]')).map((el) => el.getText()));
+  }
+
+  async function saveSpreadTransfer(args) {
+    await fillSpreadTransfer(args);
+    await byId("transfer-submit").click();
+  }
+
+  it("gravar com a referência digitada mostra o spread estimado na linha, e só na linha que a tem", async () => {
+    await saveSpreadTransfer({ out: "200", incoming: "36000", reference: "190" });
+    await browser.waitUntil(async () => (await spreadTexts()).some((t) => t.startsWith("Estimated spread 5.26%")), {
+      timeout: 10000,
+      timeoutMsg: "a linha da nova transferência deveria mostrar 'Estimated spread 5.26%' (1 − 180/190)",
+    });
+    // As transferências dos testes anteriores foram gravadas sem referência: nenhuma delas mostra spread.
+    expect((await spreadTexts()).length).toBe(1);
+    expect((await elementsOf('[data-testid="transfer-row"]')).length).toBeGreaterThan(1);
+  });
+
+  it("a referência gravada é a que foi digitada naquela transferência", async () => {
+    await saveSpreadTransfer({ out: "200", incoming: "36000", reference: "180" });
+    // Mesmos valores, outra referência: efetiva 180 contra 180 é 0,00%, e a linha anterior segue com 5,26%.
+    await browser.waitUntil(async () => (await spreadTexts()).some((t) => t.startsWith("Estimated spread 0.00%")), {
+      timeout: 10000,
+      timeoutMsg: "a nova linha deveria mostrar 'Estimated spread 0.00%' (referência 180)",
+    });
+    expect((await spreadTexts()).some((t) => t.startsWith("Estimated spread 5.26%"))).toBe(true);
+  });
+
+  it("recebido acima da referência aparece como melhor que a referência, sem sinal de menos", async () => {
+    await saveSpreadTransfer({ out: "200", incoming: "40000", reference: "190" });
+    // Efetiva 200 contra 190: 1 − 200/190 = −5,26%.
+    await browser.waitUntil(
+      async () => (await spreadTexts()).some((t) => t.startsWith("Better than the reference by 5.26%")),
+      { timeout: 10000, timeoutMsg: "a linha deveria mostrar 'Better than the reference by 5.26%'" },
+    );
+  });
+
+  // O usuário digita a referência numa transferência entre moedas e depois troca o destino por uma conta na mesma
+  // moeda: o campo some, mas o valor digitado continua no estado. O backend recusa referência em mesma moeda, então o
+  // diálogo não pode enviá-la. Cria uma 3ª conta (BRL), por isso é o último teste do arquivo.
+  it("trocar o destino para uma conta na mesma moeda grava a transferência sem a referência digitada", async () => {
+    await byId("finances-tab-accounts").click();
+    await byId("account-new").click();
+    await byId("account-name").setValue("Itaú");
+    await byId("account-holder").setValue("Me");
+    await byId("account-create").click();
+    await browser.waitUntil(async () => (await elementsOf('[data-testid="account-currency"]')).length === 3, {
+      timeout: 20_000,
+      timeoutMsg: "a 3ª conta (Itaú, BRL) deveria aparecer na lista",
+    });
+    await byId("finances-tab-transactions").click();
+
+    const spreadsBefore = (await spreadTexts()).length;
+    await fillSpreadTransfer({ out: "200", incoming: "36000", reference: "190" });
+    await pickOption(byId("transfer-to"), "Itaú (Me) · BRL");
+    await byId("transfer-submit").click();
+
+    // Na mesma moeda a linha mostra só o valor enviado ("200.00 BRL"), sem "→".
+    await browser.waitUntil(
+      async () => {
+        const values = await Promise.all(
+          (await elementsOf('[data-testid="transfer-value"]')).map((el) => el.getText()),
+        );
+        return values.includes("200.00 BRL");
+      },
+      { timeout: 10000, timeoutMsg: "a transferência na mesma moeda deveria ser gravada (200.00 BRL)" },
+    );
+    // E nenhuma referência ficou gravada nela: a lista tem os mesmos spreads de antes.
+    expect((await spreadTexts()).length).toBe(spreadsBefore);
+  });
 });

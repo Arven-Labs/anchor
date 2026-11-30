@@ -635,6 +635,7 @@ pub async fn confirm_statement_pending_in(
                     transaction_date,
                     notes: edited.notes,
                     costs: Vec::new(),
+                    fx_reference: None,
                 },
             )
             .await?;
