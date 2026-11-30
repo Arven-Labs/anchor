@@ -16,15 +16,15 @@ use chrono::NaiveDate;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set, TransactionTrait};
 use serde::{Deserialize, Serialize};
 
-use crate::commands::general_transaction::{create_general_transaction_in, CreateGeneralTransactionRequest};
-use crate::commands::loan::ensure_account_in_workspace;
+use crate::financas::commands::general_transaction::{create_general_transaction_in, CreateGeneralTransactionRequest};
+use crate::financas::commands::loan::ensure_account_in_workspace;
 use crate::importacao::portfolio_io::{
     movimentacao_columns, normalize_header, parse_date, parse_number, MovimentacaoColumns, ParseIssue,
     ProposedTransaction, MOVIMENTACAO_COLUMNS_MESSAGE, STATUS_PENDING,
 };
 use crate::commands::spreadsheet::read_xlsx_rows;
 use crate::importacao::statement_io::{dedup_key, finish_pending, statement_row};
-use crate::commands::general_transaction_category::{ensure_taxes_category, ensure_yield_category};
+use crate::financas::commands::general_transaction_category::{ensure_taxes_category, ensure_yield_category};
 use crate::commands::tax::load_rule_set;
 use crate::domain::tax::iof::iof_rate_for_days;
 use crate::domain::tax::rules::{fixed_income_ir_key, RuleSet};

@@ -17,12 +17,12 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::commands::bank_account::{create_bank_account_in, signed_valor, CreateBankAccountRequest};
-use crate::commands::general_transaction::{
+use crate::financas::commands::bank_account::{create_bank_account_in, signed_valor, CreateBankAccountRequest};
+use crate::financas::commands::general_transaction::{
     create_general_transaction_in, create_transfer_in, CreateGeneralTransactionRequest, CreateTransferRequest,
 };
 use crate::importacao::fixed_income_io::{bank_totals_by_day, YieldPayload, KIND_YIELD};
-use crate::commands::loan::ensure_account_in_workspace;
+use crate::financas::commands::loan::ensure_account_in_workspace;
 use crate::importacao::porquinho_estimate::{enable_auto_yield_if_unset, run_auto_estimates};
 use crate::importacao::portfolio_io::{
     normalize_header, parse_date, parse_number, ParseIssue, STATUS_CONFIRMED, STATUS_DISCARDED, STATUS_PENDING,

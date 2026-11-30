@@ -9,9 +9,9 @@ use chrono::{NaiveDate, Utc};
 use sea_orm::{DatabaseConnection, EntityTrait};
 use serde::{Deserialize, Serialize};
 
-use crate::commands::bank_account::balance_on;
-use crate::commands::general_transaction::{create_general_transaction_in, CreateGeneralTransactionRequest};
-use crate::commands::general_transaction_category::ensure_yield_category;
+use crate::financas::commands::bank_account::balance_on;
+use crate::financas::commands::general_transaction::{create_general_transaction_in, CreateGeneralTransactionRequest};
+use crate::financas::commands::general_transaction_category::ensure_yield_category;
 use crate::entity::{bank_account, general_transaction};
 use crate::error::AppError;
 

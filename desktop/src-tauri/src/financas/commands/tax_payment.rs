@@ -5,8 +5,8 @@ use chrono::Utc;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set, TransactionTrait};
 use serde::Deserialize;
 
-use crate::commands::general_transaction::DESPESA;
-use crate::commands::general_transaction_category::ensure_taxes_category;
+use crate::financas::commands::general_transaction::DESPESA;
+use crate::financas::commands::general_transaction_category::ensure_taxes_category;
 use crate::commands::tax::{parse_date, PAYMENT_KIND_B3, PAYMENT_KIND_CRYPTO};
 use crate::entity::{bank_account, general_transaction, tax_payments};
 use crate::error::AppError;

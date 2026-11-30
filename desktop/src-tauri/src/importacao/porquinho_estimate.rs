@@ -10,7 +10,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::commands::balance_reconciliation::{ADJUSTMENT_NOTE_PREFIX, RECONCILIATION_NOTE_PREFIX};
+use crate::financas::commands::balance_reconciliation::{ADJUSTMENT_NOTE_PREFIX, RECONCILIATION_NOTE_PREFIX};
 use crate::importacao::fixed_income_io::{stage_yield_parsed, ProposedYield, YieldPayload, ESTIMATE_SOURCE, KIND_YIELD};
 use crate::importacao::portfolio_io::STATUS_PENDING;
 use crate::importacao::statement_io::KIND_BANK;

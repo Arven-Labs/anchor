@@ -15,12 +15,12 @@ use crate::workspace_currency::base_currency;
 use crate::commands::profitability::{compare_with_benchmarks, compute_profitability};
 use crate::commands::proventos::proventos_summary_in;
 use crate::commands::transaction::list_transactions_in;
-use crate::commands::loan::{
+use crate::financas::commands::loan::{
     create_borrower_in, create_loan_in, delete_loan_in, list_loans_view, register_loan_repayment_in,
     update_loan_in, CreateBorrowerRequest, CreateLoanRequest, RegisterLoanRepaymentRequest,
     UpdateLoanRequest,
 };
-use crate::commands::net_worth::compute_net_worth;
+use crate::financas::commands::net_worth::compute_net_worth;
 use crate::commands::option_position::{
     close_option_position_in, create_option_position_in, create_option_positions_in,
     delete_option_position_in, list_option_positions_view, option_marks_in, save_option_marks_in,
@@ -34,15 +34,15 @@ use crate::domain::crypto_score::{
     BTC_DEFAULT_THRESHOLDS, ETH_DEFAULT_THRESHOLDS, XRP_DEFAULT_THRESHOLDS,
 };
 use crate::entity::{indicator_thresholds, tax_rules};
-use crate::commands::bank_account::{
+use crate::financas::commands::bank_account::{
     create_bank_account_in, delete_bank_account_in, list_bank_accounts_view, update_bank_account_in,
     CreateBankAccountRequest, UpdateBankAccountRequest,
 };
-use crate::commands::general_transaction::{
+use crate::financas::commands::general_transaction::{
     create_transfer_in, delete_general_transaction_in, update_general_transaction_in, CreateTransferRequest,
     TransferCost, UpdateGeneralTransactionRequest,
 };
-use crate::commands::general_transaction_category::list_categories_view;
+use crate::financas::commands::general_transaction_category::list_categories_view;
 use crate::test_support::{
     asset, asset_in, bank_account, bank_account_in, cash_in, memory_db, portfolio, trade, workspace,
 };
@@ -1711,7 +1711,7 @@ async fn the_reference_does_not_change_balances() {
     let ars = bank_account_in(&db, ws.id, "Banco Nación", "ARS").await;
     cash_in(&db, ws.id, brl.id, 1000.0, "2026-01-01").await;
     create_transfer_in(&db, transfer_request(ws.id, brl.id, ars.id, 200.0, 36000.0)).await.unwrap();
-    let balance_of = |accounts: &[crate::commands::bank_account::BankAccountView], id: i32| {
+    let balance_of = |accounts: &[crate::financas::commands::bank_account::BankAccountView], id: i32| {
         accounts.iter().find(|a| a.id == id).unwrap().balance
     };
     let without = list_bank_accounts_view(&db, ws.id).await.unwrap();
@@ -1742,7 +1742,7 @@ async fn deleting_a_transfer_removes_the_reference() {
 }
 
 // Taxa de referência do spread: sugerida do histórico já coletado, só com ponto a até 3 dias.
-use crate::commands::general_transaction::suggest_fx_reference_in;
+use crate::financas::commands::general_transaction::suggest_fx_reference_in;
 
 #[tokio::test]
 async fn a_fx_reference_comes_from_the_history_of_the_pair() {
@@ -2213,7 +2213,7 @@ async fn an_account_without_an_exchange_rate_stays_out_of_the_total() {
 
 #[tokio::test]
 async fn the_transaction_list_carries_the_account_currency_and_the_value_in_the_base() {
-    use crate::commands::general_transaction::list_transactions_view;
+    use crate::financas::commands::general_transaction::list_transactions_view;
     let db = memory_db().await;
     let ws = workspace(&db, "Abroad").await;
     let usd = bank_account_in(&db, ws.id, "Chase", "USD").await;
@@ -2515,7 +2515,7 @@ async fn a_database_without_runs_is_due_for_the_first_ingestion() {
 
 #[tokio::test]
 async fn the_tax_is_only_paid_from_a_brl_account() {
-    use crate::commands::tax_payment::{mark_tax_paid_in, MarkTaxPaidRequest};
+    use crate::financas::commands::tax_payment::{mark_tax_paid_in, MarkTaxPaidRequest};
     use crate::entity::{general_transaction, tax_payments};
 
     let db = memory_db().await;
@@ -2550,7 +2550,7 @@ async fn the_tax_is_only_paid_from_a_brl_account() {
 
 #[tokio::test]
 async fn crypto_tax_is_assessed_apart_and_its_darf_is_paid_apart_from_the_exchange_one() {
-    use crate::commands::tax_payment::{mark_tax_paid_in, MarkTaxPaidRequest};
+    use crate::financas::commands::tax_payment::{mark_tax_paid_in, MarkTaxPaidRequest};
     use crate::entity::{general_transaction, tax_payments};
 
     let db = memory_db().await;
@@ -4125,8 +4125,8 @@ async fn a_redemption_without_its_position_is_refused_instead_of_going_negative(
 // Conciliação do saldo pelo saldo real do banco (Fase 35, entrega 9)
 // ---------------------------------------------------------------------------
 
-fn reconcile(account_id: i32, bank_balance: f64, date: &str) -> crate::commands::balance_reconciliation::ReconcileRequest {
-    crate::commands::balance_reconciliation::ReconcileRequest {
+fn reconcile(account_id: i32, bank_balance: f64, date: &str) -> crate::financas::commands::balance_reconciliation::ReconcileRequest {
+    crate::financas::commands::balance_reconciliation::ReconcileRequest {
         bank_account_id: account_id,
         bank_balance,
         date: date.to_string(),
@@ -4136,8 +4136,8 @@ fn reconcile(account_id: i32, bank_balance: f64, date: &str) -> crate::commands:
 
 #[tokio::test]
 async fn a_balance_adjustment_books_the_difference_up_or_down_and_never_counts_as_yield() {
-    use crate::commands::balance_reconciliation::{confirm_balance_reconciliation_in, ADJUSTMENT_NOTE_PREFIX};
-    use crate::commands::bank_account::balance_on;
+    use crate::financas::commands::balance_reconciliation::{confirm_balance_reconciliation_in, ADJUSTMENT_NOTE_PREFIX};
+    use crate::financas::commands::bank_account::balance_on;
     let db = memory_db().await;
     let (_, account) = porquinho_with_flows(&db).await; // saldo do ledger em 31/03: 600
     let adjust = |balance: f64, date: &str| {
@@ -4165,7 +4165,7 @@ async fn a_balance_adjustment_books_the_difference_up_or_down_and_never_counts_a
 
 /// Conta com 1.000 aplicados em 01/03 e 400 resgatados em 10/03 (saldo do ledger: 600, sem rendimento).
 async fn porquinho_with_flows(db: &sea_orm::DatabaseConnection) -> (crate::entity::workspace::Model, crate::entity::bank_account::Model) {
-    use crate::commands::general_transaction::{create_general_transaction_in, CreateGeneralTransactionRequest};
+    use crate::financas::commands::general_transaction::{create_general_transaction_in, CreateGeneralTransactionRequest};
     let ws = workspace(db, "Family").await;
     let account = bank_account(db, ws.id, "Porquinho").await;
     cash_in(db, ws.id, account.id, 1000.0, "2026-03-01").await;
@@ -4188,8 +4188,8 @@ async fn porquinho_with_flows(db: &sea_orm::DatabaseConnection) -> (crate::entit
 
 #[tokio::test]
 async fn reconciling_with_the_bank_balance_books_the_missing_yield_once() {
-    use crate::commands::balance_reconciliation::{confirm_balance_reconciliation_in, preview_balance_reconciliation_in};
-    use crate::commands::bank_account::balance_on;
+    use crate::financas::commands::balance_reconciliation::{confirm_balance_reconciliation_in, preview_balance_reconciliation_in};
+    use crate::financas::commands::bank_account::balance_on;
     let db = memory_db().await;
     let (_, account) = porquinho_with_flows(&db).await;
 
@@ -4210,7 +4210,7 @@ async fn reconciling_with_the_bank_balance_books_the_missing_yield_once() {
 
 #[tokio::test]
 async fn a_yield_already_approved_from_the_b3_file_is_not_counted_again() {
-    use crate::commands::balance_reconciliation::preview_balance_reconciliation_in;
+    use crate::financas::commands::balance_reconciliation::preview_balance_reconciliation_in;
     let db = memory_db().await;
     let (ws, account) = porquinho_with_flows(&db).await;
     // Rendimento de um resgate que a B3 explicou e que o dono já aprovou: está no ledger.
@@ -4222,7 +4222,7 @@ async fn a_yield_already_approved_from_the_b3_file_is_not_counted_again() {
 
 #[tokio::test]
 async fn the_ledger_balance_is_taken_at_the_chosen_date() {
-    use crate::commands::balance_reconciliation::preview_balance_reconciliation_in;
+    use crate::financas::commands::balance_reconciliation::preview_balance_reconciliation_in;
     let db = memory_db().await;
     let (_, account) = porquinho_with_flows(&db).await;
 
@@ -4233,7 +4233,7 @@ async fn the_ledger_balance_is_taken_at_the_chosen_date() {
 
 #[tokio::test]
 async fn a_bank_balance_below_the_ledger_a_future_date_or_a_bad_balance_are_refused() {
-    use crate::commands::balance_reconciliation::confirm_balance_reconciliation_in;
+    use crate::financas::commands::balance_reconciliation::confirm_balance_reconciliation_in;
     let db = memory_db().await;
     let (_, account) = porquinho_with_flows(&db).await;
 
@@ -4303,7 +4303,7 @@ async fn porquinho_for_estimate(db: &sea_orm::DatabaseConnection) -> (crate::ent
 
 #[tokio::test]
 async fn the_estimate_queues_a_yield_for_the_redemption_and_approving_it_leaves_the_principal_in_the_account() {
-    use crate::commands::bank_account::balance_on;
+    use crate::financas::commands::bank_account::balance_on;
     use crate::importacao::fixed_income_io::{confirm_yield_pending_in, EditedYield, YieldPayload};
     use crate::importacao::porquinho_estimate::stage_porquinho_yield_estimate_in;
     let db = memory_db().await;
@@ -4373,7 +4373,7 @@ async fn running_the_estimate_twice_leaves_one_item_in_the_queue() {
 
 #[tokio::test]
 async fn a_reconciliation_yield_does_not_mark_its_day_as_covered() {
-    use crate::commands::balance_reconciliation::{confirm_balance_reconciliation_in, ReconcileRequest};
+    use crate::financas::commands::balance_reconciliation::{confirm_balance_reconciliation_in, ReconcileRequest};
     use crate::importacao::porquinho_estimate::stage_porquinho_yield_estimate_in;
     let db = memory_db().await;
     let (_, account) = porquinho_for_estimate(&db).await;
