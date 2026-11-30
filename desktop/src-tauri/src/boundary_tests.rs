@@ -106,14 +106,13 @@ impl Domain {
 
 /// Quem é de qual domínio, na mesma forma de `OWNED`. Fonte: `project/MODULES.md` (Sessões 408 e 409).
 const DOMAIN_OF: &[(Domain, Prefix)] = &[
+    (Domain::Carteira, &["carteira"]),
     (Domain::Carteira, &["commands", "asset"]),
     (Domain::Carteira, &["commands", "currency"]),
     (Domain::Carteira, &["commands", "custodia"]),
     (Domain::Carteira, &["commands", "dividend_suggestion"]),
     (Domain::Carteira, &["commands", "fund"]),
     (Domain::Carteira, &["commands", "offshore"]),
-    (Domain::Carteira, &["commands", "option_position"]),
-    (Domain::Carteira, &["commands", "options"]),
     (Domain::Carteira, &["commands", "pension"]),
     (Domain::Carteira, &["commands", "portfolio"]),
     (Domain::Carteira, &["commands", "portfolio_summary"]),
@@ -127,8 +126,6 @@ const DOMAIN_OF: &[(Domain, Prefix)] = &[
     (Domain::Carteira, &["domain", "cost_basis"]),
     (Domain::Carteira, &["domain", "currency_conversion"]),
     (Domain::Carteira, &["domain", "dividend_suggestion"]),
-    (Domain::Carteira, &["domain", "option_payoff"]),
-    (Domain::Carteira, &["domain", "option_position"]),
     (Domain::Carteira, &["domain", "position_pricing"]),
     (Domain::Carteira, &["domain", "proventos"]),
     (Domain::Carteira, &["domain", "tax"]),
