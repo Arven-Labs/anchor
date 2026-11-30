@@ -353,4 +353,45 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
     );
     expect(await byId("transfer-reference").getValue()).toBe("190");
   });
+
+  // A referência gravada na transferência aparece como spread estimado na linha da lista (só informação: o saldo
+  // não muda). Estes testes gravam de verdade e ficam por último; cada um usa a própria referência.
+  async function spreadTexts() {
+    return Promise.all((await elementsOf('[data-testid="transfer-row-spread"]')).map((el) => el.getText()));
+  }
+
+  async function saveSpreadTransfer(args) {
+    await fillSpreadTransfer(args);
+    await byId("transfer-submit").click();
+  }
+
+  it("gravar com a referência digitada mostra o spread estimado na linha, e só na linha que a tem", async () => {
+    await saveSpreadTransfer({ out: "200", incoming: "36000", reference: "190" });
+    await browser.waitUntil(async () => (await spreadTexts()).some((t) => t.startsWith("Estimated spread 5.26%")), {
+      timeout: 10000,
+      timeoutMsg: "a linha da nova transferência deveria mostrar 'Estimated spread 5.26%' (1 − 180/190)",
+    });
+    // As transferências dos testes anteriores foram gravadas sem referência: nenhuma delas mostra spread.
+    expect((await spreadTexts()).length).toBe(1);
+    expect((await elementsOf('[data-testid="transfer-row"]')).length).toBeGreaterThan(1);
+  });
+
+  it("a referência gravada é a que foi digitada naquela transferência", async () => {
+    await saveSpreadTransfer({ out: "200", incoming: "36000", reference: "180" });
+    // Mesmos valores, outra referência: efetiva 180 contra 180 é 0,00%, e a linha anterior segue com 5,26%.
+    await browser.waitUntil(async () => (await spreadTexts()).some((t) => t.startsWith("Estimated spread 0.00%")), {
+      timeout: 10000,
+      timeoutMsg: "a nova linha deveria mostrar 'Estimated spread 0.00%' (referência 180)",
+    });
+    expect((await spreadTexts()).some((t) => t.startsWith("Estimated spread 5.26%"))).toBe(true);
+  });
+
+  it("recebido acima da referência aparece como melhor que a referência, sem sinal de menos", async () => {
+    await saveSpreadTransfer({ out: "200", incoming: "40000", reference: "190" });
+    // Efetiva 200 contra 190: 1 − 200/190 = −5,26%.
+    await browser.waitUntil(
+      async () => (await spreadTexts()).some((t) => t.startsWith("Better than the reference by 5.26%")),
+      { timeout: 10000, timeoutMsg: "a linha deveria mostrar 'Better than the reference by 5.26%'" },
+    );
+  });
 });

@@ -208,6 +208,10 @@ pub struct CreateTransferRequest {
     /// além de `valor_saida`. Vazio por padrão: quem não manda o campo segue como antes.
     #[serde(default)]
     pub costs: Vec<TransferCost>,
+    /// Taxa de referência usada para estimar o spread (destino por 1 de origem), só entre moedas
+    /// diferentes. Informação: fica gravada na perna de saída e não muda nenhum saldo.
+    #[serde(default)]
+    pub fx_reference: Option<f64>,
 }
 
 /// Um custo digitado pelo usuário, na moeda da conta de origem.

@@ -20,6 +20,10 @@ pub struct Model {
     // Fase 19 — as duas linhas de uma transferência entre contas compartilham
     // este valor (o `id` da linha de saída); linha comum fica `None`.
     pub transfer_id: Option<i32>,
+    // Taxa de referência do câmbio usada para estimar o spread de uma transferência entre moedas
+    // (destino por 1 de origem). Só na perna de saída; `None` nas demais linhas.
+    #[sea_orm(column_type = "Double", nullable)]
+    pub fx_reference_rate: Option<f64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

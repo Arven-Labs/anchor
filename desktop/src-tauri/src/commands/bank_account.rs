@@ -361,6 +361,7 @@ mod tests {
             notes: None,
             created_at: "2026-08-09T00:00:00Z".to_string(),
             transfer_id: None,
+            fx_reference_rate: None,
         }
     }
 
