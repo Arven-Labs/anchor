@@ -67,7 +67,7 @@ const ALLOWED_OUT: &[(Leaf, Prefix)] = &[
 
 /// As únicas portas de entrada: (arquivo de fora, o que ele pode importar de uma folha).
 const ALLOWED_IN: &[(&str, Prefix)] = &[
-    ("carteira/commands/property.rs", &["storage"]),
+    ("commands/property.rs", &["storage"]),
     ("commands/thesis.rs", &["storage"]),
 ];
 
