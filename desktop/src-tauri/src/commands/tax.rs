@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::transaction::{custodia_label, split_ratio, BONUS, REVERSE_SPLIT, SPLIT};
 use crate::workspace_currency::load_fx_history;
-use crate::domain::option_position as option_calc;
+use crate::carteira::domain::option_position as option_calc;
 use crate::domain::tax::assessment::{self, Assessment, OptionResult, Side, Trade};
 use crate::domain::tax::classify::{treatment, TaxTreatment};
 use crate::domain::currency_conversion::FxHistory;

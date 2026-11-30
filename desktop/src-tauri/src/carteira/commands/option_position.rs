@@ -14,7 +14,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::domain::option_position::{self as calc, CLOSE_KINDS, EXPIRED, LONG, SHORT};
+use crate::carteira::domain::option_position::{self as calc, CLOSE_KINDS, EXPIRED, LONG, SHORT};
 use crate::entity::{option_position, portfolio};
 use crate::error::AppError;
 use crate::finance_core::b3_options::{self, OptionsMarket};
@@ -161,10 +161,10 @@ pub async fn create_option_positions_in(
     if request.legs.is_empty() {
         return Err(invalid("add at least one option leg"));
     }
-    if request.legs.len() > crate::domain::option_payoff::MAX_LEGS {
+    if request.legs.len() > crate::carteira::domain::option_payoff::MAX_LEGS {
         return Err(invalid(format!(
             "at most {} legs can be saved at once",
-            crate::domain::option_payoff::MAX_LEGS
+            crate::carteira::domain::option_payoff::MAX_LEGS
         )));
     }
 

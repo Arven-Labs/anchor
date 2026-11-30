@@ -5,6 +5,7 @@ use tauri::Manager;
 mod alert_checker;
 mod arweave;
 mod backup;
+mod carteira;
 mod collection;
 mod commands;
 mod financas;
@@ -248,16 +249,16 @@ pub fn run() {
             commands::dividend_suggestion::discard_dividend_suggestion,
             commands::cvm_notice::list_cvm_dividend_notices,
             commands::company_filings::list_company_filings,
-            commands::options::list_option_chain,
-            commands::options::get_option_greeks,
-            commands::options::simulate_option_strategy,
-            commands::option_position::create_option_position,
-            commands::option_position::list_option_positions,
-            commands::option_position::close_option_position,
-            commands::option_position::delete_option_position,
-            commands::option_position::get_option_marks,
-            commands::option_position::set_option_position_net_worth,
-            commands::option_position::create_option_positions,
+            carteira::commands::options::list_option_chain,
+            carteira::commands::options::get_option_greeks,
+            carteira::commands::options::simulate_option_strategy,
+            carteira::commands::option_position::create_option_position,
+            carteira::commands::option_position::list_option_positions,
+            carteira::commands::option_position::close_option_position,
+            carteira::commands::option_position::delete_option_position,
+            carteira::commands::option_position::get_option_marks,
+            carteira::commands::option_position::set_option_position_net_worth,
+            carteira::commands::option_position::create_option_positions,
             commands::proventos::get_proventos_summary,
             commands::profitability::get_portfolio_profitability,
             commands::profitability::get_profitability_comparison,

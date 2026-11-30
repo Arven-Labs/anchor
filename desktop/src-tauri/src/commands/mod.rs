@@ -11,8 +11,6 @@ pub mod dcf;
 pub mod company_filings;
 pub mod cvm_notice;
 pub mod dividend_suggestion;
-pub mod option_position;
-pub mod options;
 pub mod fii;
 pub mod gordon;
 pub mod graham;

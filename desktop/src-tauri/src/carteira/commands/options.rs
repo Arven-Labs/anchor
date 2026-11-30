@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use chrono::{NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::domain::option_payoff::{self, Leg, StrategyAnalysis};
+use crate::carteira::domain::option_payoff::{self, Leg, StrategyAnalysis};
 use crate::error::AppError;
 use crate::finance_api::client::{self, OptionSeriesPoint};
 use crate::finance_core::b3_options::OptionStyle;
@@ -282,7 +282,7 @@ mod tests {
         assert!(build_chain(&[], date(2026, 10, 17)).is_empty());
     }
 
-    // Ao vivo (rede, ~2 min na primeira carga): `cargo test --lib -- --ignored commands::options`.
+    // Ao vivo (rede, ~2 min na primeira carga): `cargo test --lib -- --ignored carteira::commands::options`.
     #[tokio::test]
     #[ignore]
     async fn live_option_chain_for_petr4() {

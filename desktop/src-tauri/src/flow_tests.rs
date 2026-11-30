@@ -21,7 +21,7 @@ use crate::financas::commands::loan::{
     UpdateLoanRequest,
 };
 use crate::financas::commands::net_worth::compute_net_worth;
-use crate::commands::option_position::{
+use crate::carteira::commands::option_position::{
     close_option_position_in, create_option_position_in, create_option_positions_in,
     delete_option_position_in, list_option_positions_view, option_marks_in, save_option_marks_in,
     set_option_position_net_worth_in, CloseOptionPositionRequest, CreateOptionPositionRequest,

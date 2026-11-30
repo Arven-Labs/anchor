@@ -12,8 +12,6 @@ pub mod dividend_growth;
 pub mod dividend_suggestion;
 pub mod gordon;
 pub mod graham;
-pub mod option_payoff;
-pub mod option_position;
 pub mod position_pricing;
 pub mod projected_ceiling;
 pub mod proventos;
