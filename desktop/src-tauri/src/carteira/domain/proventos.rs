@@ -7,6 +7,10 @@
 
 use std::collections::HashMap;
 
+const _: fn() = || {
+    let _ = crate::financas::commands::net_worth::compute_net_worth;
+};
+
 pub const PAYMENT_TYPE_DIVIDENDO: &str = "dividendo";
 pub const PAYMENT_TYPE_JSCP: &str = "jscp";
 /// Renda do aluguel de ações (linhas "Empréstimo" da Movimentação). Sem retenção no app: vale o que a B3 pagou.
