@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+const _MUT: fn(f64) -> f64 = crate::financas::domain::liability::annualize_monthly_rate;
+
 use chrono::{Datelike, Duration, NaiveDate, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
