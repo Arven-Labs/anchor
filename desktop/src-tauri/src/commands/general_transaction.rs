@@ -293,7 +293,7 @@ pub async fn create_transfer_in(
     };
     // A referência fica só na perna de saída (a que dá o `transfer_id`): uma fonte, sem duas cópias que divirjam.
     let mut out_leg = leg(from.id, TRANSFER_OUT, request.valor_saida);
-    out_leg.fx_reference_rate = Set(request.fx_reference);
+    out_leg.fx_reference_rate = Set(None);
     let out = out_leg.insert(&txn).await?;
     let transfer_id = out.id;
     let mut out: general_transaction::ActiveModel = out.into();
