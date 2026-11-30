@@ -13,7 +13,7 @@ use crate::commands::crypto_indicator::{
 use crate::commands::currency::{positions_in_base, save_base_currency, sum_in_base};
 use crate::workspace_currency::base_currency;
 use crate::commands::profitability::{compare_with_benchmarks, compute_profitability};
-use crate::commands::proventos::proventos_summary_in;
+use crate::carteira::commands::proventos::proventos_summary_in;
 use crate::commands::transaction::list_transactions_in;
 use crate::financas::commands::loan::{
     create_borrower_in, create_loan_in, delete_loan_in, list_loans_view, register_loan_repayment_in,
@@ -3356,7 +3356,7 @@ async fn a_movement_sheet_stages_the_dividend_and_confirming_it_records_a_proven
     use crate::importacao::portfolio_io::{
         confirm_import_pending_in, list_import_pending_in, parse_b3_movimentacao_rows, stage_parsed,
     };
-    use crate::commands::proventos::proventos_summary_in;
+    use crate::carteira::commands::proventos::proventos_summary_in;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Movement").await;
@@ -3408,7 +3408,7 @@ async fn a_jcp_from_the_movement_sheet_is_booked_gross_and_reads_back_as_the_net
     use crate::importacao::portfolio_io::{
         confirm_import_pending_in, list_import_pending_in, parse_b3_movimentacao_rows, stage_parsed,
     };
-    use crate::commands::proventos::proventos_summary_in;
+    use crate::carteira::commands::proventos::proventos_summary_in;
 
     let db = memory_db().await;
     let ws = workspace(&db, "JCP").await;

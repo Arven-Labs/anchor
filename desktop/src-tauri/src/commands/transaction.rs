@@ -13,7 +13,7 @@ use crate::workspace_currency::{base_currency, load_fx_history};
 use crate::domain::cost_basis::{self, EventKind};
 use crate::domain::position_pricing::{self, PricingResult};
 use crate::domain::tax::classify::{treatment, TaxTreatment};
-use crate::domain::proventos::{
+use crate::carteira::domain::proventos::{
     PAYMENT_TYPE_ALUGUEL, PAYMENT_TYPE_DIVIDENDO, PAYMENT_TYPE_JSCP, PAYMENT_TYPE_REEMBOLSO,
 };
 use crate::domain::transaction_ledger::{self, LedgerEntry};

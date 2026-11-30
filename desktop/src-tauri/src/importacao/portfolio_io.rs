@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::currency::workspace_of_portfolio;
 use crate::commands::tax::load_rule_set;
-use crate::domain::proventos::{
+use crate::carteira::domain::proventos::{
     jscp_gross_from_net, PAYMENT_TYPE_ALUGUEL, PAYMENT_TYPE_DIVIDENDO, PAYMENT_TYPE_REEMBOLSO,
 };
 use crate::domain::tax::rules::{RuleSet, JCP_IRRF_RATE};

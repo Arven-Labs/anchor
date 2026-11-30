@@ -4,7 +4,7 @@ use chrono::{Duration, NaiveDate, Utc};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use serde::Serialize;
 
-use crate::domain::dividend_suggestion::{quantity_held_by, LedgerRow};
+use crate::carteira::domain::dividend_suggestion::{quantity_held_by, LedgerRow};
 use crate::entity::{assets, portfolio, transactions};
 use crate::error::AppError;
 use crate::finance_api::{client, skip_not_found};
