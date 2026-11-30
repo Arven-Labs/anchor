@@ -255,7 +255,7 @@ pub async fn create_transfer_in(
         return Err(AppError::InvalidInput("choose two different accounts".to_string()));
     }
     if let Some(reference) = request.fx_reference {
-        if !reference.is_finite() || reference <= 0.0 {
+        if !reference.is_finite() || reference < 0.0 {
             return Err(AppError::InvalidInput("fx_reference must be positive".to_string()));
         }
     }
