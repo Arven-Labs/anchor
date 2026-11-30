@@ -1635,10 +1635,7 @@ async fn invalid_transfers_are_rejected_and_a_transfer_cannot_be_edited() {
 }
 
 // Referência de câmbio gravada na transferência (só informação: o spread já está em `valor_entrada`).
-async fn all_general_rows(db: &sea_orm::DatabaseConnection) -> Vec<crate::entity::general_transaction::Model> {
-    crate::entity::general_transaction::Entity::find().all(db).await.unwrap()
-}
-
+// `all_general_rows` é o helper que já existe mais abaixo neste arquivo.
 #[tokio::test]
 async fn a_cross_currency_transfer_keeps_its_reference_on_the_out_leg() {
     let db = memory_db().await;
