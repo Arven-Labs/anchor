@@ -6,8 +6,8 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::domain::dividend_suggestion::{quantity_held_by, within_tolerance, LedgerRow};
-use crate::domain::proventos::{PAYMENT_TYPE_DIVIDENDO, PAYMENT_TYPE_JSCP};
+use crate::carteira::domain::dividend_suggestion::{quantity_held_by, within_tolerance, LedgerRow};
+use crate::carteira::domain::proventos::{PAYMENT_TYPE_DIVIDENDO, PAYMENT_TYPE_JSCP};
 use crate::entity::{
     assets, portfolio, stock_dividend_payments, suggested_dividends, transactions,
 };
