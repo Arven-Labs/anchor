@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::currency::rates_for;
 use crate::workspace_currency::DEFAULT_BASE_CURRENCY;
 use crate::commands::profitability::compute_profitability;
-use crate::domain::liability::{
+use crate::financas::domain::liability::{
     annualize_monthly_rate, compute_installments, compute_outstanding_balance, AmortizationSystem,
 };
 use crate::domain::twr::trailing_twelve_month_pct;
@@ -213,7 +213,7 @@ pub async fn list_liabilities(
     list_liabilities_view(db.inner(), workspace_id).await
 }
 
-// Extraída pra ser reaproveitada por `commands::net_worth::get_net_worth_summary`
+// Extraída pra ser reaproveitada por `financas::commands::net_worth::get_net_worth_summary`
 // (Fase 12), mesmo precedente de `commands::transaction::compute_positions`
 // (Fase 13.1) — evita duplicar a soma de saldo devedor.
 pub async fn list_liabilities_view(
