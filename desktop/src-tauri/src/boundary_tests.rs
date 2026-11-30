@@ -153,17 +153,7 @@ const DOMAIN_OF: &[(Domain, Prefix)] = &[
     (Domain::Carteira, &["entity", "transactions"]),
     (Domain::Carteira, &["entity", "watchlist_items"]),
     (Domain::Carteira, &["entity", "watchlists"]),
-    (Domain::Financas, &["commands", "balance_reconciliation"]),
-    (Domain::Financas, &["commands", "bank_account"]),
-    (Domain::Financas, &["commands", "general_transaction"]),
-    (Domain::Financas, &["commands", "general_transaction_category"]),
-    (Domain::Financas, &["commands", "liability"]),
-    (Domain::Financas, &["commands", "loan"]),
-    (Domain::Financas, &["commands", "net_worth"]),
-    (Domain::Financas, &["commands", "tax_payment"]),
-    (Domain::Financas, &["domain", "liability"]),
-    (Domain::Financas, &["domain", "loan"]),
-    (Domain::Financas, &["domain", "net_worth"]),
+    (Domain::Financas, &["financas"]),
     (Domain::Financas, &["entity", "bank_account"]),
     (Domain::Financas, &["entity", "borrower"]),
     (Domain::Financas, &["entity", "general_transaction"]),
@@ -522,13 +512,13 @@ mod tests {
 
     #[test]
     fn carteira_file_importing_financas_is_flagged_through_command_entity_and_domain() {
-        let by_command = [file("commands/tax.rs", "use crate::commands::tax_payment::mark_tax_paid;\n")];
+        let by_command = [file("commands/tax.rs", "use crate::financas::commands::tax_payment::mark_tax_paid;\n")];
         assert!(found(&by_command).contains("commands/tax.rs: forbidden edge: carteira -> financas"), "{}", found(&by_command));
 
         let by_entity = [file("commands/asset.rs", "use crate::entity::bank_account;\n")];
         assert!(found(&by_entity).contains("commands/asset.rs: forbidden edge: carteira -> financas"), "{}", found(&by_entity));
 
-        let by_domain = [file("domain/twr.rs", "use crate::domain::net_worth::NetWorth;\n")];
+        let by_domain = [file("domain/twr.rs", "use crate::financas::domain::net_worth::NetWorth;\n")];
         assert!(found(&by_domain).contains("domain/twr.rs: forbidden edge: carteira -> financas"), "{}", found(&by_domain));
 
         let in_a_brace_list = [file("commands/transaction.rs", "use crate::entity::{assets, loan};\n")];
@@ -537,7 +527,7 @@ mod tests {
 
     #[test]
     fn financas_file_importing_carteira_passes() {
-        let files = [file("commands/net_worth.rs", "use crate::commands::tax::PAYMENT_KIND_DARF;\nuse crate::entity::transactions;\n")];
+        let files = [file("financas/commands/net_worth.rs", "use crate::commands::tax::PAYMENT_KIND_DARF;\nuse crate::entity::transactions;\n")];
         assert_eq!(found(&files), "");
     }
 
@@ -549,15 +539,15 @@ mod tests {
         let from_mercado = [file("finance_api/yahoo.rs", "use crate::importacao::portfolio_io::class_tax_hint;\n")];
         assert!(found(&from_mercado).contains("finance_api/yahoo.rs: forbidden edge: depends on importacao"), "{}", found(&from_mercado));
 
-        let from_financas = [file("commands/loan.rs", "use crate::entity::import_pending;\n")];
-        assert!(found(&from_financas).contains("commands/loan.rs: forbidden edge: depends on importacao"), "{}", found(&from_financas));
+        let from_financas = [file("financas/commands/loan.rs", "use crate::entity::import_pending;\n")];
+        assert!(found(&from_financas).contains("financas/commands/loan.rs: forbidden edge: depends on importacao"), "{}", found(&from_financas));
     }
 
     #[test]
     fn importacao_file_importing_carteira_and_financas_passes() {
         let files = [file(
             "importacao/portfolio_io.rs",
-            "use crate::commands::transaction::compute_positions;\nuse crate::commands::bank_account::list_bank_accounts;\nuse crate::entity::import_pending;\n",
+            "use crate::commands::transaction::compute_positions;\nuse crate::financas::commands::bank_account::list_bank_accounts;\nuse crate::entity::import_pending;\n",
         )];
         assert_eq!(found(&files), "");
     }
@@ -571,7 +561,7 @@ mod tests {
         ];
         assert_eq!(found(&registration), "");
 
-        let comment = [file("commands/tax.rs", "// veja crate::commands::tax_payment::mark_tax_paid\nfn run() {}\n")];
+        let comment = [file("commands/tax.rs", "// veja crate::financas::commands::tax_payment::mark_tax_paid\nfn run() {}\n")];
         assert_eq!(found(&comment), "");
 
         let test_code = [file("commands/dcf.rs", "fn run() {}\n#[cfg(test)]\nmod tests {\n    use crate::importacao::statement_io::Row;\n}\n")];
