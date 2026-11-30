@@ -153,7 +153,6 @@ const DOMAIN_OF: &[(Domain, Prefix)] = &[
     (Domain::Carteira, &["entity", "transactions"]),
     (Domain::Carteira, &["entity", "watchlist_items"]),
     (Domain::Carteira, &["entity", "watchlists"]),
-    (Domain::Financas, &["financas"]),
     (Domain::Financas, &["entity", "bank_account"]),
     (Domain::Financas, &["entity", "borrower"]),
     (Domain::Financas, &["entity", "general_transaction"]),
