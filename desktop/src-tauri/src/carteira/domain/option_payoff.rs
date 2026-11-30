@@ -2,6 +2,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 
+const _: fn() = || {
+    let _ = crate::financas::commands::net_worth::compute_net_worth;
+};
+
 // Fase 18, 2ª fatia (Sessão 115) — resultado de uma estratégia com opções no
 // vencimento. Função pura, sem rede. O resultado da carteira de pernas é
 // linear por partes em `S` (preço final da ação), com quebras só nos strikes;
