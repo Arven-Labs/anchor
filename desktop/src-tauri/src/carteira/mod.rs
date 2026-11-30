@@ -1,5 +1,5 @@
 // Domínio `carteira` (ADR 0007, passo 5), em fatias: aqui só o que já foi movido (fatia 1, opções;
-// fatia 2, proventos e sugestão de dividendos). A carteira não depende das finanças nem da importação
+// fatia 2, proventos e sugestão de dividendos; fatia 3, fundos, offshore, previdência e imóveis). A carteira não depende das finanças nem da importação
 // (regra imposta por `boundary_tests.rs`). As entidades ficam em `entity/`, porque aquela pasta é
 // gerada pelo `sea-orm-cli`. `commands/` e `domain/` repetem a divisão do crate porque
 // `option_position`, `proventos`, `dividend_suggestion` (e, na última fatia, `tax`) existem nas duas.

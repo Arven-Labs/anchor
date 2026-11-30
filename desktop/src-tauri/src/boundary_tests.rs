@@ -67,7 +67,7 @@ const ALLOWED_OUT: &[(Leaf, Prefix)] = &[
 
 /// As únicas portas de entrada: (arquivo de fora, o que ele pode importar de uma folha).
 const ALLOWED_IN: &[(&str, Prefix)] = &[
-    ("commands/property.rs", &["storage"]),
+    ("carteira/commands/property.rs", &["storage"]),
     ("commands/thesis.rs", &["storage"]),
 ];
 
@@ -110,13 +110,9 @@ const DOMAIN_OF: &[(Domain, Prefix)] = &[
     (Domain::Carteira, &["commands", "asset"]),
     (Domain::Carteira, &["commands", "currency"]),
     (Domain::Carteira, &["commands", "custodia"]),
-    (Domain::Carteira, &["commands", "fund"]),
-    (Domain::Carteira, &["commands", "offshore"]),
-    (Domain::Carteira, &["commands", "pension"]),
     (Domain::Carteira, &["commands", "portfolio"]),
     (Domain::Carteira, &["commands", "portfolio_summary"]),
     (Domain::Carteira, &["commands", "profitability"]),
-    (Domain::Carteira, &["commands", "property"]),
     (Domain::Carteira, &["commands", "tax"]),
     (Domain::Carteira, &["commands", "transaction"]),
     (Domain::Carteira, &["commands", "watchlist"]),
@@ -399,7 +395,7 @@ mod tests {
     #[test]
     fn only_the_listed_entry_points_may_use_storage() {
         let allowed = [
-            file("commands/property.rs", "let p = crate::storage::resolve_active_provider(&app, db).await?;\n"),
+            file("carteira/commands/property.rs", "let p = crate::storage::resolve_active_provider(&app, db).await?;\n"),
             file("commands/thesis.rs", "let p = crate::storage::resolve_active_provider(&app, db).await?;\n"),
         ];
         assert_eq!(found(&allowed), "");
@@ -614,6 +610,10 @@ mod tests {
             ("commands", "dividend_suggestion"),
             ("domain", "proventos"),
             ("domain", "dividend_suggestion"),
+            ("commands", "fund"),
+            ("commands", "offshore"),
+            ("commands", "pension"),
+            ("commands", "property"),
         ];
         for (section, name) in moved {
             assert!(src.join(format!("carteira/{section}/{name}.rs")).exists(), "carteira/{section}/{name}.rs is missing");

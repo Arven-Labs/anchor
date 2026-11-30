@@ -21,7 +21,7 @@ use crate::domain::tax::assessment::{self, Assessment, OptionResult, Side, Trade
 use crate::domain::tax::classify::{treatment, TaxTreatment};
 use crate::domain::currency_conversion::FxHistory;
 use crate::domain::ptax::{PtaxSeries, RateKind, RateSource};
-use crate::commands::offshore as offshore_cmd;
+use crate::carteira::commands::offshore as offshore_cmd;
 use crate::domain::tax::foreign;
 use crate::domain::tax::offshore;
 use crate::domain::tax::offshore_capital;
