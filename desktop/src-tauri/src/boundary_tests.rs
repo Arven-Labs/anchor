@@ -110,7 +110,6 @@ const DOMAIN_OF: &[(Domain, Prefix)] = &[
     (Domain::Carteira, &["commands", "asset"]),
     (Domain::Carteira, &["commands", "currency"]),
     (Domain::Carteira, &["commands", "custodia"]),
-    (Domain::Carteira, &["commands", "dividend_suggestion"]),
     (Domain::Carteira, &["commands", "fund"]),
     (Domain::Carteira, &["commands", "offshore"]),
     (Domain::Carteira, &["commands", "pension"]),
@@ -118,16 +117,13 @@ const DOMAIN_OF: &[(Domain, Prefix)] = &[
     (Domain::Carteira, &["commands", "portfolio_summary"]),
     (Domain::Carteira, &["commands", "profitability"]),
     (Domain::Carteira, &["commands", "property"]),
-    (Domain::Carteira, &["commands", "proventos"]),
     (Domain::Carteira, &["commands", "tax"]),
     (Domain::Carteira, &["commands", "transaction"]),
     (Domain::Carteira, &["commands", "watchlist"]),
     (Domain::Carteira, &["domain", "calendar"]),
     (Domain::Carteira, &["domain", "cost_basis"]),
     (Domain::Carteira, &["domain", "currency_conversion"]),
-    (Domain::Carteira, &["domain", "dividend_suggestion"]),
     (Domain::Carteira, &["domain", "position_pricing"]),
-    (Domain::Carteira, &["domain", "proventos"]),
     (Domain::Carteira, &["domain", "tax"]),
     (Domain::Carteira, &["domain", "transaction_ledger"]),
     (Domain::Carteira, &["domain", "twr"]),
@@ -600,6 +596,30 @@ mod tests {
         for (rel, prefix) in ALLOWED_IN {
             assert!(src.join(rel).exists(), "entry point `{rel}` does not exist");
             assert!(exists(prefix), "`{}` does not exist in src/", prefix.join("::"));
+        }
+    }
+
+    /// O que já foi movido para `carteira/` (ADR 0007, passo 5, em fatias): o arquivo está na pasta nova,
+    /// não sobrou cópia no lugar antigo, e o vigia o reconhece como carteira. Cada fatia acrescenta as suas
+    /// linhas; na última, o teste sai junto com as linhas por arquivo da `DOMAIN_OF`.
+    #[test]
+    fn what_moved_to_carteira_lives_there_and_is_recognised() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let moved = [
+            ("commands", "options"),
+            ("commands", "option_position"),
+            ("domain", "option_payoff"),
+            ("domain", "option_position"),
+            ("commands", "proventos"),
+            ("commands", "dividend_suggestion"),
+            ("domain", "proventos"),
+            ("domain", "dividend_suggestion"),
+        ];
+        for (section, name) in moved {
+            assert!(src.join(format!("carteira/{section}/{name}.rs")).exists(), "carteira/{section}/{name}.rs is missing");
+            assert!(!src.join(format!("{section}/{name}.rs")).exists(), "{section}/{name}.rs is still in the old place");
+            let path = ["carteira", section, name].map(str::to_string);
+            assert_eq!(domain_of(&path), Some(Domain::Carteira), "carteira/{section}/{name} is not recognised as carteira");
         }
     }
 }
