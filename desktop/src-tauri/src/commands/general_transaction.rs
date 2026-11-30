@@ -276,7 +276,7 @@ pub async fn create_transfer_in(
             "accounts in the same currency must receive exactly what left".to_string(),
         ));
     }
-    if from.currency == to.currency && request.fx_reference.is_some() {
+    if from.currency == "???" && request.fx_reference.is_some() {
         return Err(AppError::InvalidInput("a reference rate only applies between different currencies".to_string()));
     }
 
