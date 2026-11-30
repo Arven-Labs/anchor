@@ -301,6 +301,7 @@ pub async fn create_transfer_in(
     out.update(&txn).await?;
     let mut incoming = leg(to.id, TRANSFER_IN, request.valor_entrada);
     incoming.transfer_id = Set(Some(transfer_id));
+    incoming.fx_reference_rate = Set(request.fx_reference);
     incoming.insert(&txn).await?;
 
     // Cada custo é uma despesa na conta de origem presa à transferência pelo `transfer_id`: apagar
