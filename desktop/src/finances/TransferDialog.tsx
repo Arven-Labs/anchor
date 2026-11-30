@@ -144,7 +144,7 @@ function TransferDialog({
       transaction_date: date,
       notes: notes.trim() === "" ? null : notes,
       costs: costs.map((c) => ({ kind: c.kind, valor: Number(c.valor), notes: null })),
-      fx_reference: crossCurrency && referenceValue > 0 ? referenceValue : null,
+      fx_reference: referenceValue > 0 ? referenceValue : null,
     });
   }
 
