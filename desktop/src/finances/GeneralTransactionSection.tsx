@@ -14,6 +14,7 @@ import CategoryManagerDialog from "./CategoryManagerDialog";
 import ConvertedHint from "./ConvertedHint";
 import { useBaseCurrency } from "./useBaseCurrency";
 import TransferDialog from "./TransferDialog";
+import { transferSpread } from "./transferSpread";
 import {
   Dialog,
   DialogContent,
@@ -128,7 +129,7 @@ function GeneralTransactionSection({ workspaceId }: { workspaceId: number }) {
 
   function transferSummary(
     transferId: number,
-  ): { accounts: string; value: string; costs: string | null; notes: string | null } | null {
+  ): { accounts: string; value: string; costs: string | null; spread: string | null; notes: string | null } | null {
     const legs = legsByTransfer.get(transferId) ?? [];
     const sent = legs.find((l) => l.transaction_type === "transferencia_saida");
     const received = legs.find((l) => l.transaction_type === "transferencia_entrada");
@@ -141,12 +142,23 @@ function GeneralTransactionSection({ workspaceId }: { workspaceId: number }) {
     const costTotal = legs
       .filter((l) => l.transaction_type === "despesa")
       .reduce((sum, l) => sum + l.valor, 0);
+    // A referência de câmbio fica só na perna de saída; sem ela (transferência antiga ou na mesma moeda), sem spread.
+    const spread =
+      sent.fx_reference_rate !== null
+        ? transferSpread(sent.valor, received.valor, sent.fx_reference_rate)
+        : null;
     return {
       accounts: `${fromAccount?.nome ?? "—"} → ${toAccount?.nome ?? "—"}`,
       value:
         fromAccount?.currency === toAccount?.currency ? sentText : `${sentText} → ${receivedText}`,
       costs:
         costTotal > 0 ? `${costTotal.toFixed(2)} ${fromAccount?.currency ?? ""}`.trim() : null,
+      spread:
+        spread === null
+          ? null
+          : spread.percent >= 0
+            ? `Estimated spread ${spread.percent.toFixed(2)}%`
+            : `Better than the reference by ${Math.abs(spread.percent).toFixed(2)}%`,
       // A linha que representa o par pode ser um custo: a nota é a da perna de saída.
       notes: sent.notes,
     };
@@ -261,6 +273,11 @@ function GeneralTransactionSection({ workspaceId }: { workspaceId: number }) {
                         {transfer.costs !== null && (
                           <span className="block text-xs text-muted-foreground" data-testid="transfer-costs-total">
                             + {transfer.costs} costs
+                          </span>
+                        )}
+                        {transfer.spread !== null && (
+                          <span className="block text-xs text-muted-foreground" data-testid="transfer-row-spread">
+                            {transfer.spread}
                           </span>
                         )}
                       </TableCell>

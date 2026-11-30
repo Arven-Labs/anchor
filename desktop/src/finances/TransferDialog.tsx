@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { AppError } from "../types";
 import type { BankAccountView } from "./types";
+import { transferSpread } from "./transferSpread";
 import {
   Dialog,
   DialogContent,
@@ -52,6 +53,8 @@ type CreateTransferRequest = {
   transaction_date: string;
   notes: string | null;
   costs: { kind: CostKind; valor: number; notes: string | null }[];
+  // Referência de câmbio (destino por 1 de origem), gravada com a transferência; só entre moedas diferentes.
+  fx_reference: number | null;
 };
 
 function todayIso(): string {
@@ -108,14 +111,7 @@ function TransferDialog({
   const suggestion = crossCurrency ? (suggestionQuery.data ?? null) : null;
   const reference = referenceDraft ?? (suggestion !== null ? suggestion.toFixed(4) : "");
   const referenceValue = Number(reference);
-  const spread =
-    rate !== null && referenceValue > 0
-      ? {
-          percent: (1 - rate / referenceValue) * 100,
-          // Quanto a moeda de origem perdeu para o spread: o que saiu menos o que o recebido valeria à referência.
-          amount: out - incoming / referenceValue,
-        }
-      : null;
+  const spread = rate !== null ? transferSpread(out, incoming, referenceValue) : null;
   const explicitCosts = costs.reduce((sum, c) => sum + (Number(c.valor) > 0 ? Number(c.valor) : 0), 0);
 
   const mutation = useMutation<TransferResult, AppError, CreateTransferRequest>({
@@ -148,6 +144,7 @@ function TransferDialog({
       transaction_date: date,
       notes: notes.trim() === "" ? null : notes,
       costs: costs.map((c) => ({ kind: c.kind, valor: Number(c.valor), notes: null })),
+      fx_reference: crossCurrency && referenceValue > 0 ? referenceValue : null,
     });
   }
 
@@ -245,7 +242,7 @@ function TransferDialog({
               <p className="text-xs text-muted-foreground" data-testid="transfer-reference-hint">
                 {referenceDraft === null && suggestion !== null
                   ? "Suggested from the daily close of the pair, which can differ from the rate you got: type the rate you saw to estimate the spread."
-                  : "Used only to estimate the spread. Nothing is saved."}
+                  : "Used to estimate the spread and kept with the transfer. It does not change any balance."}
               </p>
             </Field>
           )}
