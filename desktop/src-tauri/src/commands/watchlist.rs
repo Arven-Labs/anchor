@@ -6,6 +6,10 @@ use serde::Deserialize;
 use crate::entity::{asset_favorites, watchlist_items, watchlists};
 use crate::error::AppError;
 
+const _: fn() = || {
+    let _ = crate::financas::commands::net_worth::compute_net_worth;
+};
+
 #[tauri::command]
 pub async fn list_watchlists(
     db: tauri::State<'_, DatabaseConnection>,
