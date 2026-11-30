@@ -144,8 +144,8 @@ function GeneralTransactionSection({ workspaceId }: { workspaceId: number }) {
       .reduce((sum, l) => sum + l.valor, 0);
     // A referência de câmbio fica só na perna de saída; sem ela (transferência antiga ou na mesma moeda), sem spread.
     const spread =
-      sent.fx_reference_rate !== null
-        ? transferSpread(sent.valor, received.valor, sent.fx_reference_rate)
+      received.fx_reference_rate !== null
+        ? transferSpread(sent.valor, received.valor, received.fx_reference_rate)
         : null;
     return {
       accounts: `${fromAccount?.nome ?? "—"} → ${toAccount?.nome ?? "—"}`,
