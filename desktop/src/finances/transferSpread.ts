@@ -9,5 +9,5 @@ export type TransferSpread = { percent: number; amount: number };
 export function transferSpread(out: number, incoming: number, reference: number): TransferSpread | null {
   if (!(out > 0) || !(incoming > 0) || !(reference > 0) || !Number.isFinite(reference)) return null;
   const effective = incoming / out;
-  return { percent: (1 - effective / reference) * 100, amount: out - incoming / reference };
+  return { percent: (1 - reference / effective) * 100, amount: out - incoming / reference };
 }
