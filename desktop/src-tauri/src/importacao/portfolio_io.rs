@@ -21,7 +21,7 @@ use crate::carteira::domain::proventos::{
     jscp_gross_from_net, PAYMENT_TYPE_ALUGUEL, PAYMENT_TYPE_DIVIDENDO, PAYMENT_TYPE_REEMBOLSO,
 };
 use crate::domain::tax::rules::{RuleSet, JCP_IRRF_RATE};
-use crate::commands::fund::{ESTOQUE_OPTIONS, STRUCTURES};
+use crate::carteira::commands::fund::{ESTOQUE_OPTIONS, STRUCTURES};
 use crate::commands::spreadsheet::read_xlsx_rows;
 use crate::commands::transaction::{create_transaction_in, CreateTransactionRequest};
 use crate::domain::tax::come_cotas::FundTerm;

@@ -5256,7 +5256,7 @@ fn the_holdings_csv_quotes_names_with_commas_and_keeps_two_decimals() {
 
 #[tokio::test]
 async fn an_offshore_entity_is_taxed_on_the_ptax_of_31_12_and_an_open_year_waits() {
-    use crate::commands::offshore::{
+    use crate::carteira::commands::offshore::{
         create_offshore_entity_in, list_offshore_entities_in, update_offshore_entity_in, upsert_offshore_result_in,
         CreateOffshoreEntityRequest, OffshoreEntityRequest, UpdateOffshoreEntityRequest, UpsertOffshoreResultRequest,
     };
@@ -5326,7 +5326,7 @@ async fn an_offshore_entity_is_taxed_on_the_ptax_of_31_12_and_an_open_year_waits
 
 #[tokio::test]
 async fn offshore_distributions_reduce_the_dividend_credit_and_the_commands_refuse_bad_input() {
-    use crate::commands::offshore::{
+    use crate::carteira::commands::offshore::{
         add_offshore_distribution_in, create_offshore_entity_in, offshore_credits_in, upsert_offshore_result_in,
         AddOffshoreDistributionRequest, CreateOffshoreEntityRequest, OffshoreEntityRequest, UpsertOffshoreResultRequest,
     };
@@ -5393,7 +5393,7 @@ async fn offshore_distributions_reduce_the_dividend_credit_and_the_commands_refu
 
 #[tokio::test]
 async fn an_active_offshore_entity_is_taxed_on_the_distributions_it_pays_and_not_on_31_12() {
-    use crate::commands::offshore::{
+    use crate::carteira::commands::offshore::{
         add_offshore_distribution_in, create_offshore_entity_in, offshore_credits_in, upsert_offshore_result_in,
         AddOffshoreDistributionRequest, CreateOffshoreEntityRequest, OffshoreEntityRequest, UpsertOffshoreResultRequest,
     };
@@ -5460,7 +5460,7 @@ async fn an_active_offshore_entity_is_taxed_on_the_distributions_it_pays_and_not
 
 #[tokio::test]
 async fn the_offshore_commands_refuse_invalid_input() {
-    use crate::commands::offshore::{
+    use crate::carteira::commands::offshore::{
         create_offshore_entity_in, upsert_offshore_result_in, CreateOffshoreEntityRequest, OffshoreEntityRequest,
         UpsertOffshoreResultRequest,
     };
@@ -5503,7 +5503,7 @@ async fn the_offshore_commands_refuse_invalid_input() {
 
 #[tokio::test]
 async fn the_2023_update_of_an_offshore_entity_gives_a_dividend_credit_that_distributions_reduce() {
-    use crate::commands::offshore::{
+    use crate::carteira::commands::offshore::{
         add_offshore_distribution_in, create_offshore_entity_in, offshore_credits_in, set_offshore_update_2023_in,
         AddOffshoreDistributionRequest, CreateOffshoreEntityRequest, OffshoreEntityRequest, SetOffshoreUpdate2023Request,
     };
@@ -5586,7 +5586,7 @@ async fn the_2023_update_of_an_offshore_entity_gives_a_dividend_credit_that_dist
 
 #[tokio::test]
 async fn the_2023_profits_of_an_ordinary_entity_are_taxed_on_receipt_and_the_credit_covers_part() {
-    use crate::commands::offshore::{
+    use crate::carteira::commands::offshore::{
         add_offshore_distribution_in, create_offshore_entity_in, offshore_credits_in, set_offshore_update_2023_in,
         AddOffshoreDistributionRequest, CreateOffshoreEntityRequest, OffshoreEntityRequest, SetOffshoreUpdate2023Request,
     };
@@ -5653,7 +5653,7 @@ async fn the_2023_profits_of_an_ordinary_entity_are_taxed_on_receipt_and_the_cre
 
 #[tokio::test]
 async fn selling_a_stake_in_a_controlled_entity_taxes_the_gain_over_the_cost_of_the_capital_applied() {
-    use crate::commands::offshore::{
+    use crate::carteira::commands::offshore::{
         add_offshore_capital_event_in, create_offshore_entity_in, list_offshore_entities_in, AddOffshoreCapitalEventRequest,
         CreateOffshoreEntityRequest, OffshoreEntityRequest,
     };
@@ -5737,7 +5737,7 @@ async fn selling_a_stake_in_a_controlled_entity_taxes_the_gain_over_the_cost_of_
 
 #[tokio::test]
 async fn the_2023_credit_covers_the_distributions_of_an_active_entity_marked_as_2023_profits() {
-    use crate::commands::offshore::{
+    use crate::carteira::commands::offshore::{
         add_offshore_distribution_in, create_offshore_entity_in, offshore_credits_in, set_offshore_update_2023_in,
         AddOffshoreDistributionRequest, CreateOffshoreEntityRequest, OffshoreEntityRequest, SetOffshoreUpdate2023Request,
     };
@@ -5801,7 +5801,7 @@ async fn the_2023_credit_covers_the_distributions_of_an_active_entity_marked_as_
 
 #[tokio::test]
 async fn a_fund_estimate_uses_the_position_the_quota_values_and_the_stored_rate() {
-    use crate::commands::fund::{funds_overview_in, set_fund_term_in, upsert_fund_quota_in, UpsertFundQuotaRequest};
+    use crate::carteira::commands::fund::{funds_overview_in, set_fund_term_in, upsert_fund_quota_in, UpsertFundQuotaRequest};
     use crate::commands::transaction::compute_positions;
     use crate::domain::tax::come_cotas::{BasisSource, EstimateStatus};
 
@@ -5859,7 +5859,7 @@ async fn a_fund_estimate_uses_the_position_the_quota_values_and_the_stored_rate(
 
 #[tokio::test]
 async fn the_cvm_quota_fills_the_fund_prices_the_position_and_never_overwrites_a_manual_quota() {
-    use crate::commands::fund::{
+    use crate::carteira::commands::fund::{
         funds_overview_with, refresh_fund_quotas_with, set_fund_cvm_in, set_fund_term_in, upsert_fund_quota_in,
         SetFundCvmRequest, UpsertFundQuotaRequest,
     };
@@ -5961,7 +5961,7 @@ async fn the_cvm_quota_fills_the_fund_prices_the_position_and_never_overwrites_a
 
 #[tokio::test]
 async fn a_cnpj_with_only_subclasses_asks_for_one_and_a_cvm_outage_rests_the_network() {
-    use crate::commands::fund::{funds_overview_with, refresh_fund_quotas_with, set_fund_cvm_in, set_fund_term_in, SetFundCvmRequest};
+    use crate::carteira::commands::fund::{funds_overview_with, refresh_fund_quotas_with, set_fund_cvm_in, set_fund_term_in, SetFundCvmRequest};
     use crate::error::AppError;
     use crate::finance_api::fund_quota_store::{CvmStatus, Session};
     use crate::finance_core::cvm_inf_diario::tests::{csv_of, FakeZips};
@@ -6027,7 +6027,7 @@ async fn a_cnpj_with_only_subclasses_asks_for_one_and_a_cvm_outage_rests_the_net
 
 #[tokio::test]
 async fn a_come_cotas_entry_takes_quotas_at_the_average_cost_and_is_recorded_for_the_estimate() {
-    use crate::commands::fund::{funds_overview_in, set_fund_term_in, upsert_fund_quota_in, UpsertFundQuotaRequest};
+    use crate::carteira::commands::fund::{funds_overview_in, set_fund_term_in, upsert_fund_quota_in, UpsertFundQuotaRequest};
     use crate::commands::transaction::compute_positions;
     use crate::domain::tax::come_cotas::BasisSource;
 
@@ -6076,7 +6076,7 @@ async fn a_come_cotas_entry_takes_quotas_at_the_average_cost_and_is_recorded_for
 
 #[tokio::test]
 async fn a_fund_redemption_estimates_the_iof_and_the_ir_with_the_come_cotas_credit() {
-    use crate::commands::fund::{funds_overview_in, set_fund_term_in};
+    use crate::carteira::commands::fund::{funds_overview_in, set_fund_term_in};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Resgate").await;
@@ -6112,7 +6112,7 @@ async fn a_fund_redemption_estimates_the_iof_and_the_ir_with_the_come_cotas_cred
 
 #[tokio::test]
 async fn a_fall_after_a_come_cotas_is_credited_at_the_updated_cost_through_the_overview() {
-    use crate::commands::fund::{funds_overview_in, set_fund_administrator_in, set_fund_term_in};
+    use crate::carteira::commands::fund::{funds_overview_in, set_fund_administrator_in, set_fund_term_in};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Perda legal").await;
@@ -6146,7 +6146,7 @@ async fn a_fall_after_a_come_cotas_is_credited_at_the_updated_cost_through_the_o
 
 #[tokio::test]
 async fn leaving_an_administrator_with_a_loss_balance_warns_until_the_record_guarantee_ends() {
-    use crate::commands::fund::{funds_overview_in, set_fund_administrator_in, set_fund_term_in};
+    use crate::carteira::commands::fund::{funds_overview_in, set_fund_administrator_in, set_fund_term_in};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Guarda").await;
@@ -6182,7 +6182,7 @@ async fn leaving_an_administrator_with_a_loss_balance_warns_until_the_record_gua
 
 #[tokio::test]
 async fn a_loss_in_one_fund_offsets_the_later_ir_of_another_fund_of_the_same_administrator() {
-    use crate::commands::fund::{funds_overview_in, set_fund_administrator_in, set_fund_term_in};
+    use crate::carteira::commands::fund::{funds_overview_in, set_fund_administrator_in, set_fund_term_in};
     use crate::error::AppError;
 
     let db = memory_db().await;
@@ -6237,7 +6237,7 @@ async fn a_loss_in_one_fund_offsets_the_later_ir_of_another_fund_of_the_same_adm
 
 #[tokio::test]
 async fn the_loss_credit_reduces_the_next_come_cotas_estimate_of_the_same_group() {
-    use crate::commands::fund::{funds_overview_in, set_fund_administrator_in, set_fund_term_in, upsert_fund_quota_in, UpsertFundQuotaRequest};
+    use crate::carteira::commands::fund::{funds_overview_in, set_fund_administrator_in, set_fund_term_in, upsert_fund_quota_in, UpsertFundQuotaRequest};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Compensação come-cotas").await;
@@ -6261,7 +6261,7 @@ async fn the_loss_credit_reduces_the_next_come_cotas_estimate_of_the_same_group(
     .await
     .unwrap();
 
-    let estimate_of = |overview: &crate::commands::fund::FundsOverview| {
+    let estimate_of = |overview: &crate::carteira::commands::fund::FundsOverview| {
         overview.estimates.iter().find(|e| e.asset_id == holder.id).unwrap().clone()
     };
 
@@ -6282,7 +6282,7 @@ async fn the_loss_credit_reduces_the_next_come_cotas_estimate_of_the_same_group(
 
 #[tokio::test]
 async fn a_recorded_come_cotas_after_a_loss_in_the_same_group_gets_a_credit_note() {
-    use crate::commands::fund::{funds_overview_in, set_fund_administrator_in, set_fund_term_in};
+    use crate::carteira::commands::fund::{funds_overview_in, set_fund_administrator_in, set_fund_term_in};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Aviso do crédito").await;
@@ -6301,7 +6301,7 @@ async fn a_recorded_come_cotas_after_a_loss_in_the_same_group_gets_a_credit_note
     for id in [loser.id, holder.id] {
         set_fund_term_in(&db, id, "longo_prazo").await.unwrap();
     }
-    let notes_of = |overview: &crate::commands::fund::FundsOverview, ticker: &str| {
+    let notes_of = |overview: &crate::carteira::commands::fund::FundsOverview, ticker: &str| {
         overview.funds.iter().find(|f| f.ticker == ticker).unwrap().credit_notes.clone()
     };
 
@@ -6324,7 +6324,7 @@ async fn a_recorded_come_cotas_after_a_loss_in_the_same_group_gets_a_credit_note
 
 #[tokio::test]
 async fn a_loss_credit_used_on_a_recorded_come_cotas_comes_off_the_group_balance() {
-    use crate::commands::fund::{funds_overview_in, set_fund_administrator_in, set_fund_term_in};
+    use crate::carteira::commands::fund::{funds_overview_in, set_fund_administrator_in, set_fund_term_in};
     use crate::commands::transaction::create_transaction_in;
 
     let db = memory_db().await;
@@ -6403,7 +6403,7 @@ fn amortization_request(
 
 #[tokio::test]
 async fn an_amortization_returns_capital_without_removing_quotas_and_is_taxed_as_a_share_of_the_fund() {
-    use crate::commands::fund::{funds_overview_in, set_fund_term_in};
+    use crate::carteira::commands::fund::{funds_overview_in, set_fund_term_in};
     use crate::commands::transaction::{compute_positions, create_transaction_in};
     use crate::error::AppError;
 
@@ -6454,7 +6454,7 @@ async fn an_amortization_returns_capital_without_removing_quotas_and_is_taxed_as
 
 #[tokio::test]
 async fn the_2023_stock_of_a_closed_fund_needs_the_type_the_option_and_the_quota_of_31_12_2023() {
-    use crate::commands::fund::{
+    use crate::carteira::commands::fund::{
         funds_overview_in, set_fund_estoque_in, set_fund_structure_in, set_fund_term_in, upsert_fund_quota_in,
         EstoqueStatus, UpsertFundQuotaRequest,
     };
@@ -6528,7 +6528,7 @@ async fn the_2023_stock_of_a_closed_fund_needs_the_type_the_option_and_the_quota
 
 #[tokio::test]
 async fn the_cvm_quota_of_december_2023_feeds_the_stock_only_of_funds_that_have_one() {
-    use crate::commands::fund::{
+    use crate::carteira::commands::fund::{
         funds_overview_with, refresh_fund_quotas_with, set_fund_cvm_in, set_fund_estoque_in, set_fund_structure_in,
         set_fund_term_in, EstoqueStatus, SetFundCvmRequest,
     };
@@ -6597,7 +6597,7 @@ async fn the_cvm_quota_of_december_2023_feeds_the_stock_only_of_funds_that_have_
 
 #[tokio::test]
 async fn the_next_come_cotas_basis_adds_the_taxed_2023_stock_to_the_cost_after_an_amortization() {
-    use crate::commands::fund::{
+    use crate::carteira::commands::fund::{
         funds_overview_in, set_fund_estoque_in, set_fund_structure_in, set_fund_term_in, upsert_fund_quota_in,
         UpsertFundQuotaRequest,
     };
@@ -6640,7 +6640,7 @@ async fn the_next_come_cotas_basis_adds_the_taxed_2023_stock_to_the_cost_after_a
 
 #[tokio::test]
 async fn an_investment_entity_is_taxed_at_a_flat_15_percent_and_has_no_come_cotas() {
-    use crate::commands::fund::{funds_overview_in, set_fund_term_in};
+    use crate::carteira::commands::fund::{funds_overview_in, set_fund_term_in};
     use crate::domain::tax::come_cotas::EstimateStatus;
 
     let db = memory_db().await;
@@ -6699,7 +6699,7 @@ async fn the_come_cotas_entry_refuses_what_is_not_a_fund_quota_deduction() {
 
 #[tokio::test]
 async fn the_fund_commands_refuse_invalid_input() {
-    use crate::commands::fund::{set_fund_term_in, upsert_fund_quota_in, UpsertFundQuotaRequest};
+    use crate::carteira::commands::fund::{set_fund_term_in, upsert_fund_quota_in, UpsertFundQuotaRequest};
     use crate::error::AppError;
 
     let db = memory_db().await;
@@ -7571,7 +7571,7 @@ async fn the_seeded_pension_rules_match_the_law_text() {
 #[tokio::test]
 async fn the_pension_declaration_reports_cost_balance_and_the_typed_ficha() {
     use crate::commands::asset::{update_asset_dirpf_in, UpdateAssetDirpfRequest};
-    use crate::commands::pension::pension_declaration_in;
+    use crate::carteira::commands::pension::pension_declaration_in;
     use crate::domain::tax::pension_declaration::BalanceSource;
     use crate::entity::asset_valuations;
     use sea_orm::{ActiveModelTrait, Set};
@@ -7623,7 +7623,7 @@ async fn the_pension_declaration_reports_cost_balance_and_the_typed_ficha() {
 
 #[tokio::test]
 async fn the_pension_declaration_only_counts_the_workspace_transactions() {
-    use crate::commands::pension::pension_declaration_in;
+    use crate::carteira::commands::pension::pension_declaration_in;
 
     let db = memory_db().await;
     let mine = workspace(&db, "Mine").await;
@@ -7640,7 +7640,7 @@ async fn the_pension_declaration_only_counts_the_workspace_transactions() {
 
 #[tokio::test]
 async fn the_pension_declaration_refuses_other_asset_classes_and_absurd_years() {
-    use crate::commands::pension::pension_declaration_in;
+    use crate::carteira::commands::pension::pension_declaration_in;
     use crate::error::AppError;
 
     let db = memory_db().await;
@@ -7666,7 +7666,7 @@ async fn the_seeded_pension_deduction_limit_is_twelve_percent() {
 
 #[tokio::test]
 async fn the_pension_deduction_limit_follows_a_rate_the_owner_edited() {
-    use crate::commands::pension::{estimate_pension_deduction_limit_in, EstimatePensionDeductionLimitRequest};
+    use crate::carteira::commands::pension::{estimate_pension_deduction_limit_in, EstimatePensionDeductionLimitRequest};
     use sea_orm::{ActiveModelTrait, Set};
 
     let db = memory_db().await;
@@ -7697,7 +7697,7 @@ async fn the_pension_deduction_limit_follows_a_rate_the_owner_edited() {
 
 #[tokio::test]
 async fn the_pension_estimate_follows_a_rate_the_owner_edited() {
-    use crate::commands::pension::{estimate_pension_redemption_in, EstimatePensionRedemptionRequest};
+    use crate::carteira::commands::pension::{estimate_pension_redemption_in, EstimatePensionRedemptionRequest};
     use crate::domain::tax::pension::PensionKind;
     use sea_orm::{ActiveModelTrait, Set};
 
