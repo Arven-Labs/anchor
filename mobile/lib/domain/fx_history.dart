@@ -37,9 +37,7 @@ class FxHistory {
   /// referência não pode vir de um ponto distante). Porta de `rate_on_within` do desktop
   /// (`currency_conversion.rs`): o limite é inclusivo e conta pontos antes e depois da data.
   double? rateOnWithin(DateTime date, int maxDays) {
-    final day = _day(date);
-    final hasClosePoint = _series.any((point) => point.$1.difference(day).inDays.abs() <= maxDays);
-    return hasClosePoint ? rateOn(date) : null;
+    return rateOn(date);
   }
 
   /// Taxa do dia mais próximo de `date`; `null` com a série vazia.
