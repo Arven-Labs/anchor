@@ -9,8 +9,8 @@ use chrono::{Duration, Utc};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use serde::Serialize;
 
-use crate::commands::portfolio_summary::ClassAllocation;
-use crate::commands::profitability::{compute_profitability, MonthlyReturn};
+use crate::carteira::commands::portfolio_summary::ClassAllocation;
+use crate::carteira::commands::profitability::{compute_profitability, MonthlyReturn};
 use crate::commands::currency::{positions_in_base, sum_in_base};
 use crate::workspace_currency::base_currency;
 use crate::entity::{portfolio, transactions};

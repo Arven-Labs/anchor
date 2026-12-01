@@ -12,7 +12,7 @@ use crate::commands::crypto_indicator::{
 };
 use crate::commands::currency::{positions_in_base, save_base_currency, sum_in_base};
 use crate::workspace_currency::base_currency;
-use crate::commands::profitability::{compare_with_benchmarks, compute_profitability};
+use crate::carteira::commands::profitability::{compare_with_benchmarks, compute_profitability};
 use crate::carteira::commands::proventos::proventos_summary_in;
 use crate::commands::transaction::list_transactions_in;
 use crate::financas::commands::loan::{
@@ -5047,7 +5047,7 @@ async fn the_stored_ptax_decides_the_foreign_assessment_and_the_withholding_uses
 
 #[tokio::test]
 async fn the_2023_update_of_a_foreign_asset_sets_its_cost_and_the_command_refuses_bad_values() {
-    use crate::commands::asset::{set_asset_update_2023_in, SetAssetUpdate2023Request};
+    use crate::carteira::commands::asset::{set_asset_update_2023_in, SetAssetUpdate2023Request};
     use crate::commands::tax::foreign_holdings_in;
     use crate::error::AppError;
 
@@ -5129,7 +5129,7 @@ async fn the_foreign_holdings_report_has_the_cost_in_reais_per_asset_and_decembe
 
 #[tokio::test]
 async fn the_group_code_and_country_of_the_ficha_come_from_the_asset_and_reach_the_holdings_csv() {
-    use crate::commands::asset::{update_asset_dirpf_in, UpdateAssetDirpfRequest};
+    use crate::carteira::commands::asset::{update_asset_dirpf_in, UpdateAssetDirpfRequest};
     use crate::commands::tax::{foreign_holdings_csv_text, foreign_holdings_in};
     use crate::error::AppError;
 
@@ -7570,7 +7570,7 @@ async fn the_seeded_pension_rules_match_the_law_text() {
 // Previdência, declaração: custo e saldo em 31/12 e a ficha (grupo e código) como o dono digitou (Sessão 405).
 #[tokio::test]
 async fn the_pension_declaration_reports_cost_balance_and_the_typed_ficha() {
-    use crate::commands::asset::{update_asset_dirpf_in, UpdateAssetDirpfRequest};
+    use crate::carteira::commands::asset::{update_asset_dirpf_in, UpdateAssetDirpfRequest};
     use crate::carteira::commands::pension::pension_declaration_in;
     use crate::domain::tax::pension_declaration::BalanceSource;
     use crate::entity::asset_valuations;

@@ -107,22 +107,14 @@ impl Domain {
 /// Quem é de qual domínio, na mesma forma de `OWNED`. Fonte: `project/MODULES.md` (Sessões 408 e 409).
 const DOMAIN_OF: &[(Domain, Prefix)] = &[
     (Domain::Carteira, &["carteira"]),
-    (Domain::Carteira, &["commands", "asset"]),
     (Domain::Carteira, &["commands", "currency"]),
-    (Domain::Carteira, &["commands", "custodia"]),
-    (Domain::Carteira, &["commands", "portfolio"]),
-    (Domain::Carteira, &["commands", "portfolio_summary"]),
-    (Domain::Carteira, &["commands", "profitability"]),
     (Domain::Carteira, &["commands", "tax"]),
     (Domain::Carteira, &["commands", "transaction"]),
-    (Domain::Carteira, &["commands", "watchlist"]),
-    (Domain::Carteira, &["domain", "calendar"]),
     (Domain::Carteira, &["domain", "cost_basis"]),
     (Domain::Carteira, &["domain", "currency_conversion"]),
     (Domain::Carteira, &["domain", "position_pricing"]),
     (Domain::Carteira, &["domain", "tax"]),
     (Domain::Carteira, &["domain", "transaction_ledger"]),
-    (Domain::Carteira, &["domain", "twr"]),
     (Domain::Carteira, &["entity", "asset_attachments"]),
     (Domain::Carteira, &["entity", "asset_favorites"]),
     (Domain::Carteira, &["entity", "assets"]),
@@ -470,7 +462,7 @@ use crate::domain::{alert_check, tax::{self, brackets}};
         assert!(report.contains("commands/update_install.rs"), "{report}");
         assert!(report.contains("update_check"), "{report}");
 
-        let inversion = [file("ingestion.rs", "use crate::commands::profitability::MonthlyReturn;\n")];
+        let inversion = [file("ingestion.rs", "use crate::carteira::commands::profitability::MonthlyReturn;\n")];
         assert!(found(&inversion).contains("commands::profitability"));
 
         let currency = [file("ingestion.rs", "use crate::commands::currency::{base_currency, workspace_asset_currencies};\n")];
