@@ -49,6 +49,10 @@ class GeneralTransaction {
   final String? notes;
   final DateTime createdAt;
 
+  /// Taxa de referência do câmbio (moeda de destino por 1 da de origem); só na perna de saída de
+  /// uma transferência entre moedas. Nulo = não registrada.
+  final double? fxReferenceRate;
+
   const GeneralTransaction({
     this.id,
     required this.bankAccountId,
@@ -59,6 +63,7 @@ class GeneralTransaction {
     required this.date,
     this.notes,
     required this.createdAt,
+    this.fxReferenceRate,
   });
 
   Map<String, Object?> toMap() {

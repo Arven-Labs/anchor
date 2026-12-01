@@ -13,6 +13,7 @@ import '../domain/general_finance.dart'
     show ReconciliationPreview, TransferCost, TransferCostKind, reconciliationPreview, toIsoDay;
 import '../domain/liability.dart';
 import '../domain/porquinho_yield.dart';
+import '../domain/transfer_spread.dart' show TransferSpread;
 
 /// Contas, lançamentos e a moeda base de Finanças Gerais. Cálculo de saldo e
 /// de patrimônio fica em `domain/general_finance.dart`, puro.
@@ -578,6 +579,9 @@ class GeneralFinanceRepository {
     return rows.map(GeneralTransaction.fromMap).toList();
   }
 
+  /// Spread estimado das transferências entre moedas de uma conta, por id da perna (esqueleto).
+  Future<Map<int, TransferSpread>> transferSpreads({int? accountId}) async => {};
+
   /// Quem gerou cada lançamento de dívida e de empréstimo, por id do lançamento. O vínculo
   /// está nas tabelas filhas (`general_transaction_id`); lançamento sem vínculo não entra.
   Future<Map<int, GeneratedTxInfo>> generatedTransactionInfo() async {
@@ -666,6 +670,7 @@ class GeneralFinanceRepository {
     required String date,
     String? notes,
     List<TransferCost> costs = const [],
+    double? fxReference,
     DateTime? now,
   }) async {
     for (final valor in [valorSaida, valorEntrada, for (final cost in costs) cost.valor]) {

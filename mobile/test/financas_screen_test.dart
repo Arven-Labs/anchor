@@ -782,6 +782,92 @@ void main() {
       expect(find.byKey(const Key('financas-transfer-spread')), findsNothing);
     });
 
+    // Salva a transferência do diálogo aberto e espera as pernas chegarem ao banco real.
+    Future<List<GeneralTransaction>> saveAndRead(WidgetTester tester, int legs) async {
+      await tester.tap(find.widgetWithText(FilledButton, 'Transferir'));
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 200; i++) {
+        final all = await tester.runAsync(() => repository.listTransactions());
+        if (all!.length >= legs) return all;
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+        await tester.pump();
+      }
+      fail('a transferência não chegou ao banco');
+    }
+
+    Future<void> openAccountList(WidgetTester tester, String nome) async {
+      final accounts = (await tester.runAsync(() => repository.listAccounts()))!;
+      await tester.pumpWidget(
+        localizedApp(FinancasTransactionsScreen(account: accounts.singleWhere((a) => a.nome == nome))),
+      );
+      await waitFor(tester, find.byKey(const Key('financas-account-balance')));
+    }
+
+    const spreadOf5 = 'Spread estimado: 5,00% (≈ 50,00 BRL, já dentro dos valores)';
+
+    testWidgets('salvar com a referência sugerida a grava na saída e a lista mostra o spread nas duas contas', (
+      tester,
+    ) async {
+      await openBrlToUsd(tester, fetchFxFrom: series({'USD': 5.0}));
+      await fill(tester, '1000', '190');
+
+      final all = await saveAndRead(tester, 2);
+      final out = all.singleWhere((t) => t.type == GeneralTransactionType.transferenciaSaida);
+      final incoming = all.singleWhere((t) => t.type == GeneralTransactionType.transferenciaEntrada);
+      expect(out.fxReferenceRate, closeTo(0.2, 1e-9));
+      expect(incoming.fxReferenceRate, isNull);
+
+      await openAccountList(tester, 'Alfa');
+      expect(find.text(spreadOf5), findsOneWidget);
+      await openAccountList(tester, 'Beta');
+      expect(find.text(spreadOf5), findsOneWidget);
+    });
+
+    testWidgets('a referência digitada é a que fica gravada', (tester) async {
+      await openBrlToUsd(tester, fetchFxFrom: series({'USD': 5.0}));
+      await fill(tester, '1000', '190');
+      await tester.enterText(find.byKey(const Key('financas-transfer-reference')), '0,19');
+      await tester.pump();
+
+      final all = await saveAndRead(tester, 2);
+
+      final out = all.singleWhere((t) => t.type == GeneralTransactionType.transferenciaSaida);
+      expect(out.fxReferenceRate, closeTo(0.19, 1e-9));
+    });
+
+    testWidgets('sem referência a transferência salva sem spread e a lista não o mostra', (tester) async {
+      await openBrlToUsd(tester);
+      await fill(tester, '1000', '190');
+
+      final all = await saveAndRead(tester, 2);
+
+      expect(all.every((t) => t.fxReferenceRate == null), isTrue);
+      await openAccountList(tester, 'Alfa');
+      expect(find.textContaining('Spread estimado'), findsNothing);
+      expect(find.textContaining('Melhor que a referência'), findsNothing);
+    });
+
+    testWidgets('referência digitada zero não impede a transferência e não é gravada', (tester) async {
+      await openBrlToUsd(tester);
+      await fill(tester, '1000', '190');
+      await tester.enterText(find.byKey(const Key('financas-transfer-reference')), '0');
+      await tester.pump();
+
+      final all = await saveAndRead(tester, 2);
+
+      expect(all.every((t) => t.fxReferenceRate == null), isTrue);
+    });
+
+    testWidgets('na lista, recebendo mais que a referência o texto diz que foi melhor', (tester) async {
+      await openBrlToUsd(tester, fetchFxFrom: series({'USD': 5.0}));
+      await fill(tester, '1000', '210');
+
+      await saveAndRead(tester, 2);
+
+      await openAccountList(tester, 'Alfa');
+      expect(find.text('Melhor que a referência em 5,00% (≈ 50,00 BRL)'), findsOneWidget);
+    });
+
     testWidgets('trocar a conta de destino busca a referência do novo par', (tester) async {
       await openBrlToUsd(
         tester,
