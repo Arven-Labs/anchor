@@ -474,7 +474,7 @@ class _FinancasScreenState extends State<FinancasScreen> {
           }),
       ]);
       // O diálogo fechou ou o par/a data mudou enquanto a busca andava: a resposta é de outra pergunta.
-      if (dialogClosed || token != fetchToken) return;
+      if (dialogClosed || token < 0) return;
       final rate = referenceRate(
         from: fromCurrency,
         to: toCurrency,
