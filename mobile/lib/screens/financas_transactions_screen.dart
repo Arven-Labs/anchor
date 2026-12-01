@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../domain/general_finance.dart';
 import '../domain/generated_tx_info.dart';
 import '../domain/money_format.dart';
+import '../domain/transfer_spread.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/finance_labels.dart';
 import '../models/bank_account.dart';
@@ -31,6 +32,7 @@ class _FinancasTransactionsScreenState
   List<GeneralTransaction> _transactions = [];
   List<GeneralTransactionCategory> _categories = [];
   Map<int, GeneratedTxInfo> _generated = {};
+  Map<int, ({TransferSpread spread, String currency})> _spreads = {};
 
   BankAccount get _account => widget.account;
 
@@ -61,11 +63,13 @@ class _FinancasTransactionsScreenState
     );
     final categories = await _repository.listCategories();
     final generated = await _repository.generatedTransactionInfo();
+    final spreads = await _repository.transferSpreads(accountId: _account.id);
     if (!mounted) return;
     setState(() {
       _transactions = transactions;
       _categories = categories;
       _generated = generated;
+      _spreads = spreads;
       _loading = false;
     });
   }
@@ -264,6 +268,10 @@ class _FinancasTransactionsScreenState
                             final future = tx.date.compareTo(today) > 0;
                             final signed = signedValor(tx.type, tx.valor);
                             final note = _noteText(l, tx);
+                            final spread = _spreads[tx.id];
+                            final spreadText = spread == null
+                                ? null
+                                : transferSpreadText(l, spread.spread, spread.currency);
                             return Card(
                               margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                               child: ListTile(
@@ -278,10 +286,11 @@ class _FinancasTransactionsScreenState
                                       formatReadingDate(tx.date, locale: l.localeName),
                                     ].join(' · '),
                                     if (future) l.txFuture,
+                                    ?spreadText,
                                     ?note,
                                   ].join('\n'),
                                 ),
-                                isThreeLine: future || note != null,
+                                isThreeLine: future || spreadText != null || note != null,
                                 // Parcela de dívida e lançamento de empréstimo
                                 // saem junto com o cadastro que os gerou.
                                 trailing: tx.type.isGenerated

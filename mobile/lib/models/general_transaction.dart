@@ -77,6 +77,7 @@ class GeneralTransaction {
       'transaction_date': date,
       'notes': notes,
       'created_at': createdAt.toIso8601String(),
+      'fx_reference_rate': fxReferenceRate,
     };
   }
 
@@ -91,6 +92,7 @@ class GeneralTransaction {
       date: map['transaction_date'] as String,
       notes: map['notes'] as String?,
       createdAt: DateTime.parse(map['created_at'] as String),
+      fxReferenceRate: (map['fx_reference_rate'] as num?)?.toDouble(),
     );
   }
 }

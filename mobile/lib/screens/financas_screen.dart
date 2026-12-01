@@ -35,9 +35,6 @@ String fxUnavailableBanner(AppLocalizations l, Set<String> failed) =>
 String? missingItemsNote(AppLocalizations l, int count) =>
     count == 0 ? null : l.finMissingItems(count);
 
-/// Valor que vai sair com duas casas sem o "-0,00" de um resíduo de ponto flutuante (-1e-13).
-double _noNegativeZero(double value) => value.abs() < 0.005 ? 0 : value;
-
 /// Finanças Gerais: contas em qualquer moeda, o saldo de cada uma (derivado
 /// dos lançamentos) e o patrimônio na moeda base — caixa das contas mais valor
 /// de mercado da carteira. Standalone, como o resto do mobile (sem sync com o
@@ -716,24 +713,14 @@ class _FinancasScreenState extends State<FinancasScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            spread.percent >= 0
-                                ? l.finSpreadEstimated(
-                                    formatFixed(_noNegativeZero(spread.percent), 2, locale: l.localeName),
-                                    formatFixed(_noNegativeZero(spread.amount), 2, locale: l.localeName),
-                                    from.currency,
-                                  )
-                                : l.finSpreadBetter(
-                                    formatFixed(_noNegativeZero(-spread.percent), 2, locale: l.localeName),
-                                    formatFixed(_noNegativeZero(-spread.amount), 2, locale: l.localeName),
-                                    from.currency,
-                                  ),
+                            transferSpreadText(l, spread, from.currency),
                             key: const Key('financas-transfer-spread'),
                           ),
                           if (explicitCosts > 0)
                             Text(
                               l.finSpreadTotalCost(
                                 formatFixed(
-                                  _noNegativeZero(spread.amount + explicitCosts),
+                                  noNegativeZero(spread.amount + explicitCosts),
                                   2,
                                   locale: l.localeName,
                                 ),
@@ -823,6 +810,11 @@ class _FinancasScreenState extends State<FinancasScreen> {
           // O botão só liberou com todos os valores válidos.
           TransferCost(costKinds[i], parseAmount(costControllers[i].text)!),
       ],
+      // Referência ilegível ou não positiva é só descartada: não pode impedir a transferência.
+      fxReference: switch (parseAmount(referenceController.text)) {
+        final r? when r.isFinite && r > 0 => r,
+        _ => null,
+      },
     );
     await _load();
   }

@@ -13,7 +13,7 @@ import '../domain/general_finance.dart'
     show ReconciliationPreview, TransferCost, TransferCostKind, reconciliationPreview, toIsoDay;
 import '../domain/liability.dart';
 import '../domain/porquinho_yield.dart';
-import '../domain/transfer_spread.dart' show TransferSpread;
+import '../domain/transfer_spread.dart' show TransferSpread, transferSpread;
 
 /// Contas, lançamentos e a moeda base de Finanças Gerais. Cálculo de saldo e
 /// de patrimônio fica em `domain/general_finance.dart`, puro.
@@ -579,8 +579,52 @@ class GeneralFinanceRepository {
     return rows.map(GeneralTransaction.fromMap).toList();
   }
 
-  /// Spread estimado das transferências entre moedas de uma conta, por id da perna (esqueleto).
-  Future<Map<int, TransferSpread>> transferSpreads({int? accountId}) async => {};
+  /// Spread estimado das transferências entre moedas, por id da perna (as duas pernas de uma
+  /// transferência trazem o mesmo spread). A referência está só na perna de saída; a de entrada a
+  /// encontra pelo `transfer_id`. Sem referência gravada (transferência antiga, mesma moeda), a
+  /// perna não entra no mapa. `accountId == null` traz todas as contas.
+  ///
+  /// O valor traz também a moeda da conta de ORIGEM: o `amount` do spread é nela, mesmo quando a
+  /// perna é a de entrada, numa conta de outra moeda.
+  Future<Map<int, ({TransferSpread spread, String currency})>> transferSpreads({
+    int? accountId,
+  }) async {
+    final db = await AppDatabase.instance();
+    final rows = await db.rawQuery(
+      '''
+      SELECT mine.id AS leg_id, out.valor AS out_valor, inc.valor AS in_valor,
+             out.fx_reference_rate AS reference, origin.currency AS currency
+      FROM general_transactions mine
+      JOIN general_transactions out
+        ON out.id = mine.transfer_id AND out.transaction_type = ?
+      JOIN bank_accounts origin ON origin.id = out.bank_account_id
+      JOIN general_transactions inc
+        ON inc.transfer_id = mine.transfer_id AND inc.transaction_type = ?
+      WHERE mine.transaction_type IN (?, ?)
+        AND out.fx_reference_rate IS NOT NULL
+        ${accountId == null ? '' : 'AND mine.bank_account_id = ?'}
+      ''',
+      [
+        GeneralTransactionType.transferenciaSaida.value,
+        GeneralTransactionType.transferenciaEntrada.value,
+        GeneralTransactionType.transferenciaSaida.value,
+        GeneralTransactionType.transferenciaEntrada.value,
+        ?accountId,
+      ],
+    );
+    final spreads = <int, ({TransferSpread spread, String currency})>{};
+    for (final row in rows) {
+      final spread = transferSpread(
+        (row['out_valor'] as num).toDouble(),
+        (row['in_valor'] as num).toDouble(),
+        (row['reference'] as num).toDouble(),
+      );
+      if (spread != null) {
+        spreads[row['leg_id'] as int] = (spread: spread, currency: row['currency'] as String);
+      }
+    }
+    return spreads;
+  }
 
   /// Quem gerou cada lançamento de dívida e de empréstimo, por id do lançamento. O vínculo
   /// está nas tabelas filhas (`general_transaction_id`); lançamento sem vínculo não entra.
@@ -678,6 +722,9 @@ class GeneralFinanceRepository {
         throw FinanceArgumentError(FinanceErrorCode.transferAmountsMustBePositive);
       }
     }
+    if (fxReference != null && (!fxReference.isFinite || fxReference <= 0)) {
+      throw FinanceArgumentError(FinanceErrorCode.transferAmountsMustBePositive);
+    }
     if (DateTime.tryParse(date) == null || date.length != 10) {
       throw FinanceArgumentError(FinanceErrorCode.invalidDate, {'date': date});
     }
@@ -717,7 +764,11 @@ class GeneralFinanceRepository {
       };
       final transferId = await txn.insert(
         'general_transactions',
-        leg(fromAccountId, GeneralTransactionType.transferenciaSaida, valorSaida),
+        {
+          ...leg(fromAccountId, GeneralTransactionType.transferenciaSaida, valorSaida),
+          // Só a perna de saída guarda a referência, e só entre moedas diferentes (como o desktop).
+          'fx_reference_rate': from.currency == to.currency ? null : fxReference,
+        },
       );
       await txn.update(
         'general_transactions',

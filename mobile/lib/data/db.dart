@@ -74,7 +74,7 @@ class AppDatabase {
     final path = join(await getDatabasesPath(), 'anchor_mobile.db');
     return openDatabase(
       path,
-      version: 27,
+      version: 28,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE assets (
@@ -380,6 +380,14 @@ class AppDatabase {
             'ALTER TABLE portfolio_transactions ADD COLUMN fx_rate_override REAL',
           );
         }
+        if (oldVersion >= 16 && oldVersion < 28) {
+          // Taxa de referência do câmbio gravada na perna de saída da transferência (moeda de destino
+          // por 1 da de origem); nulo = não registrada. Antes da v16 a tabela nasce pelo
+          // `_createFinanceTables`, que já traz a coluna: o `ALTER` repetido daria erro.
+          await db.execute(
+            'ALTER TABLE general_transactions ADD COLUMN fx_reference_rate REAL',
+          );
+        }
       },
     );
   }
@@ -565,7 +573,8 @@ class AppDatabase {
         notes TEXT,
         created_at TEXT NOT NULL,
         category_id INTEGER REFERENCES general_transaction_categories(id),
-        transfer_id INTEGER
+        transfer_id INTEGER,
+        fx_reference_rate REAL
       )
     ''');
     await db.execute('''

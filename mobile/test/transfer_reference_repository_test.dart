@@ -137,10 +137,13 @@ void main() {
     // (1 - (110/100)/1,15) * 100 = 4,3478...%, e 100 - 110/1,15 = 4,3478... na moeda de origem.
     expect(fromBrl.keys, [outLeg.id]);
     expect(fromUsd.keys, [inLeg.id]);
-    expect(fromBrl[outLeg.id]!.percent, closeTo(4.3478, 0.0001));
-    expect(fromBrl[outLeg.id]!.amount, closeTo(4.3478, 0.0001));
-    expect(fromUsd[inLeg.id]!.percent, closeTo(4.3478, 0.0001));
-    expect(fromUsd[inLeg.id]!.amount, closeTo(4.3478, 0.0001));
+    expect(fromBrl[outLeg.id]!.spread.percent, closeTo(4.3478, 0.0001));
+    expect(fromBrl[outLeg.id]!.spread.amount, closeTo(4.3478, 0.0001));
+    expect(fromUsd[inLeg.id]!.spread.percent, closeTo(4.3478, 0.0001));
+    expect(fromUsd[inLeg.id]!.spread.amount, closeTo(4.3478, 0.0001));
+    // O valor do spread é na moeda de ORIGEM, também na perna que mora na conta em dólar.
+    expect(fromBrl[outLeg.id]!.currency, 'BRL');
+    expect(fromUsd[inLeg.id]!.currency, 'BRL');
   });
 
   test('M5: recebendo mais que a referência, o spread sai negativo', () async {
@@ -149,8 +152,8 @@ void main() {
     final spread = (await repository.transferSpreads(accountId: t.brl)).values.single;
 
     // (1 - 1,2/1,15) * 100 = -4,3478...%
-    expect(spread.percent, closeTo(-4.3478, 0.0001));
-    expect(spread.amount, closeTo(-4.3478, 0.0001));
+    expect(spread.spread.percent, closeTo(-4.3478, 0.0001));
+    expect(spread.spread.amount, closeTo(-4.3478, 0.0001));
   });
 
   test('M6: 100 enviados, 115 recebidos e referência 1,15 dão spread zero, não ausente', () async {
@@ -159,7 +162,7 @@ void main() {
     final spreads = await repository.transferSpreads(accountId: t.brl);
 
     expect(spreads, hasLength(1));
-    expect(spreads.values.single.percent.abs(), lessThan(1e-9));
+    expect(spreads.values.single.spread.percent.abs(), lessThan(1e-9));
   });
 
   test('M7: transferência sem referência (antiga ou digitada vazia) não tem spread', () async {
@@ -189,7 +192,7 @@ void main() {
     expect(eur, hasLength(1));
     expect(brl, hasLength(2));
     // 50 BRL -> 8 EUR a 0,17: (1 - (8/50)/0,17) * 100 = 5,8823...%
-    expect(eur.values.single.percent, closeTo(5.8823, 0.0001));
+    expect(eur.values.single.spread.percent, closeTo(5.8823, 0.0001));
   });
 
   test('M9: apagar uma perna apaga a outra e o spread some das duas contas', () async {
