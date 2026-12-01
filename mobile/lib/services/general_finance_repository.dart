@@ -615,8 +615,8 @@ class GeneralFinanceRepository {
     final spreads = <int, ({TransferSpread spread, String currency})>{};
     for (final row in rows) {
       final spread = transferSpread(
-        (row['out_valor'] as num).toDouble(),
         (row['in_valor'] as num).toDouble(),
+        (row['out_valor'] as num).toDouble(),
         (row['reference'] as num).toDouble(),
       );
       if (spread != null) {
