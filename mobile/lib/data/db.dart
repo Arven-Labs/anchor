@@ -380,7 +380,7 @@ class AppDatabase {
             'ALTER TABLE portfolio_transactions ADD COLUMN fx_rate_override REAL',
           );
         }
-        if (oldVersion >= 16 && oldVersion < 28) {
+        if (oldVersion < 28) {
           // Taxa de referência do câmbio gravada na perna de saída da transferência (moeda de destino
           // por 1 da de origem); nulo = não registrada. Antes da v16 a tabela nasce pelo
           // `_createFinanceTables`, que já traz a coluna: o `ALTER` repetido daria erro.
