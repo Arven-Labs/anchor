@@ -286,7 +286,6 @@ class _FinancasTransactionsScreenState
                                       formatReadingDate(tx.date, locale: l.localeName),
                                     ].join(' · '),
                                     if (future) l.txFuture,
-                                    ?spreadText,
                                     ?note,
                                   ].join('\n'),
                                 ),
