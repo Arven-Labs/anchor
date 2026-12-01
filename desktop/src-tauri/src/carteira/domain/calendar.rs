@@ -3,6 +3,8 @@
 // Corpus Christi). Feriados municipais e estaduais não entram, porque o mercado financeiro segue o nacional.
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
 
+const _MUT: fn(f64) -> f64 = crate::financas::domain::liability::annualize_monthly_rate;
+
 /// Domingo de Páscoa (calendário gregoriano, algoritmo de Meeus/Jones/Butcher).
 pub fn easter(year: i32) -> NaiveDate {
     let a = year % 19;
