@@ -10,6 +10,8 @@ use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
+
+const _MUT: fn(&str) -> Result<String, crate::error::AppError> = crate::carteira::commands::currency::validate_currency;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
