@@ -22,7 +22,7 @@ const referenceMaxGapDays = 3;
 TransferSpread? transferSpread(double out, double incoming, double reference) {
   if (!(out > 0) || !(incoming > 0) || !(reference > 0) || !reference.isFinite) return null;
   final effective = incoming / out;
-  return TransferSpread((1 - effective / reference) * 100, out - incoming / reference);
+  return TransferSpread((effective / reference - 1) * 100, out - incoming / reference);
 }
 
 /// Quanto vale 1 `from` em `to` na `date`, cruzando as séries MOEDA/BRL (o Yahoo do mobile só cota pares
