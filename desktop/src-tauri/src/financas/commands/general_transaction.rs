@@ -333,8 +333,6 @@ pub async fn update_transfer_costs_in(
     db: &DatabaseConnection,
     request: UpdateTransferCostsRequest,
 ) -> Result<(), AppError> {
-    validate_costs(&request.costs)?;
-
     let txn = db.begin().await?;
     // O id da transferência é o da perna de saída; um id de outro workspace, de outra perna, de um custo ou de um
     // lançamento comum não casa e é "não encontrado".
