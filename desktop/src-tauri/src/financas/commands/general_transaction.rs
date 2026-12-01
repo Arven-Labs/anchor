@@ -354,10 +354,7 @@ pub async fn update_transfer_costs_in(
     // O tipo do custo (IOF ou tarifa) só existe como categoria, achada pelo nome. Uma linha fora de Taxes e Fees
     // (renomeada, apagada, sem categoria) não se reconhece: recusar é melhor que apagar sem saber o que era.
     if !existing.is_empty() {
-        let known = [
-            ensure_taxes_category(&txn, out.workspace_id).await?,
-            ensure_fees_category(&txn, out.workspace_id).await?,
-        ];
+        let known = [ensure_fees_category(&txn, out.workspace_id).await?];
         if existing.iter().any(|row| !row.category_id.is_some_and(|id| known.contains(&id))) {
             txn.rollback().await?;
             return Err(AppError::InvalidInput(
