@@ -810,11 +810,9 @@ class _FinancasScreenState extends State<FinancasScreen> {
           // O botão só liberou com todos os valores válidos.
           TransferCost(costKinds[i], parseAmount(costControllers[i].text)!),
       ],
-      // Referência ilegível ou não positiva é só descartada: não pode impedir a transferência.
-      fxReference: switch (parseAmount(referenceController.text)) {
-        final r? when r.isFinite && r > 0 => r,
-        _ => null,
-      },
+      // `parseAmount` já devolve nulo para texto ilegível, zero, negativo e infinito: referência
+      // inválida é só descartada e não impede a transferência.
+      fxReference: parseAmount(referenceController.text),
     );
     await _load();
   }

@@ -797,8 +797,15 @@ void main() {
 
     Future<void> openAccountList(WidgetTester tester, String nome) async {
       final accounts = (await tester.runAsync(() => repository.listAccounts()))!;
+      // A chave força um `State` novo por conta: sem ela o Flutter reaproveita o da conta anterior
+      // (mesmo tipo, mesma posição), `initState` não roda de novo e a lista seria a da conta antiga.
       await tester.pumpWidget(
-        localizedApp(FinancasTransactionsScreen(account: accounts.singleWhere((a) => a.nome == nome))),
+        localizedApp(
+          FinancasTransactionsScreen(
+            key: ValueKey(nome),
+            account: accounts.singleWhere((a) => a.nome == nome),
+          ),
+        ),
       );
       await waitFor(tester, find.byKey(const Key('financas-account-balance')));
     }
