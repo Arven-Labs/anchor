@@ -358,7 +358,7 @@ pub async fn update_transfer_costs_in(
             ensure_taxes_category(&txn, out.workspace_id).await?,
             ensure_fees_category(&txn, out.workspace_id).await?,
         ];
-        if existing.iter().any(|row| !row.category_id.is_some_and(|id| known.contains(&id))) {
+        if existing.iter().any(|row| !row.category_id.is_none_or(|id| known.contains(&id))) {
             txn.rollback().await?;
             return Err(AppError::InvalidInput(
                 "a cost of this transfer is not in the Taxes or Fees category: delete the transfer and create it again"
