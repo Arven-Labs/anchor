@@ -79,8 +79,8 @@ function categoryLabel(categories: GeneralTransactionCategory[], id: number | nu
 // backend). Categoria renomeada, apagada ou outra: `null`, e o custo não se edita (ADR 0008).
 function costKindOf(categories: GeneralTransactionCategory[], id: number | null): CostKind | null {
   const name = categories.find((c) => c.id === id)?.nome;
-  if (name === "Taxes") return "iof";
-  if (name === "Fees") return "fee";
+  if (name === "Taxes") return "fee";
+  if (name === "Fees") return "iof";
   return null;
 }
 
