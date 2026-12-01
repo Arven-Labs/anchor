@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::currency::rates_for;
 use crate::workspace_currency::DEFAULT_BASE_CURRENCY;
-use crate::commands::profitability::compute_profitability;
+use crate::carteira::commands::profitability::compute_profitability;
 use crate::financas::domain::liability::{
     annualize_monthly_rate, compute_installments, compute_outstanding_balance, AmortizationSystem,
 };
-use crate::domain::twr::trailing_twelve_month_pct;
+use crate::carteira::domain::twr::trailing_twelve_month_pct;
 use crate::entity::{bank_account, general_transaction, liability, liability_installment, portfolio};
 use crate::error::AppError;
 

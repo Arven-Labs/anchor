@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 
 use chrono::{Duration, NaiveDate};
 
-use crate::domain::calendar::is_business_day;
+use crate::carteira::domain::calendar::is_business_day;
 use crate::domain::tax::iof::iof_rate_for_days;
 use crate::error::AppError;
 
