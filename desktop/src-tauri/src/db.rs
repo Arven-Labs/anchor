@@ -59,3 +59,29 @@ pub async fn connect(app: &tauri::AppHandle) -> Result<DatabaseConnection, DbErr
     migrate(&db).await?;
     Ok(db)
 }
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
+
+    /// O SQLite vai **compilado dentro do app** (`libsqlite3-sys` com `bundled`), então quem decide a versão
+    /// é o `Cargo.lock`, não o sistema. RUSTSEC-2026-0459 (CVE-2026-119375): o SQLite anterior devolve memória
+    /// não inicializada ao abrir um `.db` com `-wal` de page size diferente; corrigido no SQLite 3.54
+    /// (`libsqlite3-sys` >= 0.39.0). O teste lê a versão que está de fato no binário (P19), não o texto do lock.
+    #[tokio::test]
+    async fn bundled_sqlite_is_at_least_3_54() {
+        let db = Database::connect("sqlite::memory:").await.expect("connect to in-memory sqlite");
+        let row = db
+            .query_one_raw(Statement::from_string(DbBackend::Sqlite, "SELECT sqlite_version() AS v".to_owned()))
+            .await
+            .expect("query sqlite_version()")
+            .expect("sqlite_version() returns a row");
+        let version: String = row.try_get("", "v").expect("sqlite_version() is text");
+        let mut parts = version.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+        let found = (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+        assert!(
+            found >= (3, 54, 0),
+            "SQLite embutido {version}: o RUSTSEC-2026-0459 só está corrigido a partir da 3.54 (libsqlite3-sys >= 0.39.0)"
+        );
+    }
+}

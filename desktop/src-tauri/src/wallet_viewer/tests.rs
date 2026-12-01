@@ -174,7 +174,7 @@ async fn disabling_keeps_the_saved_xpubs() {
 
 async fn table_names(db: &DatabaseConnection) -> Vec<String> {
     let rows = db
-        .query_all(Statement::from_string(
+        .query_all_raw(Statement::from_string(
             DbBackend::Sqlite,
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
         ))
@@ -192,7 +192,7 @@ async fn module_tables_have_no_foreign_keys_at_all() {
     assert!(module_tables.len() >= 2, "expected the module tables, found {module_tables:?}");
     for table in module_tables {
         let rows = db
-            .query_all(Statement::from_string(
+            .query_all_raw(Statement::from_string(
                 DbBackend::Sqlite,
                 format!("PRAGMA foreign_key_list('{table}')"),
             ))
