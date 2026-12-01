@@ -459,7 +459,6 @@ class _FinancasScreenState extends State<FinancasScreen> {
 
     Future<void> refreshSuggestion() async {
       final token = ++fetchToken;
-      referenceTyped = false;
       suggestion = false;
       referenceController.text = '';
       if (from.currency == to.currency) return;
