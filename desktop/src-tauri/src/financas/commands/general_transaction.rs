@@ -412,7 +412,7 @@ async fn insert_costs<C: ConnectionTrait>(
             category_id: Set(Some(category_id)),
             valor: Set(cost.valor),
             transaction_date: Set(date.to_string()),
-            notes: Set(cost.notes.clone()),
+            notes: Set(None),
             transfer_id: Set(Some(transfer_id)),
             created_at: Set(chrono::Utc::now().to_rfc3339()),
             ..Default::default()
