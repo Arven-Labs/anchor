@@ -275,7 +275,6 @@ pub fn run() {
             financas::commands::general_transaction::update_general_transaction,
             financas::commands::general_transaction::delete_general_transaction,
             financas::commands::general_transaction::create_transfer,
-            financas::commands::general_transaction::update_transfer_costs,
             financas::commands::general_transaction::suggest_fx_reference,
             financas::commands::general_transaction_category::list_general_transaction_categories,
             financas::commands::general_transaction_category::create_general_transaction_category,
