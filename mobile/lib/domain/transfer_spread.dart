@@ -41,7 +41,7 @@ double? referenceRate({
     return rate != null && rate.isFinite && rate > 0 ? rate : null;
   }
 
-  final fromInBrl = legInBrl(from);
+  final fromInBrl = from == 'BRL' ? 1.0 : seriesToBrl[from]?.rateOn(date);
   final toInBrl = legInBrl(to);
   if (fromInBrl == null || toInBrl == null) return null;
   return fromInBrl / toInBrl;
