@@ -459,6 +459,9 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
     // O diálogo abre com os custos de hoje, na ordem em que foram gravados.
     expect(await byId("transfer-cost-valor-0").getValue()).toBe("2");
     expect(await byId("transfer-cost-valor-1").getValue()).toBe("3");
+    // E o tipo de cada um vem da categoria (Taxes = IOF, Fees = tarifa), não só o valor.
+    expect(await textOf(byId("transfer-cost-kind-0"))).toBe("IOF");
+    expect(await textOf(byId("transfer-cost-kind-1"))).toBe("Fee / remittance");
     await byId("transfer-cost-valor-0").setValue("4.5");
     await byId("transfer-cost-remove-1").click();
     await byId("transfer-costs-submit").click();
@@ -472,6 +475,12 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
     const saida = "(SELECT id FROM general_transactions WHERE transaction_type = 'transferencia_saida' AND valor = 10)";
     expect(sql(`SELECT group_concat(valor) FROM general_transactions WHERE transaction_type = 'despesa' AND transfer_id = ${saida}`)).toBe("4.5");
     expect(sql("SELECT count(*) FROM general_transactions WHERE transaction_type LIKE 'transferencia_%' AND valor = 10")).toBe("2");
+    // O que ficou é o IOF: continua na categoria Taxes (o tipo não vira tarifa na ida e volta pela tela).
+    expect(
+      sql(
+        `SELECT c.nome FROM general_transactions g JOIN general_transaction_categories c ON c.id = g.category_id WHERE g.transaction_type = 'despesa' AND g.transfer_id = ${saida}`,
+      ),
+    ).toBe("Taxes");
   });
 });
 

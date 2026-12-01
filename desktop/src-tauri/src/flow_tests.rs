@@ -2056,7 +2056,10 @@ async fn a_cost_can_be_added_to_a_transfer_that_had_none() {
     assert_ne!(rows[0].bank_account_id, b);
     assert!(close(rows[0].valor, 3.5));
     assert_eq!(rows[0].notes.as_deref(), Some("IOF 0,38%"));
-    assert_eq!(category_names(&db).await.get(&rows[0].category_id.unwrap()).map(String::as_str), Some("Taxes"));
+    let names = category_names(&db).await;
+    assert_eq!(names.get(&rows[0].category_id.unwrap()).map(String::as_str), Some("Taxes"));
+    // Só o IOF foi pedido: a categoria Fees não nasce de graça (como no criar).
+    assert!(!names.values().any(|n| n == "Fees"), "{names:?}");
     assert!(close(balance_of(&db, ws, a).await, 1000.0 - 300.0 - 3.5));
 }
 
