@@ -767,7 +767,7 @@ class GeneralFinanceRepository {
         {
           ...leg(fromAccountId, GeneralTransactionType.transferenciaSaida, valorSaida),
           // Só a perna de saída guarda a referência, e só entre moedas diferentes (como o desktop).
-          'fx_reference_rate': from.currency == to.currency ? null : fxReference,
+          'fx_reference_rate': fxReference,
         },
       );
       await txn.update(
