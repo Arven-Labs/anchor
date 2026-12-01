@@ -573,8 +573,7 @@ class AppDatabase {
         notes TEXT,
         created_at TEXT NOT NULL,
         category_id INTEGER REFERENCES general_transaction_categories(id),
-        transfer_id INTEGER,
-        fx_reference_rate REAL
+        transfer_id INTEGER
       )
     ''');
     await db.execute('''
