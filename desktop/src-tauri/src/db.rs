@@ -72,7 +72,7 @@ mod tests {
     async fn bundled_sqlite_is_at_least_3_54() {
         let db = Database::connect("sqlite::memory:").await.expect("connect to in-memory sqlite");
         let row = db
-            .query_one(Statement::from_string(DbBackend::Sqlite, "SELECT sqlite_version() AS v".to_owned()))
+            .query_one_raw(Statement::from_string(DbBackend::Sqlite, "SELECT sqlite_version() AS v".to_owned()))
             .await
             .expect("query sqlite_version()")
             .expect("sqlite_version() returns a row");

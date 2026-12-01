@@ -92,7 +92,7 @@ struct Reference {
 /// FKs declaradas da tabela mais as referências de `EXTRA_REFS`.
 async fn references(conn: &impl ConnectionTrait, table: &str) -> Result<Vec<Reference>, AppError> {
     let rows = conn
-        .query_all(Statement::from_string(DbBackend::Sqlite, format!("PRAGMA foreign_key_list(\"{table}\")")))
+        .query_all_raw(Statement::from_string(DbBackend::Sqlite, format!("PRAGMA foreign_key_list(\"{table}\")")))
         .await?;
     let mut refs = rows
         .into_iter()
@@ -109,7 +109,7 @@ async fn references(conn: &impl ConnectionTrait, table: &str) -> Result<Vec<Refe
 
 async fn existing_tables(conn: &impl ConnectionTrait) -> Result<BTreeSet<String>, AppError> {
     let rows = conn
-        .query_all(Statement::from_string(
+        .query_all_raw(Statement::from_string(
             DbBackend::Sqlite,
             "SELECT name FROM sqlite_master WHERE type = 'table'".to_owned(),
         ))
@@ -128,7 +128,7 @@ async fn select_rows(
 ) -> Result<Vec<Map<String, Json>>, AppError> {
     let columns = table_columns(conn, table).await?;
     let rows = conn
-        .query_all(Statement::from_string(DbBackend::Sqlite, format!("SELECT * FROM \"{table}\" WHERE {filter}")))
+        .query_all_raw(Statement::from_string(DbBackend::Sqlite, format!("SELECT * FROM \"{table}\" WHERE {filter}")))
         .await?;
     rows.iter().map(|r| row_to_json(r, &columns)).collect()
 }
@@ -180,7 +180,7 @@ pub async fn export_workspace(db: &DatabaseConnection, workspace_id: i32) -> Res
     };
 
     let schema_version = db
-        .query_one(Statement::from_string(
+        .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,
             "SELECT version FROM seaql_migrations ORDER BY version DESC LIMIT 1".to_owned(),
         ))
@@ -243,13 +243,13 @@ async fn insert_row(
     } else {
         format!("INSERT INTO \"{table}\" ({}) VALUES ({})", names.join(", "), vec!["?"; names.len()].join(", "))
     };
-    let result = conn.execute(Statement::from_sql_and_values(DbBackend::Sqlite, &sql, values)).await?;
+    let result = conn.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, &sql, values)).await?;
     Ok(result.last_insert_id() as i64)
 }
 
 async fn unique_workspace_name(conn: &impl ConnectionTrait, wanted: &str) -> Result<String, AppError> {
     let rows = conn
-        .query_all(Statement::from_string(DbBackend::Sqlite, "SELECT name FROM workspace".to_owned()))
+        .query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT name FROM workspace".to_owned()))
         .await?;
     let taken: BTreeSet<String> = rows.into_iter().filter_map(|r| r.try_get_by::<String, _>("name").ok()).collect();
     if !taken.contains(wanted) {
@@ -309,7 +309,7 @@ pub async fn import_workspace(
             continue;
         };
         let existing = txn
-            .query_one(Statement::from_sql_and_values(
+            .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Sqlite,
                 "SELECT id FROM assets WHERE ticker = ? AND asset_class = ?",
                 [ticker.into(), class.into()],
@@ -376,7 +376,7 @@ pub async fn import_workspace(
                     "{table}.{column} aponta para a linha #{old_ref}, que não está no arquivo"
                 )));
             };
-            txn.execute(Statement::from_sql_and_values(
+            txn.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Sqlite,
                 &format!("UPDATE \"{table}\" SET \"{column}\" = ? WHERE id = ?"),
                 [(*new_ref).into(), (*new_id).into()],

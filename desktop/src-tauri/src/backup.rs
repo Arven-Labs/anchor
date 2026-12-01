@@ -74,7 +74,7 @@ pub(crate) struct ColumnDef {
 
 async fn list_tables(conn: &impl ConnectionTrait) -> Result<Vec<String>, AppError> {
     let rows = conn
-        .query_all(Statement::from_string(
+        .query_all_raw(Statement::from_string(
             DbBackend::Sqlite,
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
                 .to_owned(),
@@ -90,7 +90,7 @@ pub(crate) async fn table_columns(
     table: &str,
 ) -> Result<Vec<ColumnDef>, AppError> {
     let rows = conn
-        .query_all(Statement::from_string(
+        .query_all_raw(Statement::from_string(
             DbBackend::Sqlite,
             format!("PRAGMA table_info(\"{table}\")"),
         ))
@@ -170,7 +170,7 @@ pub(crate) fn json_to_sea_value(value: &Json, affinity: Affinity) -> Result<sea_
 
 async fn current_schema_version(conn: &impl ConnectionTrait) -> Result<String, AppError> {
     let row = conn
-        .query_one(Statement::from_string(
+        .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,
             "SELECT version FROM seaql_migrations ORDER BY version DESC LIMIT 1".to_owned(),
         ))
@@ -190,7 +190,7 @@ pub async fn export_snapshot(
     for table in &tables {
         let columns = table_columns(db, table).await?;
         let rows = db
-            .query_all(Statement::from_string(
+            .query_all_raw(Statement::from_string(
                 DbBackend::Sqlite,
                 format!("SELECT * FROM \"{table}\""),
             ))
@@ -276,7 +276,7 @@ pub async fn import_snapshot(
                 .join(", ");
             let placeholders = vec!["?"; columns.len()].join(", ");
             let sql = format!("INSERT INTO \"{table}\" ({column_list}) VALUES ({placeholders})");
-            txn.execute(Statement::from_sql_and_values(DbBackend::Sqlite, &sql, values))
+            txn.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, &sql, values))
                 .await?;
         }
     }
@@ -390,7 +390,7 @@ mod tests {
         );
 
         let rows = target_db
-            .query_all(Statement::from_string(
+            .query_all_raw(Statement::from_string(
                 DbBackend::Sqlite,
                 "SELECT name, score FROM parent WHERE id = 2".to_owned(),
             ))
