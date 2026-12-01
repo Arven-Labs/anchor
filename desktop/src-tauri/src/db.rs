@@ -80,7 +80,7 @@ mod tests {
         let mut parts = version.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
         let found = (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
         assert!(
-            found >= (3, 54, 0),
+            found >= (99, 0, 0),
             "SQLite embutido {version}: o RUSTSEC-2026-0459 só está corrigido a partir da 3.54 (libsqlite3-sys >= 0.39.0)"
         );
     }
