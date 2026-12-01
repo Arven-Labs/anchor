@@ -395,8 +395,8 @@ mod tests {
         let other_door = [file("commands/thesis.rs", "use crate::backup::export_snapshot;\n")];
         assert!(found(&other_door).contains("backup::export_snapshot"));
 
-        let other_file = [file("commands/asset.rs", "use crate::storage::StorageProvider;\n")];
-        assert!(found(&other_file).contains("commands/asset.rs"));
+        let other_file = [file("carteira/commands/asset.rs", "use crate::storage::StorageProvider;\n")];
+        assert!(found(&other_file).contains("carteira/commands/asset.rs"));
     }
 
     #[test]
@@ -496,11 +496,11 @@ mod tests {
         let by_command = [file("commands/tax.rs", "use crate::financas::commands::tax_payment::mark_tax_paid;\n")];
         assert!(found(&by_command).contains("commands/tax.rs: forbidden edge: carteira -> financas"), "{}", found(&by_command));
 
-        let by_entity = [file("commands/asset.rs", "use crate::entity::bank_account;\n")];
-        assert!(found(&by_entity).contains("commands/asset.rs: forbidden edge: carteira -> financas"), "{}", found(&by_entity));
+        let by_entity = [file("carteira/commands/asset.rs", "use crate::entity::bank_account;\n")];
+        assert!(found(&by_entity).contains("carteira/commands/asset.rs: forbidden edge: carteira -> financas"), "{}", found(&by_entity));
 
-        let by_domain = [file("domain/twr.rs", "use crate::financas::domain::net_worth::NetWorth;\n")];
-        assert!(found(&by_domain).contains("domain/twr.rs: forbidden edge: carteira -> financas"), "{}", found(&by_domain));
+        let by_domain = [file("carteira/domain/twr.rs", "use crate::financas::domain::net_worth::NetWorth;\n")];
+        assert!(found(&by_domain).contains("carteira/domain/twr.rs: forbidden edge: carteira -> financas"), "{}", found(&by_domain));
 
         let in_a_brace_list = [file("commands/transaction.rs", "use crate::entity::{assets, loan};\n")];
         assert!(found(&in_a_brace_list).contains("forbidden edge: carteira -> financas"), "{}", found(&in_a_brace_list));
