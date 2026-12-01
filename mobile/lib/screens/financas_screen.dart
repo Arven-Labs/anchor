@@ -811,10 +811,7 @@ class _FinancasScreenState extends State<FinancasScreen> {
           TransferCost(costKinds[i], parseAmount(costControllers[i].text)!),
       ],
       // Referência ilegível ou não positiva é só descartada: não pode impedir a transferência.
-      fxReference: switch (parseAmount(referenceController.text)) {
-        final r? when r.isFinite && r > 0 => r,
-        _ => null,
-      },
+      fxReference: parseAmount(referenceController.text),
     );
     await _load();
   }
