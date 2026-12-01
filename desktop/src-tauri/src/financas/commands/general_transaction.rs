@@ -340,8 +340,6 @@ pub async fn update_transfer_costs_in(
     // lançamento comum não casa e é "não encontrado".
     let out = general_transaction::Entity::find_by_id(request.transfer_id)
         .filter(general_transaction::Column::WorkspaceId.eq(request.workspace_id))
-        .filter(general_transaction::Column::TransactionType.eq(TRANSFER_OUT))
-        .filter(general_transaction::Column::TransferId.eq(request.transfer_id))
         .one(&txn)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("transfer {}", request.transfer_id)))?;
