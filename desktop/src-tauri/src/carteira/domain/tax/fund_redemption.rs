@@ -434,7 +434,7 @@ pub fn estimate_fund(events: &[FundEvent], term: FundTerm, rules: &RuleSet) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::tax::rules::test_rule_set;
+    use crate::carteira::domain::tax::rules::test_rule_set;
     use chrono::Duration;
 
     fn d(s: &str) -> NaiveDate {

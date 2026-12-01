@@ -14,9 +14,9 @@ use crate::financas::commands::balance_reconciliation::{ADJUSTMENT_NOTE_PREFIX, 
 use crate::importacao::fixed_income_io::{stage_yield_parsed, ProposedYield, YieldPayload, ESTIMATE_SOURCE, KIND_YIELD};
 use crate::importacao::portfolio_io::STATUS_PENDING;
 use crate::importacao::statement_io::KIND_BANK;
-use crate::commands::tax::load_rule_set;
+use crate::carteira::commands::tax::load_rule_set;
 use crate::importacao::porquinho_yield::{estimate_redemptions, Leg, LegKind};
-use crate::domain::tax::rules::fixed_income_ir_key;
+use crate::carteira::domain::tax::rules::fixed_income_ir_key;
 use crate::entity::{bank_account, general_transaction, import_pending};
 use crate::error::AppError;
 use crate::finance_api::selic_store;

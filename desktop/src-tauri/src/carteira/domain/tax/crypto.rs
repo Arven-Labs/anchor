@@ -206,7 +206,7 @@ pub(super) fn tiered_tax(before: f64, taxable: f64, tiers: &[(f64, f64)]) -> f64
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::tax::rules::test_rule_set;
+    use crate::carteira::domain::tax::rules::test_rule_set;
 
     fn d(s: &str) -> NaiveDate {
         NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()

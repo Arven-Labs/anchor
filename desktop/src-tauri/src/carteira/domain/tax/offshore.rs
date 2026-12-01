@@ -530,7 +530,7 @@ pub fn offshore_credits(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::tax::rules::test_rule_set;
+    use crate::carteira::domain::tax::rules::test_rule_set;
     use chrono::Datelike;
 
     fn d(s: &str) -> NaiveDate {

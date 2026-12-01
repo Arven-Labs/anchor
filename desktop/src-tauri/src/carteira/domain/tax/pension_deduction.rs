@@ -56,7 +56,7 @@ pub fn estimate_deduction_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::tax::rules::{test_rule_set, Rule, PENSION_PGBL_DEDUCTION_LIMIT};
+    use crate::carteira::domain::tax::rules::{test_rule_set, Rule, PENSION_PGBL_DEDUCTION_LIMIT};
 
     const EPS: f64 = 1e-9;
 

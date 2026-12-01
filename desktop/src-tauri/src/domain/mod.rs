@@ -13,7 +13,6 @@ pub mod ptax;
 pub mod rates;
 pub mod rim;
 pub mod rnav;
-pub mod tax;
 pub mod thesis_draft;
 pub mod valuation_outcome;
 pub mod wallet_address;

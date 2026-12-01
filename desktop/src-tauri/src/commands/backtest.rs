@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::carteira::domain::position_pricing::ASSET_CLASSES_WITH_AUTO_QUOTE;
 use crate::carteira::commands::currency::positions_in_base;
-use crate::commands::tax::load_rule_set;
+use crate::carteira::commands::tax::load_rule_set;
 use crate::domain::backtest::{self, AssetSeries, Params, Rebalance, TaxModel};
-use crate::domain::tax::classify::{treatment, TaxTreatment};
+use crate::carteira::domain::tax::classify::{treatment, TaxTreatment};
 use crate::entity::{macro_index_monthly, stock_adjusted_close, stock_price_history};
 use crate::error::AppError;
 

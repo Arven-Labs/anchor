@@ -301,9 +301,9 @@ pub fn apply_loss_credit(estimates: &mut [ComeCotasEstimate], credits: &[LossCre
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::tax::come_cotas::{self, FundHolding, QuotaValue};
-    use crate::domain::tax::fund_redemption::{estimate_redemptions, FundEvent, FundEventKind};
-    use crate::domain::tax::rules::test_rule_set;
+    use crate::carteira::domain::tax::come_cotas::{self, FundHolding, QuotaValue};
+    use crate::carteira::domain::tax::fund_redemption::{estimate_redemptions, FundEvent, FundEventKind};
+    use crate::carteira::domain::tax::rules::test_rule_set;
 
     fn d(s: &str) -> NaiveDate {
         NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()

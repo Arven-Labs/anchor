@@ -6,11 +6,11 @@ use chrono::{NaiveDate, Utc};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 
-use crate::commands::tax::{load_rule_set, workspace_portfolio_ids};
-use crate::domain::tax::pension_declaration::{year_end_position, Movement, Statement, YearEndPosition};
+use crate::carteira::commands::tax::{load_rule_set, workspace_portfolio_ids};
+use crate::carteira::domain::tax::pension_declaration::{year_end_position, Movement, Statement, YearEndPosition};
 use crate::entity::{asset_valuations, assets, transactions};
-use crate::domain::tax::pension::{estimate_regressive, PensionKind, RegressiveEstimate};
-use crate::domain::tax::pension_deduction::{estimate_deduction_limit, DeductionLimitEstimate};
+use crate::carteira::domain::tax::pension::{estimate_regressive, PensionKind, RegressiveEstimate};
+use crate::carteira::domain::tax::pension_deduction::{estimate_deduction_limit, DeductionLimitEstimate};
 use crate::error::AppError;
 
 #[derive(Deserialize)]

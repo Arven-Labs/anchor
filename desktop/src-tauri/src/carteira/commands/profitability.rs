@@ -177,7 +177,7 @@ pub async fn compute_profitability(
 
     // Fase 24 — DARF pago, rateado pras carteiras/ativo pedidos: custo sem
     // ativo correspondente, reduz o retorno no mês do pagamento.
-    let tax_flows = crate::commands::tax::tax_cost_flows(db, portfolio_ids, asset_id).await?;
+    let tax_flows = crate::carteira::commands::tax::tax_cost_flows(db, portfolio_ids, asset_id).await?;
 
     // Fase 19 — fluxos e valor de fim de mês entram na moeda base pela taxa da
     // própria data (a variação cambial faz parte do retorno); DARF é sempre BRL.

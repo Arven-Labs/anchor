@@ -17,8 +17,8 @@
 // Rendimento passado não garante nada, a tela diz isso.
 use chrono::{Datelike, NaiveDate};
 
-use crate::domain::tax::assessment::{assess_with_options, Side, Trade};
-use crate::domain::tax::rules::RuleSet;
+use crate::carteira::domain::tax::assessment::{assess_with_options, Side, Trade};
+use crate::carteira::domain::tax::rules::RuleSet;
 
 /// Dias de pregão por ano, para anualizar a volatilidade.
 const TRADING_DAYS_PER_YEAR: f64 = 252.0;
@@ -430,7 +430,7 @@ mod tests {
         p.rebalance = Rebalance::Monthly;
         p.initial = initial;
         p.tax = Some(TaxModel {
-            rules: crate::domain::tax::rules::test_rule_set(),
+            rules: crate::carteira::domain::tax::rules::test_rule_set(),
             assets: vec![(class.to_string(), ticker.to_string()), ("acao_br".to_string(), "BBBB3".to_string())],
         });
         run(&[series("A", 0, &a), series("B", 0, &b)], &p)
@@ -629,7 +629,7 @@ mod tests {
         p.rebalance = Rebalance::Monthly;
         p.initial = 330_000.0;
         p.tax = Some(TaxModel {
-            rules: crate::domain::tax::rules::test_rule_set(),
+            rules: crate::carteira::domain::tax::rules::test_rule_set(),
             assets: vec![
                 ("cripto".to_string(), "BTC".to_string()),
                 ("acao_br".to_string(), "AAAA3".to_string()),
@@ -659,7 +659,7 @@ mod tests {
         p.brokerage_per_order = -1.0;
         assert!(run(&[a.clone()], &p).unwrap_err().contains("corretagem"));
         let mut q = params(&[1.0]);
-        q.tax = Some(TaxModel { rules: crate::domain::tax::rules::test_rule_set(), assets: vec![] });
+        q.tax = Some(TaxModel { rules: crate::carteira::domain::tax::rules::test_rule_set(), assets: vec![] });
         assert!(run(&[a], &q).unwrap_err().contains("classe e o ticker"));
     }
 

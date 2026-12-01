@@ -8,12 +8,12 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::domain::tax::foreign::FIRST_YEAR;
-use crate::domain::tax::offshore::{
+use crate::carteira::domain::tax::foreign::FIRST_YEAR;
+use crate::carteira::domain::tax::offshore::{
     offshore_credits, OffshoreCreditRow, OffshoreDistribution, OffshoreDistributionView, OffshoreEntity, OffshoreResult,
     OffshoreUpdate2023Input, OffshoreUpdate2023Row, UPDATE_2023_YEAR,
 };
-use crate::domain::tax::offshore_capital::{CapitalEvent, CapitalKind};
+use crate::carteira::domain::tax::offshore_capital::{CapitalEvent, CapitalKind};
 use crate::entity::{offshore_capital_event, offshore_distribution, offshore_entity, offshore_result};
 use crate::error::AppError;
 
@@ -559,7 +559,7 @@ pub async fn get_offshore_credits(
 }
 
 pub async fn offshore_credits_in(db: &DatabaseConnection, workspace_id: i32) -> Result<OffshoreCredits, AppError> {
-    let assessment = crate::commands::tax::assess_workspace(db, workspace_id).await?;
+    let assessment = crate::carteira::commands::tax::assess_workspace(db, workspace_id).await?;
     // Entidade ativa (art. 6º): as distribuições dela são tributadas e só reduzem crédito as marcadas como lucro de 2023
     // (o crédito de 2023 da atualização, art. 14 §4º III). As das entidades comuns reduzem o crédito do ano de origem.
     let mut distributions = load_distributions(db, workspace_id, false).await?;

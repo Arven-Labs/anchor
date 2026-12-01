@@ -12,5 +12,6 @@ pub mod portfolio_summary;
 pub mod profitability;
 pub mod property;
 pub mod proventos;
+pub mod tax;
 pub mod transaction;
 pub mod watchlist;
