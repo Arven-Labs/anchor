@@ -441,6 +441,10 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
   // Itaú, mesma moeda) com IOF 2 e tarifa 3 e acha a linha pelo valor "10.00 BRL", que nenhum outro teste usa.
   // Vem por último: precisa da conta Itaú criada no teste anterior.
   it("Edit costs troca os custos sem apagar a transferência e a linha mostra o novo total", async () => {
+    // Sem Taxes e Fees na hora de criar: o backend as cria junto com a transferência, e a tela precisa reler a
+    // lista de categorias (a que ela tem em cache é a de antes) para reconhecer o tipo dos custos. Sem isso o
+    // "Edit costs" ficaria desabilitado com um aviso falso (auditoria do #362, I-1).
+    sql("UPDATE general_transaction_categories SET nome = 'Old ' || nome WHERE nome IN ('Taxes', 'Fees')");
     await byId("finances-tab-transactions").click();
     await openCleanTransferDialog();
     await pickOption(byId("transfer-from"), "Nubank (Me) · BRL");
@@ -455,7 +459,12 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
 
     await waitForCostsTotal("10.00 BRL", "5.00 BRL", "a transferência deveria ser gravada com custos de 2 + 3");
 
-    await (await transferRowByValue("10.00 BRL")).$('[data-testid="transfer-edit-costs"]').click();
+    const editButton = (await transferRowByValue("10.00 BRL")).$('[data-testid="transfer-edit-costs"]');
+    await browser.waitUntil(async () => await editButton.isEnabled(), {
+      timeout: 15_000,
+      timeoutMsg: "o Edit costs deveria habilitar quando as categorias novas (Taxes e Fees) chegam à lista",
+    });
+    await editButton.click();
     // O diálogo abre com os custos de hoje, na ordem em que foram gravados.
     expect(await byId("transfer-cost-valor-0").getValue()).toBe("2");
     expect(await byId("transfer-cost-valor-1").getValue()).toBe("3");

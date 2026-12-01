@@ -128,6 +128,9 @@ function GeneralTransactionSection({ workspaceId }: { workspaceId: number }) {
     queryClient.invalidateQueries({ queryKey: ["general-transactions", workspaceId] });
     queryClient.invalidateQueries({ queryKey: ["bank-accounts", workspaceId] });
     queryClient.invalidateQueries({ queryKey: ["net-worth", workspaceId] });
+    // Taxes e Fees nascem no backend junto com o primeiro custo; sem reler a lista, o tipo dos custos não é
+    // reconhecido e o "Edit costs" fica desabilitado com um aviso falso (auditoria do #362, I-1).
+    queryClient.invalidateQueries({ queryKey: ["general-transaction-categories", workspaceId] });
   }
 
   // Fase 19 — as duas pernas de uma transferência viram uma linha só (a lista vem
