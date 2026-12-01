@@ -601,7 +601,6 @@ class GeneralFinanceRepository {
       JOIN general_transactions inc
         ON inc.transfer_id = mine.transfer_id AND inc.transaction_type = ?
       WHERE mine.transaction_type IN (?, ?)
-        AND out.fx_reference_rate IS NOT NULL
         ${accountId == null ? '' : 'AND mine.bank_account_id = ?'}
       ''',
       [
