@@ -14,6 +14,8 @@ import CategoryManagerDialog from "./CategoryManagerDialog";
 import ConvertedHint from "./ConvertedHint";
 import { useBaseCurrency } from "./useBaseCurrency";
 import TransferDialog from "./TransferDialog";
+import TransferCostsDialog from "./TransferCostsDialog";
+import type { CostDraft, CostKind } from "./TransferCostsEditor";
 import { transferSpread } from "./transferSpread";
 import {
   Dialog,
@@ -73,8 +75,25 @@ function categoryLabel(categories: GeneralTransactionCategory[], id: number | nu
   return categories.find((c) => c.id === id)?.nome ?? "—";
 }
 
+// O tipo do custo de uma transferência (IOF ou tarifa) não é gravado: só a categoria, achada pelo nome (como no
+// backend). Categoria renomeada, apagada ou outra: `null`, e o custo não se edita (ADR 0008).
+function costKindOf(categories: GeneralTransactionCategory[], id: number | null): CostKind | null {
+  const name = categories.find((c) => c.id === id)?.nome;
+  if (name === "Taxes") return "iof";
+  if (name === "Fees") return "fee";
+  return null;
+}
+
+type EditingCosts = {
+  transferId: number;
+  currency: string;
+  amountSent: number;
+  costs: CostDraft[];
+};
+
 function GeneralTransactionSection({ workspaceId }: { workspaceId: number }) {
   const [isNewTransactionDialogOpen, setIsNewTransactionDialogOpen] = useState(false);
+  const [editingCosts, setEditingCosts] = useState<EditingCosts | null>(null);
   const [isCategoryDialogOpen, setIsCategoryDialogOpen] = useState(false);
   const [isTransferDialogOpen, setIsTransferDialogOpen] = useState(false);
   const [transactionType, setTransactionType] = useState<GeneralTransactionType>("receita");
@@ -127,9 +146,16 @@ function GeneralTransactionSection({ workspaceId }: { workspaceId: number }) {
     return true;
   });
 
-  function transferSummary(
-    transferId: number,
-  ): { accounts: string; value: string; costs: string | null; spread: string | null; notes: string | null } | null {
+  function transferSummary(transferId: number): {
+    transferId: number;
+    accounts: string;
+    value: string;
+    costs: string | null;
+    spread: string | null;
+    notes: string | null;
+    /** Os custos como rascunho editável; `null` se algum está numa categoria que não é Taxes nem Fees. */
+    editCosts: EditingCosts | null;
+  } | null {
     const legs = legsByTransfer.get(transferId) ?? [];
     const sent = legs.find((l) => l.transaction_type === "transferencia_saida");
     const received = legs.find((l) => l.transaction_type === "transferencia_entrada");
@@ -139,15 +165,26 @@ function GeneralTransactionSection({ workspaceId }: { workspaceId: number }) {
     const sentText = `${sent.valor.toFixed(2)} ${fromAccount?.currency ?? ""}`.trim();
     const receivedText = `${received.valor.toFixed(2)} ${toAccount?.currency ?? ""}`.trim();
     // Custos (IOF, tarifa) são despesas na conta de origem presas à transferência.
-    const costTotal = legs
-      .filter((l) => l.transaction_type === "despesa")
-      .reduce((sum, l) => sum + l.valor, 0);
+    const costLegs = legs.filter((l) => l.transaction_type === "despesa").sort((a, b) => a.id - b.id);
+    const costTotal = costLegs.reduce((sum, l) => sum + l.valor, 0);
+    // `String(valor)` e não `toFixed(2)`: o rascunho devolve ao backend exatamente o que está gravado.
+    const drafts = costLegs.map((l) => ({
+      kind: costKindOf(categories, l.category_id),
+      valor: String(l.valor),
+      rate: "",
+      notes: l.notes,
+    }));
+    const editCosts: EditingCosts | null = drafts.every((d): d is CostDraft => d.kind !== null)
+      ? { transferId, currency: fromAccount?.currency ?? "", amountSent: sent.valor, costs: drafts }
+      : null;
     // A referência de câmbio fica só na perna de saída; sem ela (transferência antiga ou na mesma moeda), sem spread.
     const spread =
       sent.fx_reference_rate !== null
         ? transferSpread(sent.valor, received.valor, sent.fx_reference_rate)
         : null;
     return {
+      transferId,
+      editCosts,
       accounts: `${fromAccount?.nome ?? "—"} → ${toAccount?.nome ?? "—"}`,
       value:
         fromAccount?.currency === toAccount?.currency ? sentText : `${sentText} → ${receivedText}`,
@@ -283,13 +320,30 @@ function GeneralTransactionSection({ workspaceId }: { workspaceId: number }) {
                       </TableCell>
                       <TableCell>{transfer.notes ?? "—"}</TableCell>
                       <TableCell>
-                        <Button
-                          variant={isConfirming ? "destructive" : "outline"}
-                          size="sm"
-                          onClick={() => handleDeleteClick(tx.id)}
-                        >
-                          {isConfirming ? "Confirm? (deletes both legs)" : "Delete"}
-                        </Button>
+                        <div className="flex gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            data-testid="transfer-edit-costs"
+                            disabled={transfer.editCosts === null}
+                            onClick={() => setEditingCosts(transfer.editCosts)}
+                          >
+                            Edit costs
+                          </Button>
+                          <Button
+                            variant={isConfirming ? "destructive" : "outline"}
+                            size="sm"
+                            onClick={() => handleDeleteClick(tx.id)}
+                          >
+                            {isConfirming ? "Confirm? (deletes both legs)" : "Delete"}
+                          </Button>
+                        </div>
+                        {categoriesQuery.isSuccess && transfer.editCosts === null && (
+                          <span className="block text-xs text-muted-foreground" data-testid="transfer-edit-costs-blocked">
+                            A cost of this transfer is in a category that is not Taxes or Fees (renamed or
+                            removed). Delete the transfer and create it again to change its costs.
+                          </span>
+                        )}
                       </TableCell>
                     </TableRow>
                   );
@@ -434,6 +488,21 @@ function GeneralTransactionSection({ workspaceId }: { workspaceId: number }) {
         onOpenChange={setIsTransferDialogOpen}
         onDone={invalidateAfterWrite}
       />
+
+      {editingCosts !== null && (
+        <TransferCostsDialog
+          key={editingCosts.transferId}
+          workspaceId={workspaceId}
+          transferId={editingCosts.transferId}
+          currency={editingCosts.currency}
+          amountSent={editingCosts.amountSent}
+          initialCosts={editingCosts.costs}
+          onOpenChange={(open) => {
+            if (!open) setEditingCosts(null);
+          }}
+          onDone={invalidateAfterWrite}
+        />
+      )}
 
       <CategoryManagerDialog
         workspaceId={workspaceId}
