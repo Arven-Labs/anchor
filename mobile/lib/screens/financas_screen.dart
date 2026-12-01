@@ -468,7 +468,7 @@ class _FinancasScreenState extends State<FinancasScreen> {
       final day = date;
       final series = <String, FxHistory>{};
       await Future.wait([
-        for (final currency in {fromCurrency, toCurrency}.where((c) => c != 'BRL'))
+        for (final currency in {fromCurrency, toCurrency})
           seriesFor(currency).then((found) {
             if (found != null) series[currency] = found;
           }),
