@@ -608,7 +608,7 @@ class GeneralFinanceRepository {
         GeneralTransactionType.transferenciaSaida.value,
         GeneralTransactionType.transferenciaEntrada.value,
         GeneralTransactionType.transferenciaSaida.value,
-        GeneralTransactionType.transferenciaEntrada.value,
+        GeneralTransactionType.transferenciaSaida.value,
         ?accountId,
       ],
     );
