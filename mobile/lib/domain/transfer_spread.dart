@@ -44,5 +44,5 @@ double? referenceRate({
   final fromInBrl = legInBrl(from);
   final toInBrl = legInBrl(to);
   if (fromInBrl == null || toInBrl == null) return null;
-  return fromInBrl / toInBrl;
+  return toInBrl / fromInBrl;
 }
