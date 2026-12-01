@@ -42,7 +42,7 @@ double? referenceRate({
   }
 
   final fromInBrl = legInBrl(from);
-  final toInBrl = legInBrl(to);
+  final toInBrl = to == 'BRL' ? 1.0 : seriesToBrl[to]?.rateOn(date);
   if (fromInBrl == null || toInBrl == null) return null;
   return fromInBrl / toInBrl;
 }
