@@ -817,10 +817,11 @@ void main() {
       expect(out.fxReferenceRate, closeTo(0.2, 1e-9));
       expect(incoming.fxReferenceRate, isNull);
 
+      // O spread é uma linha do subtítulo, junto do tipo e da data: procura por trecho.
       await openAccountList(tester, 'Alfa');
-      expect(find.text(spreadOf5), findsOneWidget);
+      expect(find.textContaining(spreadOf5), findsOneWidget);
       await openAccountList(tester, 'Beta');
-      expect(find.text(spreadOf5), findsOneWidget);
+      expect(find.textContaining(spreadOf5), findsOneWidget);
     });
 
     testWidgets('a referência digitada é a que fica gravada', (tester) async {
@@ -865,7 +866,7 @@ void main() {
       await saveAndRead(tester, 2);
 
       await openAccountList(tester, 'Alfa');
-      expect(find.text('Melhor que a referência em 5,00% (≈ 50,00 BRL)'), findsOneWidget);
+      expect(find.textContaining('Melhor que a referência em 5,00% (≈ 50,00 BRL)'), findsOneWidget);
     });
 
     testWidgets('trocar a conta de destino busca a referência do novo par', (tester) async {
