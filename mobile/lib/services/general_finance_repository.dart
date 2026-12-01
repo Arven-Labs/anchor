@@ -722,7 +722,7 @@ class GeneralFinanceRepository {
         throw FinanceArgumentError(FinanceErrorCode.transferAmountsMustBePositive);
       }
     }
-    if (fxReference != null && (!fxReference.isFinite || fxReference <= 0)) {
+    if (fxReference != null && (fxReference <= 0)) {
       throw FinanceArgumentError(FinanceErrorCode.transferAmountsMustBePositive);
     }
     if (DateTime.tryParse(date) == null || date.length != 10) {
