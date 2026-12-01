@@ -369,7 +369,6 @@ pub async fn update_transfer_costs_in(
 
     general_transaction::Entity::delete_many()
         .filter(general_transaction::Column::TransferId.eq(out.id))
-        .filter(general_transaction::Column::TransactionType.eq(DESPESA))
         .exec(&txn)
         .await?;
     insert_costs(&txn, out.workspace_id, out.bank_account_id, &out.transaction_date, out.id, &request.costs).await?;
