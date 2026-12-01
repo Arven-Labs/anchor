@@ -384,6 +384,8 @@ void main() {
       if (sent.isNotEmpty) {
         await tester.enterText(find.byKey(const Key('financas-transfer-out')), sent);
       }
+      // O diálogo em moedas diferentes ganhou o campo da referência e rola: o botão pode estar fora da vista.
+      await tester.ensureVisible(find.byKey(const Key('financas-transfer-cost-add')));
       await tester.tap(find.byKey(const Key('financas-transfer-cost-add')));
       await tester.pumpAndSettle();
     }
@@ -728,6 +730,7 @@ void main() {
       await fill(tester, '1000', '190');
       expect(find.byKey(const Key('financas-transfer-total-cost')), findsNothing);
 
+      await tester.ensureVisible(find.byKey(const Key('financas-transfer-cost-add')));
       await tester.tap(find.byKey(const Key('financas-transfer-cost-add')));
       await tester.pump();
       await tester.enterText(find.byKey(const Key('financas-transfer-cost-valor-0')), '5');
@@ -742,6 +745,7 @@ void main() {
     testWidgets('custo total com spread negativo soma o ganho e o custo, como no desktop', (tester) async {
       await openBrlToUsd(tester, fetchFxFrom: series({'USD': 5.0}));
       await fill(tester, '1000', '210');
+      await tester.ensureVisible(find.byKey(const Key('financas-transfer-cost-add')));
       await tester.tap(find.byKey(const Key('financas-transfer-cost-add')));
       await tester.pump();
       await tester.enterText(find.byKey(const Key('financas-transfer-cost-valor-0')), '5');
