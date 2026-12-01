@@ -384,9 +384,6 @@ class AppDatabase {
           // Taxa de referência do câmbio gravada na perna de saída da transferência (moeda de destino
           // por 1 da de origem); nulo = não registrada. Antes da v16 a tabela nasce pelo
           // `_createFinanceTables`, que já traz a coluna: o `ALTER` repetido daria erro.
-          await db.execute(
-            'ALTER TABLE general_transactions ADD COLUMN fx_reference_rate REAL',
-          );
         }
       },
     );
