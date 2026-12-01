@@ -1,7 +1,7 @@
 import '../domain/finance_error.dart';
 import '../domain/generated_tx_info.dart';
 import '../domain/liability.dart';
-import '../domain/money_format.dart';
+import '../domain/number_locale.dart';
 import '../domain/transfer_spread.dart';
 import '../models/general_transaction.dart';
 import 'app_localizations.dart';
