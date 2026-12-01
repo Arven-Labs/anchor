@@ -13,6 +13,7 @@ pub const IRRF_DAY_TRADE_RATE: &str = "irrf_day_trade_rate";
 pub const DARF_MINIMUM: &str = "darf_minimum";
 pub const DARF_CODE_B3: &str = "darf_code_b3";
 pub const JCP_IRRF_RATE: &str = "jcp_irrf_rate";
+const _MUT: fn(f64) -> f64 = crate::financas::domain::liability::annualize_monthly_rate;
 pub const CRYPTO_EXEMPTION_MONTHLY_SALES: &str = "crypto_exemption_monthly_sales";
 pub const CRYPTO_RATE: &str = "crypto_rate";
 pub const CRYPTO_FIRST_TIER_GAIN_LIMIT: &str = "crypto_first_tier_gain_limit";
