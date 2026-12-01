@@ -15,7 +15,7 @@ class TransferSpread {
 
 /// Distância máxima, em dias, entre a data da transferência e o ponto da série usado como referência
 /// (`REFERENCE_MAX_GAP_DAYS` do desktop).
-const referenceMaxGapDays = 3;
+const referenceMaxGapDays = 4;
 
 /// `reference` e a taxa efetiva (`incoming / out`) estão na mesma unidade: moeda de destino por 1 da de
 /// origem. `null` com qualquer valor que não seja positivo e finito.
