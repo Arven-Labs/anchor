@@ -733,7 +733,7 @@ class _FinancasScreenState extends State<FinancasScreen> {
                             Text(
                               l.finSpreadTotalCost(
                                 formatFixed(
-                                  _noNegativeZero(spread.amount + explicitCosts),
+                                  _noNegativeZero(spread.amount),
                                   2,
                                   locale: l.localeName,
                                 ),
