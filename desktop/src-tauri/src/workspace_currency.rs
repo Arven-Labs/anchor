@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::NaiveDate;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
-use crate::domain::currency_conversion::FxHistory;
+use crate::carteira::domain::currency_conversion::FxHistory;
 use crate::entity::{assets, portfolio, stock_price_history, transactions, workspace_settings};
 use crate::error::AppError;
 

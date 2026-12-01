@@ -9,7 +9,7 @@ use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use serde::Serialize;
 
 use crate::financas::commands::bank_account::{compute_total_cash, mirrored_cash_deduction};
-use crate::commands::currency::{positions_in_base, rates_for};
+use crate::carteira::commands::currency::{positions_in_base, rates_for};
 use crate::workspace_currency::{base_currency, DEFAULT_BASE_CURRENCY};
 use crate::financas::commands::liability::list_liabilities_view;
 use crate::financas::commands::loan::list_loans_view;

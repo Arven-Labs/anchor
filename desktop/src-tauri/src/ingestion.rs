@@ -17,7 +17,7 @@ use tauri::Manager;
 
 use crate::collection::{collect_asset, CollectorGuard};
 use crate::workspace_currency::{base_currency, workspace_asset_currencies};
-use crate::domain::position_pricing::ASSET_CLASSES_WITH_AUTO_QUOTE;
+use crate::carteira::domain::position_pricing::ASSET_CLASSES_WITH_AUTO_QUOTE;
 use crate::entity::{
     asset_favorites, assets, bank_account, ingestion_runs, loan, stock_price_history, transactions,
     watchlist_items, workspace,

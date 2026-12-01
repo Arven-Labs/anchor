@@ -9,9 +9,9 @@ use chrono::{NaiveDate, Utc};
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
 use serde::Serialize;
 
-use crate::commands::transaction::{compute_positions, cost_events, PositionView};
-use crate::domain::cost_basis;
-use crate::domain::currency_conversion::FxRates;
+use crate::carteira::commands::transaction::{compute_positions, cost_events, PositionView};
+use crate::carteira::domain::cost_basis;
+use crate::carteira::domain::currency_conversion::FxRates;
 use crate::entity::{assets, portfolio, stock_price_history, transactions, workspace_settings};
 use crate::error::AppError;
 use crate::finance_api;

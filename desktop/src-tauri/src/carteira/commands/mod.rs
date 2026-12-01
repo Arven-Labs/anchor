@@ -1,4 +1,5 @@
 pub mod asset;
+pub mod currency;
 pub mod custodia;
 pub mod dividend_suggestion;
 pub mod fund;
@@ -11,4 +12,5 @@ pub mod portfolio_summary;
 pub mod profitability;
 pub mod property;
 pub mod proventos;
+pub mod transaction;
 pub mod watchlist;

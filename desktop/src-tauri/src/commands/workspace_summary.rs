@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::carteira::commands::portfolio_summary::ClassAllocation;
 use crate::carteira::commands::profitability::{compute_profitability, MonthlyReturn};
-use crate::commands::currency::{positions_in_base, sum_in_base};
+use crate::carteira::commands::currency::{positions_in_base, sum_in_base};
 use crate::workspace_currency::base_currency;
 use crate::entity::{portfolio, transactions};
 use crate::error::AppError;

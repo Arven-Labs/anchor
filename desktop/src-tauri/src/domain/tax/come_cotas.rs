@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use super::calendar::last_business_day;
 use super::rules::{self, RuleSet};
-use crate::domain::cost_basis::EPS;
+use crate::carteira::domain::cost_basis::EPS;
 use crate::error::AppError;
 
 /// Valor de cota com mais dias que isto avisa que a estimativa pode estar velha.

@@ -30,7 +30,7 @@ use serde::Serialize;
 use super::come_cotas::FundTerm;
 use super::iof::iof_rate_for_days;
 use super::rules::{self, RuleSet};
-use crate::domain::cost_basis::EPS;
+use crate::carteira::domain::cost_basis::EPS;
 use crate::error::AppError;
 
 #[derive(Clone, Copy, Debug)]

@@ -7,7 +7,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::commands::currency::rates_for;
+use crate::carteira::commands::currency::rates_for;
 use crate::workspace_currency::DEFAULT_BASE_CURRENCY;
 use crate::carteira::commands::profitability::compute_profitability;
 use crate::financas::domain::liability::{

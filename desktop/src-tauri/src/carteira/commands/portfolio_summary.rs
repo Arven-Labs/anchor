@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use sea_orm::DatabaseConnection;
 use serde::Serialize;
 
-use crate::commands::currency::positions_in_base;
+use crate::carteira::commands::currency::positions_in_base;
 use crate::carteira::commands::proventos::proventos_summary_in;
 use crate::error::AppError;
 

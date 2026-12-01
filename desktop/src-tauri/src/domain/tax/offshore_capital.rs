@@ -30,7 +30,7 @@ use super::crypto::{gain_tiers, tiered_tax};
 use super::foreign::{convert, update_2023_date, RateToBrl, FIRST_YEAR};
 use super::offshore::{OffshoreEntity, OffshoreUpdate2023Row};
 use super::rules::{self, RuleSet};
-use crate::domain::cost_basis::EPS;
+use crate::carteira::domain::cost_basis::EPS;
 use crate::domain::ptax::{RateKind, RateSource};
 use crate::error::AppError;
 

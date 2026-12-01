@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::workspace_currency::{base_currency, load_fx_history, DEFAULT_BASE_CURRENCY};
 use crate::financas::commands::loan::ensure_account_in_workspace;
 use crate::financas::commands::general_transaction_category::{ensure_fees_category, ensure_taxes_category};
-use crate::domain::currency_conversion::FxHistory;
+use crate::carteira::domain::currency_conversion::FxHistory;
 use crate::entity::{bank_account, general_transaction};
 use crate::error::AppError;
 
