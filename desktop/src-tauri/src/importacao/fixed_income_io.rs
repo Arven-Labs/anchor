@@ -25,9 +25,9 @@ use crate::importacao::portfolio_io::{
 use crate::commands::spreadsheet::read_xlsx_rows;
 use crate::importacao::statement_io::{dedup_key, finish_pending, statement_row};
 use crate::financas::commands::general_transaction_category::{ensure_taxes_category, ensure_yield_category};
-use crate::commands::tax::load_rule_set;
-use crate::domain::tax::iof::iof_rate_for_days;
-use crate::domain::tax::rules::{fixed_income_ir_key, RuleSet};
+use crate::carteira::commands::tax::load_rule_set;
+use crate::carteira::domain::tax::iof::iof_rate_for_days;
+use crate::carteira::domain::tax::rules::{fixed_income_ir_key, RuleSet};
 use crate::entity::{general_transaction, import_pending};
 use crate::error::AppError;
 
@@ -697,7 +697,7 @@ pub async fn confirm_yield_pending(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::tax::rules::Rule;
+    use crate::carteira::domain::tax::rules::Rule;
 
     // Dados inventados: nenhum código, valor ou data de planilha real.
     const HEADER: [&str; 8] = [

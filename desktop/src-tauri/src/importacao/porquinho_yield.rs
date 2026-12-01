@@ -15,7 +15,7 @@ use std::collections::VecDeque;
 use chrono::{Duration, NaiveDate};
 
 use crate::carteira::domain::calendar::is_business_day;
-use crate::domain::tax::iof::iof_rate_for_days;
+use crate::carteira::domain::tax::iof::iof_rate_for_days;
 use crate::error::AppError;
 
 /// Diferença histórica entre a Selic meta e o CDI, em pontos percentuais ao ano.

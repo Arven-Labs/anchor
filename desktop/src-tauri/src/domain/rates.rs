@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use chrono::{Datelike, Duration, NaiveDate};
 
-use crate::domain::tax::calendar::is_business_day;
+use crate::carteira::domain::tax::calendar::is_business_day;
 
 const BUSINESS_DAYS_PER_YEAR: f64 = 252.0;
 

@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::financas::commands::general_transaction::DESPESA;
 use crate::financas::commands::general_transaction_category::ensure_taxes_category;
-use crate::commands::tax::{parse_date, PAYMENT_KIND_B3, PAYMENT_KIND_CRYPTO};
+use crate::carteira::commands::tax::{parse_date, PAYMENT_KIND_B3, PAYMENT_KIND_CRYPTO};
 use crate::entity::{bank_account, general_transaction, tax_payments};
 use crate::error::AppError;
 

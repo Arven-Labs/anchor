@@ -659,7 +659,7 @@ fn collect_out_of_scope_warnings(trades: &[Trade], warnings: &mut Vec<TaxWarning
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::tax::rules::test_rule_set;
+    use crate::carteira::domain::tax::rules::test_rule_set;
 
     fn d(s: &str) -> NaiveDate {
         NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()

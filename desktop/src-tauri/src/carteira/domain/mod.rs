@@ -6,5 +6,6 @@ pub mod option_payoff;
 pub mod option_position;
 pub mod position_pricing;
 pub mod proventos;
+pub mod tax;
 pub mod transaction_ledger;
 pub mod twr;

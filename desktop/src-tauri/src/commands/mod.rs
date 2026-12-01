@@ -25,7 +25,6 @@ pub mod screener;
 pub mod stock_notes;
 pub mod storage_settings;
 pub mod sync_registry;
-pub mod tax;
 pub mod thesis;
 pub mod thesis_draft;
 pub mod truthid;

@@ -107,8 +107,6 @@ impl Domain {
 /// Quem é de qual domínio, na mesma forma de `OWNED`. Fonte: `project/MODULES.md` (Sessões 408 e 409).
 const DOMAIN_OF: &[(Domain, Prefix)] = &[
     (Domain::Carteira, &["carteira"]),
-    (Domain::Carteira, &["commands", "tax"]),
-    (Domain::Carteira, &["domain", "tax"]),
     (Domain::Carteira, &["entity", "asset_attachments"]),
     (Domain::Carteira, &["entity", "asset_favorites"]),
     (Domain::Carteira, &["entity", "assets"]),
@@ -345,7 +343,7 @@ mod tests {
 
     #[test]
     fn leaf_file_importing_another_domain_is_flagged() {
-        let files = [file("wallet_viewer/store.rs", "use crate::commands::tax;\n")];
+        let files = [file("wallet_viewer/store.rs", "use crate::carteira::commands::tax;\n")];
         let report = found(&files);
         assert!(report.contains("wallet_viewer/store.rs"), "{report}");
         assert!(report.contains("commands::tax"), "{report}");
@@ -372,9 +370,9 @@ mod tests {
 
     #[test]
     fn other_file_importing_a_leaf_is_flagged() {
-        let files = [file("commands/tax.rs", "use crate::wallet_viewer::store;\n")];
+        let files = [file("carteira/commands/tax.rs", "use crate::wallet_viewer::store;\n")];
         let report = found(&files);
-        assert!(report.contains("commands/tax.rs"), "{report}");
+        assert!(report.contains("carteira/commands/tax.rs"), "{report}");
         assert!(report.contains("wallet_viewer::store"), "{report}");
     }
 
@@ -397,13 +395,13 @@ mod tests {
     fn test_code_and_comments_are_not_dependencies() {
         let source = "\
 use crate::error::AppError;
-// use crate::commands::tax;
-/// veja `crate::commands::tax`
+// use crate::carteira::commands::tax;
+/// veja `crate::carteira::commands::tax`
 fn run() {}
 
 #[cfg(test)]
 mod tests {
-    use crate::commands::tax;
+    use crate::carteira::commands::tax;
     use crate::test_support::memory_db;
 }
 ";
@@ -487,8 +485,8 @@ mod tests {
 
     #[test]
     fn carteira_file_importing_financas_is_flagged_through_command_entity_and_domain() {
-        let by_command = [file("commands/tax.rs", "use crate::financas::commands::tax_payment::mark_tax_paid;\n")];
-        assert!(found(&by_command).contains("commands/tax.rs: forbidden edge: carteira -> financas"), "{}", found(&by_command));
+        let by_command = [file("carteira/commands/tax.rs", "use crate::financas::commands::tax_payment::mark_tax_paid;\n")];
+        assert!(found(&by_command).contains("carteira/commands/tax.rs: forbidden edge: carteira -> financas"), "{}", found(&by_command));
 
         let by_entity = [file("carteira/commands/asset.rs", "use crate::entity::bank_account;\n")];
         assert!(found(&by_entity).contains("carteira/commands/asset.rs: forbidden edge: carteira -> financas"), "{}", found(&by_entity));
@@ -502,7 +500,7 @@ mod tests {
 
     #[test]
     fn financas_file_importing_carteira_passes() {
-        let files = [file("financas/commands/net_worth.rs", "use crate::commands::tax::PAYMENT_KIND_DARF;\nuse crate::entity::transactions;\n")];
+        let files = [file("financas/commands/net_worth.rs", "use crate::carteira::commands::tax::PAYMENT_KIND_DARF;\nuse crate::entity::transactions;\n")];
         assert_eq!(found(&files), "");
     }
 
@@ -536,7 +534,7 @@ mod tests {
         ];
         assert_eq!(found(&registration), "");
 
-        let comment = [file("commands/tax.rs", "// veja crate::financas::commands::tax_payment::mark_tax_paid\nfn run() {}\n")];
+        let comment = [file("carteira/commands/tax.rs","// veja crate::financas::commands::tax_payment::mark_tax_paid\nfn run() {}\n")];
         assert_eq!(found(&comment), "");
 
         let test_code = [file("commands/dcf.rs", "fn run() {}\n#[cfg(test)]\nmod tests {\n    use crate::importacao::statement_io::Row;\n}\n")];
@@ -614,6 +612,8 @@ mod tests {
             ("domain", "currency_conversion"),
             ("domain", "position_pricing"),
             ("domain", "transaction_ledger"),
+            ("commands", "tax"),
+            ("domain", "tax/mod"),
         ];
         for (section, name) in moved {
             assert!(src.join(format!("carteira/{section}/{name}.rs")).exists(), "carteira/{section}/{name}.rs is missing");

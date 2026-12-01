@@ -93,7 +93,7 @@ pub fn estimate_regressive(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::tax::rules::{test_rule_set, Rule};
+    use crate::carteira::domain::tax::rules::{test_rule_set, Rule};
 
     const EPS: f64 = 1e-9;
 

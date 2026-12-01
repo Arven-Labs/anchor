@@ -16,15 +16,15 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 
 use crate::carteira::commands::currency::workspace_of_portfolio;
-use crate::commands::tax::load_rule_set;
+use crate::carteira::commands::tax::load_rule_set;
 use crate::carteira::domain::proventos::{
     jscp_gross_from_net, PAYMENT_TYPE_ALUGUEL, PAYMENT_TYPE_DIVIDENDO, PAYMENT_TYPE_REEMBOLSO,
 };
-use crate::domain::tax::rules::{RuleSet, JCP_IRRF_RATE};
+use crate::carteira::domain::tax::rules::{RuleSet, JCP_IRRF_RATE};
 use crate::carteira::commands::fund::{ESTOQUE_OPTIONS, STRUCTURES};
 use crate::commands::spreadsheet::read_xlsx_rows;
 use crate::carteira::commands::transaction::{create_transaction_in, CreateTransactionRequest};
-use crate::domain::tax::come_cotas::FundTerm;
+use crate::carteira::domain::tax::come_cotas::FundTerm;
 use crate::entity::{assets, custodia, fund_detail, import_pending, transactions};
 use crate::error::AppError;
 
@@ -1230,7 +1230,7 @@ pub async fn discard_import_pending_in(db: &DatabaseConnection, portfolio_id: i3
 
 /// Tratamento fiscal que a classe implica, em texto curto para a revisão.
 pub fn class_tax_hint_text(asset_class: &str, ticker: &str) -> &'static str {
-    use crate::domain::tax::classify::{treatment, TaxTreatment};
+    use crate::carteira::domain::tax::classify::{treatment, TaxTreatment};
     if asset_class == "etf_renda_fixa" {
         return "Fixed-income ETF: IR is withheld at source, so it is left out of the monthly assessment";
     }
@@ -1309,7 +1309,7 @@ pub fn class_tax_hint(asset_class: String, ticker: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::tax::rules::test_rule_set;
+    use crate::carteira::domain::tax::rules::test_rule_set;
 
     fn rows(lines: &[&[&str]]) -> Vec<Vec<String>> {
         lines.iter().map(|l| l.iter().map(|c| c.to_string()).collect()).collect()

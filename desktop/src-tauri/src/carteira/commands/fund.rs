@@ -12,15 +12,15 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::commands::tax::{load_rule_set, workspace_portfolio_ids};
+use crate::carteira::commands::tax::{load_rule_set, workspace_portfolio_ids};
 use crate::carteira::commands::transaction::{cost_events, AMORTIZATION, COME_COTAS};
 use crate::carteira::domain::cost_basis;
-use crate::domain::tax::come_cotas::{self, ComeCotasEstimate, FundHolding, FundTerm, QuotaValue};
-use crate::domain::tax::fund_compensation::{
+use crate::carteira::domain::tax::come_cotas::{self, ComeCotasEstimate, FundHolding, FundTerm, QuotaValue};
+use crate::carteira::domain::tax::fund_compensation::{
     self, CompFund, ComeCotasMark, CreditNote, LossCredit, RecordFund, RecordNote,
 };
-use crate::domain::tax::fund_redemption::{self, EstoqueEstimate, FundEvent, FundEventKind, RedemptionEstimate};
-use crate::domain::tax::rules;
+use crate::carteira::domain::tax::fund_redemption::{self, EstoqueEstimate, FundEvent, FundEventKind, RedemptionEstimate};
+use crate::carteira::domain::tax::rules;
 use crate::entity::{assets, fund_detail, fund_quota_value, transactions};
 use crate::error::AppError;
 use crate::finance_api::fund_quota_store::{self, CvmStatus, FundTarget, Session, SESSION, SOURCE_CVM};

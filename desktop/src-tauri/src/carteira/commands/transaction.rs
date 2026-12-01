@@ -12,7 +12,7 @@ use crate::carteira::commands::currency::{positions_in_base, workspace_of_portfo
 use crate::workspace_currency::{base_currency, load_fx_history};
 use crate::carteira::domain::cost_basis::{self, EventKind};
 use crate::carteira::domain::position_pricing::{self, PricingResult};
-use crate::domain::tax::classify::{treatment, TaxTreatment};
+use crate::carteira::domain::tax::classify::{treatment, TaxTreatment};
 use crate::carteira::domain::proventos::{
     PAYMENT_TYPE_ALUGUEL, PAYMENT_TYPE_DIVIDENDO, PAYMENT_TYPE_JSCP, PAYMENT_TYPE_REEMBOLSO,
 };

@@ -28,7 +28,7 @@ use crate::carteira::commands::option_position::{
     CreateOptionPositionsRequest, OptionMark, SetOptionNetWorthRequest, StrategyLegRequest,
 };
 use crate::finance_core::b3_options::{LastTrade, OptionsMarket};
-use crate::commands::tax::{assess_workspace, simulate_tax_sale_in, SimulateTaxSaleRequest};
+use crate::carteira::commands::tax::{assess_workspace, simulate_tax_sale_in, SimulateTaxSaleRequest};
 use crate::domain::crypto_score::{
     default_thresholds, CryptoScore, ScoreVerdict, ADA_DEFAULT_THRESHOLDS, BNB_DEFAULT_THRESHOLDS,
     BTC_DEFAULT_THRESHOLDS, ETH_DEFAULT_THRESHOLDS, XRP_DEFAULT_THRESHOLDS,
@@ -308,7 +308,7 @@ async fn tax_loss_balance_and_sale_simulation_use_seeded_rules() {
 
 /// Alíquota efetiva da gaveta comum, derivada do que a simulação devolveu
 /// (imposto ÷ base tributável), pra o teste não repetir o número semeado.
-fn assessment_common_rate(sim: &crate::domain::tax::assessment::SaleSimulation) -> f64 {
+fn assessment_common_rate(sim: &crate::carteira::domain::tax::assessment::SaleSimulation) -> f64 {
     let taxable = sim.sales[0].gain - sim.loss_used;
     sim.month_tax_after / taxable
 }
@@ -906,7 +906,7 @@ async fn an_open_position_past_its_expiry_is_flagged_and_marks_use_the_last_trad
 
 #[tokio::test]
 async fn closed_option_positions_feed_the_tax_assessment() {
-    use crate::domain::tax::assessment::{Bucket, TaxWarning};
+    use crate::carteira::domain::tax::assessment::{Bucket, TaxWarning};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Options Tax WS").await;
@@ -969,7 +969,7 @@ async fn an_option_loss_offsets_a_later_stock_gain_in_the_workspace_assessment()
 
     let assessment = assess_workspace(&db, ws.id).await.unwrap();
     let october = assessment.months.iter().find(|m| m.period == "2026-10").unwrap();
-    let common = october.buckets.iter().find(|b| b.bucket == crate::domain::tax::assessment::Bucket::Common).unwrap();
+    let common = october.buckets.iter().find(|b| b.bucket == crate::carteira::domain::tax::assessment::Bucket::Common).unwrap();
     // Lucro do ETF 1.500, compensa os 500 da opção: tributa 1.000 a 15 %.
     assert!(close(common.loss_used, 500.0));
     assert!(close(common.taxable, 1000.0));
@@ -3370,7 +3370,7 @@ async fn a_movement_sheet_stages_the_dividend_and_confirming_it_records_a_proven
     .map(|r| r.iter().map(|c| c.to_string()).collect())
     .collect();
 
-    let rules = crate::commands::tax::load_rule_set(&db).await.unwrap();
+    let rules = crate::carteira::commands::tax::load_rule_set(&db).await.unwrap();
     let staged = stage_parsed(&db, pf.id, "b3_movimentacao", parse_b3_movimentacao_rows(&sheet, &rules)).await.unwrap();
     assert_eq!((staged.staged, staged.duplicates, staged.errors.len()), (1, 0, 1));
     assert!(staged.errors[0].message.contains("liquidação"));
@@ -3423,7 +3423,7 @@ async fn a_jcp_from_the_movement_sheet_is_booked_gross_and_reads_back_as_the_net
         .map(|r| r.iter().map(|c| c.to_string()).collect())
         .collect();
 
-    let rules = crate::commands::tax::load_rule_set(&db).await.unwrap();
+    let rules = crate::carteira::commands::tax::load_rule_set(&db).await.unwrap();
     let staged = stage_parsed(&db, pf.id, "b3_movimentacao", parse_b3_movimentacao_rows(&sheet, &rules)).await.unwrap();
     assert_eq!((staged.staged, staged.errors.len()), (2, 0));
     for item in list_import_pending_in(&db, pf.id).await.unwrap() {
@@ -3674,7 +3674,7 @@ const CDB_SHEET: [&[&str]; 2] = [
 async fn a_cdb_yield_adds_gross_and_ir_and_the_pocket_ends_at_the_remaining_principal() {
     use crate::importacao::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
     use crate::importacao::statement_io::list_statement_pending_in;
-    use crate::commands::tax::load_rule_set;
+    use crate::carteira::commands::tax::load_rule_set;
 
     let db = memory_db().await;
     let (ws, _checking, pocket) = pocket_with_statement(&db).await;
@@ -3727,7 +3727,7 @@ async fn a_cdb_yield_adds_gross_and_ir_and_the_pocket_ends_at_the_remaining_prin
 async fn a_short_cdb_holding_records_gross_iof_and_ir_as_three_lines() {
     use crate::importacao::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
     use crate::importacao::statement_io::list_statement_pending_in;
-    use crate::commands::tax::load_rule_set;
+    use crate::carteira::commands::tax::load_rule_set;
 
     let db = memory_db().await;
     let (ws, _checking, pocket) = pocket_with_statement(&db).await;
@@ -3782,7 +3782,7 @@ async fn a_short_cdb_holding_records_gross_iof_and_ir_as_three_lines() {
 async fn an_exempt_instrument_records_only_the_gross_line() {
     use crate::importacao::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
     use crate::importacao::statement_io::list_statement_pending_in;
-    use crate::commands::tax::load_rule_set;
+    use crate::carteira::commands::tax::load_rule_set;
 
     let db = memory_db().await;
     let (ws, _checking, pocket) = pocket_with_statement(&db).await;
@@ -3817,7 +3817,7 @@ async fn an_exempt_instrument_records_only_the_gross_line() {
 async fn editing_the_tax_rate_changes_the_proposal_and_a_bad_ir_is_refused() {
     use crate::importacao::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
     use crate::importacao::statement_io::list_statement_pending_in;
-    use crate::commands::tax::load_rule_set;
+    use crate::carteira::commands::tax::load_rule_set;
     use sea_orm::{ActiveModelTrait, Set};
 
     let db = memory_db().await;
@@ -3850,7 +3850,7 @@ async fn editing_the_tax_rate_changes_the_proposal_and_a_bad_ir_is_refused() {
 async fn reimporting_the_yields_never_duplicates_even_after_editing_the_gross() {
     use crate::importacao::fixed_income_io::{confirm_yield_pending_in, parse_fixed_income_rows, stage_yield_parsed, EditedYield};
     use crate::importacao::statement_io::list_statement_pending_in;
-    use crate::commands::tax::load_rule_set;
+    use crate::carteira::commands::tax::load_rule_set;
 
     let db = memory_db().await;
     let (ws, _checking, pocket) = pocket_with_statement(&db).await;
@@ -3951,7 +3951,7 @@ async fn import_movimentacao(
     .map(|c| c.to_string())
     .collect()];
     rows.extend(lines.iter().map(|l| l.iter().map(|c| c.to_string()).collect()));
-    let rules = crate::commands::tax::load_rule_set(db).await.unwrap();
+    let rules = crate::carteira::commands::tax::load_rule_set(db).await.unwrap();
     let items: Vec<CommitItem> = parse_b3_movimentacao_rows(&rows, &rules)
         .into_iter()
         .map(|r| CommitItem { proposed: r.expect("linha lida"), asset_class: None })
@@ -4100,7 +4100,7 @@ async fn a_redemption_without_its_position_is_refused_instead_of_going_negative(
     .map(|c| c.to_string())
     .collect();
     let sheet = vec![header, FI_REDEMPTION.iter().map(|c| c.to_string()).collect()];
-    let rules = crate::commands::tax::load_rule_set(&db).await.unwrap();
+    let rules = crate::carteira::commands::tax::load_rule_set(&db).await.unwrap();
     // Sem aplicação no arquivo não há preço-base: o leitor pula a linha com o motivo, em vez de inventar um.
     let parsed = parse_b3_movimentacao_rows(&sheet, &rules);
     assert!(parsed[0].as_ref().unwrap_err().message.contains("sem preço-base"));
@@ -4957,7 +4957,7 @@ async fn usd_crypto_without_an_exchange_rate_still_only_warns() {
 
     let assessment = assess_workspace(&db, ws.id).await.unwrap();
     assert!(assessment.crypto_months.is_empty());
-    assert!(assessment.warnings.iter().any(|w| matches!(w, crate::domain::tax::assessment::TaxWarning::CryptoSalesNonBrl { .. })));
+    assert!(assessment.warnings.iter().any(|w| matches!(w, crate::carteira::domain::tax::assessment::TaxWarning::CryptoSalesNonBrl { .. })));
 }
 
 #[tokio::test]
@@ -4986,12 +4986,12 @@ async fn foreign_assets_are_assessed_yearly_in_reais_with_the_foreign_withholdin
     assert!(close(y.taxable_base, 2800.0) && close(y.tax_before_credit, 420.0), "{y:?}");
     assert!(close(y.credit_used, 60.0) && close(y.tax_due, 360.0), "{y:?}");
     assert!(
-        !assessment.warnings.iter().any(|w| matches!(w, crate::domain::tax::assessment::TaxWarning::ForeignSales { .. })),
+        !assessment.warnings.iter().any(|w| matches!(w, crate::carteira::domain::tax::assessment::TaxWarning::ForeignSales { .. })),
         "de 2024 em diante não há mais o aviso antigo"
     );
     // Sem PTAX gravada a conversão cai no câmbio de mercado, e o ano avisa que é aproximado.
     assert!(assessment.warnings.iter().any(
-        |w| matches!(w, crate::domain::tax::assessment::TaxWarning::ForeignFxApproximate { year: 2025 })
+        |w| matches!(w, crate::carteira::domain::tax::assessment::TaxWarning::ForeignFxApproximate { year: 2025 })
     ));
     assert_eq!(y.sales[0].fx_source, crate::domain::ptax::RateSource::Market);
 }
@@ -5041,14 +5041,14 @@ async fn the_stored_ptax_decides_the_foreign_assessment_and_the_withholding_uses
     assert_eq!(y.sales[0].fx_source, crate::domain::ptax::RateSource::Ptax);
     assert!(!assessment.warnings.iter().any(|w| matches!(
         w,
-        crate::domain::tax::assessment::TaxWarning::ForeignFxApproximate { .. }
+        crate::carteira::domain::tax::assessment::TaxWarning::ForeignFxApproximate { .. }
     )));
 }
 
 #[tokio::test]
 async fn the_2023_update_of_a_foreign_asset_sets_its_cost_and_the_command_refuses_bad_values() {
     use crate::carteira::commands::asset::{set_asset_update_2023_in, SetAssetUpdate2023Request};
-    use crate::commands::tax::foreign_holdings_in;
+    use crate::carteira::commands::tax::foreign_holdings_in;
     use crate::error::AppError;
 
     let db = memory_db().await;
@@ -5091,7 +5091,7 @@ async fn the_2023_update_of_a_foreign_asset_sets_its_cost_and_the_command_refuse
 
 #[tokio::test]
 async fn the_foreign_holdings_report_has_the_cost_in_reais_per_asset_and_december() {
-    use crate::commands::tax::{foreign_holdings_csv_text, foreign_holdings_in};
+    use crate::carteira::commands::tax::{foreign_holdings_csv_text, foreign_holdings_in};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Informe").await;
@@ -5130,7 +5130,7 @@ async fn the_foreign_holdings_report_has_the_cost_in_reais_per_asset_and_decembe
 #[tokio::test]
 async fn the_group_code_and_country_of_the_ficha_come_from_the_asset_and_reach_the_holdings_csv() {
     use crate::carteira::commands::asset::{update_asset_dirpf_in, UpdateAssetDirpfRequest};
-    use crate::commands::tax::{foreign_holdings_csv_text, foreign_holdings_in};
+    use crate::carteira::commands::tax::{foreign_holdings_csv_text, foreign_holdings_in};
     use crate::error::AppError;
 
     let db = memory_db().await;
@@ -5175,7 +5175,7 @@ async fn the_group_code_and_country_of_the_ficha_come_from_the_asset_and_reach_t
 
 #[tokio::test]
 async fn the_foreign_holdings_report_splits_the_position_by_custody_after_a_transfer() {
-    use crate::commands::tax::{foreign_holdings_csv_text, foreign_holdings_in};
+    use crate::carteira::commands::tax::{foreign_holdings_csv_text, foreign_holdings_in};
     use sea_orm::{ActiveModelTrait, Set};
 
     let db = memory_db().await;
@@ -5224,8 +5224,8 @@ async fn the_foreign_holdings_report_splits_the_position_by_custody_after_a_tran
 
 #[test]
 fn the_holdings_csv_quotes_names_with_commas_and_keeps_two_decimals() {
-    use crate::commands::tax::{foreign_holdings_csv_text, ForeignHoldingView};
-    use crate::domain::tax::foreign::ForeignHolding;
+    use crate::carteira::commands::tax::{foreign_holdings_csv_text, ForeignHoldingView};
+    use crate::carteira::domain::tax::foreign::ForeignHolding;
 
     let rows = vec![ForeignHoldingView {
         holding: ForeignHolding {
@@ -5260,7 +5260,7 @@ async fn an_offshore_entity_is_taxed_on_the_ptax_of_31_12_and_an_open_year_waits
         create_offshore_entity_in, list_offshore_entities_in, update_offshore_entity_in, upsert_offshore_result_in,
         CreateOffshoreEntityRequest, OffshoreEntityRequest, UpdateOffshoreEntityRequest, UpsertOffshoreResultRequest,
     };
-    use crate::domain::tax::assessment::TaxWarning;
+    use crate::carteira::domain::tax::assessment::TaxWarning;
     use chrono::{Datelike, Utc};
 
     let db = memory_db().await;
@@ -5803,7 +5803,7 @@ async fn the_2023_credit_covers_the_distributions_of_an_active_entity_marked_as_
 async fn a_fund_estimate_uses_the_position_the_quota_values_and_the_stored_rate() {
     use crate::carteira::commands::fund::{funds_overview_in, set_fund_term_in, upsert_fund_quota_in, UpsertFundQuotaRequest};
     use crate::carteira::commands::transaction::compute_positions;
-    use crate::domain::tax::come_cotas::{BasisSource, EstimateStatus};
+    use crate::carteira::domain::tax::come_cotas::{BasisSource, EstimateStatus};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Fundos").await;
@@ -6029,7 +6029,7 @@ async fn a_cnpj_with_only_subclasses_asks_for_one_and_a_cvm_outage_rests_the_net
 async fn a_come_cotas_entry_takes_quotas_at_the_average_cost_and_is_recorded_for_the_estimate() {
     use crate::carteira::commands::fund::{funds_overview_in, set_fund_term_in, upsert_fund_quota_in, UpsertFundQuotaRequest};
     use crate::carteira::commands::transaction::compute_positions;
-    use crate::domain::tax::come_cotas::BasisSource;
+    use crate::carteira::domain::tax::come_cotas::BasisSource;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Come-cotas").await;
@@ -6601,7 +6601,7 @@ async fn the_next_come_cotas_basis_adds_the_taxed_2023_stock_to_the_cost_after_a
         funds_overview_in, set_fund_estoque_in, set_fund_structure_in, set_fund_term_in, upsert_fund_quota_in,
         UpsertFundQuotaRequest,
     };
-    use crate::domain::tax::come_cotas::BasisSource;
+    use crate::carteira::domain::tax::come_cotas::BasisSource;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Estoque e come-cotas").await;
@@ -6641,7 +6641,7 @@ async fn the_next_come_cotas_basis_adds_the_taxed_2023_stock_to_the_cost_after_a
 #[tokio::test]
 async fn an_investment_entity_is_taxed_at_a_flat_15_percent_and_has_no_come_cotas() {
     use crate::carteira::commands::fund::{funds_overview_in, set_fund_term_in};
-    use crate::domain::tax::come_cotas::EstimateStatus;
+    use crate::carteira::domain::tax::come_cotas::EstimateStatus;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Entidade").await;
@@ -6743,14 +6743,14 @@ async fn a_weekend_fact_uses_the_last_ptax_before_it_and_a_long_gap_falls_back_t
     assert_eq!(sale.fx_source, crate::domain::ptax::RateSource::Market);
     assert!(assessment.warnings.iter().any(|w| matches!(
         w,
-        crate::domain::tax::assessment::TaxWarning::ForeignFxApproximate { year: 2025 }
+        crate::carteira::domain::tax::assessment::TaxWarning::ForeignFxApproximate { year: 2025 }
     )));
 }
 
 #[tokio::test]
 async fn the_foreign_rule_is_seeded_and_a_withholding_outside_a_dividend_is_refused() {
-    use crate::commands::tax::load_rule_set;
-    use crate::domain::tax::rules::FOREIGN_RATE;
+    use crate::carteira::commands::tax::load_rule_set;
+    use crate::carteira::domain::tax::rules::FOREIGN_RATE;
 
     let db = memory_db().await;
     let rules = load_rule_set(&db).await.unwrap();
@@ -7068,7 +7068,7 @@ async fn a_typed_exchange_rate_is_refused_unless_it_is_positive_finite_and_on_a_
 #[tokio::test]
 async fn a_typed_exchange_rate_decides_the_foreign_assessment() {
     use crate::domain::ptax::RateSource;
-    use crate::domain::tax::assessment::TaxWarning;
+    use crate::carteira::domain::tax::assessment::TaxWarning;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Digitado").await;
@@ -7093,7 +7093,7 @@ async fn a_typed_exchange_rate_decides_the_foreign_assessment() {
 
 #[tokio::test]
 async fn the_holdings_report_with_a_typed_rate_has_the_typed_cost_and_is_approximate() {
-    use crate::commands::tax::foreign_holdings_in;
+    use crate::carteira::commands::tax::foreign_holdings_in;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Informe digitado").await;
@@ -7551,7 +7551,7 @@ async fn private_pension_tracks_contributions_balance_and_redemption_without_ent
 #[tokio::test]
 async fn the_seeded_pension_rules_match_the_law_text() {
     let db = memory_db().await;
-    let rules = crate::commands::tax::load_rule_set(&db).await.unwrap();
+    let rules = crate::carteira::commands::tax::load_rule_set(&db).await.unwrap();
     let on = chrono::NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
 
     for (key, rate) in [
@@ -7572,7 +7572,7 @@ async fn the_seeded_pension_rules_match_the_law_text() {
 async fn the_pension_declaration_reports_cost_balance_and_the_typed_ficha() {
     use crate::carteira::commands::asset::{update_asset_dirpf_in, UpdateAssetDirpfRequest};
     use crate::carteira::commands::pension::pension_declaration_in;
-    use crate::domain::tax::pension_declaration::BalanceSource;
+    use crate::carteira::domain::tax::pension_declaration::BalanceSource;
     use crate::entity::asset_valuations;
     use sea_orm::{ActiveModelTrait, Set};
 
@@ -7658,7 +7658,7 @@ async fn the_pension_declaration_refuses_other_asset_classes_and_absurd_years() 
 #[tokio::test]
 async fn the_seeded_pension_deduction_limit_is_twelve_percent() {
     let db = memory_db().await;
-    let rules = crate::commands::tax::load_rule_set(&db).await.unwrap();
+    let rules = crate::carteira::commands::tax::load_rule_set(&db).await.unwrap();
     let on = chrono::NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
 
     assert!(close(rules.get("pension_pgbl_deduction_limit", on).unwrap(), 0.12));
@@ -7698,7 +7698,7 @@ async fn the_pension_deduction_limit_follows_a_rate_the_owner_edited() {
 #[tokio::test]
 async fn the_pension_estimate_follows_a_rate_the_owner_edited() {
     use crate::carteira::commands::pension::{estimate_pension_redemption_in, EstimatePensionRedemptionRequest};
-    use crate::domain::tax::pension::PensionKind;
+    use crate::carteira::domain::tax::pension::PensionKind;
     use sea_orm::{ActiveModelTrait, Set};
 
     let db = memory_db().await;
