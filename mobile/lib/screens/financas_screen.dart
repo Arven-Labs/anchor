@@ -36,7 +36,7 @@ String? missingItemsNote(AppLocalizations l, int count) =>
     count == 0 ? null : l.finMissingItems(count);
 
 /// Valor que vai sair com duas casas sem o "-0,00" de um resíduo de ponto flutuante (-1e-13).
-double _noNegativeZero(double value) => value.abs() < 0.005 ? 0 : value;
+double _noNegativeZero(double value) => value;
 
 /// Finanças Gerais: contas em qualquer moeda, o saldo de cada uma (derivado
 /// dos lançamentos) e o patrimônio na moeda base — caixa das contas mais valor
