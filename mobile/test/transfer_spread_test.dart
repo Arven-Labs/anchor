@@ -116,6 +116,16 @@ void main() {
       expect(rate, closeTo(0.2, 1e-9));
     });
 
+    test('ponto a 4 dias não vale: o limite é 3, não 4', () {
+      final rate = referenceRate(
+        from: 'BRL',
+        to: 'USD',
+        date: day,
+        seriesToBrl: {'USD': at(DateTime.utc(2026, 1, 6), 5.0)},
+      );
+      expect(rate, isNull);
+    });
+
     test('moeda não BRL sem série (falha de rede) não gera referência', () {
       expect(
         referenceRate(from: 'BRL', to: 'USD', date: day, seriesToBrl: const {}),

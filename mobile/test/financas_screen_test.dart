@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -814,6 +815,77 @@ void main() {
       await settleFetch(tester);
 
       expect(referenceText(tester), '0,1667');
+    });
+
+    testWidgets('trocar a conta de origem busca a referência do novo par', (tester) async {
+      await openBrlToUsd(
+        tester,
+        fetchFxFrom: series({'USD': 5.0, 'EUR': 6.0}),
+        extraAccounts: [('Gama', 'EUR')],
+      );
+      expect(referenceText(tester), '0,2000');
+
+      await tester.tap(find.byKey(const Key('financas-transfer-from')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('Gama').last);
+      await tester.pumpAndSettle();
+      await settleFetch(tester);
+
+      expect(referenceText(tester), '1,2000', reason: '1 EUR = R\$ 6,00 e 1 USD = R\$ 5,00');
+    });
+
+    testWidgets('resposta atrasada de outro par não sobrescreve a referência', (tester) async {
+      final slowUsd = Completer<FxHistory>();
+      await openBrlToUsd(
+        tester,
+        fetchFxFrom: (currency, from) => currency == 'USD'
+            ? slowUsd.future
+            : Future.value(FxHistory([(DateTime.now(), 6.0)])),
+        extraAccounts: [('Gama', 'EUR')],
+      );
+      expect(referenceText(tester), isEmpty, reason: 'a série do USD ainda não chegou');
+
+      await tester.tap(find.byKey(const Key('financas-transfer-to')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('Gama').last);
+      await tester.pumpAndSettle();
+      await settleFetch(tester);
+      expect(referenceText(tester), '0,1667');
+
+      slowUsd.complete(FxHistory([(DateTime.now(), 5.0)]));
+      await settleFetch(tester);
+
+      expect(referenceText(tester), '0,1667', reason: 'a resposta do par antigo (BRL→USD, 0,2000) foi descartada');
+    });
+
+    testWidgets('busca só moedas que não são o real, a partir de 3 dias antes da data', (tester) async {
+      final calls = <(String, DateTime)>[];
+      await openBrlToUsd(
+        tester,
+        fetchFxFrom: (currency, since) async {
+          calls.add((currency, since));
+          return FxHistory([(DateTime.now(), 5.0)]);
+        },
+      );
+
+      expect([for (final call in calls) call.$1], ['USD']);
+      expect(
+        toIsoDay(calls.single.$2),
+        toIsoDay(DateTime.now().subtract(const Duration(days: 3))),
+      );
+    });
+
+    testWidgets('resíduo de ponto flutuante não vira "-0,00" no valor do spread', (tester) async {
+      // 100 enviados, 115 recebidos, referência 1,15: o percentual dá 0 exato e o valor dá -1,4e-14.
+      await openBrlToUsd(tester);
+      await fill(tester, '100', '115');
+      await tester.enterText(find.byKey(const Key('financas-transfer-reference')), '1,15');
+      await tester.pump();
+
+      expect(
+        textOf(tester, 'financas-transfer-spread').data,
+        'Spread estimado: 0,00% (≈ 0,00 BRL, já dentro dos valores)',
+      );
     });
 
     testWidgets('em inglês, os textos e o decimal seguem o idioma', (tester) async {
