@@ -1,6 +1,8 @@
 import '../domain/finance_error.dart';
 import '../domain/generated_tx_info.dart';
 import '../domain/liability.dart';
+import '../domain/number_locale.dart';
+import '../domain/transfer_spread.dart';
 import '../models/general_transaction.dart';
 import 'app_localizations.dart';
 
@@ -106,3 +108,22 @@ String currencyName(AppLocalizations l, String code) => switch (code) {
   'MXN' => l.currencyMxn,
   _ => code,
 };
+
+/// Valor que vai sair com duas casas sem o "-0,00" de um resíduo de ponto flutuante (-1e-13).
+double noNegativeZero(double value) => value.abs() < 0.005 ? 0 : value;
+
+/// Frase do spread de uma transferência entre moedas: "estimado" quando rendeu menos que a
+/// referência, "melhor" quando rendeu mais. `currency` é a da conta de origem. O mesmo texto no
+/// diálogo e na lista.
+String transferSpreadText(AppLocalizations l, TransferSpread spread, String currency) =>
+    spread.percent >= 0
+    ? l.finSpreadEstimated(
+        formatFixed(noNegativeZero(spread.percent), 2, locale: l.localeName),
+        formatFixed(noNegativeZero(spread.amount), 2, locale: l.localeName),
+        currency,
+      )
+    : l.finSpreadBetter(
+        formatFixed(noNegativeZero(-spread.percent), 2, locale: l.localeName),
+        formatFixed(noNegativeZero(-spread.amount), 2, locale: l.localeName),
+        currency,
+      );

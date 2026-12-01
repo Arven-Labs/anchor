@@ -102,6 +102,8 @@ void main() {
       options: OpenDatabaseOptions(
         version: 26,
         onCreate: (db, _) async {
+          // A migração da v28 mexe nesta tabela; o resto do schema antigo não importa aqui.
+          await db.execute('CREATE TABLE general_transactions (id INTEGER PRIMARY KEY)');
           await db.execute('''
             CREATE TABLE portfolio_transactions (
               id INTEGER PRIMARY KEY AUTOINCREMENT,

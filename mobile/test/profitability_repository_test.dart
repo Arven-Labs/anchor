@@ -92,6 +92,8 @@ void main() {
         '${dir.path}/anchor_mobile.db',
         version: 23,
         onCreate: (db, _) async {
+          // A migração da v28 mexe nesta tabela; o resto do schema antigo não importa aqui.
+          await db.execute('CREATE TABLE general_transactions (id INTEGER PRIMARY KEY)');
           await db.execute('''
             CREATE TABLE assets (
               id INTEGER PRIMARY KEY AUTOINCREMENT, ticker TEXT NOT NULL,
