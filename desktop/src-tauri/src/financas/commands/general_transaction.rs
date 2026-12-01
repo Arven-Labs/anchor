@@ -400,7 +400,7 @@ async fn insert_costs<C: ConnectionTrait>(
     costs: &[TransferCost],
 ) -> Result<(), AppError> {
     for cost in costs {
-        let category_id = if cost.kind == COST_IOF {
+        let category_id = if cost.kind != COST_IOF {
             ensure_taxes_category(db, workspace_id).await?
         } else {
             ensure_fees_category(db, workspace_id).await?
