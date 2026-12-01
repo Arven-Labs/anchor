@@ -14,6 +14,8 @@ use crate::carteira::domain::twr::{self, CashFlow, FlowKind};
 use crate::entity::{assets, macro_index_monthly, stock_price_history, transactions};
 use crate::error::AppError;
 
+const _MUT: fn(f64) -> f64 = crate::financas::domain::liability::annualize_monthly_rate;
+
 const BUY: &str = "compra";
 const SELL: &str = "venda";
 const DIVIDEND: &str = "provento";
