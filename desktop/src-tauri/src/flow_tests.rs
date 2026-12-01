@@ -38,9 +38,10 @@ use crate::financas::commands::bank_account::{
     create_bank_account_in, delete_bank_account_in, list_bank_accounts_view, update_bank_account_in,
     CreateBankAccountRequest, UpdateBankAccountRequest,
 };
+use crate::error::AppError;
 use crate::financas::commands::general_transaction::{
-    create_transfer_in, delete_general_transaction_in, update_general_transaction_in, CreateTransferRequest,
-    TransferCost, UpdateGeneralTransactionRequest,
+    create_transfer_in, delete_general_transaction_in, update_general_transaction_in, update_transfer_costs_in,
+    CreateTransferRequest, TransferCost, UpdateGeneralTransactionRequest, UpdateTransferCostsRequest,
 };
 use crate::financas::commands::general_transaction_category::list_categories_view;
 use crate::test_support::{
@@ -1943,6 +1944,291 @@ fn a_transfer_request_without_the_costs_field_still_deserializes() {
     )
     .unwrap();
     assert!(request.costs.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Editar o custo de uma transferência (ADR 0008): as pernas não mudam, o conjunto de custos se substitui.
+// Cada teste de recusa começa por uma edição válida: sobre um comando que só recusa, "nada mudou" passaria
+// sem o efeito existir (falso verde).
+// ---------------------------------------------------------------------------
+
+fn edit_costs(workspace_id: i32, transfer_id: i32, costs: Vec<TransferCost>) -> UpdateTransferCostsRequest {
+    UpdateTransferCostsRequest { workspace_id, transfer_id, costs }
+}
+
+/// As linhas de custo (`despesa`) de uma transferência, em ordem de id.
+async fn cost_rows(db: &sea_orm::DatabaseConnection, transfer_id: i32) -> Vec<crate::entity::general_transaction::Model> {
+    let mut rows: Vec<_> = all_general_rows(db)
+        .await
+        .into_iter()
+        .filter(|r| r.transfer_id == Some(transfer_id) && r.transaction_type == "despesa")
+        .collect();
+    rows.sort_by_key(|r| r.id);
+    rows
+}
+
+/// As duas pernas de uma transferência, em ordem de id.
+async fn leg_rows(db: &sea_orm::DatabaseConnection, transfer_id: i32) -> Vec<crate::entity::general_transaction::Model> {
+    let mut rows: Vec<_> = all_general_rows(db)
+        .await
+        .into_iter()
+        .filter(|r| r.transfer_id == Some(transfer_id) && r.transaction_type.starts_with("transferencia_"))
+        .collect();
+    rows.sort_by_key(|r| r.id);
+    rows
+}
+
+async fn category_names(db: &sea_orm::DatabaseConnection) -> std::collections::HashMap<i32, String> {
+    crate::entity::general_transaction_category::Entity::find()
+        .all(db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.id, c.nome))
+        .collect()
+}
+
+async fn balance_of(db: &sea_orm::DatabaseConnection, workspace_id: i32, account_id: i32) -> f64 {
+    list_bank_accounts_view(db, workspace_id).await.unwrap().iter().find(|x| x.id == account_id).unwrap().balance
+}
+
+/// Uma transferência BRL→BRL de 300 saindo de uma conta com 1.000, com os custos dados. Devolve
+/// `(workspace, origem, destino, transfer_id)`.
+async fn transfer_with_costs(db: &sea_orm::DatabaseConnection, costs: Vec<TransferCost>) -> (i32, i32, i32, i32) {
+    let ws = workspace(db, "Costs").await;
+    let a = bank_account(db, ws.id, "Nubank").await;
+    let b = bank_account(db, ws.id, "Itaú").await;
+    cash_in(db, ws.id, a.id, 1000.0, "2026-01-01").await;
+    let mut request = transfer_request(ws.id, a.id, b.id, 300.0, 300.0);
+    request.costs = costs;
+    let transfer_id = create_transfer_in(db, request).await.unwrap().transfer_id;
+    (ws.id, a.id, b.id, transfer_id)
+}
+
+#[tokio::test]
+async fn editing_the_iof_changes_the_origin_balance_by_the_difference_and_keeps_the_legs() {
+    let db = memory_db().await;
+    let ws = workspace(&db, "Costs").await;
+    let brl = bank_account(&db, ws.id, "Nubank").await;
+    let ars = bank_account_in(&db, ws.id, "Banco Nación", "ARS").await;
+    cash_in(&db, ws.id, brl.id, 1000.0, "2026-01-01").await;
+    let mut request = transfer_request(ws.id, brl.id, ars.id, 200.0, 36000.0);
+    request.fx_reference = Some(190.0);
+    request.costs = vec![cost("iof", 3.0), cost("fee", 7.0)];
+    let transfer_id = create_transfer_in(&db, request).await.unwrap().transfer_id;
+    let legs_before = leg_rows(&db, transfer_id).await;
+    assert!(close(balance_of(&db, ws.id, brl.id).await, 1000.0 - 200.0 - 10.0));
+
+    update_transfer_costs_in(&db, edit_costs(ws.id, transfer_id, vec![cost("iof", 5.0), cost("fee", 7.0)]))
+        .await
+        .unwrap();
+
+    // O IOF subiu 2,00 e só isso: 790 → 788. A tarifa de 7,00 continua uma linha só.
+    assert!(close(balance_of(&db, ws.id, brl.id).await, 1000.0 - 200.0 - 12.0));
+    assert!(close(balance_of(&db, ws.id, ars.id).await, 36000.0));
+    let names = category_names(&db).await;
+    let rows = cost_rows(&db, transfer_id).await;
+    assert_eq!(rows.len(), 2);
+    let value_in = |category: &str| {
+        let found: Vec<_> = rows.iter().filter(|r| names.get(&r.category_id.unwrap()).map(String::as_str) == Some(category)).collect();
+        assert_eq!(found.len(), 1, "uma linha em {category}");
+        found[0].valor
+    };
+    assert!(close(value_in("Taxes"), 5.0));
+    assert!(close(value_in("Fees"), 7.0));
+    // As pernas (valores, contas, data, referência de câmbio) não foram tocadas.
+    assert_eq!(leg_rows(&db, transfer_id).await, legs_before);
+}
+
+#[tokio::test]
+async fn a_cost_can_be_added_to_a_transfer_that_had_none() {
+    let db = memory_db().await;
+    let (ws, a, b, transfer_id) = transfer_with_costs(&db, Vec::new()).await;
+    assert!(cost_rows(&db, transfer_id).await.is_empty());
+
+    let with_note = TransferCost { kind: "iof".to_string(), valor: 3.5, notes: Some("IOF 0,38%".to_string()) };
+    update_transfer_costs_in(&db, edit_costs(ws, transfer_id, vec![with_note])).await.unwrap();
+
+    let rows = cost_rows(&db, transfer_id).await;
+    assert_eq!(rows.len(), 1);
+    // Como no criar: conta de origem (não a de destino), data da perna de saída (não a de hoje), em Taxes.
+    assert_eq!((rows[0].bank_account_id, rows[0].transaction_date.as_str()), (a, "2026-03-01"));
+    assert_ne!(rows[0].bank_account_id, b);
+    assert!(close(rows[0].valor, 3.5));
+    assert_eq!(rows[0].notes.as_deref(), Some("IOF 0,38%"));
+    assert_eq!(category_names(&db).await.get(&rows[0].category_id.unwrap()).map(String::as_str), Some("Taxes"));
+    assert!(close(balance_of(&db, ws, a).await, 1000.0 - 300.0 - 3.5));
+}
+
+#[tokio::test]
+async fn an_empty_list_removes_every_cost_and_keeps_both_legs() {
+    let db = memory_db().await;
+    let (ws, a, b, transfer_id) = transfer_with_costs(&db, vec![cost("iof", 3.0), cost("fee", 7.0)]).await;
+    assert!(close(balance_of(&db, ws, a).await, 1000.0 - 300.0 - 10.0));
+
+    update_transfer_costs_in(&db, edit_costs(ws, transfer_id, Vec::new())).await.unwrap();
+
+    assert!(cost_rows(&db, transfer_id).await.is_empty());
+    assert_eq!(leg_rows(&db, transfer_id).await.len(), 2);
+    // O depósito inicial e as duas pernas: a transferência não foi apagada junto.
+    assert_eq!(all_general_rows(&db).await.len(), 3);
+    assert!(close(balance_of(&db, ws, a).await, 700.0));
+    assert!(close(balance_of(&db, ws, b).await, 300.0));
+}
+
+#[tokio::test]
+async fn replacing_the_costs_with_two_iof_and_one_fee_fills_the_right_categories() {
+    let db = memory_db().await;
+    let (ws, _a, _b, transfer_id) = transfer_with_costs(&db, vec![cost("fee", 7.0)]).await;
+
+    update_transfer_costs_in(&db, edit_costs(ws, transfer_id, vec![cost("iof", 3.0), cost("iof", 4.0), cost("fee", 5.0)]))
+        .await
+        .unwrap();
+
+    let names = category_names(&db).await;
+    let rows = cost_rows(&db, transfer_id).await;
+    assert_eq!(rows.len(), 3, "a tarifa antiga de 7,00 saiu");
+    let in_category = |name: &str| -> Vec<f64> {
+        rows.iter().filter(|r| names.get(&r.category_id.unwrap()).map(String::as_str) == Some(name)).map(|r| r.valor).collect()
+    };
+    let taxes = in_category("Taxes");
+    assert_eq!(taxes.len(), 2);
+    assert!(close(taxes.iter().sum::<f64>(), 7.0));
+    assert_eq!(in_category("Fees"), vec![5.0]);
+}
+
+#[tokio::test]
+async fn an_invalid_cost_refuses_the_edit_and_keeps_the_previous_costs() {
+    let db = memory_db().await;
+    let (ws, a, _b, transfer_id) = transfer_with_costs(&db, vec![cost("fee", 7.0)]).await;
+    // Primeiro uma edição válida: o efeito existe, e o estado de partida é o das linhas recriadas.
+    update_transfer_costs_in(&db, edit_costs(ws, transfer_id, vec![cost("iof", 5.0)])).await.unwrap();
+    let snapshot = cost_rows(&db, transfer_id).await;
+    assert_eq!(snapshot.len(), 1);
+
+    let bad_costs = [
+        (cost("fee", 0.0), "must be positive"),
+        (cost("fee", -1.0), "must be positive"),
+        (cost("fee", f64::NAN), "must be positive"),
+        (cost("fee", f64::INFINITY), "must be positive"),
+        (cost("bogus", 5.0), "unknown cost kind"),
+        (cost("", 5.0), "unknown cost kind"),
+    ];
+    for (bad, expected) in bad_costs {
+        let label = format!("{} {}", bad.kind, bad.valor);
+        // O custo válido (9,00) vem antes: validar só na gravação o deixaria salvo, e apagar antes de validar
+        // deixaria a transferência sem custo.
+        let err = update_transfer_costs_in(&db, edit_costs(ws, transfer_id, vec![cost("iof", 9.0), bad]))
+            .await
+            .expect_err(&label);
+        assert!(matches!(&err, AppError::InvalidInput(m) if m.contains(expected)), "{label}: {err:?}");
+        // As mesmas linhas (mesmos ids): nada foi apagado nem recriado.
+        assert_eq!(cost_rows(&db, transfer_id).await, snapshot, "{label}");
+        assert!(close(balance_of(&db, ws, a).await, 1000.0 - 300.0 - 5.0), "{label}");
+    }
+}
+
+#[tokio::test]
+async fn editing_one_transfer_leaves_the_costs_of_another_untouched() {
+    let db = memory_db().await;
+    let ws = workspace(&db, "Costs").await;
+    let a = bank_account(&db, ws.id, "Nubank").await;
+    let b = bank_account(&db, ws.id, "Itaú").await;
+    cash_in(&db, ws.id, a.id, 1000.0, "2026-01-01").await;
+    let mut first = transfer_request(ws.id, a.id, b.id, 300.0, 300.0);
+    first.costs = vec![cost("iof", 3.0), cost("fee", 7.0)];
+    let first_id = create_transfer_in(&db, first).await.unwrap().transfer_id;
+    let mut second = transfer_request(ws.id, a.id, b.id, 100.0, 100.0);
+    second.costs = vec![cost("iof", 11.0), cost("fee", 13.0)];
+    let second_id = create_transfer_in(&db, second).await.unwrap().transfer_id;
+    let second_before = cost_rows(&db, second_id).await;
+    assert_eq!(second_before.len(), 2);
+
+    update_transfer_costs_in(&db, edit_costs(ws.id, first_id, vec![cost("iof", 1.0)])).await.unwrap();
+
+    assert_eq!(cost_rows(&db, first_id).await.len(), 1);
+    assert_eq!(cost_rows(&db, second_id).await, second_before);
+    assert_eq!(leg_rows(&db, second_id).await.len(), 2);
+}
+
+#[tokio::test]
+async fn another_workspace_or_an_id_that_is_not_an_out_leg_is_not_found_and_nothing_changes() {
+    let db = memory_db().await;
+    let (ws, _a, _b, transfer_id) = transfer_with_costs(&db, vec![cost("iof", 3.0)]).await;
+    let other = workspace(&db, "Other").await;
+    // Estado de partida vindo de uma edição válida (o efeito existe).
+    update_transfer_costs_in(&db, edit_costs(ws, transfer_id, vec![cost("iof", 4.0)])).await.unwrap();
+    let rows_before = all_general_rows(&db).await;
+    let in_leg = rows_before.iter().find(|r| r.transaction_type == "transferencia_entrada").unwrap().id;
+    let cost_row = cost_rows(&db, transfer_id).await[0].id;
+    let cash_row = rows_before.iter().find(|r| r.transaction_type == "receita").unwrap().id;
+
+    let cases = [
+        ("de outro workspace", other.id, transfer_id),
+        ("perna de entrada", ws, in_leg),
+        ("linha de custo", ws, cost_row),
+        ("lançamento comum", ws, cash_row),
+        ("id que não existe", ws, 99_999),
+    ];
+    for (label, workspace_id, id) in cases {
+        let err = update_transfer_costs_in(&db, edit_costs(workspace_id, id, vec![cost("iof", 9.0)]))
+            .await
+            .expect_err(label);
+        assert!(matches!(err, AppError::NotFound(_)), "{label}: {err:?}");
+        assert_eq!(all_general_rows(&db).await, rows_before, "{label}");
+    }
+}
+
+#[tokio::test]
+async fn a_cost_in_a_renamed_or_missing_category_refuses_the_edit_and_keeps_everything() {
+    use sea_orm::{ActiveModelTrait, Set};
+    for case in ["categoria renomeada", "custo sem categoria"] {
+        let db = memory_db().await;
+        let (ws, _a, _b, transfer_id) = transfer_with_costs(&db, vec![cost("iof", 3.0), cost("fee", 7.0)]).await;
+        // Estado de partida vindo de uma edição válida (o efeito existe).
+        update_transfer_costs_in(&db, edit_costs(ws, transfer_id, vec![cost("iof", 4.0), cost("fee", 7.0)])).await.unwrap();
+        let names = category_names(&db).await;
+        let taxes_id = *names.iter().find(|(_, n)| n.as_str() == "Taxes").unwrap().0;
+        if case == "categoria renomeada" {
+            let mut category: crate::entity::general_transaction_category::ActiveModel =
+                crate::entity::general_transaction_category::Entity::find_by_id(taxes_id).one(&db).await.unwrap().unwrap().into();
+            category.nome = Set("Impostos".to_string());
+            category.update(&db).await.unwrap();
+        } else {
+            let iof_row = cost_rows(&db, transfer_id).await.into_iter().find(|r| r.category_id == Some(taxes_id)).unwrap();
+            let mut row: crate::entity::general_transaction::ActiveModel = iof_row.into();
+            row.category_id = Set(None);
+            row.update(&db).await.unwrap();
+        }
+        let rows_before = all_general_rows(&db).await;
+        let categories_before = category_names(&db).await;
+
+        let err = update_transfer_costs_in(&db, edit_costs(ws, transfer_id, vec![cost("iof", 1.0)])).await.expect_err(case);
+
+        assert!(matches!(&err, AppError::InvalidInput(m) if m.contains("Taxes or Fees")), "{case}: {err:?}");
+        assert_eq!(all_general_rows(&db).await, rows_before, "{case}");
+        // A recusa desfaz tudo: nem uma categoria "Taxes" nova ficou criada.
+        assert_eq!(category_names(&db).await, categories_before, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_cost_row_still_cannot_be_edited_through_the_generic_update() {
+    // A trava da Fase 19 vale também para as linhas de custo: o único caminho é `update_transfer_costs`.
+    let db = memory_db().await;
+    let (_ws, _a, _b, transfer_id) = transfer_with_costs(&db, vec![cost("iof", 3.0)]).await;
+    let row = cost_rows(&db, transfer_id).await.remove(0);
+    let edit = UpdateGeneralTransactionRequest {
+        general_transaction_id: row.id,
+        bank_account_id: row.bank_account_id,
+        transaction_type: "despesa".to_string(),
+        category_id: row.category_id,
+        valor: 99.0,
+        transaction_date: row.transaction_date.clone(),
+        notes: None,
+    };
+    assert!(update_general_transaction_in(&db, edit).await.is_err());
+    assert_eq!(cost_rows(&db, transfer_id).await, vec![row]);
 }
 
 #[tokio::test]

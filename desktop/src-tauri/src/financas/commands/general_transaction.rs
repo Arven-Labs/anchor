@@ -328,6 +328,35 @@ pub async fn create_transfer_in(
     })
 }
 
+#[derive(Deserialize)]
+pub struct UpdateTransferCostsRequest {
+    pub workspace_id: i32,
+    /// O id da perna de saída (o `transfer_id` das duas pernas e dos custos).
+    pub transfer_id: i32,
+    /// O conjunto **inteiro** de custos: substitui o que a transferência tinha. Vazio remove todos.
+    pub costs: Vec<TransferCost>,
+}
+
+#[tauri::command]
+pub async fn update_transfer_costs(
+    db: tauri::State<'_, DatabaseConnection>,
+    request: UpdateTransferCostsRequest,
+) -> Result<(), AppError> {
+    update_transfer_costs_in(db.inner(), request).await
+}
+
+pub async fn update_transfer_costs_in(
+    _db: &DatabaseConnection,
+    request: UpdateTransferCostsRequest,
+) -> Result<(), AppError> {
+    Err(AppError::InvalidInput(format!(
+        "not implemented: transfer {} of workspace {} with {} costs",
+        request.transfer_id,
+        request.workspace_id,
+        request.costs.len()
+    )))
+}
+
 /// Distância máxima, em dias, entre a data da transferência e o ponto do histórico que serve de
 /// referência: mais longe que isso, é melhor não sugerir nada do que sugerir um número enganoso.
 const REFERENCE_MAX_GAP_DAYS: i64 = 3;
