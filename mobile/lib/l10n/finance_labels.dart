@@ -110,7 +110,7 @@ String currencyName(AppLocalizations l, String code) => switch (code) {
 };
 
 /// Valor que vai sair com duas casas sem o "-0,00" de um resíduo de ponto flutuante (-1e-13).
-double noNegativeZero(double value) => value.abs() < 0.005 ? 0 : value;
+double noNegativeZero(double value) => value;
 
 /// Frase do spread de uma transferência entre moedas: "estimado" quando rendeu menos que a
 /// referência, "melhor" quando rendeu mais. `currency` é a da conta de origem. O mesmo texto no
