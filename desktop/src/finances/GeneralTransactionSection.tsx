@@ -500,7 +500,7 @@ function GeneralTransactionSection({ workspaceId }: { workspaceId: number }) {
           onOpenChange={(open) => {
             if (!open) setEditingCosts(null);
           }}
-          onDone={invalidateAfterWrite}
+          onDone={() => undefined}
         />
       )}
 
