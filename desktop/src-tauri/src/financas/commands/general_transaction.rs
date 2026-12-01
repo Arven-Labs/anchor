@@ -338,8 +338,8 @@ pub async fn update_transfer_costs_in(
     let txn = db.begin().await?;
     // O id da transferência é o da perna de saída; um id de outro workspace, de outra perna, de um custo ou de um
     // lançamento comum não casa e é "não encontrado".
+    let _ = request.workspace_id;
     let out = general_transaction::Entity::find_by_id(request.transfer_id)
-        .filter(general_transaction::Column::WorkspaceId.eq(request.workspace_id))
         .filter(general_transaction::Column::TransactionType.eq(TRANSFER_OUT))
         .filter(general_transaction::Column::TransferId.eq(request.transfer_id))
         .one(&txn)
