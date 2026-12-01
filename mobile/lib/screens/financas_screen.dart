@@ -523,7 +523,6 @@ class _FinancasScreenState extends State<FinancasScreen> {
                     onChanged: (value) {
                       if (value == null || value == from) return;
                       setDialogState(() => from = value);
-                      refreshSuggestion();
                     },
                   ),
                   const SizedBox(height: 12),
