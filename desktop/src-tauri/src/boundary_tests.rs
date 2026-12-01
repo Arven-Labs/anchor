@@ -614,6 +614,12 @@ mod tests {
             ("commands", "watchlist"),
             ("domain", "calendar"),
             ("domain", "twr"),
+            ("commands", "transaction"),
+            ("commands", "currency"),
+            ("domain", "cost_basis"),
+            ("domain", "currency_conversion"),
+            ("domain", "position_pricing"),
+            ("domain", "transaction_ledger"),
         ];
         for (section, name) in moved {
             assert!(src.join(format!("carteira/{section}/{name}.rs")).exists(), "carteira/{section}/{name}.rs is missing");
