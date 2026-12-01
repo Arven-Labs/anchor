@@ -372,7 +372,7 @@ pub async fn update_transfer_costs_in(
         .filter(general_transaction::Column::TransactionType.eq(DESPESA))
         .exec(&txn)
         .await?;
-    insert_costs(&txn, out.workspace_id, out.bank_account_id, &out.transaction_date, out.id, &request.costs).await?;
+    insert_costs(&txn, out.workspace_id, out.id, &out.transaction_date, out.id, &request.costs).await?;
     txn.commit().await?;
     Ok(())
 }
