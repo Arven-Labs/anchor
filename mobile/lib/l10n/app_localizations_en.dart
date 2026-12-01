@@ -748,6 +748,34 @@ class AppLocalizationsEn extends AppLocalizations {
       'Spread and fees already included in the amounts.';
 
   @override
+  String finReferenceRate(String from, String to) {
+    return 'Reference rate (1 $from in $to)';
+  }
+
+  @override
+  String get finReferenceSuggested =>
+      'Suggested from the daily close of the pair, which can differ from the rate you got: type the rate you saw to estimate the spread.';
+
+  @override
+  String get finReferenceTyped =>
+      'Used only to estimate the spread. It saves nothing and changes no balance.';
+
+  @override
+  String finSpreadEstimated(String percent, String amount, String currency) {
+    return 'Estimated spread: $percent% (≈ $amount $currency, already inside the amounts)';
+  }
+
+  @override
+  String finSpreadBetter(String percent, String amount, String currency) {
+    return 'Better than the reference by $percent% (≈ $amount $currency)';
+  }
+
+  @override
+  String finSpreadTotalCost(String total, String currency) {
+    return 'Estimated total cost: $total $currency (spread + costs)';
+  }
+
+  @override
   String finCostsHeader(String currency) {
     return 'Costs ($currency, charged to the origin account)';
   }

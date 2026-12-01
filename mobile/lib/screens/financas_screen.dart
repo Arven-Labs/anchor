@@ -7,6 +7,7 @@ import '../domain/general_finance.dart';
 import '../domain/money_format.dart';
 import '../domain/number_locale.dart';
 import '../domain/porquinho_yield.dart' show SelicPoint;
+import '../domain/transfer_spread.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/finance_labels.dart';
 import '../models/bank_account.dart';
@@ -34,6 +35,9 @@ String fxUnavailableBanner(AppLocalizations l, Set<String> failed) =>
 String? missingItemsNote(AppLocalizations l, int count) =>
     count == 0 ? null : l.finMissingItems(count);
 
+/// Valor que vai sair com duas casas sem o "-0,00" de um resíduo de ponto flutuante (-1e-13).
+double _noNegativeZero(double value) => value.abs() < 0.005 ? 0 : value;
+
 /// Finanças Gerais: contas em qualquer moeda, o saldo de cada uma (derivado
 /// dos lançamentos) e o patrimônio na moeda base — caixa das contas mais valor
 /// de mercado da carteira. Standalone, como o resto do mobile (sem sync com o
@@ -53,7 +57,17 @@ class FinancasScreen extends StatefulWidget {
   /// Central. Injetável para teste, sem rede.
   final Future<List<SelicPoint>> Function(DateTime from)? fetchSelic;
 
-  const FinancasScreen({super.key, this.fetchFx, this.loadPositions, this.fetchSelic});
+  /// Série da moeda em reais a partir de uma data (a referência do spread de uma transferência
+  /// passada); o padrão é o mesmo Yahoo. Injetável para teste, sem rede.
+  final Future<FxHistory> Function(String currency, DateTime from)? fetchFxFrom;
+
+  const FinancasScreen({
+    super.key,
+    this.fetchFx,
+    this.fetchFxFrom,
+    this.loadPositions,
+    this.fetchSelic,
+  });
 
   @override
   State<FinancasScreen> createState() => _FinancasScreenState();
@@ -416,14 +430,81 @@ class _FinancasScreenState extends State<FinancasScreen> {
     // lista paralela a `costKinds` e `costControllers` (adiciona e remove junto).
     final costRateControllers = <TextEditingController>[];
 
-    final saved = await showDialog<bool>(
+    // Referência do spread (só informação, nada é gravado): sugerida pelo câmbio das duas moedas na data
+    // e editável. A digitada vale só para o par e a data em que foi digitada.
+    final referenceController = TextEditingController();
+    var referenceTyped = false;
+    var suggestion = false;
+    var dialogClosed = false;
+    var fetchToken = 0;
+    void Function(VoidCallback)? dialogSetState;
+    final fxCache = <String, FxHistory>{};
+    final fetchFxFrom =
+        widget.fetchFxFrom ??
+        (String currency, DateTime since) =>
+            _yahoo.fetchFxHistoryWithFallback(from: since, currency: currency);
+
+    Future<FxHistory?> seriesFor(String currency) async {
+      final key = '$currency|${toIsoDay(date)}';
+      final cached = fxCache[key];
+      if (cached != null) return cached;
+      try {
+        final since = date.subtract(const Duration(days: referenceMaxGapDays));
+        return fxCache[key] = await fetchFxFrom(currency, since);
+      } catch (_) {
+        // Sem rede, limite da fonte ou par sem série: fica sem sugestão e o campo segue digitável.
+        return null;
+      }
+    }
+
+    Future<void> refreshSuggestion() async {
+      final token = ++fetchToken;
+      referenceTyped = false;
+      suggestion = false;
+      referenceController.text = '';
+      if (from.currency == to.currency) return;
+      final fromCurrency = from.currency;
+      final toCurrency = to.currency;
+      final day = date;
+      final series = <String, FxHistory>{};
+      await Future.wait([
+        for (final currency in {fromCurrency, toCurrency}.where((c) => c != 'BRL'))
+          seriesFor(currency).then((found) {
+            if (found != null) series[currency] = found;
+          }),
+      ]);
+      // O diálogo fechou ou o par/a data mudou enquanto a busca andava: a resposta é de outra pergunta.
+      if (dialogClosed || token != fetchToken) return;
+      final rate = referenceRate(
+        from: fromCurrency,
+        to: toCurrency,
+        date: day,
+        seriesToBrl: series,
+      );
+      suggestion = rate != null;
+      if (!referenceTyped && rate != null) {
+        referenceController.text = formatFixed(rate, 4, locale: l.localeName);
+      }
+      dialogSetState?.call(() {});
+    }
+
+    final dialog = showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) {
+          dialogSetState = setDialogState;
           final cross = from.currency != to.currency;
           final out = parseAmount(outController.text);
           final incoming = parseAmount(inController.text);
           final costsValid = costControllers.every((c) => parseAmount(c.text) != null);
+          final reference = parseAmount(referenceController.text);
+          final spread = cross && out != null && incoming != null && reference != null
+              ? transferSpread(out, incoming, reference)
+              : null;
+          final explicitCosts = costControllers.fold<double>(
+            0,
+            (sum, c) => sum + (parseAmount(c.text) ?? 0),
+          );
           return AlertDialog(
             title: Text(l.finTransfer),
             content: SingleChildScrollView(
@@ -439,8 +520,11 @@ class _FinancasScreenState extends State<FinancasScreen> {
                       for (final a in _accounts)
                         DropdownMenuItem(value: a, child: Text(a.label)),
                     ],
-                    onChanged: (value) =>
-                        setDialogState(() => from = value ?? from),
+                    onChanged: (value) {
+                      if (value == null || value == from) return;
+                      setDialogState(() => from = value);
+                      refreshSuggestion();
+                    },
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<BankAccount>(
@@ -452,8 +536,11 @@ class _FinancasScreenState extends State<FinancasScreen> {
                       for (final a in _accounts)
                         DropdownMenuItem(value: a, child: Text(a.label)),
                     ],
-                    onChanged: (value) =>
-                        setDialogState(() => to = value ?? to),
+                    onChanged: (value) {
+                      if (value == null || value == to) return;
+                      setDialogState(() => to = value);
+                      refreshSuggestion();
+                    },
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -487,6 +574,22 @@ class _FinancasScreenState extends State<FinancasScreen> {
                                 to.currency,
                               )
                             : l.finSpreadIncluded,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const Key('financas-transfer-reference'),
+                      controller: referenceController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      onChanged: (_) => setDialogState(() => referenceTyped = true),
+                      decoration: InputDecoration(
+                        labelText: l.finReferenceRate(from.currency, to.currency),
+                        helperText: suggestion && !referenceTyped
+                            ? l.finReferenceSuggested
+                            : l.finReferenceTyped,
+                        helperMaxLines: 4,
                       ),
                     ),
                   ],
@@ -606,6 +709,41 @@ class _FinancasScreenState extends State<FinancasScreen> {
                       }),
                     ),
                   ),
+                  if (spread != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            spread.percent >= 0
+                                ? l.finSpreadEstimated(
+                                    formatFixed(_noNegativeZero(spread.percent), 2, locale: l.localeName),
+                                    formatFixed(_noNegativeZero(spread.amount), 2, locale: l.localeName),
+                                    from.currency,
+                                  )
+                                : l.finSpreadBetter(
+                                    formatFixed(_noNegativeZero(-spread.percent), 2, locale: l.localeName),
+                                    formatFixed(_noNegativeZero(-spread.amount), 2, locale: l.localeName),
+                                    from.currency,
+                                  ),
+                            key: const Key('financas-transfer-spread'),
+                          ),
+                          if (explicitCosts > 0)
+                            Text(
+                              l.finSpreadTotalCost(
+                                formatFixed(
+                                  _noNegativeZero(spread.amount + explicitCosts),
+                                  2,
+                                  locale: l.localeName,
+                                ),
+                                from.currency,
+                              ),
+                              key: const Key('financas-transfer-total-cost'),
+                            ),
+                        ],
+                      ),
+                    ),
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.calendar_today_outlined),
@@ -619,7 +757,9 @@ class _FinancasScreenState extends State<FinancasScreen> {
                         firstDate: DateTime(2000),
                         lastDate: DateTime(2100),
                       );
-                      if (picked != null) setDialogState(() => date = picked);
+                      if (picked == null) return;
+                      setDialogState(() => date = picked);
+                      refreshSuggestion();
                     },
                   ),
                   const SizedBox(height: 12),
@@ -645,6 +785,9 @@ class _FinancasScreenState extends State<FinancasScreen> {
         },
       ),
     );
+    refreshSuggestion();
+    final saved = await dialog;
+    dialogClosed = true;
 
     final valorSaida = parseAmount(outController.text);
     final valorEntrada = from.currency == to.currency
