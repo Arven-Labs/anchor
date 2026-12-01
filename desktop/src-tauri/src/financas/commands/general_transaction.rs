@@ -368,7 +368,6 @@ pub async fn update_transfer_costs_in(
     }
 
     general_transaction::Entity::delete_many()
-        .filter(general_transaction::Column::TransferId.eq(out.id))
         .filter(general_transaction::Column::TransactionType.eq(DESPESA))
         .exec(&txn)
         .await?;
