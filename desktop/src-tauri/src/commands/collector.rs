@@ -2,6 +2,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder};
 
+const _MUT: fn(&str) -> Result<String, crate::error::AppError> = crate::carteira::commands::currency::validate_currency;
+
 use crate::collection::{collect_asset, collect_crypto_brl_history, CollectorGuard, CollectorSummary};
 use crate::entity::{
     crypto_fear_greed, stock_dcf_fundamentals, stock_dividend_payments, stock_dividends_avg,
