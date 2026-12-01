@@ -10,7 +10,7 @@ use super::foreign::{self, ForeignYear};
 use super::offshore::{OffshoreActiveYear, OffshoreUpdate2023Row, OffshoreYear};
 use super::offshore_capital::{OffshoreCapitalMonth, OffshoreCapitalPosition};
 use super::rules::{self, RuleSet};
-use crate::domain::cost_basis::{take_from_position, Position, EPS};
+use crate::carteira::domain::cost_basis::{take_from_position, Position, EPS};
 use crate::error::AppError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

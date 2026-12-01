@@ -10,11 +10,11 @@ use crate::commands::crypto_indicator::{
     apply_threshold, crypto_score_for, crypto_score_history_for, record_crypto_indicator_in,
     RecordCryptoIndicatorRequest,
 };
-use crate::commands::currency::{positions_in_base, save_base_currency, sum_in_base};
+use crate::carteira::commands::currency::{positions_in_base, save_base_currency, sum_in_base};
 use crate::workspace_currency::base_currency;
 use crate::carteira::commands::profitability::{compare_with_benchmarks, compute_profitability};
 use crate::carteira::commands::proventos::proventos_summary_in;
-use crate::commands::transaction::list_transactions_in;
+use crate::carteira::commands::transaction::list_transactions_in;
 use crate::financas::commands::loan::{
     create_borrower_in, create_loan_in, delete_loan_in, list_loans_view, register_loan_repayment_in,
     update_loan_in, CreateBorrowerRequest, CreateLoanRequest, RegisterLoanRepaymentRequest,
@@ -2421,7 +2421,7 @@ async fn fx_staleness_flags_only_the_pairs_the_workspace_uses() {
 
 #[tokio::test]
 async fn a_currency_without_a_direct_pair_is_fresh_and_converts_through_the_usd_legs() {
-    use crate::commands::currency::load_rates;
+    use crate::carteira::commands::currency::load_rates;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Cruzada").await;
@@ -2614,8 +2614,8 @@ fn tx_request(
     unit_price: f64,
     date: &str,
     fee: f64,
-) -> crate::commands::transaction::CreateTransactionRequest {
-    crate::commands::transaction::CreateTransactionRequest {
+) -> crate::carteira::commands::transaction::CreateTransactionRequest {
+    crate::carteira::commands::transaction::CreateTransactionRequest {
         portfolio_id,
         asset_id: Some(asset_id),
         custodia_id: None,
@@ -2647,20 +2647,20 @@ fn corporate_request(
     kind: &str,
     ratio: f64,
     date: &str,
-) -> crate::commands::transaction::CreateTransactionRequest {
+) -> crate::carteira::commands::transaction::CreateTransactionRequest {
     let mut request = tx_request(portfolio_id, asset_id, kind, ratio, 0.0, date, 0.0);
     request.unit_price = None;
     request.total_value = 0.0;
     request
 }
 
-async fn add(db: &sea_orm::DatabaseConnection, request: crate::commands::transaction::CreateTransactionRequest) {
-    crate::commands::transaction::create_transaction_in(db, request).await.expect("create transaction");
+async fn add(db: &sea_orm::DatabaseConnection, request: crate::carteira::commands::transaction::CreateTransactionRequest) {
+    crate::carteira::commands::transaction::create_transaction_in(db, request).await.expect("create transaction");
 }
 
 #[tokio::test]
 async fn a_realistic_portfolio_history_gives_the_hand_computed_position() {
-    use crate::commands::transaction::{compute_positions, REVERSE_SPLIT, SPLIT};
+    use crate::carteira::commands::transaction::{compute_positions, REVERSE_SPLIT, SPLIT};
     let _ = REVERSE_SPLIT;
 
     let db = memory_db().await;
@@ -2709,7 +2709,7 @@ async fn a_realistic_portfolio_history_gives_the_hand_computed_position() {
 
 #[tokio::test]
 async fn a_bonus_and_a_reverse_split_adjust_quantity_and_cost() {
-    use crate::commands::transaction::{compute_positions, REVERSE_SPLIT};
+    use crate::carteira::commands::transaction::{compute_positions, REVERSE_SPLIT};
 
     let db = memory_db().await;
     let ws = workspace(&db, "Corporate").await;
@@ -2743,7 +2743,7 @@ async fn invalid_transactions_are_rejected_before_they_reach_the_ledger() {
     add(&db, tx_request(pf.id, petr.id, "compra", 100.0, 10.0, "2026-01-05", 0.0)).await;
 
     let rejected = |request| async {
-        crate::commands::transaction::create_transaction_in(&db, request).await.is_err()
+        crate::carteira::commands::transaction::create_transaction_in(&db, request).await.is_err()
     };
 
     // Data fora do formato, quantidade zero e total que não bate com quantidade × preço.
@@ -2770,7 +2770,7 @@ async fn a_backdated_sale_cannot_leave_a_later_sale_uncovered() {
     add(&db, tx_request(pf.id, petr.id, "compra", 100.0, 10.0, "2026-01-05", 0.0)).await;
     add(&db, tx_request(pf.id, petr.id, "venda", 80.0, 12.0, "2026-03-01", 0.0)).await;
     // Hoje há 20 de saldo; vender 30 em fevereiro deixaria a venda de março sem cobertura.
-    let result = crate::commands::transaction::create_transaction_in(
+    let result = crate::carteira::commands::transaction::create_transaction_in(
         &db,
         tx_request(pf.id, petr.id, "venda", 30.0, 11.0, "2026-02-01", 0.0),
     )
@@ -2780,7 +2780,7 @@ async fn a_backdated_sale_cannot_leave_a_later_sale_uncovered() {
 
 #[tokio::test]
 async fn the_position_in_another_currency_realizes_at_the_rate_of_each_sale() {
-    use crate::commands::currency::positions_in_base;
+    use crate::carteira::commands::currency::positions_in_base;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Dollar").await;
@@ -2831,7 +2831,7 @@ fn commit_items(
 #[tokio::test]
 async fn importing_a_csv_creates_assets_custody_and_the_right_position() {
     use crate::importacao::portfolio_io::{commit_rows, ImportStatus};
-    use crate::commands::transaction::compute_positions;
+    use crate::carteira::commands::transaction::compute_positions;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Import").await;
@@ -2949,7 +2949,7 @@ async fn exporting_and_importing_into_another_portfolio_reproduces_the_position(
     use crate::importacao::portfolio_io::{
         commit_rows, export_transactions_csv_text, parse_anchor_csv, preview_rows, proposed_from_portfolio,
     };
-    use crate::commands::transaction::compute_positions;
+    use crate::carteira::commands::transaction::compute_positions;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Round trip").await;
@@ -2962,7 +2962,7 @@ async fn exporting_and_importing_into_another_portfolio_reproduces_the_position(
     let preview = preview_rows(&db, target.id, parse_anchor_csv(&exported)).await.unwrap();
     commit_rows(&db, target.id, commit_items(&preview)).await.unwrap();
 
-    let key = |p: &crate::commands::transaction::PositionView| (p.ticker.clone(), p.quantity, p.realized_pl);
+    let key = |p: &crate::carteira::commands::transaction::PositionView| (p.ticker.clone(), p.quantity, p.realized_pl);
     let mut a: Vec<_> = compute_positions(&db, source.id).await.unwrap().iter().map(key).collect();
     let mut b: Vec<_> = compute_positions(&db, target.id).await.unwrap().iter().map(key).collect();
     a.sort_by(|x, y| x.0.cmp(&y.0));
@@ -3073,7 +3073,7 @@ async fn bad_fund_columns_fail_the_import_with_the_line() {
 /// Um Workspace com carteira (split, venda, ativo em dólar), contas, transferência
 /// entre moedas, empréstimo e moeda base própria.
 async fn rich_workspace(db: &sea_orm::DatabaseConnection, name: &str) -> i32 {
-    use crate::commands::transaction::SPLIT;
+    use crate::carteira::commands::transaction::SPLIT;
 
     let ws = workspace(db, name).await;
     save_base_currency(db, ws.id, "USD").await.unwrap();
@@ -3103,7 +3103,7 @@ async fn rich_workspace(db: &sea_orm::DatabaseConnection, name: &str) -> i32 {
 
 /// Fotografia comparável de um Workspace: tudo que o usuário enxerga, sem ids.
 async fn workspace_snapshot(db: &sea_orm::DatabaseConnection, workspace_id: i32) -> String {
-    use crate::commands::transaction::compute_positions;
+    use crate::carteira::commands::transaction::compute_positions;
 
     let portfolios = crate::entity::portfolio::Entity::find()
         .filter(crate::entity::portfolio::Column::WorkspaceId.eq(workspace_id))
@@ -3264,7 +3264,7 @@ async fn staging_keeps_new_rows_and_reports_unreadable_ones_apart() {
 #[tokio::test]
 async fn confirming_a_pending_item_writes_it_and_leaves_the_queue() {
     use crate::importacao::portfolio_io::{confirm_import_pending_in, list_import_pending_in};
-    use crate::commands::transaction::compute_positions;
+    use crate::carteira::commands::transaction::compute_positions;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Confirm").await;
@@ -4037,7 +4037,7 @@ async fn a_fixed_income_etf_is_a_class_of_its_own_outside_the_mirrored_cash_and_
 
     // Fora da apuração, com o aviso próprio na revisão, e cotada como as outras classes da B3.
     assert!(class_tax_hint_text("etf_renda_fixa", "AUPO11").contains("withheld at source"));
-    assert!(crate::domain::position_pricing::ASSET_CLASSES_WITH_AUTO_QUOTE.contains(&"etf_renda_fixa"));
+    assert!(crate::carteira::domain::position_pricing::ASSET_CLASSES_WITH_AUTO_QUOTE.contains(&"etf_renda_fixa"));
 }
 
 #[tokio::test]
@@ -4839,8 +4839,8 @@ async fn the_backtest_refuses_a_portfolio_with_nothing_to_simulate() {
     assert!(error.to_string().contains("no asset to simulate"));
 }
 
-fn swap_request(portfolio_id: i32, from: i32, to: i32, date: &str, out: f64, into: f64, value: f64) -> crate::commands::transaction::CryptoSwapRequest {
-    crate::commands::transaction::CryptoSwapRequest {
+fn swap_request(portfolio_id: i32, from: i32, to: i32, date: &str, out: f64, into: f64, value: f64) -> crate::carteira::commands::transaction::CryptoSwapRequest {
+    crate::carteira::commands::transaction::CryptoSwapRequest {
         portfolio_id,
         from_asset_id: from,
         to_asset_id: to,
@@ -4856,7 +4856,7 @@ fn swap_request(portfolio_id: i32, from: i32, to: i32, date: &str, out: f64, int
 
 #[tokio::test]
 async fn a_crypto_swap_is_a_sale_of_what_goes_out_and_a_purchase_of_what_comes_in() {
-    use crate::commands::transaction::record_crypto_swap_in;
+    use crate::carteira::commands::transaction::record_crypto_swap_in;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Swap").await;
@@ -4884,7 +4884,7 @@ async fn a_crypto_swap_is_a_sale_of_what_goes_out_and_a_purchase_of_what_comes_i
 
 #[tokio::test]
 async fn a_small_crypto_swap_is_exempt_and_its_fee_lowers_the_gain() {
-    use crate::commands::transaction::record_crypto_swap_in;
+    use crate::carteira::commands::transaction::record_crypto_swap_in;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Swap").await;
@@ -5802,7 +5802,7 @@ async fn the_2023_credit_covers_the_distributions_of_an_active_entity_marked_as_
 #[tokio::test]
 async fn a_fund_estimate_uses_the_position_the_quota_values_and_the_stored_rate() {
     use crate::carteira::commands::fund::{funds_overview_in, set_fund_term_in, upsert_fund_quota_in, UpsertFundQuotaRequest};
-    use crate::commands::transaction::compute_positions;
+    use crate::carteira::commands::transaction::compute_positions;
     use crate::domain::tax::come_cotas::{BasisSource, EstimateStatus};
 
     let db = memory_db().await;
@@ -5863,7 +5863,7 @@ async fn the_cvm_quota_fills_the_fund_prices_the_position_and_never_overwrites_a
         funds_overview_with, refresh_fund_quotas_with, set_fund_cvm_in, set_fund_term_in, upsert_fund_quota_in,
         SetFundCvmRequest, UpsertFundQuotaRequest,
     };
-    use crate::commands::transaction::compute_positions;
+    use crate::carteira::commands::transaction::compute_positions;
     use crate::entity::fund_quota_value;
     use crate::error::AppError;
     use crate::finance_api::fund_quota_store::{CvmStatus, Session};
@@ -5923,7 +5923,7 @@ async fn the_cvm_quota_fills_the_fund_prices_the_position_and_never_overwrites_a
     assert!(close(by_date("2026-10-02").value, 99.0) && by_date("2026-10-02").source == "manual");
 
     // a cota mais recente é a do usuário: a posição diz isso
-    let position = |positions: Vec<crate::commands::transaction::PositionView>| {
+    let position = |positions: Vec<crate::carteira::commands::transaction::PositionView>| {
         positions.into_iter().find(|p| p.ticker == "FUNDO2").unwrap()
     };
     let current = position(compute_positions(&db, pf.id).await.unwrap());
@@ -6028,7 +6028,7 @@ async fn a_cnpj_with_only_subclasses_asks_for_one_and_a_cvm_outage_rests_the_net
 #[tokio::test]
 async fn a_come_cotas_entry_takes_quotas_at_the_average_cost_and_is_recorded_for_the_estimate() {
     use crate::carteira::commands::fund::{funds_overview_in, set_fund_term_in, upsert_fund_quota_in, UpsertFundQuotaRequest};
-    use crate::commands::transaction::compute_positions;
+    use crate::carteira::commands::transaction::compute_positions;
     use crate::domain::tax::come_cotas::BasisSource;
 
     let db = memory_db().await;
@@ -6325,7 +6325,7 @@ async fn a_recorded_come_cotas_after_a_loss_in_the_same_group_gets_a_credit_note
 #[tokio::test]
 async fn a_loss_credit_used_on_a_recorded_come_cotas_comes_off_the_group_balance() {
     use crate::carteira::commands::fund::{funds_overview_in, set_fund_administrator_in, set_fund_term_in};
-    use crate::commands::transaction::create_transaction_in;
+    use crate::carteira::commands::transaction::create_transaction_in;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Crédito usado").await;
@@ -6394,7 +6394,7 @@ fn amortization_request(
     amount: f64,
     quota_value: f64,
     date: &str,
-) -> crate::commands::transaction::CreateTransactionRequest {
+) -> crate::carteira::commands::transaction::CreateTransactionRequest {
     let mut request = tx_request(portfolio_id, asset_id, "amortizacao", 1.0, quota_value, date, 0.0);
     request.quantity = None;
     request.total_value = amount;
@@ -6404,7 +6404,7 @@ fn amortization_request(
 #[tokio::test]
 async fn an_amortization_returns_capital_without_removing_quotas_and_is_taxed_as_a_share_of_the_fund() {
     use crate::carteira::commands::fund::{funds_overview_in, set_fund_term_in};
-    use crate::commands::transaction::{compute_positions, create_transaction_in};
+    use crate::carteira::commands::transaction::{compute_positions, create_transaction_in};
     use crate::error::AppError;
 
     let db = memory_db().await;
@@ -6671,7 +6671,7 @@ async fn the_come_cotas_entry_refuses_what_is_not_a_fund_quota_deduction() {
     let pf = portfolio(&db, ws.id, "Main").await;
     let fund = asset_in(&db, "FUNDO1", "fundo", "BRL").await;
     let stock = asset_in(&db, "PETR4", "acao_br", "BRL").await;
-    use crate::commands::transaction::create_transaction_in;
+    use crate::carteira::commands::transaction::create_transaction_in;
 
     add(&db, tx_request(pf.id, fund.id, "compra", 10.0, 10.0, "2025-01-10", 0.0)).await;
     add(&db, tx_request(pf.id, stock.id, "compra", 10.0, 30.0, "2025-01-10", 0.0)).await;
@@ -6762,15 +6762,15 @@ async fn the_foreign_rule_is_seeded_and_a_withholding_outside_a_dividend_is_refu
     let aapl = asset_in(&db, "AAPL", "acao_internacional", "USD").await;
     let mut purchase = tx_request(pf.id, aapl.id, "compra", 1.0, 100.0, "2025-01-10", 0.0);
     purchase.foreign_tax_withheld = Some(1.0);
-    assert!(crate::commands::transaction::create_transaction_in(&db, purchase).await.is_err());
+    assert!(crate::carteira::commands::transaction::create_transaction_in(&db, purchase).await.is_err());
     let mut negative = tx_request(pf.id, aapl.id, "provento", 1.0, 100.0, "2025-01-10", 0.0);
     negative.foreign_tax_withheld = Some(-1.0);
-    assert!(crate::commands::transaction::create_transaction_in(&db, negative).await.is_err());
+    assert!(crate::carteira::commands::transaction::create_transaction_in(&db, negative).await.is_err());
 }
 
 #[tokio::test]
 async fn the_foreign_tax_payment_date_needs_a_dividend_with_a_withholding_and_a_valid_date() {
-    use crate::commands::transaction::{create_transaction_in, list_transactions_in};
+    use crate::carteira::commands::transaction::{create_transaction_in, list_transactions_in};
     use crate::error::AppError;
 
     let db = memory_db().await;
@@ -6807,7 +6807,7 @@ async fn the_foreign_tax_payment_date_needs_a_dividend_with_a_withholding_and_a_
 
 #[tokio::test]
 async fn a_refused_crypto_swap_leaves_nothing_behind() {
-    use crate::commands::transaction::record_crypto_swap_in;
+    use crate::carteira::commands::transaction::record_crypto_swap_in;
     use crate::entity::transactions;
     use sea_orm::EntityTrait;
 
@@ -6837,7 +6837,7 @@ async fn a_refused_crypto_swap_leaves_nothing_behind() {
 
 #[tokio::test]
 async fn the_swap_value_is_suggested_from_the_brl_close_and_only_when_it_is_recent() {
-    use crate::commands::transaction::suggest_crypto_swap_value_in;
+    use crate::carteira::commands::transaction::suggest_crypto_swap_value_in;
 
     let db = memory_db().await;
     let btc = asset(&db, "BTC", "cripto").await;
@@ -6864,8 +6864,8 @@ async fn the_swap_value_is_suggested_from_the_brl_close_and_only_when_it_is_rece
 // vem de `TICKER-USD` multiplicado pelo câmbio USDBRL do dia.
 // ---------------------------------------------------------------------------
 
-fn fx_history(pair: &str, series: &[(chrono::NaiveDate, f64)]) -> crate::domain::currency_conversion::FxHistory {
-    crate::domain::currency_conversion::FxHistory::new(std::collections::HashMap::from([(pair.to_string(), series.to_vec())]))
+fn fx_history(pair: &str, series: &[(chrono::NaiveDate, f64)]) -> crate::carteira::domain::currency_conversion::FxHistory {
+    crate::carteira::domain::currency_conversion::FxHistory::new(std::collections::HashMap::from([(pair.to_string(), series.to_vec())]))
 }
 
 #[test]
@@ -6898,7 +6898,7 @@ fn without_a_usd_brl_rate_the_crypto_series_is_empty_instead_of_wrong() {
 
 #[tokio::test]
 async fn the_converted_crypto_series_is_stored_in_brl_and_feeds_the_swap_value_suggestion() {
-    use crate::commands::transaction::suggest_crypto_swap_value_in;
+    use crate::carteira::commands::transaction::suggest_crypto_swap_value_in;
     use crate::entity::stock_adjusted_close;
     use crate::finance_api::adjusted_close::store_crypto_brl;
     use sea_orm::EntityTrait;
@@ -7015,7 +7015,7 @@ async fn the_adjusted_close_is_overwritten_on_each_run_because_old_adjustments_c
 
 #[tokio::test]
 async fn a_typed_exchange_rate_is_refused_unless_it_is_positive_finite_and_on_a_foreign_buy_sell_or_dividend() {
-    use crate::commands::transaction::{create_transaction_in, list_transactions_in};
+    use crate::carteira::commands::transaction::{create_transaction_in, list_transactions_in};
     use crate::error::AppError;
 
     let db = memory_db().await;
@@ -7114,7 +7114,7 @@ const FX_CSV_HEADER: &str = "date,type,ticker,asset_class,currency,quantity,unit
 #[tokio::test]
 async fn importing_a_csv_with_a_typed_rate_saves_it_and_an_old_csv_still_imports() {
     use crate::importacao::portfolio_io::commit_rows;
-    use crate::commands::transaction::list_transactions_in;
+    use crate::carteira::commands::transaction::list_transactions_in;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Import cambio").await;
@@ -7144,7 +7144,7 @@ async fn importing_a_csv_with_a_typed_rate_saves_it_and_an_old_csv_still_imports
 #[tokio::test]
 async fn a_csv_line_with_an_invalid_or_misplaced_typed_rate_fails_that_line_and_writes_nothing() {
     use crate::importacao::portfolio_io::commit_rows;
-    use crate::commands::transaction::list_transactions_in;
+    use crate::carteira::commands::transaction::list_transactions_in;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Import cambio invalido").await;
@@ -7191,19 +7191,19 @@ async fn exporting_the_portfolio_carries_the_typed_rate() {
 
 async fn create(
     db: &sea_orm::DatabaseConnection,
-    request: crate::commands::transaction::CreateTransactionRequest,
+    request: crate::carteira::commands::transaction::CreateTransactionRequest,
 ) -> crate::entity::transactions::Model {
-    crate::commands::transaction::create_transaction_in(db, request).await.expect("create transaction")
+    crate::carteira::commands::transaction::create_transaction_in(db, request).await.expect("create transaction")
 }
 
 async fn edit(
     db: &sea_orm::DatabaseConnection,
     id: i32,
-    transaction: crate::commands::transaction::CreateTransactionRequest,
+    transaction: crate::carteira::commands::transaction::CreateTransactionRequest,
 ) -> Result<crate::entity::transactions::Model, crate::error::AppError> {
-    crate::commands::transaction::update_transaction_in(
+    crate::carteira::commands::transaction::update_transaction_in(
         db,
-        crate::commands::transaction::UpdateTransactionRequest { id, transaction },
+        crate::carteira::commands::transaction::UpdateTransactionRequest { id, transaction },
     )
     .await
 }
@@ -7224,7 +7224,7 @@ async fn editing_a_purchase_with_no_later_sale_updates_it_and_keeps_its_origin()
     assert_eq!((saved.portfolio_id, saved.created_at.as_str()), (original.portfolio_id, original.created_at.as_str()));
     assert_eq!((saved.quantity, saved.unit_price, saved.transaction_date.as_str()), (Some(80.0), Some(12.5), "2026-01-06"));
     assert_eq!((saved.fee, saved.notes.as_deref()), (Some(1.0), Some("corrigida")));
-    let positions = crate::commands::transaction::compute_positions(&db, pf.id).await.unwrap();
+    let positions = crate::carteira::commands::transaction::compute_positions(&db, pf.id).await.unwrap();
     assert!(close(positions[0].quantity, 80.0));
     assert_eq!(crate::entity::transactions::Entity::find().all(&db).await.unwrap().len(), 1, "editou, não duplicou");
 }
@@ -7301,7 +7301,7 @@ async fn editing_the_typed_exchange_rate_follows_the_create_rules() {
 
 #[tokio::test]
 async fn editing_refuses_a_swap_leg_an_unknown_id_a_move_between_portfolios_and_fund_only_types_on_other_assets() {
-    use crate::commands::transaction::record_crypto_swap_in;
+    use crate::carteira::commands::transaction::record_crypto_swap_in;
     use crate::error::AppError;
 
     let db = memory_db().await;
@@ -7409,7 +7409,7 @@ async fn an_amortization_that_already_did_not_fit_does_not_block_other_changes()
 // ---------------------------------------------------------------------------
 
 async fn remove(db: &sea_orm::DatabaseConnection, id: i32) -> Result<(), crate::error::AppError> {
-    crate::commands::transaction::delete_transaction_in(db, id).await
+    crate::carteira::commands::transaction::delete_transaction_in(db, id).await
 }
 
 async fn row_count(db: &sea_orm::DatabaseConnection) -> usize {
@@ -7473,7 +7473,7 @@ async fn deleting_an_unknown_id_is_not_found() {
 
 #[tokio::test]
 async fn deleting_a_swap_leg_follows_the_same_rule_per_asset() {
-    use crate::commands::transaction::record_crypto_swap_in;
+    use crate::carteira::commands::transaction::record_crypto_swap_in;
 
     let db = memory_db().await;
     let ws = workspace(&db, "Apagar swap").await;
@@ -7497,7 +7497,7 @@ async fn deleting_a_swap_leg_follows_the_same_rule_per_asset() {
 // o último saldo do extrato lançado à mão (`asset_valuations`), e o resgate fica fora da apuração de IR de venda.
 #[tokio::test]
 async fn private_pension_tracks_contributions_balance_and_redemption_without_entering_the_tax_assessment() {
-    use crate::commands::transaction::compute_positions;
+    use crate::carteira::commands::transaction::compute_positions;
     use crate::entity::asset_valuations;
     use sea_orm::{ActiveModelTrait, Set};
 

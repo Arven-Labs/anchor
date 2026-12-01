@@ -4,12 +4,12 @@ use chrono::{Datelike, Duration, NaiveDate, Utc};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use serde::Serialize;
 
-use crate::commands::currency::workspace_of_portfolio;
+use crate::carteira::commands::currency::workspace_of_portfolio;
 use crate::workspace_currency::{base_currency, load_fx_history, DEFAULT_BASE_CURRENCY};
-use crate::commands::transaction::{cost_events, split_ratio, BONUS, REVERSE_SPLIT, SPLIT};
+use crate::carteira::commands::transaction::{cost_events, split_ratio, BONUS, REVERSE_SPLIT, SPLIT};
 use crate::domain::benchmark::{self, PricePoint};
-use crate::domain::cost_basis;
-use crate::domain::position_pricing::ASSET_CLASSES_WITH_AUTO_QUOTE;
+use crate::carteira::domain::cost_basis;
+use crate::carteira::domain::position_pricing::ASSET_CLASSES_WITH_AUTO_QUOTE;
 use crate::carteira::domain::twr::{self, CashFlow, FlowKind};
 use crate::entity::{assets, macro_index_monthly, stock_price_history, transactions};
 use crate::error::AppError;

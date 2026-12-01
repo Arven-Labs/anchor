@@ -17,7 +17,7 @@ use super::assessment::{Side, TaxWarning, Trade};
 use super::calendar::darf_due_date;
 use super::classify::{treatment, TaxTreatment};
 use super::rules::{self, RuleSet};
-use crate::domain::cost_basis::{take_from_position, Position, EPS};
+use crate::carteira::domain::cost_basis::{take_from_position, Position, EPS};
 use crate::error::AppError;
 
 /// Uma venda de cripto, com o custo médio já baixado.

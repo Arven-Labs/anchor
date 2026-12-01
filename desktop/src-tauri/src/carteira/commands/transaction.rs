@@ -8,15 +8,15 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::commands::currency::{positions_in_base, workspace_of_portfolio};
+use crate::carteira::commands::currency::{positions_in_base, workspace_of_portfolio};
 use crate::workspace_currency::{base_currency, load_fx_history};
-use crate::domain::cost_basis::{self, EventKind};
-use crate::domain::position_pricing::{self, PricingResult};
+use crate::carteira::domain::cost_basis::{self, EventKind};
+use crate::carteira::domain::position_pricing::{self, PricingResult};
 use crate::domain::tax::classify::{treatment, TaxTreatment};
 use crate::carteira::domain::proventos::{
     PAYMENT_TYPE_ALUGUEL, PAYMENT_TYPE_DIVIDENDO, PAYMENT_TYPE_JSCP, PAYMENT_TYPE_REEMBOLSO,
 };
-use crate::domain::transaction_ledger::{self, LedgerEntry};
+use crate::carteira::domain::transaction_ledger::{self, LedgerEntry};
 use crate::entity::{
     asset_valuations, assets, custodia, fund_quota_value, stock_adjusted_close, stock_price_history, transactions,
 };

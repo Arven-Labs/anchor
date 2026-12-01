@@ -107,14 +107,8 @@ impl Domain {
 /// Quem é de qual domínio, na mesma forma de `OWNED`. Fonte: `project/MODULES.md` (Sessões 408 e 409).
 const DOMAIN_OF: &[(Domain, Prefix)] = &[
     (Domain::Carteira, &["carteira"]),
-    (Domain::Carteira, &["commands", "currency"]),
     (Domain::Carteira, &["commands", "tax"]),
-    (Domain::Carteira, &["commands", "transaction"]),
-    (Domain::Carteira, &["domain", "cost_basis"]),
-    (Domain::Carteira, &["domain", "currency_conversion"]),
-    (Domain::Carteira, &["domain", "position_pricing"]),
     (Domain::Carteira, &["domain", "tax"]),
-    (Domain::Carteira, &["domain", "transaction_ledger"]),
     (Domain::Carteira, &["entity", "asset_attachments"]),
     (Domain::Carteira, &["entity", "asset_favorites"]),
     (Domain::Carteira, &["entity", "assets"]),
@@ -465,13 +459,13 @@ use crate::domain::{alert_check, tax::{self, brackets}};
         let inversion = [file("ingestion.rs", "use crate::carteira::commands::profitability::MonthlyReturn;\n")];
         assert!(found(&inversion).contains("commands::profitability"));
 
-        let currency = [file("ingestion.rs", "use crate::commands::currency::{base_currency, workspace_asset_currencies};\n")];
+        let currency = [file("ingestion.rs", "use crate::carteira::commands::currency::{base_currency, workspace_asset_currencies};\n")];
         assert!(found(&currency).contains("commands::currency"));
 
         let collector_command = [file("ingestion.rs", "use crate::commands::collector::{collect_asset, CollectorGuard};\n")];
         assert!(found(&collector_command).contains("ingestion.rs: forbidden dependency: `commands::collector`"));
 
-        let collector = [file("commands/collector.rs", "let fx = crate::commands::currency::load_fx_history(db, \"BRL\", &c).await?;\n")];
+        let collector = [file("commands/collector.rs", "let fx = crate::carteira::commands::currency::load_fx_history(db, \"BRL\", &c).await?;\n")];
         assert!(found(&collector).contains("commands/collector.rs: forbidden dependency: `commands::currency`"));
     }
 
@@ -502,7 +496,7 @@ mod tests {
         let by_domain = [file("carteira/domain/twr.rs", "use crate::financas::domain::net_worth::NetWorth;\n")];
         assert!(found(&by_domain).contains("carteira/domain/twr.rs: forbidden edge: carteira -> financas"), "{}", found(&by_domain));
 
-        let in_a_brace_list = [file("commands/transaction.rs", "use crate::entity::{assets, loan};\n")];
+        let in_a_brace_list = [file("carteira/commands/transaction.rs", "use crate::entity::{assets, loan};\n")];
         assert!(found(&in_a_brace_list).contains("forbidden edge: carteira -> financas"), "{}", found(&in_a_brace_list));
     }
 
@@ -528,7 +522,7 @@ mod tests {
     fn importacao_file_importing_carteira_and_financas_passes() {
         let files = [file(
             "importacao/portfolio_io.rs",
-            "use crate::commands::transaction::compute_positions;\nuse crate::financas::commands::bank_account::list_bank_accounts;\nuse crate::entity::import_pending;\n",
+            "use crate::carteira::commands::transaction::compute_positions;\nuse crate::financas::commands::bank_account::list_bank_accounts;\nuse crate::entity::import_pending;\n",
         )];
         assert_eq!(found(&files), "");
     }

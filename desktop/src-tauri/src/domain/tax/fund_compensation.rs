@@ -31,7 +31,7 @@ use serde::Serialize;
 
 use super::come_cotas::{ComeCotasEstimate, EstimateStatus, FundTerm};
 use super::fund_redemption::RedemptionEstimate;
-use crate::domain::cost_basis::EPS;
+use crate::carteira::domain::cost_basis::EPS;
 
 /// Um fundo na compensação: quem é, a que grupo pertence e os resgates já estimados (alterados no lugar).
 pub struct CompFund<'a> {

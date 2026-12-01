@@ -20,7 +20,7 @@ use serde::Serialize;
 use super::assessment::{Side, TaxWarning, Trade};
 use super::classify::{treatment, TaxTreatment};
 use super::rules::{self, RuleSet};
-use crate::domain::cost_basis::{take_from_position, Position, EPS};
+use crate::carteira::domain::cost_basis::{take_from_position, Position, EPS};
 use crate::domain::ptax::{RateKind, RateSource};
 use crate::error::AppError;
 

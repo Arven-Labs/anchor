@@ -7,7 +7,7 @@ use chrono::{NaiveDate, Utc};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{DatabaseConnection, EntityTrait, Set};
 
-use crate::domain::currency_conversion::FxHistory;
+use crate::carteira::domain::currency_conversion::FxHistory;
 use crate::entity::stock_adjusted_close;
 use crate::error::AppError;
 use crate::finance_core::market::Instrument;

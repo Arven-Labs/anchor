@@ -13,8 +13,8 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 
 use crate::commands::tax::{load_rule_set, workspace_portfolio_ids};
-use crate::commands::transaction::{cost_events, AMORTIZATION, COME_COTAS};
-use crate::domain::cost_basis;
+use crate::carteira::commands::transaction::{cost_events, AMORTIZATION, COME_COTAS};
+use crate::carteira::domain::cost_basis;
 use crate::domain::tax::come_cotas::{self, ComeCotasEstimate, FundHolding, FundTerm, QuotaValue};
 use crate::domain::tax::fund_compensation::{
     self, CompFund, ComeCotasMark, CreditNote, LossCredit, RecordFund, RecordNote,
