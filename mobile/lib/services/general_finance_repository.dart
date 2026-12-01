@@ -597,7 +597,7 @@ class GeneralFinanceRepository {
       FROM general_transactions mine
       JOIN general_transactions out
         ON out.id = mine.transfer_id AND out.transaction_type = ?
-      JOIN bank_accounts origin ON origin.id = out.bank_account_id
+      JOIN bank_accounts origin ON origin.id = mine.bank_account_id
       JOIN general_transactions inc
         ON inc.transfer_id = mine.transfer_id AND inc.transaction_type = ?
       WHERE mine.transaction_type IN (?, ?)
