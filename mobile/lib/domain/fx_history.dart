@@ -38,7 +38,7 @@ class FxHistory {
   /// (`currency_conversion.rs`): o limite é inclusivo e conta pontos antes e depois da data.
   double? rateOnWithin(DateTime date, int maxDays) {
     final day = _day(date);
-    final hasClosePoint = _series.any((point) => point.$1.difference(day).inDays.abs() <= maxDays);
+    final hasClosePoint = _series.any((point) => point.$1.difference(day).inDays.abs() < maxDays);
     return hasClosePoint ? rateOn(date) : null;
   }
 
