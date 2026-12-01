@@ -1304,6 +1304,42 @@ abstract class AppLocalizations {
   /// **'Spread and fees already included in the amounts.'**
   String get finSpreadIncluded;
 
+  /// No description provided for @finReferenceRate.
+  ///
+  /// In en, this message translates to:
+  /// **'Reference rate (1 {from} in {to})'**
+  String finReferenceRate(String from, String to);
+
+  /// No description provided for @finReferenceSuggested.
+  ///
+  /// In en, this message translates to:
+  /// **'Suggested from the daily close of the pair, which can differ from the rate you got: type the rate you saw to estimate the spread.'**
+  String get finReferenceSuggested;
+
+  /// No description provided for @finReferenceTyped.
+  ///
+  /// In en, this message translates to:
+  /// **'Used only to estimate the spread. It saves nothing and changes no balance.'**
+  String get finReferenceTyped;
+
+  /// No description provided for @finSpreadEstimated.
+  ///
+  /// In en, this message translates to:
+  /// **'Estimated spread: {percent}% (≈ {amount} {currency}, already inside the amounts)'**
+  String finSpreadEstimated(String percent, String amount, String currency);
+
+  /// No description provided for @finSpreadBetter.
+  ///
+  /// In en, this message translates to:
+  /// **'Better than the reference by {percent}% (≈ {amount} {currency})'**
+  String finSpreadBetter(String percent, String amount, String currency);
+
+  /// No description provided for @finSpreadTotalCost.
+  ///
+  /// In en, this message translates to:
+  /// **'Estimated total cost: {total} {currency} (spread + costs)'**
+  String finSpreadTotalCost(String total, String currency);
+
   /// No description provided for @finCostsHeader.
   ///
   /// In en, this message translates to:

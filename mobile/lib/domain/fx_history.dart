@@ -33,8 +33,14 @@ class FxHistory {
           (day, rate * second),
   ]);
 
-  /// ESQUELETO: sem corpo ainda.
-  double? rateOnWithin(DateTime date, int maxDays) => null;
+  /// Como `rateOn`, mas só vale se o ponto mais próximo estiver a até `maxDays` da data (uma taxa de
+  /// referência não pode vir de um ponto distante). Porta de `rate_on_within` do desktop
+  /// (`currency_conversion.rs`): o limite é inclusivo e conta pontos antes e depois da data.
+  double? rateOnWithin(DateTime date, int maxDays) {
+    final day = _day(date);
+    final hasClosePoint = _series.any((point) => point.$1.difference(day).inDays.abs() <= maxDays);
+    return hasClosePoint ? rateOn(date) : null;
+  }
 
   /// Taxa do dia mais próximo de `date`; `null` com a série vazia.
   double? rateOn(DateTime date) {
