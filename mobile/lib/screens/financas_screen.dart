@@ -53,7 +53,17 @@ class FinancasScreen extends StatefulWidget {
   /// Central. Injetável para teste, sem rede.
   final Future<List<SelicPoint>> Function(DateTime from)? fetchSelic;
 
-  const FinancasScreen({super.key, this.fetchFx, this.loadPositions, this.fetchSelic});
+  /// Série da moeda em reais a partir de uma data (a referência do spread de uma transferência
+  /// passada); o padrão é o mesmo Yahoo. Injetável para teste, sem rede.
+  final Future<FxHistory> Function(String currency, DateTime from)? fetchFxFrom;
+
+  const FinancasScreen({
+    super.key,
+    this.fetchFx,
+    this.fetchFxFrom,
+    this.loadPositions,
+    this.fetchSelic,
+  });
 
   @override
   State<FinancasScreen> createState() => _FinancasScreenState();

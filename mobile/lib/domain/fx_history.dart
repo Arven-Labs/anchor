@@ -33,6 +33,9 @@ class FxHistory {
           (day, rate * second),
   ]);
 
+  /// ESQUELETO: sem corpo ainda.
+  double? rateOnWithin(DateTime date, int maxDays) => null;
+
   /// Taxa do dia mais próximo de `date`; `null` com a série vazia.
   double? rateOn(DateTime date) {
     if (_series.isEmpty) return null;

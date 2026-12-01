@@ -95,6 +95,7 @@ void main() {
   Future<void> pumpScreen(
     WidgetTester tester, {
     Future<FxHistory> Function(String currency)? fetchFx,
+    Future<FxHistory> Function(String currency, DateTime from)? fetchFxFrom,
     List<LivePositionRow> positions = const [],
     String locale = 'pt',
   }) async {
@@ -102,6 +103,8 @@ void main() {
       localizedApp(
         FinancasScreen(
           fetchFx: fetchFx ?? (_) async => throw QuoteNotFoundException('sem rede nos testes'),
+          fetchFxFrom:
+              fetchFxFrom ?? (_, _) async => throw QuoteNotFoundException('sem rede nos testes'),
           loadPositions: () async => positions,
         ),
         locale: locale,
@@ -126,6 +129,12 @@ void main() {
       if (finder.evaluate().isNotEmpty) break;
     }
     await tester.pumpAndSettle();
+  }
+
+  // Deixa a busca de câmbio do diálogo (futuro em memória, fora do relógio falso) terminar.
+  Future<void> settleFetch(WidgetTester tester) async {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pump();
   }
 
   testWidgets('sem conta, a aba avisa que não há nada cadastrado', (tester) async {
@@ -619,6 +628,207 @@ void main() {
 
     // A taxa segue o idioma: em pt a vírgula (antes saía "0.1923", com ponto).
     expect(find.textContaining('Taxa efetiva: 1 BRL = 0,1923 USD'), findsOneWidget);
+  });
+
+  group('spread estimado da transferência', () {
+    // Série em reais com um ponto só, no dia pedido (a taxa de referência vem das pernas MOEDA/BRL).
+    Future<FxHistory> Function(String, DateTime) series(Map<String, double> brlPerUnit, {int daysAgo = 0}) =>
+        (currency, from) async {
+          final rate = brlPerUnit[currency];
+          if (rate == null) throw QuoteNotFoundException('sem série de $currency');
+          return FxHistory([(DateTime.now().subtract(Duration(days: daysAgo)), rate)]);
+        };
+
+    // Contas BRL e USD (nessa ordem: o diálogo abre de BRL para USD) e o diálogo aberto, com a busca já resolvida.
+    Future<void> openBrlToUsd(
+      WidgetTester tester, {
+      Future<FxHistory> Function(String, DateTime)? fetchFxFrom,
+      List<(String, String)> extraAccounts = const [],
+    }) async {
+      await tester.runAsync(() async {
+        await account('Alfa', 'BRL');
+        await account('Beta', 'USD');
+        for (final (nome, currency) in extraAccounts) {
+          await account(nome, currency);
+        }
+      });
+      await pumpScreen(tester, fetchFxFrom: fetchFxFrom);
+      await tester.tap(find.byTooltip('Transferir'));
+      await tester.pumpAndSettle();
+      await settleFetch(tester);
+    }
+
+    Future<void> fill(WidgetTester tester, String out, String incoming) async {
+      await tester.enterText(find.byKey(const Key('financas-transfer-out')), out);
+      await tester.enterText(find.byKey(const Key('financas-transfer-in')), incoming);
+      await tester.pump();
+    }
+
+    String referenceText(WidgetTester tester) =>
+        tester.widget<TextField>(find.byKey(const Key('financas-transfer-reference'))).controller!.text;
+
+    testWidgets('com a referência sugerida pelo Yahoo, mostra o spread em % e na moeda de origem', (tester) async {
+      // US$ 1 = R$ 5,00, então 1 BRL = 0,2 USD.
+      await openBrlToUsd(tester, fetchFxFrom: series({'USD': 5.0}));
+
+      expect(referenceText(tester), '0,2000');
+      expect(find.textContaining('Sugerida pelo fechamento diário'), findsOneWidget);
+
+      await fill(tester, '1000', '190');
+      expect(
+        textOf(tester, 'financas-transfer-spread').data,
+        'Spread estimado: 5,00% (≈ 50,00 BRL, já dentro dos valores)',
+      );
+    });
+
+    testWidgets('sem rede o campo fica vazio e não há spread, mas dá para digitar a referência', (tester) async {
+      await openBrlToUsd(tester);
+
+      expect(referenceText(tester), isEmpty);
+      await fill(tester, '1000', '190');
+      expect(find.byKey(const Key('financas-transfer-spread')), findsNothing);
+      expect(find.textContaining('Sugerida pelo fechamento diário'), findsNothing);
+
+      await tester.enterText(find.byKey(const Key('financas-transfer-reference')), '0,2');
+      await tester.pump();
+      expect(
+        textOf(tester, 'financas-transfer-spread').data,
+        'Spread estimado: 5,00% (≈ 50,00 BRL, já dentro dos valores)',
+      );
+      expect(find.textContaining('Usada só para estimar o spread'), findsOneWidget);
+    });
+
+    testWidgets('digitar a referência troca a dica e passa a valer sobre a sugerida', (tester) async {
+      await openBrlToUsd(tester, fetchFxFrom: series({'USD': 5.0}));
+      await fill(tester, '1000', '190');
+
+      await tester.enterText(find.byKey(const Key('financas-transfer-reference')), '0,19');
+      await tester.pump();
+
+      expect(find.textContaining('Sugerida pelo fechamento diário'), findsNothing);
+      expect(find.textContaining('Usada só para estimar o spread'), findsOneWidget);
+      expect(
+        textOf(tester, 'financas-transfer-spread').data,
+        'Spread estimado: 0,00% (≈ 0,00 BRL, já dentro dos valores)',
+      );
+    });
+
+    testWidgets('recebendo mais que a referência, o texto diz que foi melhor', (tester) async {
+      await openBrlToUsd(tester, fetchFxFrom: series({'USD': 5.0}));
+      await fill(tester, '1000', '210');
+
+      expect(
+        textOf(tester, 'financas-transfer-spread').data,
+        'Melhor que a referência em 5,00% (≈ 50,00 BRL)',
+      );
+    });
+
+    testWidgets('custo digitado entra no custo total estimado (spread + custos)', (tester) async {
+      await openBrlToUsd(tester, fetchFxFrom: series({'USD': 5.0}));
+      await fill(tester, '1000', '190');
+      expect(find.byKey(const Key('financas-transfer-total-cost')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('financas-transfer-cost-add')));
+      await tester.pump();
+      await tester.enterText(find.byKey(const Key('financas-transfer-cost-valor-0')), '5');
+      await tester.pump();
+
+      expect(
+        textOf(tester, 'financas-transfer-total-cost').data,
+        'Custo total estimado: 55,00 BRL (spread + custos)',
+      );
+    });
+
+    testWidgets('custo total com spread negativo soma o ganho e o custo, como no desktop', (tester) async {
+      await openBrlToUsd(tester, fetchFxFrom: series({'USD': 5.0}));
+      await fill(tester, '1000', '210');
+      await tester.tap(find.byKey(const Key('financas-transfer-cost-add')));
+      await tester.pump();
+      await tester.enterText(find.byKey(const Key('financas-transfer-cost-valor-0')), '5');
+      await tester.pump();
+
+      expect(
+        textOf(tester, 'financas-transfer-total-cost').data,
+        'Custo total estimado: -45,00 BRL (spread + custos)',
+      );
+    });
+
+    testWidgets('ponto a mais de 3 dias da data não vira sugestão', (tester) async {
+      await openBrlToUsd(tester, fetchFxFrom: series({'USD': 5.0}, daysAgo: 10));
+
+      expect(referenceText(tester), isEmpty);
+      await fill(tester, '1000', '190');
+      expect(find.byKey(const Key('financas-transfer-spread')), findsNothing);
+    });
+
+    testWidgets('na mesma moeda não há referência nem spread', (tester) async {
+      await tester.runAsync(() async {
+        await account('Alfa', 'BRL');
+        await account('Beta', 'BRL');
+      });
+      await pumpScreen(tester, fetchFxFrom: series({'USD': 5.0}));
+      await tester.tap(find.byTooltip('Transferir'));
+      await tester.pumpAndSettle();
+      await settleFetch(tester);
+
+      expect(find.byKey(const Key('financas-transfer-reference')), findsNothing);
+      await tester.enterText(find.byKey(const Key('financas-transfer-out')), '100');
+      await tester.pump();
+      expect(find.byKey(const Key('financas-transfer-spread')), findsNothing);
+    });
+
+    testWidgets('trocar a conta de destino busca a referência do novo par', (tester) async {
+      await openBrlToUsd(
+        tester,
+        fetchFxFrom: series({'USD': 5.0, 'EUR': 6.0}),
+        extraAccounts: [('Gama', 'EUR')],
+      );
+      expect(referenceText(tester), '0,2000');
+
+      await tester.tap(find.byKey(const Key('financas-transfer-to')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('Gama').last);
+      await tester.pumpAndSettle();
+      await settleFetch(tester);
+
+      expect(referenceText(tester), '0,1667', reason: '1 BRL = 1/6 EUR');
+    });
+
+    testWidgets('a referência digitada vale só para o par: trocar o destino volta à sugestão', (tester) async {
+      await openBrlToUsd(
+        tester,
+        fetchFxFrom: series({'USD': 5.0, 'EUR': 6.0}),
+        extraAccounts: [('Gama', 'EUR')],
+      );
+      await tester.enterText(find.byKey(const Key('financas-transfer-reference')), '0,25');
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('financas-transfer-to')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('Gama').last);
+      await tester.pumpAndSettle();
+      await settleFetch(tester);
+
+      expect(referenceText(tester), '0,1667');
+    });
+
+    testWidgets('em inglês, os textos e o decimal seguem o idioma', (tester) async {
+      await tester.runAsync(() async {
+        await account('Alfa', 'BRL');
+        await account('Beta', 'USD');
+      });
+      await pumpScreen(tester, locale: 'en', fetchFxFrom: series({'USD': 5.0}));
+      await tester.tap(find.byTooltip('Transfer'));
+      await tester.pumpAndSettle();
+      await settleFetch(tester);
+      await fill(tester, '1000', '190');
+
+      expect(referenceText(tester), '0.2000');
+      expect(
+        textOf(tester, 'financas-transfer-spread').data,
+        'Estimated spread: 5.00% (≈ 50.00 BRL, already inside the amounts)',
+      );
+    });
   });
 
   testWidgets('a dívida abate o patrimônio e aparece no resumo', (tester) async {
