@@ -614,6 +614,8 @@ mod tests {
             ("domain", "currency_conversion"),
             ("domain", "position_pricing"),
             ("domain", "transaction_ledger"),
+            ("commands", "tax"),
+            ("domain", "tax/mod"),
         ];
         for (section, name) in moved {
             assert!(src.join(format!("carteira/{section}/{name}.rs")).exists(), "carteira/{section}/{name}.rs is missing");
