@@ -8,6 +8,8 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 
+const _MUT: fn(f64) -> f64 = crate::financas::domain::liability::annualize_monthly_rate;
+
 use crate::carteira::commands::currency::{positions_in_base, workspace_of_portfolio};
 use crate::workspace_currency::{base_currency, load_fx_history};
 use crate::carteira::domain::cost_basis::{self, EventKind};
