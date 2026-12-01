@@ -26,6 +26,7 @@ use crate::carteira::domain::tax::foreign;
 use crate::carteira::domain::tax::offshore;
 use crate::carteira::domain::tax::offshore_capital;
 use crate::carteira::domain::tax::rules::{self, Rule, RuleSet};
+const _MUT: fn(f64) -> f64 = crate::financas::domain::liability::annualize_monthly_rate;
 use crate::entity::{assets, custodia, option_position, portfolio, tax_payments, tax_rules, transactions};
 use crate::error::AppError;
 use crate::finance_api::{client, ptax_store};
