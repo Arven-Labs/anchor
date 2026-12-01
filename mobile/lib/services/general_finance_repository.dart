@@ -783,6 +783,7 @@ class GeneralFinanceRepository {
           valorEntrada,
         ),
         'transfer_id': transferId,
+        'fx_reference_rate': fxReference,
       });
       // Cada custo é uma despesa na conta de origem presa à transferência pelo `transfer_id`:
       // apagar qualquer perna apaga o custo junto, e o saldo e o orçamento já tratam `despesa`
