@@ -1030,7 +1030,7 @@ class GeneralFinanceRepository {
       'general_transaction_categories',
       where: 'nome = ?',
       whereArgs: [name],
-      orderBy: 'id ASC',
+      orderBy: 'id DESC',
     );
     if (rows.isNotEmpty) return rows.first['id'] as int;
     return db.insert('general_transaction_categories', {
