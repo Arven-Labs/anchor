@@ -40,6 +40,8 @@ enum FinanceErrorCode {
   thesisNotFound,
   attachmentFileNotFound,
   attachmentFileRemovalFailed,
+  transferNotFound,
+  transferCostNotRecognized,
 }
 
 /// Mensagem de desenvolvedor (inglês) de cada código, com os argumentos no texto.
@@ -87,6 +89,9 @@ String _developerMessage(FinanceErrorCode code, Map<String, String> args) => swi
   FinanceErrorCode.thesisNotFound => 'Thesis not found',
   FinanceErrorCode.attachmentFileNotFound => 'The file to attach was not found',
   FinanceErrorCode.attachmentFileRemovalFailed => 'An attachment file could not be removed from the device',
+  FinanceErrorCode.transferNotFound => 'Transfer not found: the id must be the outgoing leg of a transfer',
+  FinanceErrorCode.transferCostNotRecognized =>
+    'A cost of this transfer is not in the Taxes or Fees category: delete the transfer and create it again',
 };
 
 /// Argumento inválido de Finanças. [args] leva o que a frase do usuário precisa (a moeda,

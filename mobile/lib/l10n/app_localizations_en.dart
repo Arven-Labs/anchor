@@ -3289,6 +3289,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'An attachment file could not be removed from the device. The thesis was not deleted; try again.';
 
   @override
+  String get finErrTransferNotFound => 'Transfer not found';
+
+  @override
+  String get finErrTransferCostNotRecognized =>
+      'A cost of this transfer is not in the Taxes or Fees category (it may have been renamed or deleted), so its costs can\'t be edited. Delete the transfer and create it again.';
+
+  @override
   String get portfolioTheses => 'Theses';
 
   @override

@@ -5152,6 +5152,18 @@ abstract class AppLocalizations {
   /// **'An attachment file could not be removed from the device. The thesis was not deleted; try again.'**
   String get finErrAttachmentFileRemovalFailed;
 
+  /// No description provided for @finErrTransferNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer not found'**
+  String get finErrTransferNotFound;
+
+  /// No description provided for @finErrTransferCostNotRecognized.
+  ///
+  /// In en, this message translates to:
+  /// **'A cost of this transfer is not in the Taxes or Fees category (it may have been renamed or deleted), so its costs can\'t be edited. Delete the transfer and create it again.'**
+  String get finErrTransferCostNotRecognized;
+
   /// No description provided for @portfolioTheses.
   ///
   /// In en, this message translates to:

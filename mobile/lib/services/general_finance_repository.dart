@@ -805,6 +805,11 @@ class GeneralFinanceRepository {
     });
   }
 
+  /// Esqueleto: a implementação vem no commit seguinte.
+  Future<void> updateTransferCosts(int transferId, List<TransferCost> costs, {DateTime? now}) async {
+    throw UnimplementedError('updateTransferCosts');
+  }
+
   /// Começo da nota do rendimento conciliado (o mesmo texto do desktop).
   static const reconciliationYieldNote = 'Yield by balance reconciliation';
 

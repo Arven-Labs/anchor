@@ -3289,6 +3289,13 @@ class AppLocalizationsPt extends AppLocalizations {
       'Um arquivo anexado não pôde ser removido do aparelho. A tese não foi apagada; tente de novo.';
 
   @override
+  String get finErrTransferNotFound => 'Transferência não encontrada';
+
+  @override
+  String get finErrTransferCostNotRecognized =>
+      'Um custo desta transferência não está na categoria Taxes nem Fees (ela pode ter sido renomeada ou apagada), então os custos não podem ser editados. Apague a transferência e crie de novo.';
+
+  @override
   String get portfolioTheses => 'Teses';
 
   @override
