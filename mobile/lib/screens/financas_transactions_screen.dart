@@ -247,7 +247,7 @@ class _FinancasTransactionsScreenState
     ]..sort((a, b) => a.id!.compareTo(b.id!));
     final kinds = [
       for (final t in current)
-        _categoryName(t.categoryId) == GeneralFinanceRepository.feesCategoryName
+        _categoryName(t.categoryId) == '${GeneralFinanceRepository.feesCategoryName}x'
             ? TransferCostKind.fee
             : TransferCostKind.iof,
     ];
