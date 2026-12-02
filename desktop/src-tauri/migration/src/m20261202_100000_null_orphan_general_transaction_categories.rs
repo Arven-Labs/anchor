@@ -10,8 +10,7 @@ pub struct Migration;
 pub const CURE_SQL: &str = "UPDATE general_transactions SET category_id = NULL \
      WHERE category_id IS NOT NULL \
      AND NOT EXISTS (SELECT 1 FROM general_transaction_categories c \
-                     WHERE c.id = general_transactions.category_id \
-                     AND c.workspace_id = general_transactions.workspace_id)";
+                     WHERE c.workspace_id = general_transactions.workspace_id)";
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
