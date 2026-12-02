@@ -891,8 +891,8 @@ class GeneralFinanceRepository {
     final rows = await db.query(
       'general_transaction_categories',
       columns: ['id'],
-      where: 'nome IN (?, ?)',
-      whereArgs: [taxesCategoryName, feesCategoryName],
+      where: 'nome = ?',
+      whereArgs: [taxesCategoryName],
     );
     return {for (final row in rows) row['id'] as int};
   }
