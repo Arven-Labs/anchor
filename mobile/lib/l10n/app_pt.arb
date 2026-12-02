@@ -240,6 +240,8 @@
   "txDeleteTitle": "Excluir lançamento?",
   "txDeleteBody": "{type} de {value} em {date}.",
   "txDeleteTransferLeg": "A outra perna da transferência também será apagada.",
+  "txEditCosts": "Editar custos",
+  "txEditCostsTitle": "Custos da transferência",
   "txFab": "Lançamento",
   "txBalance": "Saldo",
   "txEmpty": "Nenhum lançamento nesta conta ainda.",

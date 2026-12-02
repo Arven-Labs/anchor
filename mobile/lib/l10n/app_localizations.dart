@@ -1448,6 +1448,18 @@ abstract class AppLocalizations {
   /// **'The other leg of the transfer will also be deleted.'**
   String get txDeleteTransferLeg;
 
+  /// No description provided for @txEditCosts.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit costs'**
+  String get txEditCosts;
+
+  /// No description provided for @txEditCostsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer costs'**
+  String get txEditCostsTitle;
+
   /// No description provided for @txFab.
   ///
   /// In en, this message translates to:

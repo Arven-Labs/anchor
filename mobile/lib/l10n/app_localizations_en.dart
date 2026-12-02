@@ -837,6 +837,12 @@ class AppLocalizationsEn extends AppLocalizations {
       'The other leg of the transfer will also be deleted.';
 
   @override
+  String get txEditCosts => 'Edit costs';
+
+  @override
+  String get txEditCostsTitle => 'Transfer costs';
+
+  @override
   String get txFab => 'Transaction';
 
   @override

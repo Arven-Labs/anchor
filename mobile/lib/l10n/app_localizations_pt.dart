@@ -836,6 +836,12 @@ class AppLocalizationsPt extends AppLocalizations {
       'A outra perna da transferência também será apagada.';
 
   @override
+  String get txEditCosts => 'Editar custos';
+
+  @override
+  String get txEditCostsTitle => 'Custos da transferência';
+
+  @override
   String get txFab => 'Lançamento';
 
   @override

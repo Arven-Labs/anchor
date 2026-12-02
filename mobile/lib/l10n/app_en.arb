@@ -294,6 +294,8 @@
   "txDeleteBody": "{type} of {value} on {date}.",
   "@txDeleteBody": {"placeholders": {"type": {"type": "String"}, "value": {"type": "String"}, "date": {"type": "String"}}},
   "txDeleteTransferLeg": "The other leg of the transfer will also be deleted.",
+  "txEditCosts": "Edit costs",
+  "txEditCostsTitle": "Transfer costs",
   "txFab": "Transaction",
   "txBalance": "Balance",
   "txEmpty": "No transactions in this account yet.",
