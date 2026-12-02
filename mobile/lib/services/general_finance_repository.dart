@@ -833,7 +833,7 @@ class GeneralFinanceRepository {
   /// recusas (que acontecem antes de qualquer escrita) não mudam nada.
   Future<void> updateTransferCosts(int transferId, List<TransferCost> costs, {DateTime? now}) async {
     for (final cost in costs) {
-      if (!cost.valor.isFinite || cost.valor <= 0) {
+      if (cost.valor <= 0) {
         throw FinanceArgumentError(FinanceErrorCode.transferAmountsMustBePositive);
       }
     }
