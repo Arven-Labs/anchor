@@ -4,6 +4,7 @@ import '../domain/general_finance.dart';
 import '../domain/money_format.dart';
 import '../domain/number_locale.dart';
 import '../l10n/app_localizations.dart';
+import '../l10n/finance_labels.dart';
 import '../models/bank_account.dart';
 import '../models/general_transaction_category.dart';
 import '../services/general_finance_repository.dart';
@@ -138,10 +139,15 @@ class _FinancasCategoriesScreenState extends State<FinancasCategoriesScreen> {
       limiteMensal: limit,
       createdAt: existing?.createdAt ?? DateTime.now(),
     );
-    if (existing == null) {
-      await _repository.insertCategory(category);
-    } else {
-      await _repository.updateCategory(category);
+    try {
+      if (existing == null) {
+        await _repository.insertCategory(category);
+      } else {
+        await _repository.updateCategory(category);
+      }
+    } on ArgumentError catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(financeErrorText(l, e))));
+      return;
     }
     await _load();
   }

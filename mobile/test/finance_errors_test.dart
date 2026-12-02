@@ -109,9 +109,9 @@ void main() {
   );
 
   group('os códigos e os tipos', () {
-    test('há um código por erro do repositório e do domínio (38) e nenhum se repete', () {
-      expect(FinanceErrorCode.values, hasLength(38));
-      expect(FinanceErrorCode.values.toSet(), hasLength(38));
+    test('há um código por erro do repositório e do domínio (39) e nenhum se repete', () {
+      expect(FinanceErrorCode.values, hasLength(39));
+      expect(FinanceErrorCode.values.toSet(), hasLength(39));
     });
 
     test('FinanceArgumentError é um ArgumentError e FinanceStateError é um StateError', () {
