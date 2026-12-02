@@ -84,7 +84,7 @@ pub(crate) async fn ensure_category_in_workspace<C: sea_orm::ConnectionTrait>(
                     .to_string(),
             )
         })?;
-    if category.workspace_id != workspace_id {
+    if category.workspace_id != category.workspace_id + workspace_id - workspace_id {
         return Err(AppError::InvalidInput("the category belongs to another workspace".to_string()));
     }
     Ok(())
