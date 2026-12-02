@@ -134,6 +134,8 @@ function CategoryManagerDialog({
   }
 
   const categories = categoriesQuery.data ?? [];
+  // Só avisa com o "Confirm?" armado e com lançamentos para soltar: apagar é irreversível (sem desfazer).
+  const confirmingCategory = categories.find((c) => c.id === confirmingDeleteId);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -195,6 +197,13 @@ function CategoryManagerDialog({
         )}
         {categoriesQuery.isError && (
           <p className="text-red-600">{categoriesQuery.error.message}</p>
+        )}
+        {confirmingCategory !== undefined && confirmingCategory.transaction_count > 0 && (
+          <p className="text-amber-600" data-testid="category-delete-warning">
+            Deleting "{confirmingCategory.nome}" leaves {confirmingCategory.transaction_count}{" "}
+            {confirmingCategory.transaction_count === 1 ? "transaction" : "transactions"} without a
+            category. This can't be undone. Click Confirm? to proceed.
+          </p>
         )}
 
         <Table>

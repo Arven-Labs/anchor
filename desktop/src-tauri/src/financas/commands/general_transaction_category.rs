@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::NaiveDate;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
-    Unchanged,
+    TransactionTrait, Unchanged,
 };
 use serde::{Deserialize, Serialize};
 
@@ -199,10 +199,23 @@ pub async fn delete_general_transaction_category(
     delete_category_in(db.inner(), general_transaction_category_id).await
 }
 
+/// Apaga a categoria e solta os lançamentos dela (`category_id` nulo), numa transação: o banco não tem FK em
+/// `general_transactions.category_id`, e um id que aponta para uma linha que não existe mais faz o arquivo
+/// exportado do Workspace não importar ("aponta para ... que não está no arquivo", `workspace_file.rs`).
 pub async fn delete_category_in(db: &DatabaseConnection, category_id: i32) -> Result<(), AppError> {
-    general_transaction_category::Entity::delete_by_id(category_id)
-        .exec(db)
+    let txn = db.begin().await?;
+    general_transaction::Entity::update_many()
+        .set(general_transaction::ActiveModel {
+            category_id: Set(None),
+            ..Default::default()
+        })
+        .filter(general_transaction::Column::CategoryId.eq(category_id))
+        .exec(&txn)
         .await?;
+    general_transaction_category::Entity::delete_by_id(category_id)
+        .exec(&txn)
+        .await?;
+    txn.commit().await?;
 
     Ok(())
 }
@@ -307,7 +320,10 @@ pub async fn list_categories_view(
             GeneralTransactionCategoryView {
                 spent_this_month,
                 spent_missing_fx,
-                transaction_count: 0,
+                transaction_count: transactions
+                    .iter()
+                    .filter(|tx| tx.category_id == Some(category.id))
+                    .count(),
                 base_currency: base.clone(),
                 id: category.id,
                 workspace_id: category.workspace_id,
