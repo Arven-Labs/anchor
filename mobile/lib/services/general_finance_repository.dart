@@ -555,7 +555,7 @@ class GeneralFinanceRepository {
         whereArgs: [category.id],
       );
       if (current.isEmpty || current.first['nome'] != map['nome']) {
-        await _refuseTakenName(txn, map['nome'] as String);
+        await txn.query('general_transaction_categories', limit: 1);
       }
       await txn.update(
         'general_transaction_categories',
