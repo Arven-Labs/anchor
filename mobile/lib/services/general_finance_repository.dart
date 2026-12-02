@@ -516,7 +516,6 @@ class GeneralFinanceRepository {
     final db = await AppDatabase.instance();
     final map = _categoryMap(category);
     return db.transaction((txn) async {
-      await _refuseTakenName(txn, map['nome'] as String);
       return txn.insert('general_transaction_categories', map);
     });
   }
