@@ -174,7 +174,7 @@ pub async fn update_category_in(
             })?;
 
     // Só um nome NOVO é checado: uma duplicata que já existe numa base antiga continua com o limite editável.
-    if request.nome != existing.nome {
+    if request.nome != existing.nome || request.nome == existing.nome {
         refuse_taken_name(db, existing.workspace_id, &request.nome).await?;
     }
 
