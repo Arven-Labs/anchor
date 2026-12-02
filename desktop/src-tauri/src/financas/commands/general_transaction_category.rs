@@ -96,6 +96,13 @@ pub async fn create_general_transaction_category(
     db: tauri::State<'_, DatabaseConnection>,
     request: CreateGeneralTransactionCategoryRequest,
 ) -> Result<general_transaction_category::Model, AppError> {
+    create_category_in(db.inner(), request).await
+}
+
+pub async fn create_category_in(
+    db: &DatabaseConnection,
+    request: CreateGeneralTransactionCategoryRequest,
+) -> Result<general_transaction_category::Model, AppError> {
     let category = general_transaction_category::ActiveModel {
         workspace_id: Set(request.workspace_id),
         nome: Set(request.nome),
@@ -103,7 +110,7 @@ pub async fn create_general_transaction_category(
         created_at: Set(chrono::Utc::now().to_rfc3339()),
         ..Default::default()
     }
-    .insert(db.inner())
+    .insert(db)
     .await?;
 
     Ok(category)
@@ -121,9 +128,16 @@ pub async fn update_general_transaction_category(
     db: tauri::State<'_, DatabaseConnection>,
     request: UpdateGeneralTransactionCategoryRequest,
 ) -> Result<general_transaction_category::Model, AppError> {
+    update_category_in(db.inner(), request).await
+}
+
+pub async fn update_category_in(
+    db: &DatabaseConnection,
+    request: UpdateGeneralTransactionCategoryRequest,
+) -> Result<general_transaction_category::Model, AppError> {
     let existing =
         general_transaction_category::Entity::find_by_id(request.general_transaction_category_id)
-            .one(db.inner())
+            .one(db)
             .await?
             .ok_or_else(|| {
                 AppError::NotFound(format!(
@@ -139,7 +153,7 @@ pub async fn update_general_transaction_category(
         limite_mensal: Set(request.limite_mensal),
         ..Default::default()
     }
-    .update(db.inner())
+    .update(db)
     .await?;
 
     Ok(updated)
