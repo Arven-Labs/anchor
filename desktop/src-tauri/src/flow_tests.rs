@@ -2219,7 +2219,7 @@ async fn a_cost_in_a_renamed_or_missing_category_refuses_the_edit_and_keeps_ever
 }
 
 /// Cria uma categoria direto no banco, sem passar pelo comando de criar (que desde o P24 recusa nome repetido):
-/// simula uma duplicata já gravada (base antiga, arquivo de workspace importado) ou criada pelo `ensure_*`.
+/// simula uma duplicata já gravada (base antiga, arquivo de workspace importado que já a trazia).
 async fn insert_category(db: &sea_orm::DatabaseConnection, workspace_id: i32, nome: &str) -> i32 {
     use sea_orm::{ActiveModelTrait, Set};
     crate::entity::general_transaction_category::ActiveModel {
@@ -2454,7 +2454,7 @@ async fn categories_of(db: &sea_orm::DatabaseConnection, workspace_id: i32) -> V
 /// O texto interno da recusa de nome repetido (`AppError::InvalidInput`); a tela o mostra com o prefixo
 /// "invalid input: ".
 fn name_already_used(nome: &str) -> String {
-    format!("a category named '{nome}' already exists in this workspace: choose another name, or rename or delete the other one")
+    format!("a category named '{nome}' already exists in this workspace: choose another name, or rename the other one")
 }
 
 #[tokio::test]
@@ -2541,8 +2541,9 @@ async fn a_category_that_is_already_a_duplicate_keeps_its_limit_editable_and_can
 
 #[tokio::test]
 async fn ensure_taxes_returns_the_oldest_category_and_a_new_cost_lands_in_it() {
-    // Guarda de contrato: no SQLite a consulta sem `ORDER BY` já devolve a de menor rowid, então este teste passa
-    // também sem o `order_by_asc`; ele pega uma ordem trocada (por exemplo `order_by_desc`), não a ausência dela.
+    // Guarda de contrato: sem `ORDER BY` o SQLite provavelmente já devolve a de menor rowid (no #381 o caso "Taxes
+    // mais antiga" passou antes da correção), então este teste provavelmente passa também sem o `order_by_asc`
+    // (a mutação que o remove mede isso); ele pega uma ordem trocada, como `order_by_desc`.
     let db = memory_db().await;
     let (ws, _a, _b, transfer_id) = transfer_with_costs(&db, vec![cost("iof", 3.0)]).await;
     let oldest = taxes_category_of(&db, ws).await;

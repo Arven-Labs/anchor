@@ -75,7 +75,7 @@ async fn refuse_taken_name(
         .is_some();
     if taken {
         return Err(AppError::InvalidInput(format!(
-            "a category named '{nome}' already exists in this workspace: choose another name, or rename or delete the other one"
+            "a category named '{nome}' already exists in this workspace: choose another name, or rename the other one"
         )));
     }
     Ok(())
@@ -86,9 +86,9 @@ async fn ensure_category<C: sea_orm::ConnectionTrait>(
     workspace_id: i32,
     name: &str,
 ) -> Result<i32, AppError> {
-    // Pode haver mais de uma com o mesmo nome já gravada (bases antigas, arquivo de workspace importado, SQL direto,
-    // duas chamadas ao mesmo tempo): a de menor id vence, senão o resultado dependeria do plano de consulta, que o
-    // SQL não fixa sem `ORDER BY`.
+    // Pode haver mais de uma com o mesmo nome já gravada (bases antigas, SQL direto, arquivo de workspace importado
+    // que já as trazia; e, em tese, duas chamadas ao mesmo tempo, não medido): a de menor id vence, senão o
+    // resultado dependeria do plano de consulta, que o SQL não fixa sem `ORDER BY`.
     if let Some(category) = general_transaction_category::Entity::find()
         .filter(general_transaction_category::Column::WorkspaceId.eq(workspace_id))
         .filter(general_transaction_category::Column::Nome.eq(name))
