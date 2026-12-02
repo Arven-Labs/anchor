@@ -805,10 +805,15 @@ class GeneralFinanceRepository {
     });
   }
 
-  /// Troca os custos de uma transferência pelos informados (ADR 0008, o mesmo contrato de
-  /// `update_transfer_costs_in` do desktop): lista vazia remove todos; as pernas (valor, contas,
-  /// data, referência de câmbio) não são tocadas. [transferId] é o id da perna de saída; qualquer
-  /// outro id (perna de entrada, custo, lançamento comum, inexistente) é `transferNotFound`.
+  /// Troca os custos de uma transferência pelos informados (ADR 0008): lista vazia remove todos;
+  /// as pernas (valor, contas, data, referência de câmbio) não são tocadas. [transferId] é o id da
+  /// perna de saída; qualquer outro id (perna de entrada, custo, lançamento comum, inexistente) é
+  /// `transferNotFound`.
+  ///
+  /// Diferenças do `update_transfer_costs_in` do desktop (lido no #362): não há `workspace_id`;
+  /// o custo não tem `notes` (`TransferCost` daqui não as leva); e a checagem das categorias só
+  /// BUSCA Taxes/Fees, nunca cria (o desktop usava `ensure_taxes_category` e
+  /// `ensure_fees_category`, que podem criar e depois desfazem na recusa).
   ///
   /// Os custos novos seguem o `createTransfer`: conta e data da perna de saída, categoria Taxes
   /// (IOF) ou Fees (tarifa), criada só se faltar e só quando há custo novo para gravar.
@@ -816,7 +821,13 @@ class GeneralFinanceRepository {
   /// O tipo de um custo só existe como o nome da categoria. Se algum custo existente não está em
   /// uma categoria chamada Taxes ou Fees (renomeada, apagada: `deleteCategory` deixa o lançamento
   /// sem categoria), o método recusa com `transferCostNotRecognized` e nada muda: substituir
-  /// apagaria sem saber o que era cada linha. Tudo numa transação.
+  /// apagaria sem saber o que era cada linha.
+  ///
+  /// Não há escrita parcial: a ordem é validar, recusar, apagar, gravar, e tudo roda num
+  /// `db.transaction`, cujo rollback desfaz o que já tinha sido escrito se algo lançar no meio
+  /// (por exemplo no `insert`). Essa garantia vem do rollback do sqflite, não só da ordem, e o
+  /// rollback de um erro NO MEIO da escrita não é provado por teste: os testes provam só que as
+  /// recusas (que acontecem antes de qualquer escrita) não mudam nada.
   Future<void> updateTransferCosts(int transferId, List<TransferCost> costs, {DateTime? now}) async {
     for (final cost in costs) {
       if (!cost.valor.isFinite || cost.valor <= 0) {

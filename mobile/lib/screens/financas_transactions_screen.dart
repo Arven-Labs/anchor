@@ -342,7 +342,7 @@ class _FinancasTransactionsScreenState
       await _repository.updateTransferCosts(out.id!, [
         for (var i = 0; i < kinds.length; i++) TransferCost(kinds[i], parseAmount(controllers[i].text)!),
       ]);
-    } on StateError catch (e) {
+    } on Object catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(financeErrorText(l, e))));
       return;
     }

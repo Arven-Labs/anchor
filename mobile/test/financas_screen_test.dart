@@ -1781,7 +1781,13 @@ void main() {
           valorSaida: 100,
           valorEntrada: 100,
           date: '2026-01-05',
-          costs: [const TransferCost(TransferCostKind.iof, 1.95), const TransferCost(TransferCostKind.fee, 7)],
+          // A tarifa vem primeiro (id menor, índice 0 no diálogo) e há dois IOF: o tipo de cada
+          // custo precisa vir da categoria gravada, nem "sempre IOF" nem "sempre tarifa" serve.
+          costs: [
+            const TransferCost(TransferCostKind.fee, 7),
+            const TransferCost(TransferCostKind.iof, 1.95),
+            const TransferCost(TransferCostKind.iof, 3.1),
+          ],
         );
       });
 
@@ -1796,12 +1802,22 @@ void main() {
       await tester.tap(find.byTooltip('Editar custos'));
       await tester.pumpAndSettle();
       String fieldText(String key) => tester.widget<TextField>(find.byKey(Key(key))).controller!.text;
-      expect(fieldText('financas-edit-cost-valor-0'), '1,95');
-      expect(fieldText('financas-edit-cost-valor-1'), '7');
+      expect(fieldText('financas-edit-cost-valor-0'), '7');
+      expect(fieldText('financas-edit-cost-valor-1'), '1,95');
+      expect(fieldText('financas-edit-cost-valor-2'), '3,1');
+      DropdownButton<TransferCostKind> kindOf(int i) =>
+          tester.widget(find.byKey(Key('financas-edit-cost-kind-$i')));
+      expect([for (var i = 0; i < 3; i++) kindOf(i).value], [
+        TransferCostKind.fee,
+        TransferCostKind.iof,
+        TransferCostKind.iof,
+      ]);
 
-      await tester.enterText(find.byKey(const Key('financas-edit-cost-valor-0')), '2,4');
+      // Troca a tarifa, remove o primeiro IOF e troca o segundo (que passa a ser o índice 1).
+      await tester.enterText(find.byKey(const Key('financas-edit-cost-valor-0')), '8,5');
       await tester.tap(find.byKey(const Key('financas-edit-cost-remove-1')));
       await tester.pump();
+      await tester.enterText(find.byKey(const Key('financas-edit-cost-valor-1')), '2,4');
       await tester.tap(find.widgetWithText(FilledButton, 'Salvar'));
       await tester.pumpAndSettle();
 
@@ -1810,11 +1826,100 @@ void main() {
         costs = (await tester.runAsync(() => repository.listTransactions()))!
             .where((t) => t.transferId == transferId && t.type == GeneralTransactionType.despesa)
             .toList();
-        if (costs.length == 1 && costs.single.valor == 2.4) break;
+        if (costs.length == 2 && costs.any((t) => t.valor == 2.4) && costs.any((t) => t.valor == 8.5)) break;
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
         await tester.pump();
       }
-      expect(costs.map((t) => t.valor), [2.4], reason: 'custos gravados: $costs');
+      final names = {for (final c in (await tester.runAsync(() => repository.listCategories()))!) c.id: c.nome};
+
+      // O valor identifica o custo; a categoria gravada diz o tipo que a tela mandou.
+      expect({for (final t in costs) t.valor: names[t.categoryId]}, {8.5: 'Fees', 2.4: 'Taxes'}, reason: '$costs');
+      expect(costs, hasLength(2));
+    });
+
+    // A frase pt de `finErrTransferCostNotRecognized`, por extenso: é o que o usuário lê.
+    const refusal =
+        'Um custo desta transferência não está na categoria Taxes nem Fees (ela pode ter sido renomeada ou apagada), '
+        'então os custos não podem ser editados. Se a categoria foi renomeada, renomeie-a de volta para Taxes ou Fees. '
+        'Ou apague a transferência e crie de novo.';
+
+    testWidgets('custo em categoria renomeada: o salvar mostra a frase e não muda nada; renomeada de volta, salva', (
+      tester,
+    ) async {
+      late BankAccount alfa;
+      late int transferId;
+      await tester.runAsync(() async {
+        final a = await account('Alfa', 'BRL');
+        final b = await account('Beta', 'BRL');
+        alfa = named(a, 'Alfa');
+        transferId = await repository.createTransfer(
+          fromAccountId: a,
+          toAccountId: b,
+          valorSaida: 100,
+          valorEntrada: 100,
+          date: '2026-01-05',
+          costs: [const TransferCost(TransferCostKind.iof, 1.95)],
+        );
+      });
+
+      Future<void> openDialog(String key) async {
+        await tester.pumpWidget(localizedApp(FinancasTransactionsScreen(key: ValueKey(key), account: alfa)));
+        await waitFor(tester, find.byKey(const Key('financas-account-balance')));
+        await tester.tap(find.byTooltip('Editar custos'));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> pumpUntil(Future<bool> Function() done) async {
+        for (var i = 0; i < 200; i++) {
+          if ((await tester.runAsync(done)) ?? false) return;
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        fail('a condição não ficou verdadeira');
+      }
+
+      Future<List<GeneralTransaction>> costRows() async => (await repository.listTransactions())
+          .where((t) => t.transferId == transferId && t.type == GeneralTransactionType.despesa)
+          .toList();
+
+      Future<List<Map<String, Object?>>> allRows() async =>
+          (await repository.listTransactions()).map((t) => t.toMap()).toList();
+
+      // Só existe uma categoria (a Taxes que o `createTransfer` criou para o IOF).
+      Future<void> renameOnlyCategory(String nome) async {
+        final only = (await repository.listCategories()).single;
+        await repository.updateCategory(
+          GeneralTransactionCategory(id: only.id, nome: nome, createdAt: only.createdAt),
+        );
+      }
+
+      Future<void> saveWith(String valor) async {
+        await tester.enterText(find.byKey(const Key('financas-edit-cost-valor-0')), valor);
+        await tester.pump();
+        await tester.tap(find.widgetWithText(FilledButton, 'Salvar'));
+        await tester.pumpAndSettle();
+      }
+
+      // Uma edição válida primeiro: sem ela a recusa podia ser só "o diálogo não grava nada".
+      await openDialog('valida');
+      await saveWith('2,4');
+      await pumpUntil(() async => (await costRows()).single.valor == 2.4);
+
+      await tester.runAsync(() => renameOnlyCategory('Imposto'));
+      final before = (await tester.runAsync(allRows))!;
+
+      await openDialog('recusa');
+      await saveWith('9,9');
+      await pumpUntil(() async => find.text(refusal).evaluate().isNotEmpty);
+
+      expect(find.text(refusal), findsOneWidget);
+      expect((await tester.runAsync(allRows))!, before);
+
+      // A saída que a frase oferece: com a categoria de volta em Taxes, o mesmo salvar passa.
+      await tester.runAsync(() => renameOnlyCategory('Taxes'));
+      await openDialog('volta');
+      await saveWith('9,9');
+      await pumpUntil(() async => (await costRows()).single.valor == 9.9);
     });
   });
 }

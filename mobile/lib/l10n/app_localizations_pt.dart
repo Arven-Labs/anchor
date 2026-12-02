@@ -3299,7 +3299,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get finErrTransferCostNotRecognized =>
-      'Um custo desta transferência não está na categoria Taxes nem Fees (ela pode ter sido renomeada ou apagada), então os custos não podem ser editados. Apague a transferência e crie de novo.';
+      'Um custo desta transferência não está na categoria Taxes nem Fees (ela pode ter sido renomeada ou apagada), então os custos não podem ser editados. Se a categoria foi renomeada, renomeie-a de volta para Taxes ou Fees. Ou apague a transferência e crie de novo.';
 
   @override
   String get portfolioTheses => 'Teses';
