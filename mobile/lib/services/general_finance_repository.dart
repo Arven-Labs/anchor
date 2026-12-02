@@ -810,10 +810,13 @@ class GeneralFinanceRepository {
   /// perna de saída; qualquer outro id (perna de entrada, custo, lançamento comum, inexistente) é
   /// `transferNotFound`.
   ///
-  /// Diferenças do `update_transfer_costs_in` do desktop (lido no #362): não há `workspace_id`;
-  /// o custo não tem `notes` (`TransferCost` daqui não as leva); e a checagem das categorias só
-  /// BUSCA Taxes/Fees, nunca cria (o desktop usava `ensure_taxes_category` e
-  /// `ensure_fees_category`, que podem criar e depois desfazem na recusa).
+  /// Diferenças do `update_transfer_costs_in` do desktop (lido no #362; o #381 muda a busca do
+  /// desktop para só buscar e aceitar todas as categorias com o nome, como aqui): não há
+  /// `workspace_id`; o custo não tem `notes` (`TransferCost` daqui não as leva); e a checagem das
+  /// categorias só BUSCA Taxes/Fees, nunca cria. No #362 o desktop usava `ensure_taxes_category` e
+  /// `ensure_fees_category`, que podem criar (e desfazem na recusa) e reconhecem só a primeira
+  /// Taxes/Fees (`.one()` sem ORDER BY); aqui `_costCategoryIds` aceita todas as categorias com
+  /// o nome.
   ///
   /// Os custos novos seguem o `createTransfer`: conta e data da perna de saída, categoria Taxes
   /// (IOF) ou Fees (tarifa), criada só se faltar e só quando há custo novo para gravar.

@@ -1841,7 +1841,7 @@ void main() {
     const refusal =
         'Um custo desta transferência não está na categoria Taxes nem Fees (ela pode ter sido renomeada ou apagada), '
         'então os custos não podem ser editados. Se a categoria foi renomeada, renomeie-a de volta para Taxes ou Fees. '
-        'Ou apague a transferência e crie de novo.';
+        'Se foi apagada, apague a transferência e crie de novo.';
 
     testWidgets('custo em categoria renomeada: o salvar mostra a frase e não muda nada; renomeada de volta, salva', (
       tester,
