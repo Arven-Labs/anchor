@@ -92,7 +92,7 @@ async fn ensure_category<C: sea_orm::ConnectionTrait>(
     if let Some(category) = general_transaction_category::Entity::find()
         .filter(general_transaction_category::Column::WorkspaceId.eq(workspace_id))
         .filter(general_transaction_category::Column::Nome.eq(name))
-        .order_by_asc(general_transaction_category::Column::Id)
+        .order_by_desc(general_transaction_category::Column::Id)
         .one(db)
         .await?
     {
