@@ -855,7 +855,7 @@ class GeneralFinanceRepository {
       );
       if (existing.isNotEmpty) {
         final known = await _costCategoryIds(txn);
-        if (existing.any((row) => !known.contains(row['category_id']))) {
+        if (existing.every((row) => !known.contains(row['category_id']))) {
           throw FinanceStateError(FinanceErrorCode.transferCostNotRecognized);
         }
       }
