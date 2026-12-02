@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { Fragment, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppError } from "../types";
@@ -95,6 +95,9 @@ function CategoryManagerDialog({
       invoke("delete_general_transaction_category", { generalTransactionCategoryId }),
     onSuccess: () => {
       invalidate();
+      // Os lançamentos da categoria apagada passaram a ter `category_id` nulo: a lista em cache ainda leva o
+      // id velho, e salvar uma dessas linhas o gravaria de volta (o backend não confere que a categoria existe).
+      queryClient.invalidateQueries({ queryKey: ["general-transactions", workspaceId] });
       setConfirmingDeleteId(null);
     },
   });
@@ -134,8 +137,6 @@ function CategoryManagerDialog({
   }
 
   const categories = categoriesQuery.data ?? [];
-  // Só avisa com o "Confirm?" armado e com lançamentos para soltar: apagar é irreversível (sem desfazer).
-  const confirmingCategory = categories.find((c) => c.id === confirmingDeleteId);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -197,13 +198,6 @@ function CategoryManagerDialog({
         )}
         {categoriesQuery.isError && (
           <p className="text-red-600">{categoriesQuery.error.message}</p>
-        )}
-        {confirmingCategory !== undefined && confirmingCategory.transaction_count > 0 && (
-          <p className="text-amber-600" data-testid="category-delete-warning">
-            Deleting "{confirmingCategory.nome}" leaves {confirmingCategory.transaction_count}{" "}
-            {confirmingCategory.transaction_count === 1 ? "transaction" : "transactions"} without a
-            category. This can't be undone. Click Confirm? to proceed.
-          </p>
         )}
 
         <Table>
@@ -275,32 +269,49 @@ function CategoryManagerDialog({
               }
 
               return (
-                <TableRow key={category.id}>
-                  <TableCell>{category.nome}</TableCell>
-                  <TableCell>
-                    {category.limite_mensal !== null ? category.limite_mensal.toFixed(2) : "—"}
-                  </TableCell>
-                  <TableCell className={isOverBudget ? "text-red-600 font-medium" : undefined}>
-                    {category.spent_this_month.toFixed(2)}
-                  </TableCell>
-                  <TableCell className="flex gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      data-testid={`category-row-edit-${category.nome}`}
-                      onClick={() => startEditing(category)}
-                    >
-                      Edit
-                    </Button>
-                    <Button
-                      variant={isConfirming ? "destructive" : "outline"}
-                      size="sm"
-                      onClick={() => handleDeleteClick(category.id)}
-                    >
-                      {isConfirming ? "Confirm?" : "Delete"}
-                    </Button>
-                  </TableCell>
-                </TableRow>
+                <Fragment key={category.id}>
+                  <TableRow>
+                    <TableCell>{category.nome}</TableCell>
+                    <TableCell>
+                      {category.limite_mensal !== null ? category.limite_mensal.toFixed(2) : "—"}
+                    </TableCell>
+                    <TableCell className={isOverBudget ? "text-red-600 font-medium" : undefined}>
+                      {category.spent_this_month.toFixed(2)}
+                    </TableCell>
+                    <TableCell className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        data-testid={`category-row-edit-${category.nome}`}
+                        onClick={() => startEditing(category)}
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        variant={isConfirming ? "destructive" : "outline"}
+                        size="sm"
+                        onClick={() => handleDeleteClick(category.id)}
+                      >
+                        {isConfirming ? "Confirm?" : "Delete"}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                  {/* O aviso fica na linha armada (não acima da tabela): com muitas categorias, a lista
+                      rola e um aviso no topo ficaria fora da vista. Apagar é irreversível (sem desfazer). */}
+                  {isConfirming && category.transaction_count > 0 && (
+                    <TableRow>
+                      <TableCell
+                        colSpan={4}
+                        className="whitespace-normal text-amber-600"
+                        data-testid="category-delete-warning"
+                      >
+                        Deleting "{category.nome}" leaves {category.transaction_count}{" "}
+                        {category.transaction_count === 1 ? "transaction" : "transactions"} without a
+                        category. This can't be undone. Click Confirm? to proceed.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </Fragment>
               );
             })}
           </TableBody>
