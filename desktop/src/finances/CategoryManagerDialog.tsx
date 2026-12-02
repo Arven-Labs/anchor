@@ -117,6 +117,8 @@ function CategoryManagerDialog({
   }
 
   function startEditing(category: GeneralTransactionCategory) {
+    // O erro do renomear anterior é de outra edição: não fica na tela ao começar esta.
+    updateMutation.reset();
     setEditingId(category.id);
     setEditNome(category.nome);
     setEditLimiteMensal(category.limite_mensal !== null ? String(category.limite_mensal) : "");
@@ -251,7 +253,10 @@ function CategoryManagerDialog({
                         size="sm"
                         variant="outline"
                         data-testid="category-edit-cancel"
-                        onClick={() => setEditingId(null)}
+                        onClick={() => {
+                          updateMutation.reset();
+                          setEditingId(null);
+                        }}
                       >
                         Cancel
                       </Button>
