@@ -2215,6 +2215,167 @@ async fn a_cost_in_a_renamed_or_missing_category_refuses_the_edit_and_keeps_ever
     }
 }
 
+/// Cria uma categoria direto no banco (o comando de criar não tem unique em (workspace, nome): é o caminho
+/// que o usuário tem para deixar duas categorias com o mesmo nome).
+async fn insert_category(db: &sea_orm::DatabaseConnection, workspace_id: i32, nome: &str) -> i32 {
+    use sea_orm::{ActiveModelTrait, Set};
+    crate::entity::general_transaction_category::ActiveModel {
+        workspace_id: Set(workspace_id),
+        nome: Set(nome.to_string()),
+        limite_mensal: Set(None),
+        created_at: Set("2026-10-01T00:00:00Z".to_string()),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap()
+    .id
+}
+
+/// Muda a categoria de uma linha de custo direto no banco.
+async fn set_row_category(db: &sea_orm::DatabaseConnection, row: crate::entity::general_transaction::Model, category_id: i32) {
+    use sea_orm::{ActiveModelTrait, Set};
+    let mut row: crate::entity::general_transaction::ActiveModel = row.into();
+    row.category_id = Set(Some(category_id));
+    row.update(db).await.unwrap();
+}
+
+#[tokio::test]
+async fn editing_a_cost_does_not_create_the_empty_category_of_the_other_kind() {
+    // Cada caso parte de um banco novo. Os falhos são coletados para o log dizer quais casos caíram.
+    // (rótulo, custos de partida, apagar Taxes depois de ela ter existido, custos novos, categoria que não pode
+    // nascer, categoria onde o custo novo cai)
+    let cases = [
+        ("só tarifa, Taxes nunca existiu", vec![cost("fee", 7.0)], false, vec![cost("fee", 9.0)], "Taxes", "Fees"),
+        (
+            "só tarifa, Taxes existiu e foi apagada",
+            vec![cost("iof", 3.0), cost("fee", 7.0)],
+            true,
+            vec![cost("fee", 9.0)],
+            "Taxes",
+            "Fees",
+        ),
+        ("só IOF, Fees nunca existiu", vec![cost("iof", 3.0)], false, vec![cost("iof", 9.0)], "Fees", "Taxes"),
+    ];
+    let mut failures = Vec::new();
+    for (label, start, drop_taxes, new_costs, absent, kept) in cases {
+        let db = memory_db().await;
+        let (ws, a, _b, transfer_id) = transfer_with_costs(&db, start).await;
+        if drop_taxes {
+            // A transferência fica só com a tarifa, e a Taxes que existia (agora sem nenhuma linha) é apagada.
+            update_transfer_costs_in(&db, edit_costs(ws, transfer_id, vec![cost("fee", 7.0)])).await.unwrap();
+            let taxes_id = *category_names(&db).await.iter().find(|(_, n)| n.as_str() == "Taxes").unwrap().0;
+            crate::entity::general_transaction_category::Entity::delete_by_id(taxes_id).exec(&db).await.unwrap();
+        }
+        // O efeito tem de existir antes: sem isso o teste passaria só por a categoria nunca ter sido tocada.
+        let names = category_names(&db).await;
+        assert!(!names.values().any(|n| n == absent), "{label}: {absent} já existe antes da edição: {names:?}");
+        assert!(names.values().any(|n| n == kept), "{label}: {kept} devia existir antes da edição: {names:?}");
+        let new_valor = new_costs[0].valor;
+
+        if let Err(err) = update_transfer_costs_in(&db, edit_costs(ws, transfer_id, new_costs)).await {
+            failures.push(format!("{label}: a edição válida foi recusada: {err:?}"));
+            continue;
+        }
+
+        let names = category_names(&db).await;
+        if names.values().any(|n| n == absent) {
+            failures.push(format!("{label}: a categoria {absent}, vazia, foi criada pela edição: {names:?}"));
+        }
+        let rows = cost_rows(&db, transfer_id).await;
+        let in_kept = rows.len() == 1
+            && names.get(&rows[0].category_id.unwrap()).map(String::as_str) == Some(kept)
+            && close(rows[0].valor, new_valor);
+        if !in_kept {
+            failures.push(format!("{label}: o custo novo devia ser a única linha, em {kept}, de {new_valor}: {rows:?}"));
+        }
+        if !close(balance_of(&db, ws, a).await, 1000.0 - 300.0 - new_valor) {
+            failures.push(format!("{label}: o saldo da origem não desceu só o custo novo de {new_valor}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[tokio::test]
+async fn a_cost_in_either_of_two_categories_with_the_same_name_is_accepted() {
+    // Sem unique em (workspace, nome), a tela mostra como editável o custo de qualquer uma das duas "Taxes" (ela
+    // compara só o nome). O backend não pode recusar uma delas por ter guardado um id só.
+    // (rótulo, quantos IOF a transferência tem, quantos deles vão para a "Taxes" mais nova)
+    let cases = [
+        ("IOF só na Taxes mais antiga", 1, 0),
+        ("IOF só na Taxes mais nova", 1, 1),
+        ("dois IOF, um em cada Taxes", 2, 1),
+    ];
+    let mut failures = Vec::new();
+    for (label, iof_count, in_newer) in cases {
+        let db = memory_db().await;
+        let mut start = vec![cost("fee", 7.0)];
+        start.extend((0..iof_count).map(|_| cost("iof", 3.0)));
+        let (ws, a, _b, transfer_id) = transfer_with_costs(&db, start).await;
+        let older = *category_names(&db).await.iter().find(|(_, n)| n.as_str() == "Taxes").unwrap().0;
+        let newer = insert_category(&db, ws, "Taxes").await;
+        let in_taxes: Vec<_> = cost_rows(&db, transfer_id).await.into_iter().filter(|r| r.category_id == Some(older)).collect();
+        assert_eq!(in_taxes.len(), iof_count, "{label}: os IOF de partida estão na Taxes original");
+        for row in in_taxes.into_iter().take(in_newer) {
+            set_row_category(&db, row, newer).await;
+        }
+        let in_newer_now = cost_rows(&db, transfer_id).await.iter().filter(|r| r.category_id == Some(newer)).count();
+        assert_eq!(in_newer_now, in_newer, "{label}: estado de partida montado");
+
+        let edit = update_transfer_costs_in(&db, edit_costs(ws, transfer_id, vec![cost("iof", 9.0), cost("fee", 5.0)])).await;
+        if let Err(err) = edit {
+            failures.push(format!("{label}: a edição legítima foi recusada: {err:?}"));
+            continue;
+        }
+
+        let names = category_names(&db).await;
+        let rows = cost_rows(&db, transfer_id).await;
+        let value_in = |category: &str| -> Vec<f64> {
+            rows.iter().filter(|r| names.get(&r.category_id.unwrap()).map(String::as_str) == Some(category)).map(|r| r.valor).collect()
+        };
+        if value_in("Taxes") != vec![9.0] || value_in("Fees") != vec![5.0] {
+            failures.push(format!("{label}: devia sobrar um IOF de 9,00 e uma tarifa de 5,00: {rows:?}"));
+        }
+        // A edição achou uma das duas Taxes: não criou uma terceira.
+        if names.values().filter(|n| n.as_str() == "Taxes").count() != 2 {
+            failures.push(format!("{label}: o número de categorias Taxes mudou: {names:?}"));
+        }
+        if !close(balance_of(&db, ws, a).await, 1000.0 - 300.0 - 14.0) {
+            failures.push(format!("{label}: o saldo da origem não bate com os custos novos"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[tokio::test]
+async fn a_cost_in_an_unknown_category_is_still_refused_with_or_without_a_duplicate_taxes() {
+    for (label, duplicate_taxes) in [("Taxes apagada, IOF em Mercado", false), ("duas Taxes, IOF em Mercado", true)] {
+        let db = memory_db().await;
+        let (ws, _a, _b, transfer_id) = transfer_with_costs(&db, vec![cost("iof", 3.0), cost("fee", 7.0)]).await;
+        // Estado de partida vindo de uma edição válida (o efeito existe).
+        update_transfer_costs_in(&db, edit_costs(ws, transfer_id, vec![cost("iof", 4.0), cost("fee", 7.0)])).await.unwrap();
+        let taxes_id = *category_names(&db).await.iter().find(|(_, n)| n.as_str() == "Taxes").unwrap().0;
+        let market_id = insert_category(&db, ws, "Mercado").await;
+        let iof_row = cost_rows(&db, transfer_id).await.into_iter().find(|r| r.category_id == Some(taxes_id)).unwrap();
+        set_row_category(&db, iof_row, market_id).await;
+        if duplicate_taxes {
+            insert_category(&db, ws, "Taxes").await;
+        } else {
+            crate::entity::general_transaction_category::Entity::delete_by_id(taxes_id).exec(&db).await.unwrap();
+        }
+        let rows_before = all_general_rows(&db).await;
+        let categories_before = category_names(&db).await;
+
+        let err = update_transfer_costs_in(&db, edit_costs(ws, transfer_id, vec![cost("iof", 1.0)])).await.expect_err(label);
+
+        let expected = "a cost of this transfer is not in the Taxes or Fees category: delete the transfer and create it again";
+        assert!(matches!(&err, AppError::InvalidInput(m) if m == expected), "{label}: {err:?}");
+        assert_eq!(all_general_rows(&db).await, rows_before, "{label}");
+        // A recusa desfaz tudo: nenhuma categoria nasceu (nem uma Taxes no caso em que ela tinha sido apagada).
+        assert_eq!(category_names(&db).await, categories_before, "{label}");
+    }
+}
+
 #[tokio::test]
 async fn a_cost_row_still_cannot_be_edited_through_the_generic_update() {
     // A trava da Fase 19 vale também para as linhas de custo: o único caminho é `update_transfer_costs`.
