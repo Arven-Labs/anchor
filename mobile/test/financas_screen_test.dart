@@ -1759,4 +1759,62 @@ void main() {
       });
     }
   });
+
+  // ADR 0008, lado do celular: só a linha da perna de saída oferece "Editar custos"; o diálogo
+  // abre com os custos que a transferência já tem e o salvar troca o conjunto inteiro.
+  group('editar os custos de uma transferência na lista da conta', () {
+    BankAccount named(int id, String nome) =>
+        BankAccount(id: id, nome: nome, titular: 'Eu', currency: 'BRL', createdAt: DateTime(2026, 1, 1));
+
+    testWidgets('a perna de saída abre os custos e o salvar os troca; a de entrada não tem o gesto', (tester) async {
+      late BankAccount alfa;
+      late BankAccount beta;
+      late int transferId;
+      await tester.runAsync(() async {
+        final a = await account('Alfa', 'BRL');
+        final b = await account('Beta', 'BRL');
+        alfa = named(a, 'Alfa');
+        beta = named(b, 'Beta');
+        transferId = await repository.createTransfer(
+          fromAccountId: a,
+          toAccountId: b,
+          valorSaida: 100,
+          valorEntrada: 100,
+          date: '2026-01-05',
+          costs: [const TransferCost(TransferCostKind.iof, 1.95), const TransferCost(TransferCostKind.fee, 7)],
+        );
+      });
+
+      await tester.pumpWidget(localizedApp(FinancasTransactionsScreen(key: const ValueKey('beta'), account: beta)));
+      await waitFor(tester, find.byKey(const Key('financas-account-balance')));
+      expect(find.byTooltip('Editar custos'), findsNothing);
+
+      await tester.pumpWidget(localizedApp(FinancasTransactionsScreen(key: const ValueKey('alfa'), account: alfa)));
+      await waitFor(tester, find.byKey(const Key('financas-account-balance')));
+      expect(find.byTooltip('Editar custos'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Editar custos'));
+      await tester.pumpAndSettle();
+      String fieldText(String key) => tester.widget<TextField>(find.byKey(Key(key))).controller!.text;
+      expect(fieldText('financas-edit-cost-valor-0'), '1,95');
+      expect(fieldText('financas-edit-cost-valor-1'), '7');
+
+      await tester.enterText(find.byKey(const Key('financas-edit-cost-valor-0')), '2,4');
+      await tester.tap(find.byKey(const Key('financas-edit-cost-remove-1')));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Salvar'));
+      await tester.pumpAndSettle();
+
+      late List<GeneralTransaction> costs;
+      for (var i = 0; i < 200; i++) {
+        costs = (await tester.runAsync(() => repository.listTransactions()))!
+            .where((t) => t.transferId == transferId && t.type == GeneralTransactionType.despesa)
+            .toList();
+        if (costs.length == 1 && costs.single.valor == 2.4) break;
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+        await tester.pump();
+      }
+      expect(costs.map((t) => t.valor), [2.4], reason: 'custos gravados: $costs');
+    });
+  });
 }

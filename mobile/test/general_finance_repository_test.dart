@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'package:anchor_mobile/data/db.dart';
+import 'package:anchor_mobile/domain/finance_error.dart';
 import 'package:anchor_mobile/domain/general_finance.dart';
 import 'package:anchor_mobile/domain/generated_tx_info.dart';
 import 'package:anchor_mobile/domain/liability.dart';
@@ -543,6 +544,325 @@ void main() {
         final balances = computeBalances(await repository.listTransactions(), '2026-12-31');
         expect(balances[nubank], closeTo(-521.95, 1e-9));
         expect(balances[chase], 100.0);
+      });
+    });
+
+    // ADR 0008: o conjunto de custos se substitui; as pernas não se editam. Cada edição grava
+    // valores diferentes dos da criação, para uma edição que não trocou nada não passar.
+    group('editar os custos', () {
+      late int nubank;
+      late int chase;
+
+      setUp(() async {
+        nubank = await open('Nubank', 'BRL');
+        chase = await open('Chase', 'USD');
+      });
+
+      // Saída de 520 BRL, entrada de 100 USD, com observação e referência de câmbio: o que as
+      // pernas guardam e a edição não pode tocar.
+      Future<int> transferWith(List<TransferCost> costs) => repository.createTransfer(
+        fromAccountId: nubank,
+        toAccountId: chase,
+        valorSaida: 520,
+        valorEntrada: 100,
+        date: '2026-08-05',
+        notes: 'Reserva',
+        costs: costs,
+        fxReference: 0.1923,
+      );
+
+      Future<List<Map<String, Object?>>> table(String name) async {
+        final db = await AppDatabase.instance();
+        return db.query(name, orderBy: 'id');
+      }
+
+      // Lançamentos e categorias como estão no banco, para provar que uma recusa não mudou nada.
+      Future<List<List<Map<String, Object?>>>> snapshot() async => [
+        await table('general_transactions'),
+        await table('general_transaction_categories'),
+      ];
+
+      // As duas pernas, linha a linha (ids, valores, datas, observação e fx_reference_rate).
+      Future<List<Map<String, Object?>>> legs() async => [
+        for (final row in await table('general_transactions'))
+          if (row['transaction_type'] == GeneralTransactionType.transferenciaSaida.value ||
+              row['transaction_type'] == GeneralTransactionType.transferenciaEntrada.value)
+            row,
+      ];
+
+      // Os custos de uma transferência como (valor, categoria), do menor valor para o maior.
+      Future<List<(double, String?)>> costRows(int transferId) async {
+        final names = {for (final c in await repository.listCategories()) c.id: c.nome};
+        final rows =
+            (await repository.listTransactions())
+                .where((t) => t.transferId == transferId && t.type == GeneralTransactionType.despesa)
+                .toList()
+              ..sort((a, b) => a.valor.compareTo(b.valor));
+        return [for (final t in rows) (t.valor, names[t.categoryId])];
+      }
+
+      Future<List<String>> categoryNames() async => [for (final c in await repository.listCategories()) c.nome];
+
+      Matcher stateError(FinanceErrorCode code) =>
+          throwsA(isA<FinanceStateError>().having((e) => e.code, 'code', code).having((e) => e.args, 'args', isEmpty));
+
+      Matcher argumentError(FinanceErrorCode code) => throwsA(
+        isA<FinanceArgumentError>().having((e) => e.code, 'code', code).having((e) => e.args, 'args', isEmpty),
+      );
+
+      test('troca o IOF e a tarifa: o saldo muda pela diferença e as pernas ficam como estavam', () async {
+        final id = await transferWith([
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.fee, 7),
+        ]);
+        final legsBefore = await legs();
+        expect(legsBefore.firstWhere((r) => r['id'] == id)['fx_reference_rate'], 0.1923);
+        expect(await costRows(id), [(1.95, 'Taxes'), (7.0, 'Fees')]);
+        expect(computeBalances(await repository.listTransactions(), '2026-12-31')[nubank], closeTo(-528.95, 1e-9));
+
+        await repository.updateTransferCosts(id, [
+          const TransferCost(TransferCostKind.iof, 2.4),
+          const TransferCost(TransferCostKind.fee, 12.5),
+        ]);
+
+        expect(await costRows(id), [(2.4, 'Taxes'), (12.5, 'Fees')]);
+        final txs = await repository.listTransactions();
+        expect(txs, hasLength(4));
+        final balances = computeBalances(txs, '2026-12-31');
+        expect(balances[nubank], closeTo(-534.9, 1e-9));
+        expect(balances[chase], 100.0);
+        expect(await legs(), legsBefore);
+        for (final cost in txs.where((t) => t.type == GeneralTransactionType.despesa)) {
+          expect(cost.bankAccountId, nubank);
+          expect(cost.date, '2026-08-05');
+          expect(cost.transferId, id);
+          expect(cost.notes, isNull);
+        }
+      });
+
+      test('lista vazia remove todos os custos e deixa só as pernas', () async {
+        final id = await transferWith([
+          const TransferCost(TransferCostKind.iof, 0.38),
+          const TransferCost(TransferCostKind.fee, 5),
+        ]);
+        final legsBefore = await legs();
+        expect(await costRows(id), hasLength(2));
+
+        await repository.updateTransferCosts(id, const []);
+
+        expect(await costRows(id), isEmpty);
+        final txs = await repository.listTransactions();
+        expect(txs, hasLength(2));
+        expect(computeBalances(txs, '2026-12-31')[nubank], -520.0);
+        expect(await legs(), legsBefore);
+      });
+
+      test('dois IOF na mesma transferência: cada edição troca o conjunto inteiro', () async {
+        final id = await transferWith([
+          const TransferCost(TransferCostKind.iof, 1.1),
+          const TransferCost(TransferCostKind.fee, 2.2),
+        ]);
+
+        await repository.updateTransferCosts(id, [
+          const TransferCost(TransferCostKind.iof, 3.3),
+          const TransferCost(TransferCostKind.iof, 4.4),
+        ]);
+
+        expect(await costRows(id), [(3.3, 'Taxes'), (4.4, 'Taxes')]);
+        expect(
+          computeBalances(await repository.listTransactions(), '2026-12-31')[nubank],
+          closeTo(-527.7, 1e-9),
+        );
+
+        await repository.updateTransferCosts(id, [
+          const TransferCost(TransferCostKind.fee, 5.5),
+          const TransferCost(TransferCostKind.iof, 6.6),
+        ]);
+
+        expect(await costRows(id), [(5.5, 'Fees'), (6.6, 'Taxes')]);
+        expect(
+          computeBalances(await repository.listTransactions(), '2026-12-31')[nubank],
+          closeTo(-532.1, 1e-9),
+        );
+      });
+
+      // Categoria renomeada ou apagada: o tipo do custo (IOF ou tarifa) só existe como o nome da
+      // categoria, então um custo fora de Taxes e Fees não se reconhece. Só a tarifa sai do lugar:
+      // o IOF continua em Taxes, e a recusa vem de UM custo reconhecido ao lado de outro que não.
+      for (final (how, breakCategory) in <(String, Future<void> Function(GeneralTransactionCategory))>[
+        (
+          'renomeada',
+          (fees) => repository.updateCategory(
+            GeneralTransactionCategory(id: fees.id, nome: 'Tarifas', createdAt: fees.createdAt),
+          ),
+        ),
+        ('apagada', (fees) => repository.deleteCategory(fees.id!)),
+      ]) {
+        test('custo em categoria $how: recusa, nada muda e nenhuma categoria é criada', () async {
+          final id = await transferWith([
+            const TransferCost(TransferCostKind.iof, 1.95),
+            const TransferCost(TransferCostKind.fee, 7),
+          ]);
+          // Uma edição válida primeiro: sem ela a recusa podia ser só "o comando não funciona".
+          await repository.updateTransferCosts(id, [
+            const TransferCost(TransferCostKind.iof, 2.4),
+            const TransferCost(TransferCostKind.fee, 12.5),
+          ]);
+          expect(await costRows(id), [(2.4, 'Taxes'), (12.5, 'Fees')]);
+          final fees = (await repository.listCategories()).singleWhere((c) => c.nome == 'Fees');
+          await breakCategory(fees);
+          final before = await snapshot();
+          expect(await categoryNames(), isNot(contains('Fees')));
+
+          await expectLater(
+            repository.updateTransferCosts(id, [const TransferCost(TransferCostKind.iof, 9)]),
+            stateError(FinanceErrorCode.transferCostNotRecognized),
+          );
+
+          expect(await snapshot(), before);
+          expect(await categoryNames(), isNot(contains('Fees')));
+        });
+      }
+
+      test('só tarifa existente: editá-la não cria Taxes; um IOF novo cria', () async {
+        final id = await transferWith([const TransferCost(TransferCostKind.fee, 5)]);
+        expect(await categoryNames(), ['Fees']);
+
+        await repository.updateTransferCosts(id, [const TransferCost(TransferCostKind.fee, 6.5)]);
+
+        expect(await costRows(id), [(6.5, 'Fees')]);
+        expect(await categoryNames(), ['Fees']);
+
+        await repository.updateTransferCosts(id, [
+          const TransferCost(TransferCostKind.fee, 6.5),
+          const TransferCost(TransferCostKind.iof, 1.25),
+        ]);
+
+        expect(await costRows(id), [(1.25, 'Taxes'), (6.5, 'Fees')]);
+        expect(await categoryNames(), ['Fees', 'Taxes']);
+      });
+
+      // `_ensureCategory` usa a primeira linha de um nome; nada impede dois "Taxes" (não há unique
+      // no nome). O custo em qualquer um deles é reconhecido.
+      test('duas categorias Taxes: o custo em qualquer uma delas é aceito', () async {
+        final first = await repository.insertCategory(
+          GeneralTransactionCategory(nome: 'Taxes', createdAt: DateTime(2026, 1, 1)),
+        );
+        final second = await repository.insertCategory(
+          GeneralTransactionCategory(nome: 'Taxes', limiteMensal: 50, createdAt: DateTime(2026, 1, 2)),
+        );
+        final id = await transferWith([
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.fee, 7),
+        ]);
+
+        // Põe o IOF existente na categoria pedida, sem passar pelo repositório.
+        Future<void> moveIofTo(int categoryId) async {
+          final iof = (await repository.listTransactions()).singleWhere(
+            (t) =>
+                t.transferId == id &&
+                t.type == GeneralTransactionType.despesa &&
+                (t.categoryId == first || t.categoryId == second),
+          );
+          final db = await AppDatabase.instance();
+          await db.update('general_transactions', {'category_id': categoryId}, where: 'id = ?', whereArgs: [iof.id]);
+        }
+
+        await moveIofTo(first);
+        await repository.updateTransferCosts(id, [
+          const TransferCost(TransferCostKind.iof, 3.3),
+          const TransferCost(TransferCostKind.fee, 4.4),
+        ]);
+        expect(await costRows(id), [(3.3, 'Taxes'), (4.4, 'Fees')]);
+
+        await moveIofTo(second);
+        await repository.updateTransferCosts(id, [const TransferCost(TransferCostKind.iof, 5.5)]);
+        expect(await costRows(id), [(5.5, 'Taxes')]);
+        expect(await categoryNames(), ['Fees', 'Taxes', 'Taxes']);
+      });
+
+      test('só a perna de saída é transferência: perna de entrada, custo e lançamento comum são "não encontrado"', () async {
+        final id = await transferWith([const TransferCost(TransferCostKind.iof, 1.95)]);
+        await repository.updateTransferCosts(id, [const TransferCost(TransferCostKind.iof, 2.4)]);
+        await repository.insertTransaction(tx(nubank, GeneralTransactionType.despesa, 33.33, '2026-08-06'));
+        await repository.insertTransaction(tx(nubank, GeneralTransactionType.receita, 44.44, '2026-08-06'));
+        final all = await repository.listTransactions();
+        final incoming = all.singleWhere((t) => t.type == GeneralTransactionType.transferenciaEntrada);
+        final cost = all.singleWhere((t) => t.transferId == id && t.type == GeneralTransactionType.despesa);
+        final expense = all.singleWhere((t) => t.valor == 33.33);
+        final income = all.singleWhere((t) => t.valor == 44.44);
+        final before = await snapshot();
+
+        for (final notAnOutLeg in [incoming.id!, cost.id!, expense.id!, income.id!, 9999]) {
+          await expectLater(
+            repository.updateTransferCosts(notAnOutLeg, [const TransferCost(TransferCostKind.iof, 7)]),
+            stateError(FinanceErrorCode.transferNotFound),
+            reason: 'id $notAnOutLeg',
+          );
+          expect(await snapshot(), before, reason: 'id $notAnOutLeg');
+        }
+      });
+
+      test('valor zero, negativo ou não finito recusa tudo: nada muda', () async {
+        final id = await transferWith([const TransferCost(TransferCostKind.iof, 1.95)]);
+        await repository.updateTransferCosts(id, [const TransferCost(TransferCostKind.iof, 2.4)]);
+        final before = await snapshot();
+
+        for (final bad in [0.0, -1.0, double.nan, double.infinity]) {
+          await expectLater(
+            repository.updateTransferCosts(id, [
+              const TransferCost(TransferCostKind.iof, 3.3),
+              TransferCost(TransferCostKind.fee, bad),
+            ]),
+            argumentError(FinanceErrorCode.transferAmountsMustBePositive),
+            reason: '$bad',
+          );
+          expect(await snapshot(), before, reason: '$bad');
+        }
+      });
+
+      test('não apaga custo de outra transferência nem despesa comum da mesma conta', () async {
+        final inter = await open('Inter', 'BRL');
+        Future<int> brlTransfer(double valor, String date, List<TransferCost> costs) => repository.createTransfer(
+          fromAccountId: nubank,
+          toAccountId: inter,
+          valorSaida: valor,
+          valorEntrada: valor,
+          date: date,
+          costs: costs,
+        );
+        final a = await brlTransfer(100, '2026-08-05', [
+          const TransferCost(TransferCostKind.iof, 1.11),
+          const TransferCost(TransferCostKind.fee, 2.22),
+        ]);
+        final b = await brlTransfer(250, '2026-08-06', [
+          const TransferCost(TransferCostKind.iof, 3.33),
+          const TransferCost(TransferCostKind.fee, 4.44),
+        ]);
+        // Despesa comum na categoria Taxes: apagar "despesas de Taxes" levaria esta junto.
+        final taxes = (await repository.listCategories()).singleWhere((c) => c.nome == 'Taxes');
+        await repository.insertTransaction(
+          GeneralTransaction(
+            bankAccountId: nubank,
+            type: GeneralTransactionType.despesa,
+            categoryId: taxes.id,
+            valor: 77.77,
+            date: '2026-08-05',
+            createdAt: DateTime(2026, 1, 1),
+          ),
+        );
+        await repository.insertTransaction(tx(nubank, GeneralTransactionType.despesa, 8.88, '2026-08-05'));
+        final before = await table('general_transactions');
+
+        await repository.updateTransferCosts(a, [const TransferCost(TransferCostKind.fee, 9.99)]);
+
+        expect(await costRows(a), [(9.99, 'Fees')]);
+        expect(await costRows(b), [(3.33, 'Taxes'), (4.44, 'Fees')]);
+        // Tudo que não é da transferência A (a outra transferência, as despesas comuns) fica linha a linha igual.
+        bool notFromA(Map<String, Object?> row) => row['transfer_id'] != a;
+        expect((await table('general_transactions')).where(notFromA), before.where(notFromA));
+        // As duas pernas e os 2 custos de B, mais as 2 despesas comuns: se o filtro esvaziasse, a igualdade acima não provaria nada.
+        expect(before.where(notFromA), hasLength(6));
       });
     });
 
