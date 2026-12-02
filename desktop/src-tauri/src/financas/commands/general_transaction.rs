@@ -359,7 +359,7 @@ pub async fn update_transfer_costs_in(
     // vale qualquer categoria com esse nome, porque não há unique em (workspace, nome).
     if !existing.is_empty() {
         let known = taxes_and_fees_category_ids(&txn, out.workspace_id).await?;
-        if existing.iter().any(|row| !row.category_id.is_some_and(|id| known.contains(&id))) {
+        if existing.iter().all(|row| !row.category_id.is_some_and(|id| known.contains(&id))) {
             txn.rollback().await?;
             return Err(AppError::InvalidInput(
                 "a cost of this transfer is not in the Taxes or Fees category: delete the transfer and create it again"
