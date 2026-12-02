@@ -2607,12 +2607,17 @@ async fn the_cure_releases_only_the_transactions_whose_category_is_dead_or_forei
     expense(&db, other_ws.id, other_account.id, other_own, 4.0, "2026-10-04").await; // válida no outro workspace
     income_in_category(&db, ws.id, account.id, 999_999).await; // id que nunca existiu (valor 100.0)
     cash_in(&db, ws.id, account.id, 5.0, "2026-10-05").await; // já sem categoria
+    // Os mesmos casos vistos do outro workspace: uma cura presa a um workspace só não pode passar.
+    expense(&db, other_ws.id, other_account.id, 888_888, 6.0, "2026-10-06").await; // id que nunca existiu
+    expense(&db, other_ws.id, other_account.id, market, 7.0, "2026-10-07").await; // categoria do 1º workspace
     remove_category_row_only(&db, dead).await;
     let before = all_general_rows(&db).await;
     // Estado de partida: o efeito existe (4 linhas com referência ruim ou válida, nenhuma curada ainda).
     assert_eq!(before.iter().filter(|r| r.category_id == Some(dead)).count(), 1);
     assert_eq!(before.iter().filter(|r| r.category_id == Some(foreign)).count(), 1);
     assert_eq!(before.iter().filter(|r| r.category_id == Some(999_999)).count(), 1);
+    assert_eq!(before.iter().filter(|r| r.category_id == Some(888_888)).count(), 1);
+    assert_eq!(before.iter().filter(|r| r.category_id == Some(market) && r.workspace_id == other_ws.id).count(), 1);
 
     run_orphan_cure(&db).await;
 
@@ -2620,8 +2625,8 @@ async fn the_cure_releases_only_the_transactions_whose_category_is_dead_or_forei
     assert_eq!(after.len(), before.len(), "a cura não apaga lançamento");
     let wrong: Vec<String> = before
         .iter()
-        .zip(&after)
-        .filter_map(|(b, a)| {
+        .filter_map(|b| {
+            let a = after.iter().find(|a| a.id == b.id).expect("a linha continua existindo");
             let expected = match b.valor {
                 v if v == 1.0 => Some(market),
                 v if v == 4.0 => Some(other_own),
@@ -2652,6 +2657,41 @@ async fn running_the_cure_again_changes_nothing() {
     run_orphan_cure(&db).await;
 
     assert_eq!(all_general_rows(&db).await, once);
+}
+
+/// Prova o `up` da migration (não só o SQL solto): banco parado na migration anterior, órfãos semeados, depois o
+/// `Migrator::up` real. Cobre também a fiação do `up` e o registro no `Migrator`.
+#[tokio::test]
+async fn the_migration_up_releases_dead_and_foreign_categories_on_an_old_database() {
+    use migration::{Migrator, MigratorTrait};
+    use sea_orm::{ConnectOptions, Database};
+
+    let mut options = ConnectOptions::new("sqlite::memory:");
+    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    let db = Database::connect(options).await.unwrap();
+    // Para na migration anterior à cura, pelo nome, para não quebrar quando entrarem migrations depois dela.
+    let before_cure = Migrator::migrations()
+        .iter()
+        .position(|m| m.name().contains("null_orphan_general_transaction_categories"))
+        .expect("a migration da cura existe") as u32;
+    Migrator::up(&db, Some(before_cure)).await.unwrap();
+
+    let ws = workspace(&db, "Legacy").await;
+    let other_ws = workspace(&db, "Work").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let own = insert_category(&db, ws.id, "Mercado").await;
+    let foreign = insert_category(&db, other_ws.id, "Alheia").await;
+    expense(&db, ws.id, account.id, own, 1.0, "2026-10-01").await;
+    expense(&db, ws.id, account.id, 999_999, 2.0, "2026-10-02").await;
+    expense(&db, ws.id, account.id, foreign, 3.0, "2026-10-03").await;
+    let before = all_general_rows(&db).await;
+    assert_eq!(before.iter().filter(|r| r.category_id.is_some()).count(), 3, "o efeito tem de existir antes");
+
+    Migrator::up(&db, None).await.unwrap();
+
+    let after = all_general_rows(&db).await;
+    let by_value = |v: f64| after.iter().find(|r| r.valor == v).unwrap().category_id;
+    assert_eq!((by_value(1.0), by_value(2.0), by_value(3.0)), (Some(own), None, None));
 }
 
 #[tokio::test]
