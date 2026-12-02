@@ -278,7 +278,7 @@ function CategoryManagerDialog({
                     <Button
                       size="sm"
                       variant="outline"
-                      data-testid={`category-edit-${category.nome}`}
+                      data-testid={`category-row-edit-${category.nome}`}
                       onClick={() => startEditing(category)}
                     >
                       Edit

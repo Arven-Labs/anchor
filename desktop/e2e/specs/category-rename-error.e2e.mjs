@@ -15,8 +15,12 @@ const UPDATE_ERROR = '[data-testid="category-update-error"]';
 // Edita "Lazer" para o nome de "Mercado" e salva: o renomear é recusado e o erro aparece, conferido pelo
 // texto (um erro que nunca apareceu deixaria o "sumiu" dos testes abaixo verde sem provar nada).
 async function renameLazerToMercadoAndGetRefused() {
-  await byId("category-edit-Lazer").click();
+  await byId("category-row-edit-Lazer").click();
   await byId("category-edit-name").setValue("Mercado");
+  // O campo é controlado pelo React e já vinha com "Lazer": confere o que ficou digitado antes de salvar.
+  await browser.waitUntil(async () => (await byId("category-edit-name").getValue()) === "Mercado", {
+    timeoutMsg: "o campo de edição deveria ficar com o nome Mercado",
+  });
   await byId("category-edit-save").click();
   await byId("category-update-error").waitForDisplayed({ timeout: 20_000 });
   await waitForText(
@@ -31,15 +35,7 @@ async function errorIsGone(message) {
 }
 
 describe("Anchor — erro do renomear de categoria, de ponta a ponta", () => {
-  // Fecha o diálogo de categorias que o teste deixou aberto, passe ou falhe.
-  after(async () => {
-    if ((await elementsOf('[data-testid="category-name"]')).length === 0) return;
-    await browser.keys("Escape");
-    await browser.waitUntil(async () => (await elementsOf('[data-testid="category-name"]')).length === 0, {
-      timeoutMsg: "o diálogo de categorias deveria fechar com Escape ao fim do spec",
-    });
-  });
-
+  // Cada spec roda num app e num banco novos: o diálogo aberto no fim não precisa ser fechado.
   it("cria duas categorias (Mercado e Lazer)", async () => {
     await enterWorkspace("E2E Categories");
     await byId("nav-finances").click();
@@ -48,14 +44,14 @@ describe("Anchor — erro do renomear de categoria, de ponta a ponta", () => {
     for (const nome of ["Mercado", "Lazer"]) {
       await byId("category-name").setValue(nome);
       await byId("category-add").click();
-      await byId(`category-edit-${nome}`).waitForDisplayed({ timeout: 20_000 });
+      await byId(`category-row-edit-${nome}`).waitForDisplayed({ timeout: 20_000 });
     }
   });
 
   it("renomear Lazer para o nome de Mercado é recusado e Lazer continua na lista", async () => {
     await renameLazerToMercadoAndGetRefused();
     await byId("category-edit-cancel").click();
-    await byId("category-edit-Lazer").waitForDisplayed({ timeout: 20_000 });
+    await byId("category-row-edit-Lazer").waitForDisplayed({ timeout: 20_000 });
   });
 
   it("o erro some ao cancelar a edição", async () => {
@@ -67,7 +63,7 @@ describe("Anchor — erro do renomear de categoria, de ponta a ponta", () => {
   it("o erro some ao começar a editar outra categoria", async () => {
     await renameLazerToMercadoAndGetRefused();
     // Sem cancelar: o Edit de Mercado (a outra linha) continua clicável.
-    await byId("category-edit-Mercado").click();
+    await byId("category-row-edit-Mercado").click();
     await errorIsGone("o erro do renomear deveria sumir ao começar a editar outra categoria");
   });
 });
