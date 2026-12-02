@@ -42,6 +42,23 @@ pub(crate) async fn ensure_fees_category<C: sea_orm::ConnectionTrait>(
     ensure_category(db, workspace_id, FEES_CATEGORY).await
 }
 
+/// Ids de TODAS as categorias "Taxes" e "Fees" do Workspace, sem criar nenhuma. Não há unique em
+/// (`workspace_id`, `nome`), então pode haver mais de uma de cada; o `ensure_category` guarda só uma. Serve a
+/// quem precisa reconhecer uma linha pelo nome da categoria (a edição de custo de transferência).
+pub(crate) async fn taxes_and_fees_category_ids<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    workspace_id: i32,
+) -> Result<Vec<i32>, AppError> {
+    Ok(general_transaction_category::Entity::find()
+        .filter(general_transaction_category::Column::WorkspaceId.eq(workspace_id))
+        .filter(general_transaction_category::Column::Nome.is_in([TAXES_CATEGORY, FEES_CATEGORY]))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|category| category.id)
+        .collect())
+}
+
 async fn ensure_category<C: sea_orm::ConnectionTrait>(
     db: &C,
     workspace_id: i32,

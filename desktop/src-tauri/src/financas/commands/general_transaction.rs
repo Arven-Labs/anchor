@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::workspace_currency::{base_currency, load_fx_history, DEFAULT_BASE_CURRENCY};
 use crate::financas::commands::loan::ensure_account_in_workspace;
-use crate::financas::commands::general_transaction_category::{ensure_fees_category, ensure_taxes_category};
+use crate::financas::commands::general_transaction_category::{
+    ensure_fees_category, ensure_taxes_category, taxes_and_fees_category_ids,
+};
 use crate::carteira::domain::currency_conversion::FxHistory;
 use crate::entity::{bank_account, general_transaction};
 use crate::error::AppError;
@@ -353,11 +355,10 @@ pub async fn update_transfer_costs_in(
         .await?;
     // O tipo do custo (IOF ou tarifa) só existe como categoria, achada pelo nome. Uma linha fora de Taxes e Fees
     // (renomeada, apagada, sem categoria) não se reconhece: recusar é melhor que apagar sem saber o que era.
+    // Só busca, sem criar: uma Taxes ou Fees apagada não pode renascer vazia por uma edição que não a usa. E
+    // vale qualquer categoria com esse nome, porque não há unique em (workspace, nome).
     if !existing.is_empty() {
-        let known = [
-            ensure_taxes_category(&txn, out.workspace_id).await?,
-            ensure_fees_category(&txn, out.workspace_id).await?,
-        ];
+        let known = taxes_and_fees_category_ids(&txn, out.workspace_id).await?;
         if existing.iter().any(|row| !row.category_id.is_some_and(|id| known.contains(&id))) {
             txn.rollback().await?;
             return Err(AppError::InvalidInput(
