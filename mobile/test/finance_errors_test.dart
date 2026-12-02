@@ -285,7 +285,8 @@ void main() {
 
         // Só o limite muda: o nome é o mesmo que já tinha, então a checagem não roda.
         await repository.updateCategory(category('Mercado', limit: 700, id: herdada));
-        expect(await names(), [('Mercado', 500.0), ('Mercado', 700.0)]);
+        // Os dois nomes empatam na ordenação, então sem ordem.
+        expect(await names(), unorderedEquals([('Mercado', 500.0), ('Mercado', 700.0)]));
 
         await repository.updateCategory(category('Feira', limit: 700, id: herdada));
         expect(await names(), [('Feira', 700.0), ('Mercado', 500.0)]);
@@ -304,6 +305,9 @@ void main() {
         expect((await names()).map((n) => n.$1), unorderedEquals(['mercado', 'Mercado']));
       });
 
+      // Guarda do comportamento, não prova do `ORDER BY id`: a tabela não tem índice em `nome`, o
+      // SQLite varre por rowid e já devolve a menor id sem o `ORDER BY` (a mutação que o tira é
+      // equivalente hoje; a ordem só passa a depender dele se um dia houver índice).
       test('com duas Taxes herdadas, o custo da transferência cai na mais antiga', () async {
         final a = await repository.insertAccount(account('Alfa', 'BRL'));
         final b = await repository.insertAccount(account('Beta', 'BRL'));

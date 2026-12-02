@@ -1312,7 +1312,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String finErrCategoryNameTaken(String nome) {
-    return 'A category named "$nome" already exists: choose another name, or rename the other one';
+    return 'A category named \"$nome\" already exists: choose another name, or rename the other one';
   }
 
   @override

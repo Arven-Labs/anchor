@@ -2233,7 +2233,7 @@ abstract class AppLocalizations {
   /// No description provided for @finErrCategoryNameTaken.
   ///
   /// In en, this message translates to:
-  /// **'A category named "{nome}" already exists: choose another name, or rename the other one'**
+  /// **'A category named \"{nome}\" already exists: choose another name, or rename the other one'**
   String finErrCategoryNameTaken(String nome);
 
   /// No description provided for @finErrTransferAmountsMustBePositive.

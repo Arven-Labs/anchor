@@ -64,7 +64,7 @@ String _developerMessage(FinanceErrorCode code, Map<String, String> args) => swi
   FinanceErrorCode.categoryNameRequired => 'The category name is required',
   FinanceErrorCode.categoryLimitMustBePositive => 'The monthly limit must be greater than zero',
   FinanceErrorCode.categoryNameTaken =>
-    'A category named \'${args['nome']}\' already exists in this workspace: choose another name, or rename the other one',
+    'A category named \'${args['nome']}\' already exists: choose another name, or rename the other one',
   FinanceErrorCode.transferAmountsMustBePositive => 'The amounts must be greater than zero',
   FinanceErrorCode.transferSameAccount => 'Choose two different accounts',
   FinanceErrorCode.transferSameCurrencyAmountsDiffer =>

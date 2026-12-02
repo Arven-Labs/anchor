@@ -1310,7 +1310,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String finErrCategoryNameTaken(String nome) {
-    return 'Já existe uma categoria chamada "$nome": escolha outro nome ou renomeie a outra';
+    return 'Já existe uma categoria chamada \"$nome\": escolha outro nome ou renomeie a outra';
   }
 
   @override
