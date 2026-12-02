@@ -145,7 +145,7 @@ class _FinancasCategoriesScreenState extends State<FinancasCategoriesScreen> {
       } else {
         await _repository.updateCategory(category);
       }
-    } on ArgumentError catch (e) {
+    } on StateError catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(financeErrorText(l, e))));
       return;
     }
