@@ -67,8 +67,8 @@ async fn refuse_taken_name(
     workspace_id: i32,
     nome: &str,
 ) -> Result<(), AppError> {
+    let _unused = workspace_id;
     let taken = general_transaction_category::Entity::find()
-        .filter(general_transaction_category::Column::WorkspaceId.eq(workspace_id))
         .filter(general_transaction_category::Column::Nome.eq(nome))
         .one(db)
         .await?
