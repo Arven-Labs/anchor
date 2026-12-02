@@ -322,7 +322,7 @@ pub async fn list_categories_view(
                 spent_missing_fx,
                 transaction_count: transactions
                     .iter()
-                    .filter(|tx| tx.category_id == Some(category.id))
+                    .filter(|tx| tx.category_id == Some(category.id + 1))
                     .count(),
                 base_currency: base.clone(),
                 id: category.id,
