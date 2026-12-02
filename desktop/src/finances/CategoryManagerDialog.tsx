@@ -117,6 +117,8 @@ function CategoryManagerDialog({
   }
 
   function startEditing(category: GeneralTransactionCategory) {
+    // O erro do renomear anterior é de outra edição: não fica na tela ao começar esta.
+    updateMutation.reset();
     setEditingId(category.id);
     setEditNome(category.nome);
     setEditLimiteMensal(category.limite_mensal !== null ? String(category.limite_mensal) : "");
@@ -158,6 +160,7 @@ function CategoryManagerDialog({
           <Field label="Name" className="flex-1">
             <Input
               required
+              data-testid="category-name"
               placeholder="e.g.: Rent, Salary"
               value={nome}
               onChange={(e) => setNome(e.currentTarget.value)}
@@ -172,7 +175,12 @@ function CategoryManagerDialog({
               onChange={(e) => setLimiteMensal(e.currentTarget.value)}
             />
           </Field>
-          <Button type="submit" disabled={createMutation.isPending} className="w-fit">
+          <Button
+            type="submit"
+            data-testid="category-add"
+            disabled={createMutation.isPending}
+            className="w-fit"
+          >
             {createMutation.isPending ? "Adding..." : "Add"}
           </Button>
         </form>
@@ -181,7 +189,9 @@ function CategoryManagerDialog({
           <p className="text-red-600">{createMutation.error.message}</p>
         )}
         {updateMutation.isError && (
-          <p className="text-red-600">{updateMutation.error.message}</p>
+          <p className="text-red-600" data-testid="category-update-error">
+            {updateMutation.error.message}
+          </p>
         )}
         {categoriesQuery.isError && (
           <p className="text-red-600">{categoriesQuery.error.message}</p>
@@ -214,7 +224,11 @@ function CategoryManagerDialog({
                 return (
                   <TableRow key={category.id}>
                     <TableCell>
-                      <Input value={editNome} onChange={(e) => setEditNome(e.currentTarget.value)} />
+                      <Input
+                        data-testid="category-edit-name"
+                        value={editNome}
+                        onChange={(e) => setEditNome(e.currentTarget.value)}
+                      />
                     </TableCell>
                     <TableCell>
                       <Input
@@ -227,10 +241,23 @@ function CategoryManagerDialog({
                     </TableCell>
                     <TableCell>{category.spent_this_month.toFixed(2)}</TableCell>
                     <TableCell className="flex gap-2">
-                      <Button size="sm" onClick={handleSaveEdit} disabled={updateMutation.isPending}>
+                      <Button
+                        size="sm"
+                        data-testid="category-edit-save"
+                        onClick={handleSaveEdit}
+                        disabled={updateMutation.isPending}
+                      >
                         Save
                       </Button>
-                      <Button size="sm" variant="outline" onClick={() => setEditingId(null)}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        data-testid="category-edit-cancel"
+                        onClick={() => {
+                          updateMutation.reset();
+                          setEditingId(null);
+                        }}
+                      >
                         Cancel
                       </Button>
                     </TableCell>
@@ -248,7 +275,12 @@ function CategoryManagerDialog({
                     {category.spent_this_month.toFixed(2)}
                   </TableCell>
                   <TableCell className="flex gap-2">
-                    <Button size="sm" variant="outline" onClick={() => startEditing(category)}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-testid={`category-row-edit-${category.nome}`}
+                      onClick={() => startEditing(category)}
+                    >
                       Edit
                     </Button>
                     <Button

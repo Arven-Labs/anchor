@@ -259,7 +259,12 @@ function GeneralTransactionSection({ workspaceId }: { workspaceId: number }) {
         </CardHeader>
         <CardContent>
           <div className="mb-4 flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setIsCategoryDialogOpen(true)}>
+            <Button
+              type="button"
+              variant="outline"
+              data-testid="category-manage"
+              onClick={() => setIsCategoryDialogOpen(true)}
+            >
               Manage categories
             </Button>
             <Button
