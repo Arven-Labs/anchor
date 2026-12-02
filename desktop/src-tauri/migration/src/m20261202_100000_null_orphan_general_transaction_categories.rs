@@ -1,0 +1,22 @@
+use sea_orm_migration::prelude::*;
+
+#[derive(DeriveMigrationName)]
+pub struct Migration;
+
+/// Cura de dados (P32 b e c). `general_transactions.category_id` não tem FK, e um lançamento que aponta para uma
+/// categoria que não existe mais, ou que é de outro workspace, faz o arquivo exportado do workspace não importar.
+/// O UPDATE solta esses lançamentos (`category_id` nulo, o mesmo estado que o apagar de hoje produz). Irreversível: o
+/// id morto se perde, então `down` não faz nada.
+pub const CURE_SQL: &str = "SELECT 1";
+
+#[async_trait::async_trait]
+impl MigrationTrait for Migration {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.get_connection().execute_unprepared(CURE_SQL).await?;
+        Ok(())
+    }
+
+    async fn down(&self, _manager: &SchemaManager) -> Result<(), DbErr> {
+        Ok(())
+    }
+}

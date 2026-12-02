@@ -116,6 +116,7 @@ mod m20261122_100000_add_fx_rate_override_to_transactions;
 mod m20261123_100000_seed_pension_regressive_rules;
 mod m20261123_110000_seed_pension_deduction_limit;
 mod m20261130_100000_add_fx_reference_to_general_transactions;
+pub mod m20261202_100000_null_orphan_general_transaction_categories;
 
 pub struct Migrator;
 
@@ -239,6 +240,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261123_100000_seed_pension_regressive_rules::Migration),
             Box::new(m20261123_110000_seed_pension_deduction_limit::Migration),
             Box::new(m20261130_100000_add_fx_reference_to_general_transactions::Migration),
+            Box::new(m20261202_100000_null_orphan_general_transaction_categories::Migration),
         ]
     }
 }
