@@ -1542,6 +1542,36 @@ void main() {
       expect(find.text('Enter the name and, if any, a limit greater than zero.'), findsOneWidget);
     });
 
+    // P27: o nome repetido é recusado pelo repositório e a tela diz isso, sem exceção solta.
+    testWidgets('criar uma categoria com nome repetido mostra a recusa e não muda a lista', (tester) async {
+      await tester.runAsync(() async {
+        await repository.insertCategory(
+          GeneralTransactionCategory(nome: 'Mercado', limiteMensal: 500, createdAt: DateTime(2026, 1, 1)),
+        );
+      });
+      await tester.pumpWidget(
+        localizedApp(
+          const FinancasCategoriesScreen(base: 'BRL', ratesToBrl: {}, accounts: []),
+          locale: 'en',
+        ),
+      );
+      await waitFor(tester, find.text('Mercado'));
+
+      await tester.tap(find.widgetWithText(FloatingActionButton, 'Category'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'Mercado');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await waitFor(tester, find.textContaining('already exists'));
+
+      expect(
+        find.text('A category named "Mercado" already exists: choose another name, or rename the other one'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.text('Mercado'), findsOneWidget);
+      expect(await tester.runAsync(() => repository.listCategories()), hasLength(1));
+    });
+
     // O limite preenchido na edição segue o separador do idioma (antes: `toString()`, ponto).
     for (final (locale, expected) in [('pt', '1500,5'), ('en', '1500.5')]) {
       testWidgets('edição preenche o limite com o separador do idioma ($locale)', (tester) async {

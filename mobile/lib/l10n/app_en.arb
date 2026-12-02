@@ -463,6 +463,8 @@
   "@finErrLoanCurrencyMismatch": {"placeholders": {"loanCurrency": {"type": "String"}, "accountCurrency": {"type": "String"}}},
   "finErrCategoryNameRequired": "Enter the category name",
   "finErrCategoryLimitMustBePositive": "The monthly limit must be greater than zero",
+  "finErrCategoryNameTaken": "A category named \"{nome}\" already exists: choose another name, or rename the other one",
+  "@finErrCategoryNameTaken": {"placeholders": {"nome": {"type": "String"}}},
   "finErrTransferAmountsMustBePositive": "The amounts must be greater than zero",
   "finErrTransferSameAccount": "Choose two different accounts",
   "finErrTransferSameCurrencyAmountsDiffer": "Accounts in the same currency receive exactly what left",

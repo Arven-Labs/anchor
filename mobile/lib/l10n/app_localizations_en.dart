@@ -1311,6 +1311,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'The monthly limit must be greater than zero';
 
   @override
+  String finErrCategoryNameTaken(String nome) {
+    return 'A category named "$nome" already exists: choose another name, or rename the other one';
+  }
+
+  @override
   String get finErrTransferAmountsMustBePositive =>
       'The amounts must be greater than zero';
 
