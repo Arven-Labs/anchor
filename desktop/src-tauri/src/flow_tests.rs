@@ -44,8 +44,9 @@ use crate::financas::commands::general_transaction::{
     CreateTransferRequest, TransferCost, UpdateGeneralTransactionRequest, UpdateTransferCostsRequest,
 };
 use crate::financas::commands::general_transaction_category::{
-    create_category_in, ensure_taxes_category, list_categories_view, update_category_in,
-    CreateGeneralTransactionCategoryRequest, UpdateGeneralTransactionCategoryRequest,
+    create_category_in, delete_category_in, ensure_taxes_category, list_categories_view,
+    update_category_in, CreateGeneralTransactionCategoryRequest,
+    UpdateGeneralTransactionCategoryRequest,
 };
 use crate::test_support::{
     asset, asset_in, bank_account, bank_account_in, cash_in, memory_db, portfolio, trade, workspace,
@@ -2419,6 +2420,155 @@ async fn a_cost_in_the_taxes_of_another_workspace_is_not_recognized_and_nothing_
     assert_eq!(all_general_rows(&db).await, rows_before);
     assert_eq!(category_names(&db).await, categories_before);
     assert_eq!(cost_rows(&db, transfer_b).await.len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Apagar uma categoria solta os lançamentos (P29)
+// ---------------------------------------------------------------------------
+
+/// Uma receita com categoria, posta direto no banco: a tela só oferece categoria para despesa, mas a coluna
+/// aceita qualquer tipo, e a contagem e o apagar têm de valer para todos.
+async fn income_in_category(db: &sea_orm::DatabaseConnection, workspace_id: i32, account_id: i32, category_id: i32) {
+    let income = cash_in(db, workspace_id, account_id, 100.0, "2026-10-01").await;
+    set_row_category(db, income, category_id).await;
+}
+
+fn rows_in(rows: &[crate::entity::general_transaction::Model], category_id: i32) -> usize {
+    rows.iter().filter(|r| r.category_id == Some(category_id)).count()
+}
+
+#[tokio::test]
+async fn deleting_a_category_releases_its_transactions_and_removes_it() {
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    expense(&db, ws.id, account.id, market, 50.0, "2026-10-02").await;
+    income_in_category(&db, ws.id, account.id, market).await;
+    // Estado de partida: as duas linhas apontam para a categoria (o efeito existe).
+    assert_eq!(rows_in(&all_general_rows(&db).await, market), 2);
+
+    delete_category_in(&db, market).await.unwrap();
+
+    let rows = all_general_rows(&db).await;
+    assert_eq!(rows.len(), 2, "apagar a categoria não apaga lançamento");
+    assert!(rows.iter().all(|r| r.category_id.is_none()), "ficaram com categoria: {rows:?}");
+    assert!(!category_names(&db).await.contains_key(&market), "a categoria devia ter sumido");
+}
+
+#[tokio::test]
+async fn deleting_a_category_does_not_touch_other_categories_or_other_workspaces() {
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let other_ws = workspace(&db, "Work").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let other_account = bank_account(&db, other_ws.id, "Itaú").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    let leisure = insert_category(&db, ws.id, "Lazer").await;
+    let other_market = insert_category(&db, other_ws.id, "Mercado").await;
+    expense(&db, ws.id, account.id, market, 50.0, "2026-10-02").await;
+    expense(&db, ws.id, account.id, leisure, 30.0, "2026-10-03").await;
+    expense(&db, other_ws.id, other_account.id, other_market, 70.0, "2026-10-04").await;
+
+    delete_category_in(&db, market).await.unwrap();
+
+    let rows = all_general_rows(&db).await;
+    assert_eq!(rows_in(&rows, market), 0);
+    assert_eq!(rows_in(&rows, leisure), 1, "Lazer perdeu o lançamento");
+    assert_eq!(rows_in(&rows, other_market), 1, "o Mercado do outro workspace perdeu o lançamento");
+    assert_eq!(rows.iter().filter(|r| r.category_id.is_none()).count(), 1);
+}
+
+#[tokio::test]
+async fn the_category_list_counts_the_transactions_of_any_type_in_each_category() {
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    let leisure = insert_category(&db, ws.id, "Lazer").await;
+    expense(&db, ws.id, account.id, market, 50.0, "2026-10-02").await;
+    expense(&db, ws.id, account.id, market, 20.0, "2026-10-05").await;
+    income_in_category(&db, ws.id, account.id, market).await;
+    expense(&db, ws.id, account.id, leisure, 30.0, "2026-10-03").await;
+
+    let view = list_categories_view(&db, ws.id).await.unwrap();
+
+    // Mercado 3 (duas despesas e uma receita) e Lazer 1: números diferentes entre si e do total (4), para que
+    // contar só despesas, a categoria errada ou todas as linhas não dê o mesmo resultado.
+    let counts: std::collections::BTreeMap<String, usize> =
+        view.into_iter().map(|c| (c.nome, c.transaction_count)).collect();
+    assert_eq!(
+        counts,
+        std::collections::BTreeMap::from([("Lazer".to_string(), 1), ("Mercado".to_string(), 3)])
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_category_without_transactions_changes_nothing_else() {
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    let leisure = insert_category(&db, ws.id, "Lazer").await;
+    expense(&db, ws.id, account.id, market, 50.0, "2026-10-02").await;
+    let rows_before = all_general_rows(&db).await;
+
+    delete_category_in(&db, leisure).await.unwrap();
+
+    assert_eq!(all_general_rows(&db).await, rows_before);
+    let names = category_names(&db).await;
+    assert!(names.contains_key(&market) && !names.contains_key(&leisure), "{names:?}");
+}
+
+#[tokio::test]
+async fn a_workspace_exported_after_deleting_a_used_category_still_imports() {
+    use crate::workspace_file::{export_workspace, import_workspace};
+
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    expense(&db, ws.id, account.id, market, 50.0, "2026-10-02").await;
+    // Estado de partida: o lançamento aponta para a categoria que vai ser apagada.
+    assert_eq!(rows_in(&all_general_rows(&db).await, market), 1);
+
+    delete_category_in(&db, market).await.unwrap();
+
+    let file = export_workspace(&db, ws.id).await.unwrap();
+    let json = serde_json::to_string(&file).unwrap();
+    let imported = import_workspace(&db, serde_json::from_str(&json).unwrap()).await;
+    let summary = imported.expect("um arquivo exportado depois de apagar uma categoria usada tem de importar");
+
+    let copied: Vec<_> = all_general_rows(&db)
+        .await
+        .into_iter()
+        .filter(|r| r.workspace_id == summary.workspace_id as i32)
+        .collect();
+    assert_eq!(copied.len(), 1);
+    assert_eq!(copied[0].category_id, None);
+}
+
+#[tokio::test]
+async fn deleting_taxes_leaves_the_cost_without_category_and_the_edit_is_still_refused() {
+    let db = memory_db().await;
+    let (ws, _a, _b, transfer_id) = transfer_with_costs(&db, vec![cost("iof", 3.0), cost("fee", 7.0)]).await;
+    // Estado de partida vindo de uma edição válida (o efeito existe).
+    update_transfer_costs_in(&db, edit_costs(ws, transfer_id, vec![cost("iof", 4.0), cost("fee", 7.0)]))
+        .await
+        .unwrap();
+    let taxes_id = taxes_category_of(&db, ws).await;
+    assert_eq!(rows_in(&cost_rows(&db, transfer_id).await, taxes_id), 1);
+
+    delete_category_in(&db, taxes_id).await.unwrap();
+
+    // O custo do IOF fica sem categoria, não apontando para uma linha que não existe mais.
+    assert_eq!(rows_in(&all_general_rows(&db).await, taxes_id), 0);
+    let rows_before = all_general_rows(&db).await;
+    let err = update_transfer_costs_in(&db, edit_costs(ws, transfer_id, vec![cost("iof", 1.0)]))
+        .await
+        .expect_err("custo sem categoria");
+    assert!(matches!(&err, AppError::InvalidInput(m) if m.contains("Taxes or Fees")), "{err:?}");
+    assert_eq!(all_general_rows(&db).await, rows_before);
 }
 
 // ---------------------------------------------------------------------------

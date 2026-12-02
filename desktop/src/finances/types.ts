@@ -29,6 +29,8 @@ export type GeneralTransactionCategory = {
   spent_this_month: number;
   base_currency: string;
   spent_missing_fx: number;
+  // Lançamentos de qualquer tipo que apontam para a categoria: quantos ficam sem categoria se ela for apagada.
+  transaction_count: number;
 };
 
 export type GeneralTransaction = {

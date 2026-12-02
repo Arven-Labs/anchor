@@ -196,8 +196,12 @@ pub async fn delete_general_transaction_category(
     db: tauri::State<'_, DatabaseConnection>,
     general_transaction_category_id: i32,
 ) -> Result<(), AppError> {
-    general_transaction_category::Entity::delete_by_id(general_transaction_category_id)
-        .exec(db.inner())
+    delete_category_in(db.inner(), general_transaction_category_id).await
+}
+
+pub async fn delete_category_in(db: &DatabaseConnection, category_id: i32) -> Result<(), AppError> {
+    general_transaction_category::Entity::delete_by_id(category_id)
+        .exec(db)
         .await?;
 
     Ok(())
@@ -216,6 +220,9 @@ pub struct GeneralTransactionCategoryView {
     pub base_currency: String,
     /// Despesas do mês deixadas de fora do gasto por falta de rota de câmbio.
     pub spent_missing_fx: usize,
+    /// Lançamentos (de qualquer tipo) que apontam para a categoria: quantos ficam sem categoria se ela
+    /// for apagada.
+    pub transaction_count: usize,
 }
 
 /// Soma o `valor` das transações `despesa` daquela categoria cujo
@@ -300,6 +307,7 @@ pub async fn list_categories_view(
             GeneralTransactionCategoryView {
                 spent_this_month,
                 spent_missing_fx,
+                transaction_count: 0,
                 base_currency: base.clone(),
                 id: category.id,
                 workspace_id: category.workspace_id,
