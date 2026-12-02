@@ -112,7 +112,7 @@ pub async fn update_general_transaction_in(
         ));
     }
     // Só confere quando a categoria muda: um lançamento órfão herdado continua editável.
-    if request.category_id != existing.category_id {
+    if request.category_id.is_some() || existing.category_id.is_some() {
         ensure_category_in_workspace(db, existing.workspace_id, request.category_id).await?;
     }
 
