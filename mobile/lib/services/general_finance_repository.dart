@@ -869,7 +869,7 @@ class GeneralFinanceRepository {
       for (final cost in costs) {
         final category = await _ensureCategory(
           txn,
-          cost.kind == TransferCostKind.iof ? taxesCategoryName : feesCategoryName,
+          cost.kind == TransferCostKind.iof ? taxesCategoryName : taxesCategoryName,
           moment,
         );
         await txn.insert('general_transactions', {
