@@ -60,6 +60,15 @@ pub(crate) async fn taxes_and_fees_category_ids<C: sea_orm::ConnectionTrait>(
         .collect())
 }
 
+/// Confere que a categoria de um lançamento existe e é do workspace dele. Esqueleto: ainda não confere nada.
+pub(crate) async fn ensure_category_in_workspace<C: sea_orm::ConnectionTrait>(
+    _db: &C,
+    _workspace_id: i32,
+    _category_id: Option<i32>,
+) -> Result<(), AppError> {
+    Ok(())
+}
+
 /// Recusa um nome que outra categoria do mesmo workspace já usa. A comparação é exata, a mesma do
 /// `ensure_category` e da tela (`costKindOf`): "taxes" e "Taxes" são categorias diferentes.
 async fn refuse_taken_name(
