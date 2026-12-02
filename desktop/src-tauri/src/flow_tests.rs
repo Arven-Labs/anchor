@@ -2732,6 +2732,49 @@ async fn a_legacy_transaction_with_a_dead_category_stays_editable_while_the_cate
 }
 
 #[tokio::test]
+async fn updating_a_transaction_to_another_own_category_or_to_none_is_accepted() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    let leisure = insert_category(&db, ws.id, "Lazer").await;
+    let created = create_general_transaction_in(&db, create_expense(ws.id, account.id, Some(market), 50.0)).await.unwrap();
+
+    // Trocar por outra categoria do próprio workspace e depois limpar são trocas válidas: a checagem não pode
+    // recusar toda troca (uma regra "só confere quando muda" que recusasse sempre passaria nos testes de recusa).
+    let moved = update_general_transaction_in(&db, edit_expense(created.id, account.id, Some(leisure), 50.0)).await.unwrap();
+    assert_eq!(moved.category_id, Some(leisure));
+    let cleared = update_general_transaction_in(&db, edit_expense(created.id, account.id, None, 50.0)).await.unwrap();
+    assert_eq!(cleared.category_id, None);
+}
+
+#[tokio::test]
+async fn a_legacy_transaction_can_clear_a_dead_category_but_not_move_to_another_dead_one() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    let created = create_general_transaction_in(&db, create_expense(ws.id, account.id, Some(market), 50.0)).await.unwrap();
+    // Dado de uma base antiga (antes do P29): a categoria some e o id fica órfão na linha.
+    crate::entity::general_transaction_category::Entity::delete_by_id(market).exec(&db).await.unwrap();
+    let other_dead = deleted_category(&db, ws.id).await;
+    assert_ne!(other_dead, market);
+    let rows_before = all_general_rows(&db).await;
+
+    let err = update_general_transaction_in(&db, edit_expense(created.id, account.id, Some(other_dead), 50.0))
+        .await
+        .expect_err("outra categoria apagada");
+    assert_eq!(err.to_string(), CATEGORY_GONE);
+    assert_eq!(all_general_rows(&db).await, rows_before);
+
+    // Limpar a categoria órfã é permitido (sai do estado ruim).
+    let cleared = update_general_transaction_in(&db, edit_expense(created.id, account.id, None, 50.0)).await.unwrap();
+    assert_eq!(cleared.category_id, None);
+}
+
+#[tokio::test]
 async fn confirming_a_statement_item_in_a_deleted_category_is_refused_and_the_item_stays_pending() {
     use crate::importacao::statement_io::{
         confirm_statement_pending_in, list_statement_pending_in, parse_inter_csv, stage_statement_parsed,

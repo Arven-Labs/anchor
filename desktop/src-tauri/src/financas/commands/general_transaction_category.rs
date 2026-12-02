@@ -63,7 +63,10 @@ pub(crate) async fn taxes_and_fees_category_ids<C: sea_orm::ConnectionTrait>(
 /// Confere que a categoria de um lançamento existe e é do workspace dele (`None` sempre passa). O banco não tem FK em
 /// `general_transactions.category_id`, e um id que não aponta para uma categoria do workspace faz o arquivo exportado
 /// não importar (`workspace_file.rs`); por isso cada porta de entrada do valor confere (criar, atualizar e, pelo
-/// criar, a confirmação de extrato). O texto diz o que fazer: a pessoa o vê no formulário.
+/// criar, a confirmação de extrato). O texto da categoria apagada diz o que fazer (a pessoa o vê no formulário de
+/// novo lançamento e na revisão de extrato); o de outro workspace só se alcança por chamada direta do IPC, porque a
+/// lista da tela traz só as categorias do workspace. Limite conhecido: sem FK, a categoria pode ser apagada entre
+/// esta leitura e a gravação (o SQLite local serializa as escritas; a janela é de milissegundos).
 pub(crate) async fn ensure_category_in_workspace<C: sea_orm::ConnectionTrait>(
     db: &C,
     workspace_id: i32,
