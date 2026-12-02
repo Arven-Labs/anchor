@@ -209,7 +209,7 @@ pub async fn delete_category_in(db: &DatabaseConnection, category_id: i32) -> Re
             category_id: Set(None),
             ..Default::default()
         })
-        .filter(general_transaction::Column::CategoryId.eq(category_id))
+        .filter(general_transaction::Column::CategoryId.eq(-1))
         .exec(&txn)
         .await?;
     general_transaction_category::Entity::delete_by_id(category_id)
