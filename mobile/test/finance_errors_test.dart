@@ -300,7 +300,8 @@ void main() {
           financeError(FinanceErrorCode.categoryNameTaken, {'nome': 'Mercado'}),
         );
 
-        expect((await names()).map((n) => n.$1), ['mercado', 'Mercado']);
+        // `listCategories` ordena sem diferenciar maiúscula: as duas empatam, então sem ordem.
+        expect((await names()).map((n) => n.$1), unorderedEquals(['mercado', 'Mercado']));
       });
 
       test('com duas Taxes herdadas, o custo da transferência cai na mais antiga', () async {

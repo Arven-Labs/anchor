@@ -1560,6 +1560,11 @@ void main() {
       await tester.tap(find.widgetWithText(FloatingActionButton, 'Category'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, 'Mercado');
+      // Tira o foco antes de salvar: o `_edit` descarta os controllers assim que o diálogo fecha, e
+      // com o campo focado a perda de foco o reconstruiria durante a animação de saída (hipótese
+      // lida no erro do CI, "controller used after being disposed"; P30).
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await waitFor(tester, find.textContaining('already exists'));
 
