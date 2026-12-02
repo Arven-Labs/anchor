@@ -60,12 +60,30 @@ pub(crate) async fn taxes_and_fees_category_ids<C: sea_orm::ConnectionTrait>(
         .collect())
 }
 
-/// Confere que a categoria de um lançamento existe e é do workspace dele. Esqueleto: ainda não confere nada.
+/// Confere que a categoria de um lançamento existe e é do workspace dele (`None` sempre passa). O banco não tem FK em
+/// `general_transactions.category_id`, e um id que não aponta para uma categoria do workspace faz o arquivo exportado
+/// não importar (`workspace_file.rs`); por isso cada porta de entrada do valor confere (criar, atualizar e, pelo
+/// criar, a confirmação de extrato). O texto diz o que fazer: a pessoa o vê no formulário.
 pub(crate) async fn ensure_category_in_workspace<C: sea_orm::ConnectionTrait>(
-    _db: &C,
-    _workspace_id: i32,
-    _category_id: Option<i32>,
+    db: &C,
+    workspace_id: i32,
+    category_id: Option<i32>,
 ) -> Result<(), AppError> {
+    let Some(category_id) = category_id else {
+        return Ok(());
+    };
+    let category = general_transaction_category::Entity::find_by_id(category_id)
+        .one(db)
+        .await?
+        .ok_or_else(|| {
+            AppError::InvalidInput(
+                "the category does not exist (it may have been deleted): choose another category, or leave it blank"
+                    .to_string(),
+            )
+        })?;
+    if category.workspace_id != workspace_id {
+        return Err(AppError::InvalidInput("the category belongs to another workspace".to_string()));
+    }
     Ok(())
 }
 
