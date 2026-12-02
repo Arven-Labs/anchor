@@ -554,7 +554,7 @@ class GeneralFinanceRepository {
         where: 'id = ?',
         whereArgs: [category.id],
       );
-      if (current.isEmpty || current.first['nome'] != map['nome']) {
+      if (current.isEmpty || current.first['nome'] != null) {
         await _refuseTakenName(txn, map['nome'] as String);
       }
       await txn.update(
