@@ -60,6 +60,36 @@ pub(crate) async fn taxes_and_fees_category_ids<C: sea_orm::ConnectionTrait>(
         .collect())
 }
 
+/// Confere que a categoria de um lançamento existe e é do workspace dele (`None` sempre passa). O banco não tem FK em
+/// `general_transactions.category_id`, e um id que não aponta para uma categoria do workspace faz o arquivo exportado
+/// não importar (`workspace_file.rs`); por isso cada porta de entrada do valor confere (criar, atualizar e, pelo
+/// criar, a confirmação de extrato). O texto da categoria apagada diz o que fazer (a pessoa o vê no formulário de
+/// novo lançamento e na revisão de extrato); o de outro workspace só se alcança por chamada direta do IPC, porque a
+/// lista da tela traz só as categorias do workspace. Limite conhecido: sem FK, a categoria pode ser apagada entre
+/// esta leitura e a gravação (o SQLite local serializa as escritas; a janela é de milissegundos).
+pub(crate) async fn ensure_category_in_workspace<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    workspace_id: i32,
+    category_id: Option<i32>,
+) -> Result<(), AppError> {
+    let Some(category_id) = category_id else {
+        return Ok(());
+    };
+    let category = general_transaction_category::Entity::find_by_id(category_id)
+        .one(db)
+        .await?
+        .ok_or_else(|| {
+            AppError::InvalidInput(
+                "the category does not exist (it may have been deleted): choose another category, or leave it blank"
+                    .to_string(),
+            )
+        })?;
+    if category.workspace_id != workspace_id {
+        return Err(AppError::InvalidInput("the category belongs to another workspace".to_string()));
+    }
+    Ok(())
+}
+
 /// Recusa um nome que outra categoria do mesmo workspace já usa. A comparação é exata, a mesma do
 /// `ensure_category` e da tela (`costKindOf`): "taxes" e "Taxes" são categorias diferentes.
 async fn refuse_taken_name(

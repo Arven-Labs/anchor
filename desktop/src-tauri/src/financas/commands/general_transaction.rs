@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::workspace_currency::{base_currency, load_fx_history, DEFAULT_BASE_CURRENCY};
 use crate::financas::commands::loan::ensure_account_in_workspace;
 use crate::financas::commands::general_transaction_category::{
-    ensure_fees_category, ensure_taxes_category, taxes_and_fees_category_ids,
+    ensure_category_in_workspace, ensure_fees_category, ensure_taxes_category, taxes_and_fees_category_ids,
 };
 use crate::carteira::domain::currency_conversion::FxHistory;
 use crate::entity::{bank_account, general_transaction};
@@ -53,6 +53,7 @@ pub async fn create_general_transaction_in<C: ConnectionTrait>(
     request: CreateGeneralTransactionRequest,
 ) -> Result<general_transaction::Model, AppError> {
     validate_type(&request.transaction_type)?;
+    ensure_category_in_workspace(db, request.workspace_id, request.category_id).await?;
 
     let tx = general_transaction::ActiveModel {
         workspace_id: Set(request.workspace_id),
@@ -109,6 +110,10 @@ pub async fn update_general_transaction_in(
         return Err(AppError::InvalidInput(
             "a transfer cannot be edited: delete it and create it again".to_string(),
         ));
+    }
+    // Só confere quando a categoria muda: um lançamento órfão herdado continua editável.
+    if request.category_id != existing.category_id {
+        ensure_category_in_workspace(db, existing.workspace_id, request.category_id).await?;
     }
 
     // Fase 19 — o lançamento herda a moeda da conta; mudar de conta só é

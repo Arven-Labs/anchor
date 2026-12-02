@@ -2572,6 +2572,238 @@ async fn deleting_taxes_leaves_the_cost_without_category_and_the_edit_is_still_r
 }
 
 // ---------------------------------------------------------------------------
+// A categoria de um lançamento existe e é do workspace dele (P32 a)
+// ---------------------------------------------------------------------------
+
+const CATEGORY_GONE: &str =
+    "invalid input: the category does not exist (it may have been deleted): choose another category, or leave it blank";
+const CATEGORY_OTHER_WORKSPACE: &str = "invalid input: the category belongs to another workspace";
+
+fn create_expense(
+    workspace_id: i32,
+    bank_account_id: i32,
+    category_id: Option<i32>,
+    valor: f64,
+) -> crate::financas::commands::general_transaction::CreateGeneralTransactionRequest {
+    crate::financas::commands::general_transaction::CreateGeneralTransactionRequest {
+        workspace_id,
+        bank_account_id,
+        transaction_type: "despesa".to_string(),
+        category_id,
+        valor,
+        transaction_date: "2026-10-02".to_string(),
+        notes: None,
+    }
+}
+
+fn edit_expense(id: i32, bank_account_id: i32, category_id: Option<i32>, valor: f64) -> UpdateGeneralTransactionRequest {
+    UpdateGeneralTransactionRequest {
+        general_transaction_id: id,
+        bank_account_id,
+        transaction_type: "despesa".to_string(),
+        category_id,
+        valor,
+        transaction_date: "2026-10-02".to_string(),
+        notes: None,
+    }
+}
+
+/// Uma categoria que existiu e foi apagada pelo caminho de verdade (o P29 solta os lançamentos): o id é de uma
+/// linha que já não existe, como o que um formulário com estado velho ainda carrega.
+async fn deleted_category(db: &sea_orm::DatabaseConnection, workspace_id: i32) -> i32 {
+    let id = insert_category(db, workspace_id, "Apagada").await;
+    delete_category_in(db, id).await.unwrap();
+    id
+}
+
+#[tokio::test]
+async fn creating_a_transaction_in_a_category_of_another_workspace_is_refused() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let other_ws = workspace(&db, "Work").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let own = insert_category(&db, ws.id, "Mercado").await;
+    let theirs = insert_category(&db, other_ws.id, "Mercado").await;
+    // Uma criação válida primeiro (o efeito existe): a recusa abaixo não pode ser só "o comando não grava nada".
+    create_general_transaction_in(&db, create_expense(ws.id, account.id, Some(own), 50.0)).await.unwrap();
+
+    let err = create_general_transaction_in(&db, create_expense(ws.id, account.id, Some(theirs), 70.0))
+        .await
+        .expect_err("categoria de outro workspace");
+
+    assert_eq!(err.to_string(), CATEGORY_OTHER_WORKSPACE);
+    assert_eq!(all_general_rows(&db).await.len(), 1, "a recusa gravou uma linha");
+}
+
+#[tokio::test]
+async fn creating_a_transaction_in_a_deleted_category_is_refused() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    create_general_transaction_in(&db, create_expense(ws.id, account.id, Some(market), 50.0)).await.unwrap();
+    // O cenário do P32: o formulário ainda carrega o id de uma categoria apagada depois de escolhida.
+    let gone = deleted_category(&db, ws.id).await;
+
+    let err = create_general_transaction_in(&db, create_expense(ws.id, account.id, Some(gone), 70.0))
+        .await
+        .expect_err("categoria apagada");
+
+    assert_eq!(err.to_string(), CATEGORY_GONE);
+    assert_eq!(all_general_rows(&db).await.len(), 1, "a recusa gravou uma linha");
+}
+
+#[tokio::test]
+async fn creating_a_transaction_without_category_or_in_an_own_category_is_accepted() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+
+    create_general_transaction_in(&db, create_expense(ws.id, account.id, None, 10.0)).await.unwrap();
+    create_general_transaction_in(&db, create_expense(ws.id, account.id, Some(market), 20.0)).await.unwrap();
+
+    let rows = all_general_rows(&db).await;
+    assert_eq!((rows.len(), rows_in(&rows, market)), (2, 1));
+}
+
+#[tokio::test]
+async fn updating_a_transaction_to_a_deleted_category_is_refused_and_nothing_changes() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    let created = create_general_transaction_in(&db, create_expense(ws.id, account.id, Some(market), 50.0)).await.unwrap();
+    // Uma edição válida primeiro (o efeito existe).
+    update_general_transaction_in(&db, edit_expense(created.id, account.id, Some(market), 60.0)).await.unwrap();
+    let gone = deleted_category(&db, ws.id).await;
+    let rows_before = all_general_rows(&db).await;
+
+    let err = update_general_transaction_in(&db, edit_expense(created.id, account.id, Some(gone), 99.0))
+        .await
+        .expect_err("categoria apagada");
+
+    assert_eq!(err.to_string(), CATEGORY_GONE);
+    assert_eq!(all_general_rows(&db).await, rows_before);
+    assert!(close(rows_before[0].valor, 60.0) && rows_before[0].category_id == Some(market));
+}
+
+#[tokio::test]
+async fn updating_a_transaction_to_a_category_of_another_workspace_is_refused_and_nothing_changes() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let other_ws = workspace(&db, "Work").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    let theirs = insert_category(&db, other_ws.id, "Mercado").await;
+    let created = create_general_transaction_in(&db, create_expense(ws.id, account.id, Some(market), 50.0)).await.unwrap();
+    update_general_transaction_in(&db, edit_expense(created.id, account.id, Some(market), 60.0)).await.unwrap();
+    let rows_before = all_general_rows(&db).await;
+
+    let err = update_general_transaction_in(&db, edit_expense(created.id, account.id, Some(theirs), 99.0))
+        .await
+        .expect_err("categoria de outro workspace");
+
+    assert_eq!(err.to_string(), CATEGORY_OTHER_WORKSPACE);
+    assert_eq!(all_general_rows(&db).await, rows_before);
+}
+
+#[tokio::test]
+async fn a_legacy_transaction_with_a_dead_category_stays_editable_while_the_category_does_not_change() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    let created = create_general_transaction_in(&db, create_expense(ws.id, account.id, Some(market), 50.0)).await.unwrap();
+    // Dado de uma base antiga (antes do P29): a categoria some e o id fica órfão na linha.
+    crate::entity::general_transaction_category::Entity::delete_by_id(market).exec(&db).await.unwrap();
+    assert_eq!(rows_in(&all_general_rows(&db).await, market), 1);
+
+    let updated = update_general_transaction_in(&db, edit_expense(created.id, account.id, Some(market), 99.0)).await.unwrap();
+
+    assert!(close(updated.valor, 99.0));
+    assert_eq!(updated.category_id, Some(market), "a edição não mexeu na categoria");
+}
+
+#[tokio::test]
+async fn updating_a_transaction_to_another_own_category_or_to_none_is_accepted() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    let leisure = insert_category(&db, ws.id, "Lazer").await;
+    let created = create_general_transaction_in(&db, create_expense(ws.id, account.id, Some(market), 50.0)).await.unwrap();
+
+    // Trocar por outra categoria do próprio workspace e depois limpar são trocas válidas: a checagem não pode
+    // recusar toda troca (uma regra "só confere quando muda" que recusasse sempre passaria nos testes de recusa).
+    let moved = update_general_transaction_in(&db, edit_expense(created.id, account.id, Some(leisure), 50.0)).await.unwrap();
+    assert_eq!(moved.category_id, Some(leisure));
+    let cleared = update_general_transaction_in(&db, edit_expense(created.id, account.id, None, 50.0)).await.unwrap();
+    assert_eq!(cleared.category_id, None);
+}
+
+#[tokio::test]
+async fn a_legacy_transaction_can_clear_a_dead_category_but_not_move_to_another_dead_one() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    let created = create_general_transaction_in(&db, create_expense(ws.id, account.id, Some(market), 50.0)).await.unwrap();
+    // Dado de uma base antiga (antes do P29): a categoria some e o id fica órfão na linha.
+    crate::entity::general_transaction_category::Entity::delete_by_id(market).exec(&db).await.unwrap();
+    let other_dead = deleted_category(&db, ws.id).await;
+    assert_ne!(other_dead, market);
+    let rows_before = all_general_rows(&db).await;
+
+    let err = update_general_transaction_in(&db, edit_expense(created.id, account.id, Some(other_dead), 50.0))
+        .await
+        .expect_err("outra categoria apagada");
+    assert_eq!(err.to_string(), CATEGORY_GONE);
+    assert_eq!(all_general_rows(&db).await, rows_before);
+
+    // Limpar a categoria órfã é permitido (sai do estado ruim).
+    let cleared = update_general_transaction_in(&db, edit_expense(created.id, account.id, None, 50.0)).await.unwrap();
+    assert_eq!(cleared.category_id, None);
+}
+
+#[tokio::test]
+async fn confirming_a_statement_item_in_a_deleted_category_is_refused_and_the_item_stays_pending() {
+    use crate::importacao::statement_io::{
+        confirm_statement_pending_in, list_statement_pending_in, parse_inter_csv, stage_statement_parsed,
+    };
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let checking = crate::test_support::bank_account(&db, ws.id, "Checking").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    stage_statement_parsed(&db, ws.id, checking.id, None, false, "inter_csv", parse_inter_csv(STATEMENT_CSV))
+        .await
+        .unwrap();
+    let pending = list_statement_pending_in(&db, ws.id).await.unwrap();
+    assert_eq!(pending.len(), 2);
+    // Uma aprovação válida primeiro, com a categoria que existe (o efeito existe).
+    let mut first = edited_from(&pending[0]);
+    first.category_id = Some(market);
+    confirm_statement_pending_in(&db, ws.id, pending[0].id, first).await.unwrap();
+    let gone = deleted_category(&db, ws.id).await;
+    let mut second = edited_from(&pending[1]);
+    second.category_id = Some(gone);
+
+    let err = confirm_statement_pending_in(&db, ws.id, pending[1].id, second).await.expect_err("categoria apagada");
+
+    assert_eq!(err.to_string(), CATEGORY_GONE);
+    assert_eq!(list_statement_pending_in(&db, ws.id).await.unwrap().len(), 1, "o item devia continuar pendente");
+    assert_eq!(all_general_rows(&db).await.len(), 1, "a recusa gravou uma linha");
+}
+
+// ---------------------------------------------------------------------------
 // Nome de categoria único por workspace (P24)
 // ---------------------------------------------------------------------------
 
