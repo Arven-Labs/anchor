@@ -259,14 +259,7 @@ pub async fn create_transfer_in(
             return Err(AppError::InvalidInput("fx_reference must be positive".to_string()));
         }
     }
-    for cost in &request.costs {
-        if !matches!(cost.kind.as_str(), COST_IOF | COST_FEE) {
-            return Err(AppError::InvalidInput(format!("unknown cost kind '{}'", cost.kind)));
-        }
-        if !cost.valor.is_finite() || cost.valor <= 0.0 {
-            return Err(AppError::InvalidInput("cost valor must be positive".to_string()));
-        }
-    }
+    validate_costs(&request.costs)?;
 
     let txn = db.begin().await?;
     let from = ensure_account_in_workspace(&txn, request.from_account_id, request.workspace_id).await?;
@@ -305,18 +298,7 @@ pub async fn create_transfer_in(
 
     // Cada custo é uma despesa na conta de origem presa à transferência pelo `transfer_id`: apagar
     // qualquer perna apaga o custo junto, e o saldo e o orçamento já tratam `despesa` como débito.
-    for cost in &request.costs {
-        let category_id = if cost.kind == COST_IOF {
-            ensure_taxes_category(&txn, request.workspace_id).await?
-        } else {
-            ensure_fees_category(&txn, request.workspace_id).await?
-        };
-        let mut row = leg(from.id, DESPESA, cost.valor);
-        row.category_id = Set(Some(category_id));
-        row.notes = Set(cost.notes.clone());
-        row.transfer_id = Set(Some(transfer_id));
-        row.insert(&txn).await?;
-    }
+    insert_costs(&txn, request.workspace_id, from.id, &request.transaction_date, transfer_id, &request.costs).await?;
     txn.commit().await?;
 
     let same_currency = from.currency == to.currency;
@@ -326,6 +308,119 @@ pub async fn create_transfer_in(
         from_currency: from.currency,
         to_currency: to.currency,
     })
+}
+
+#[derive(Deserialize)]
+pub struct UpdateTransferCostsRequest {
+    pub workspace_id: i32,
+    /// O id da perna de saída (o `transfer_id` das duas pernas e dos custos).
+    pub transfer_id: i32,
+    /// O conjunto **inteiro** de custos: substitui o que a transferência tinha. Vazio remove todos.
+    pub costs: Vec<TransferCost>,
+}
+
+#[tauri::command]
+pub async fn update_transfer_costs(
+    db: tauri::State<'_, DatabaseConnection>,
+    request: UpdateTransferCostsRequest,
+) -> Result<(), AppError> {
+    update_transfer_costs_in(db.inner(), request).await
+}
+
+/// Troca os custos de uma transferência pelos informados (ADR 0008). As pernas não são tocadas. Tudo numa
+/// transação: qualquer recusa desfaz tudo, inclusive uma categoria Taxes/Fees criada no caminho.
+pub async fn update_transfer_costs_in(
+    db: &DatabaseConnection,
+    request: UpdateTransferCostsRequest,
+) -> Result<(), AppError> {
+    validate_costs(&request.costs)?;
+
+    let txn = db.begin().await?;
+    // O id da transferência é o da perna de saída; um id de outro workspace, de outra perna, de um custo ou de um
+    // lançamento comum não casa e é "não encontrado".
+    let out = general_transaction::Entity::find_by_id(request.transfer_id)
+        .filter(general_transaction::Column::WorkspaceId.eq(request.workspace_id))
+        .filter(general_transaction::Column::TransactionType.eq(TRANSFER_OUT))
+        .filter(general_transaction::Column::TransferId.eq(request.transfer_id))
+        .one(&txn)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("transfer {}", request.transfer_id)))?;
+
+    let existing = general_transaction::Entity::find()
+        .filter(general_transaction::Column::TransferId.eq(out.id))
+        .filter(general_transaction::Column::TransactionType.eq(DESPESA))
+        .all(&txn)
+        .await?;
+    // O tipo do custo (IOF ou tarifa) só existe como categoria, achada pelo nome. Uma linha fora de Taxes e Fees
+    // (renomeada, apagada, sem categoria) não se reconhece: recusar é melhor que apagar sem saber o que era.
+    if !existing.is_empty() {
+        let known = [
+            ensure_taxes_category(&txn, out.workspace_id).await?,
+            ensure_fees_category(&txn, out.workspace_id).await?,
+        ];
+        if existing.iter().any(|row| !row.category_id.is_some_and(|id| known.contains(&id))) {
+            txn.rollback().await?;
+            return Err(AppError::InvalidInput(
+                "a cost of this transfer is not in the Taxes or Fees category: delete the transfer and create it again"
+                    .to_string(),
+            ));
+        }
+    }
+
+    general_transaction::Entity::delete_many()
+        .filter(general_transaction::Column::TransferId.eq(out.id))
+        .filter(general_transaction::Column::TransactionType.eq(DESPESA))
+        .exec(&txn)
+        .await?;
+    insert_costs(&txn, out.workspace_id, out.bank_account_id, &out.transaction_date, out.id, &request.costs).await?;
+    txn.commit().await?;
+    Ok(())
+}
+
+fn validate_costs(costs: &[TransferCost]) -> Result<(), AppError> {
+    for cost in costs {
+        if !matches!(cost.kind.as_str(), COST_IOF | COST_FEE) {
+            return Err(AppError::InvalidInput(format!("unknown cost kind '{}'", cost.kind)));
+        }
+        if !cost.valor.is_finite() || cost.valor <= 0.0 {
+            return Err(AppError::InvalidInput("cost valor must be positive".to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// Grava cada custo como uma despesa na conta de origem, na data da perna de saída, presa à transferência pelo
+/// `transfer_id` (Taxes para o IOF, Fees para tarifa e remessa). Comum ao criar e ao editar.
+async fn insert_costs<C: ConnectionTrait>(
+    db: &C,
+    workspace_id: i32,
+    account_id: i32,
+    date: &str,
+    transfer_id: i32,
+    costs: &[TransferCost],
+) -> Result<(), AppError> {
+    for cost in costs {
+        let category_id = if cost.kind == COST_IOF {
+            ensure_taxes_category(db, workspace_id).await?
+        } else {
+            ensure_fees_category(db, workspace_id).await?
+        };
+        general_transaction::ActiveModel {
+            workspace_id: Set(workspace_id),
+            bank_account_id: Set(account_id),
+            transaction_type: Set(DESPESA.to_string()),
+            category_id: Set(Some(category_id)),
+            valor: Set(cost.valor),
+            transaction_date: Set(date.to_string()),
+            notes: Set(cost.notes.clone()),
+            transfer_id: Set(Some(transfer_id)),
+            created_at: Set(chrono::Utc::now().to_rfc3339()),
+            ..Default::default()
+        }
+        .insert(db)
+        .await?;
+    }
+    Ok(())
 }
 
 /// Distância máxima, em dias, entre a data da transferência e o ponto do histórico que serve de

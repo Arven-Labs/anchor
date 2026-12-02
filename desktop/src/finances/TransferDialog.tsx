@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import type { AppError } from "../types";
 import type { BankAccountView } from "./types";
 import { transferSpread } from "./transferSpread";
+import TransferCostsEditor, { type CostDraft, type CostKind } from "./TransferCostsEditor";
 import {
   Dialog,
   DialogContent,
@@ -31,18 +32,6 @@ type TransferResult = {
   to_currency: string;
   effective_rate: number | null;
 };
-
-// Custos digitados (IOF, tarifa, remessa): debitados da conta de origem, na moeda dela, além do
-// valor enviado. Se o extrato já embute a tarifa no valor recebido, não digite de novo.
-type CostKind = "iof" | "fee";
-
-// `rate` é a taxa de IOF em % digitada pelo usuário, só para sugerir o valor; não é enviada ao backend.
-type CostDraft = { kind: CostKind; valor: string; rate: string };
-
-// Sugestão de IOF: valor enviado × taxa ÷ 100, arredondado ao centavo. O app não afirma alíquota nenhuma.
-function suggestIof(amountSent: number, ratePercent: number): string {
-  return (Math.round(((amountSent * ratePercent) / 100) * 100) / 100).toFixed(2);
-}
 
 type CreateTransferRequest = {
   workspace_id: number;
@@ -128,10 +117,6 @@ function TransferDialog({
       onOpenChange(false);
     },
   });
-
-  function updateCost(index: number, patch: Partial<CostDraft>) {
-    setCosts((current) => current.map((c, i) => (i === index ? { ...c, ...patch } : c)));
-  }
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -247,88 +232,7 @@ function TransferDialog({
             </Field>
           )}
 
-          <div className="flex flex-col gap-2" data-testid="transfer-costs">
-            <p className="text-sm text-muted-foreground">
-              Costs{from ? ` (${from.currency}, charged to the origin account)` : ""}: IOF, fees or
-              remittance. Skip what your statement already shows inside the received amount.
-            </p>
-            {costs.map((cost, index) => (
-              <div key={index} className="flex items-center gap-2">
-                <Select
-                  value={cost.kind}
-                  onValueChange={(value) => updateCost(index, { kind: value as CostKind })}
-                >
-                  <SelectTrigger className="w-40" data-testid={`transfer-cost-kind-${index}`}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="iof">IOF</SelectItem>
-                    <SelectItem value="fee">Fee / remittance</SelectItem>
-                  </SelectContent>
-                </Select>
-                {cost.kind === "iof" && (
-                  <>
-                    <Input
-                      type="number"
-                      step="any"
-                      min="0"
-                      className="w-28"
-                      placeholder="IOF rate (%)"
-                      data-testid={`transfer-cost-rate-${index}`}
-                      value={cost.rate}
-                      onChange={(e) => updateCost(index, { rate: e.currentTarget.value })}
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      data-testid={`transfer-cost-calc-${index}`}
-                      disabled={!(out > 0) || !(Number(cost.rate) > 0)}
-                      onClick={() =>
-                        updateCost(index, { valor: suggestIof(out, Number(cost.rate)) })
-                      }
-                    >
-                      Calculate
-                    </Button>
-                  </>
-                )}
-                <Input
-                  required
-                  type="number"
-                  step="any"
-                  min="0"
-                  placeholder="Amount"
-                  data-testid={`transfer-cost-valor-${index}`}
-                  value={cost.valor}
-                  onChange={(e) => updateCost(index, { valor: e.currentTarget.value })}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  data-testid={`transfer-cost-remove-${index}`}
-                  onClick={() => setCosts((current) => current.filter((_, i) => i !== index))}
-                >
-                  Remove
-                </Button>
-              </div>
-            ))}
-            {from !== undefined && from.currency !== "BRL" && costs.some((c) => c.kind === "iof") && (
-              <p className="text-xs text-muted-foreground" data-testid="transfer-iof-base-hint">
-                The suggestion uses the amount sent ({from.currency}). IOF applies to the value of
-                the exchange in BRL, so adjust the amount if your statement differs.
-              </p>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              className="w-fit"
-              data-testid="transfer-cost-add"
-              onClick={() =>
-                setCosts((current) => [...current, { kind: "iof", valor: "", rate: "" }])
-              }
-            >
-              Add cost
-            </Button>
-          </div>
+          <TransferCostsEditor costs={costs} onChange={setCosts} currency={from?.currency} amountSent={out} />
 
           {spread !== null && from && (
             <div className="flex flex-col gap-1 text-sm" data-testid="transfer-spread-box">

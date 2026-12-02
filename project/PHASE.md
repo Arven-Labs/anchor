@@ -1912,7 +1912,7 @@ e `transferencia_entrada` (soma ao destino, na moeda dela), ligadas por `transfe
 `create_transfer` valida contas distintas do mesmo workspace, valores positivos e, na mesma moeda, entrada igual à
 saída; entre moedas diferentes o usuário digita o que saiu e o que chegou (decisão do dono do projeto) e a taxa
 efetiva é derivada. Apagar uma perna apaga a outra; apagar uma conta apaga as pernas das transferências dela (e a
-oposta); a transferência não se edita (exclui e recria). Não entra em receita nem em gasto de categoria. Na lista as
+oposta); a transferência não se edita (exclui e recria; **exceção só para os custos, Sessão 428, ADR 0008**: `update_transfer_costs` troca o conjunto de custos e as pernas seguem sem edição). Não entra em receita nem em gasto de categoria. Na lista as
 duas pernas viram uma linha "Transfer"; `TransferDialog` mostra a taxa ao vivo.
 
 **Moeda pela edição da conta (Sessão 126)**: `BankAccountView.in_use` (lançamento, dívida, empréstimo ou baixa)

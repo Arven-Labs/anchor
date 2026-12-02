@@ -21,6 +21,13 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
   // deixa o diálogo aberto, o `transfer-new` do próximo fica atrás dele e a falha vira cascata (PR #254: só a 1ª
   // falha de cada rodada era atribuível). Se o teste já fechou o diálogo (transferência gravada), não há o que fazer.
   afterEach(async () => {
+    // O diálogo de editar os custos (ADR 0008) tem o mesmo problema: se o teste falhou com ele aberto, fecha.
+    if ((await elementsOf('[data-testid="transfer-costs-submit"]')).length > 0) {
+      await browser.keys("Escape");
+      await browser.waitUntil(async () => (await elementsOf('[data-testid="transfer-costs-submit"]')).length === 0, {
+        timeoutMsg: "o diálogo de editar custos deveria fechar com Escape ao fim do teste",
+      });
+    }
     if ((await elementsOf('[data-testid="transfer-amount-out"]')).length === 0) return;
     await browser.keys("Escape");
     await browser.waitUntil(async () => (await elementsOf('[data-testid="transfer-amount-out"]')).length === 0, {
@@ -397,7 +404,8 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
 
   // O usuário digita a referência numa transferência entre moedas e depois troca o destino por uma conta na mesma
   // moeda: o campo some, mas o valor digitado continua no estado. O backend recusa referência em mesma moeda, então o
-  // diálogo não pode enviá-la. Cria uma 3ª conta (BRL), por isso é o último teste do arquivo.
+  // diálogo não pode enviá-la. Cria uma 3ª conta (BRL), por isso vem depois dos testes que contam contas e só os
+  // testes que usam essa 3ª conta (Itaú) vêm depois dele.
   it("trocar o destino para uma conta na mesma moeda grava a transferência sem a referência digitada", async () => {
     await byId("finances-tab-accounts").click();
     await byId("account-new").click();
@@ -428,4 +436,80 @@ describe("Anchor — moeda por conta, de ponta a ponta", () => {
     // E nenhuma referência ficou gravada nela: a lista tem os mesmos spreads de antes.
     expect((await spreadTexts()).length).toBe(spreadsBefore);
   });
+
+  // Editar o custo de uma transferência já feita (ADR 0008). O teste cria a sua transferência (10 BRL de Nubank para
+  // Itaú, mesma moeda) com IOF 2 e tarifa 3 e acha a linha pelo valor "10.00 BRL", que nenhum outro teste usa.
+  // Vem por último: precisa da conta Itaú criada no teste anterior.
+  it("Edit costs troca os custos sem apagar a transferência e a linha mostra o novo total", async () => {
+    // Sem Taxes e Fees na hora de criar: o backend as cria junto com a transferência, e a tela precisa reler a
+    // lista de categorias (a que ela tem em cache é a de antes) para reconhecer o tipo dos custos. Sem isso o
+    // "Edit costs" ficaria desabilitado com um aviso falso (auditoria do #362, I-1).
+    sql("UPDATE general_transaction_categories SET nome = 'Old ' || nome WHERE nome IN ('Taxes', 'Fees')");
+    await byId("finances-tab-transactions").click();
+    await openCleanTransferDialog();
+    await pickOption(byId("transfer-from"), "Nubank (Me) · BRL");
+    await pickOption(byId("transfer-to"), "Itaú (Me) · BRL");
+    await byId("transfer-amount-out").setValue("10");
+    await byId("transfer-cost-add").click();
+    await byId("transfer-cost-valor-0").setValue("2");
+    await byId("transfer-cost-add").click();
+    await pickOption(byId("transfer-cost-kind-1"), "Fee / remittance");
+    await byId("transfer-cost-valor-1").setValue("3");
+    await byId("transfer-submit").click();
+
+    await waitForCostsTotal("10.00 BRL", "5.00 BRL", "a transferência deveria ser gravada com custos de 2 + 3");
+
+    const editButton = (await transferRowByValue("10.00 BRL")).$('[data-testid="transfer-edit-costs"]');
+    await browser.waitUntil(async () => await editButton.isEnabled(), {
+      timeout: 15_000,
+      timeoutMsg: "o Edit costs deveria habilitar quando as categorias novas (Taxes e Fees) chegam à lista",
+    });
+    await editButton.click();
+    // O diálogo abre com os custos de hoje, na ordem em que foram gravados.
+    expect(await byId("transfer-cost-valor-0").getValue()).toBe("2");
+    expect(await byId("transfer-cost-valor-1").getValue()).toBe("3");
+    // E o tipo de cada um vem da categoria (Taxes = IOF, Fees = tarifa), não só o valor.
+    expect(await textOf(byId("transfer-cost-kind-0"))).toBe("IOF");
+    expect(await textOf(byId("transfer-cost-kind-1"))).toBe("Fee / remittance");
+    await byId("transfer-cost-valor-0").setValue("4.5");
+    await byId("transfer-cost-remove-1").click();
+    await byId("transfer-costs-submit").click();
+
+    await browser.waitUntil(async () => (await elementsOf('[data-testid="transfer-costs-submit"]')).length === 0, {
+      timeoutMsg: "o diálogo de editar custos deveria fechar depois de salvar",
+    });
+    await waitForCostsTotal("10.00 BRL", "4.50 BRL", "a linha deveria mostrar o novo total (só o IOF de 4,50)");
+
+    // No banco: um custo só (4.5) e as duas pernas de 10 continuam; nada foi apagado junto.
+    const saida = "(SELECT id FROM general_transactions WHERE transaction_type = 'transferencia_saida' AND valor = 10)";
+    expect(sql(`SELECT group_concat(valor) FROM general_transactions WHERE transaction_type = 'despesa' AND transfer_id = ${saida}`)).toBe("4.5");
+    expect(sql("SELECT count(*) FROM general_transactions WHERE transaction_type LIKE 'transferencia_%' AND valor = 10")).toBe("2");
+    // O que ficou é o IOF: continua na categoria Taxes (o tipo não vira tarifa na ida e volta pela tela).
+    expect(
+      sql(
+        `SELECT c.nome FROM general_transactions g JOIN general_transaction_categories c ON c.id = g.category_id WHERE g.transaction_type = 'despesa' AND g.transfer_id = ${saida}`,
+      ),
+    ).toBe("Taxes");
+  });
 });
+
+// A linha "Transfer" cujo valor mostrado é exatamente `value` (ex.: "10.00 BRL"), ou `undefined`.
+async function transferRowByValue(value) {
+  for (const row of await elementsOf('[data-testid="transfer-row"]')) {
+    const shown = row.$('[data-testid="transfer-value"]');
+    if ((await shown.isExisting()) && (await textOf(shown)) === value) return row;
+  }
+  return undefined;
+}
+
+async function waitForCostsTotal(value, expectedTotal, message) {
+  await browser.waitUntil(
+    async () => {
+      const row = await transferRowByValue(value);
+      if (row === undefined) return false;
+      const total = row.$('[data-testid="transfer-costs-total"]');
+      return (await total.isExisting()) && (await textOf(total)).includes(expectedTotal);
+    },
+    { timeout: 15_000, timeoutMsg: message },
+  );
+}
