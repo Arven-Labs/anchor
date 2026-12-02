@@ -16,7 +16,7 @@ pub const CURE_SQL: &str = "UPDATE general_transactions SET category_id = NULL \
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager.get_connection().execute_unprepared(CURE_SQL).await?;
+        manager.get_connection().execute_unprepared("SELECT 1").await?;
         Ok(())
     }
 
