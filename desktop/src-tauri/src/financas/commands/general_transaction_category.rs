@@ -75,15 +75,12 @@ pub(crate) async fn ensure_category_in_workspace<C: sea_orm::ConnectionTrait>(
     let Some(category_id) = category_id else {
         return Ok(());
     };
-    let category = general_transaction_category::Entity::find_by_id(category_id)
+    let Some(category) = general_transaction_category::Entity::find_by_id(category_id)
         .one(db)
         .await?
-        .ok_or_else(|| {
-            AppError::InvalidInput(
-                "the category does not exist (it may have been deleted): choose another category, or leave it blank"
-                    .to_string(),
-            )
-        })?;
+    else {
+        return Ok(());
+    };
     if category.workspace_id != workspace_id {
         return Err(AppError::InvalidInput("the category belongs to another workspace".to_string()));
     }
