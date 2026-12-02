@@ -43,7 +43,10 @@ use crate::financas::commands::general_transaction::{
     create_transfer_in, delete_general_transaction_in, update_general_transaction_in, update_transfer_costs_in,
     CreateTransferRequest, TransferCost, UpdateGeneralTransactionRequest, UpdateTransferCostsRequest,
 };
-use crate::financas::commands::general_transaction_category::list_categories_view;
+use crate::financas::commands::general_transaction_category::{
+    create_category_in, ensure_taxes_category, list_categories_view, update_category_in,
+    CreateGeneralTransactionCategoryRequest, UpdateGeneralTransactionCategoryRequest,
+};
 use crate::test_support::{
     asset, asset_in, bank_account, bank_account_in, cash_in, memory_db, portfolio, trade, workspace,
 };
@@ -2215,8 +2218,8 @@ async fn a_cost_in_a_renamed_or_missing_category_refuses_the_edit_and_keeps_ever
     }
 }
 
-/// Cria uma categoria direto no banco (o comando de criar não tem unique em (workspace, nome): é o caminho
-/// que o usuário tem para deixar duas categorias com o mesmo nome).
+/// Cria uma categoria direto no banco, sem passar pelo comando de criar (que desde o P24 recusa nome repetido):
+/// simula uma duplicata já gravada (base antiga, arquivo de workspace importado que já a trazia).
 async fn insert_category(db: &sea_orm::DatabaseConnection, workspace_id: i32, nome: &str) -> i32 {
     use sea_orm::{ActiveModelTrait, Set};
     crate::entity::general_transaction_category::ActiveModel {
@@ -2416,6 +2419,146 @@ async fn a_cost_in_the_taxes_of_another_workspace_is_not_recognized_and_nothing_
     assert_eq!(all_general_rows(&db).await, rows_before);
     assert_eq!(category_names(&db).await, categories_before);
     assert_eq!(cost_rows(&db, transfer_b).await.len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Nome de categoria único por workspace (P24)
+// ---------------------------------------------------------------------------
+
+fn new_category(workspace_id: i32, nome: &str, limite_mensal: Option<f64>) -> CreateGeneralTransactionCategoryRequest {
+    CreateGeneralTransactionCategoryRequest { workspace_id, nome: nome.to_string(), limite_mensal }
+}
+
+fn rename_category(id: i32, nome: &str, limite_mensal: Option<f64>) -> UpdateGeneralTransactionCategoryRequest {
+    UpdateGeneralTransactionCategoryRequest {
+        general_transaction_category_id: id,
+        nome: nome.to_string(),
+        limite_mensal,
+    }
+}
+
+/// `(id, nome, limite_mensal)` das categorias do workspace, em ordem de id.
+async fn categories_of(db: &sea_orm::DatabaseConnection, workspace_id: i32) -> Vec<(i32, String, Option<f64>)> {
+    let mut rows: Vec<_> = crate::entity::general_transaction_category::Entity::find()
+        .filter(crate::entity::general_transaction_category::Column::WorkspaceId.eq(workspace_id))
+        .all(db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.id, c.nome, c.limite_mensal))
+        .collect();
+    rows.sort_by_key(|r| r.0);
+    rows
+}
+
+/// O texto interno da recusa de nome repetido (`AppError::InvalidInput`); a tela o mostra com o prefixo
+/// "invalid input: ".
+fn name_already_used(nome: &str) -> String {
+    format!("a category named '{nome}' already exists in this workspace: choose another name, or rename the other one")
+}
+
+#[tokio::test]
+async fn a_category_name_already_used_in_the_workspace_is_refused_on_create() {
+    let db = memory_db().await;
+    let home = workspace(&db, "Home").await;
+    let work = workspace(&db, "Work").await;
+    // Estado de partida vindo de uma criação válida (o efeito existe).
+    let first = create_category_in(&db, new_category(home.id, "Mercado", Some(500.0))).await.unwrap();
+    let before = vec![(first.id, "Mercado".to_string(), Some(500.0))];
+    assert_eq!(categories_of(&db, home.id).await, before);
+
+    let err = create_category_in(&db, new_category(home.id, "Mercado", Some(100.0))).await.expect_err("nome repetido");
+
+    let expected = name_already_used("Mercado");
+    assert!(matches!(&err, AppError::InvalidInput(m) if *m == expected), "{err:?}");
+    assert_eq!(categories_of(&db, home.id).await, before);
+
+    // O que continua aceito: o mesmo nome em outro workspace e outra grafia. A comparação exata é decisão do dono
+    // (P24, Sessão 430), a mesma do `ensure_category` e do `costKindOf` da tela: "Mercado " (com espaço) e "mercado"
+    // são categorias diferentes, ainda que pareçam iguais na lista. Os falhos são coletados para o log dizer quais
+    // casos caíram.
+    let mut failures = Vec::new();
+    for (workspace_id, nome) in [(work.id, "Mercado"), (home.id, "mercado"), (home.id, "Mercado ")] {
+        if let Err(err) = create_category_in(&db, new_category(workspace_id, nome, None)).await {
+            failures.push(format!("{nome:?} no workspace {workspace_id}: {err:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "criações que deviam passar: {failures:?}");
+}
+
+#[tokio::test]
+async fn renaming_to_a_name_used_by_another_category_is_refused_and_nothing_changes() {
+    let db = memory_db().await;
+    let home = workspace(&db, "Home").await;
+    let work = workspace(&db, "Work").await;
+    let mercado = create_category_in(&db, new_category(home.id, "Mercado", Some(500.0))).await.unwrap();
+    let lazer = create_category_in(&db, new_category(home.id, "Lazer", Some(200.0))).await.unwrap();
+    create_category_in(&db, new_category(work.id, "Casa", None)).await.unwrap();
+    // Uma renomeação válida primeiro, para o efeito existir.
+    update_category_in(&db, rename_category(lazer.id, "Diversão", Some(250.0))).await.unwrap();
+    let before = vec![
+        (mercado.id, "Mercado".to_string(), Some(500.0)),
+        (lazer.id, "Diversão".to_string(), Some(250.0)),
+    ];
+    assert_eq!(categories_of(&db, home.id).await, before);
+
+    let err = update_category_in(&db, rename_category(lazer.id, "Mercado", Some(999.0)))
+        .await
+        .expect_err("nome de outra categoria");
+
+    let expected = name_already_used("Mercado");
+    assert!(matches!(&err, AppError::InvalidInput(m) if *m == expected), "{err:?}");
+    assert_eq!(categories_of(&db, home.id).await, before, "nem o nome nem o limite (999) podem ter mudado");
+
+    // Continua aceito: o mesmo nome com outro limite e o nome de uma categoria de outro workspace.
+    update_category_in(&db, rename_category(mercado.id, "Mercado", Some(600.0))).await.unwrap();
+    update_category_in(&db, rename_category(lazer.id, "Casa", Some(250.0))).await.unwrap();
+    assert_eq!(
+        categories_of(&db, home.id).await,
+        vec![(mercado.id, "Mercado".to_string(), Some(600.0)), (lazer.id, "Casa".to_string(), Some(250.0))]
+    );
+}
+
+#[tokio::test]
+async fn a_category_that_is_already_a_duplicate_keeps_its_limit_editable_and_can_be_renamed_out() {
+    let db = memory_db().await;
+    let home = workspace(&db, "Home").await;
+    // Duplicata herdada de uma base antiga: criada direto, porque o comando agora a recusa.
+    let old = insert_category(&db, home.id, "Taxes").await;
+    let new = insert_category(&db, home.id, "Taxes").await;
+    assert!(old < new);
+
+    // Só o limite muda: o nome é o mesmo, então não há nome novo para recusar.
+    let updated = update_category_in(&db, rename_category(new, "Taxes", Some(50.0))).await.unwrap();
+    assert_eq!(updated.limite_mensal, Some(50.0));
+    // Sair da duplicata pelo nome é o caminho que a tela oferece.
+    update_category_in(&db, rename_category(new, "Impostos", Some(50.0))).await.unwrap();
+    assert_eq!(
+        categories_of(&db, home.id).await,
+        vec![(old, "Taxes".to_string(), None), (new, "Impostos".to_string(), Some(50.0))]
+    );
+}
+
+#[tokio::test]
+async fn ensure_taxes_returns_the_oldest_category_and_a_new_cost_lands_in_it() {
+    // Guarda de contrato: sem `ORDER BY` o SQLite provavelmente já devolve a de menor rowid (no #381 o caso "Taxes
+    // mais antiga" passou antes da correção), então este teste provavelmente passa também sem o `order_by_asc`
+    // (a mutação que o remove mede isso); ele pega uma ordem trocada, como `order_by_desc`.
+    let db = memory_db().await;
+    let (ws, _a, _b, transfer_id) = transfer_with_costs(&db, vec![cost("iof", 3.0)]).await;
+    let oldest = taxes_category_of(&db, ws).await;
+    let newest = insert_category(&db, ws, "Taxes").await;
+    assert!(oldest < newest);
+    // O custo que já existe passa para a Taxes mais nova: o custo novo tem de ir para a mais antiga mesmo assim.
+    let row = cost_rows(&db, transfer_id).await.remove(0);
+    set_row_category(&db, row, newest).await;
+
+    update_transfer_costs_in(&db, edit_costs(ws, transfer_id, vec![cost("iof", 5.0)])).await.unwrap();
+
+    let rows = cost_rows(&db, transfer_id).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].category_id, Some(oldest));
+    assert_eq!(ensure_taxes_category(&db, ws).await.unwrap(), oldest);
 }
 
 #[tokio::test]

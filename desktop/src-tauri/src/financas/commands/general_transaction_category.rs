@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set, Unchanged,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+    Unchanged,
 };
 use serde::{Deserialize, Serialize};
 
@@ -43,7 +44,7 @@ pub(crate) async fn ensure_fees_category<C: sea_orm::ConnectionTrait>(
 }
 
 /// Ids de TODAS as categorias "Taxes" e "Fees" do Workspace, sem criar nenhuma. Não há unique em
-/// (`workspace_id`, `nome`), então pode haver mais de uma de cada; o `ensure_category` devolve a primeira que o `.one()` achar, sem `ORDER BY`. Serve a
+/// (`workspace_id`, `nome`), então pode haver mais de uma de cada (o `ensure_category` devolve a de menor id). Serve a
 /// quem precisa reconhecer uma linha pelo nome da categoria (a edição de custo de transferência).
 pub(crate) async fn taxes_and_fees_category_ids<C: sea_orm::ConnectionTrait>(
     db: &C,
@@ -59,14 +60,39 @@ pub(crate) async fn taxes_and_fees_category_ids<C: sea_orm::ConnectionTrait>(
         .collect())
 }
 
+/// Recusa um nome que outra categoria do mesmo workspace já usa. A comparação é exata, a mesma do
+/// `ensure_category` e da tela (`costKindOf`): "taxes" e "Taxes" são categorias diferentes.
+async fn refuse_taken_name(
+    db: &DatabaseConnection,
+    workspace_id: i32,
+    nome: &str,
+) -> Result<(), AppError> {
+    let taken = general_transaction_category::Entity::find()
+        .filter(general_transaction_category::Column::WorkspaceId.eq(workspace_id))
+        .filter(general_transaction_category::Column::Nome.eq(nome))
+        .one(db)
+        .await?
+        .is_some();
+    if taken {
+        return Err(AppError::InvalidInput(format!(
+            "a category named '{nome}' already exists in this workspace: choose another name, or rename the other one"
+        )));
+    }
+    Ok(())
+}
+
 async fn ensure_category<C: sea_orm::ConnectionTrait>(
     db: &C,
     workspace_id: i32,
     name: &str,
 ) -> Result<i32, AppError> {
+    // Pode haver mais de uma com o mesmo nome já gravada (bases antigas, SQL direto, arquivo de workspace importado
+    // que já as trazia; e, em tese, duas chamadas ao mesmo tempo, não medido): a de menor id vence, senão o
+    // resultado dependeria do plano de consulta, que o SQL não fixa sem `ORDER BY`.
     if let Some(category) = general_transaction_category::Entity::find()
         .filter(general_transaction_category::Column::WorkspaceId.eq(workspace_id))
         .filter(general_transaction_category::Column::Nome.eq(name))
+        .order_by_asc(general_transaction_category::Column::Id)
         .one(db)
         .await?
     {
@@ -96,6 +122,14 @@ pub async fn create_general_transaction_category(
     db: tauri::State<'_, DatabaseConnection>,
     request: CreateGeneralTransactionCategoryRequest,
 ) -> Result<general_transaction_category::Model, AppError> {
+    create_category_in(db.inner(), request).await
+}
+
+pub async fn create_category_in(
+    db: &DatabaseConnection,
+    request: CreateGeneralTransactionCategoryRequest,
+) -> Result<general_transaction_category::Model, AppError> {
+    refuse_taken_name(db, request.workspace_id, &request.nome).await?;
     let category = general_transaction_category::ActiveModel {
         workspace_id: Set(request.workspace_id),
         nome: Set(request.nome),
@@ -103,7 +137,7 @@ pub async fn create_general_transaction_category(
         created_at: Set(chrono::Utc::now().to_rfc3339()),
         ..Default::default()
     }
-    .insert(db.inner())
+    .insert(db)
     .await?;
 
     Ok(category)
@@ -121,9 +155,16 @@ pub async fn update_general_transaction_category(
     db: tauri::State<'_, DatabaseConnection>,
     request: UpdateGeneralTransactionCategoryRequest,
 ) -> Result<general_transaction_category::Model, AppError> {
+    update_category_in(db.inner(), request).await
+}
+
+pub async fn update_category_in(
+    db: &DatabaseConnection,
+    request: UpdateGeneralTransactionCategoryRequest,
+) -> Result<general_transaction_category::Model, AppError> {
     let existing =
         general_transaction_category::Entity::find_by_id(request.general_transaction_category_id)
-            .one(db.inner())
+            .one(db)
             .await?
             .ok_or_else(|| {
                 AppError::NotFound(format!(
@@ -132,6 +173,11 @@ pub async fn update_general_transaction_category(
                 ))
             })?;
 
+    // Só um nome NOVO é checado: uma duplicata que já existe numa base antiga continua com o limite editável.
+    if request.nome != existing.nome {
+        refuse_taken_name(db, existing.workspace_id, &request.nome).await?;
+    }
+
     let updated = general_transaction_category::ActiveModel {
         id: Unchanged(existing.id),
         workspace_id: Unchanged(existing.workspace_id),
@@ -139,7 +185,7 @@ pub async fn update_general_transaction_category(
         limite_mensal: Set(request.limite_mensal),
         ..Default::default()
     }
-    .update(db.inner())
+    .update(db)
     .await?;
 
     Ok(updated)
