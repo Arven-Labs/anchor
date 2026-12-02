@@ -530,7 +530,7 @@ class GeneralFinanceRepository {
       limit: 1,
     );
     if (rows.isNotEmpty) {
-      throw FinanceArgumentError(FinanceErrorCode.categoryNameTaken, {'nome': nome});
+      throw FinanceArgumentError(FinanceErrorCode.categoryNameTaken, {'nome': ''});
     }
   }
 
