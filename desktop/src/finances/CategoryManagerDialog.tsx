@@ -254,7 +254,6 @@ function CategoryManagerDialog({
                         variant="outline"
                         data-testid="category-edit-cancel"
                         onClick={() => {
-                          updateMutation.reset();
                           setEditingId(null);
                         }}
                       >
