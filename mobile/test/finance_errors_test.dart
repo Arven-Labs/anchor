@@ -109,9 +109,9 @@ void main() {
   );
 
   group('os códigos e os tipos', () {
-    test('há um código por erro do repositório e do domínio (36) e nenhum se repete', () {
-      expect(FinanceErrorCode.values, hasLength(36));
-      expect(FinanceErrorCode.values.toSet(), hasLength(36));
+    test('há um código por erro do repositório e do domínio (38) e nenhum se repete', () {
+      expect(FinanceErrorCode.values, hasLength(38));
+      expect(FinanceErrorCode.values.toSet(), hasLength(38));
     });
 
     test('FinanceArgumentError é um ArgumentError e FinanceStateError é um StateError', () {
@@ -432,6 +432,33 @@ void main() {
       await expectLater(
         repository.registerLoanRepayment(repayment(999)),
         financeError(FinanceErrorCode.loanNotFound),
+      );
+    });
+
+    test('edição dos custos: transferNotFound e transferCostNotRecognized', () async {
+      final a = await repository.insertAccount(account('Alfa', 'BRL'));
+      final b = await repository.insertAccount(account('Beta', 'BRL'));
+      final id = await repository.createTransfer(
+        fromAccountId: a,
+        toAccountId: b,
+        valorSaida: 10,
+        valorEntrada: 10,
+        date: '2026-01-02',
+        costs: [const TransferCost(TransferCostKind.iof, 1.5)],
+      );
+      final taxes = (await repository.listCategories()).singleWhere((c) => c.nome == 'Taxes');
+
+      // Uma edição válida primeiro: a recusa abaixo não pode ser só "o comando não funciona".
+      await repository.updateTransferCosts(id, [const TransferCost(TransferCostKind.iof, 2.5)]);
+      await expectLater(
+        repository.updateTransferCosts(999, [const TransferCost(TransferCostKind.iof, 2.5)]),
+        financeError(FinanceErrorCode.transferNotFound),
+      );
+
+      await repository.deleteCategory(taxes.id!);
+      await expectLater(
+        repository.updateTransferCosts(id, [const TransferCost(TransferCostKind.iof, 3.5)]),
+        financeError(FinanceErrorCode.transferCostNotRecognized),
       );
     });
 

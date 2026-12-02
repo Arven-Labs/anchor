@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../domain/general_finance.dart';
 import '../domain/generated_tx_info.dart';
 import '../domain/money_format.dart';
+import '../domain/number_locale.dart' show withDecimalSeparator;
 import '../domain/transfer_spread.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/finance_labels.dart';
@@ -225,6 +226,129 @@ class _FinancasTransactionsScreenState
     await _load();
   }
 
+  /// O valor do custo no campo do diálogo: sem o ".0" que o usuário não digitou (7, não 7.0) e sem
+  /// arredondar (a edição não muda o valor de um custo que o usuário não tocou).
+  String _costAmountText(double valor, String locale) {
+    final text = valor.toString();
+    return withDecimalSeparator(text.endsWith('.0') ? text.substring(0, text.length - 2) : text, locale);
+  }
+
+  /// Edita os custos de uma transferência (ADR 0008): o diálogo abre com os custos que ela já tem
+  /// e o salvar substitui o conjunto inteiro; remover todos os custos grava a lista vazia. As
+  /// pernas não se editam. [out] é a perna de saída, na conta de origem, onde os custos também
+  /// estão. O tipo vem do nome da categoria (Fees é tarifa, o resto aparece como IOF): um custo
+  /// fora de Taxes e Fees é recusado no salvar, com a frase do erro.
+  Future<void> _editCosts(GeneralTransaction out) async {
+    final l = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final current = [
+      for (final t in _transactions)
+        if (t.transferId == out.id && t.type == GeneralTransactionType.despesa) t,
+    ]..sort((a, b) => a.id!.compareTo(b.id!));
+    final kinds = [
+      for (final t in current)
+        _categoryName(t.categoryId) == GeneralFinanceRepository.feesCategoryName
+            ? TransferCostKind.fee
+            : TransferCostKind.iof,
+    ];
+    final controllers = [
+      for (final t in current) TextEditingController(text: _costAmountText(t.valor, l.localeName)),
+    ];
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(l.txEditCostsTitle),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    l.finCostsHeader(_account.currency),
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                ),
+                for (var i = 0; i < kinds.length; i++)
+                  Row(
+                    children: [
+                      DropdownButton<TransferCostKind>(
+                        key: Key('financas-edit-cost-kind-$i'),
+                        value: kinds[i],
+                        items: [
+                          DropdownMenuItem(value: TransferCostKind.iof, child: Text(l.finCostIof)),
+                          DropdownMenuItem(value: TransferCostKind.fee, child: Text(l.finCostFee)),
+                        ],
+                        onChanged: (value) => setDialogState(() => kinds[i] = value ?? kinds[i]),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          key: Key('financas-edit-cost-valor-$i'),
+                          controller: controllers[i],
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          onChanged: (_) => setDialogState(() {}),
+                          decoration: InputDecoration(labelText: l.finAmount(_account.currency)),
+                        ),
+                      ),
+                      IconButton(
+                        key: Key('financas-edit-cost-remove-$i'),
+                        tooltip: l.finCostRemove,
+                        icon: const Icon(Icons.close),
+                        // Sem `dispose()`: o diálogo ainda pode redesenhar o campo na saída.
+                        onPressed: () => setDialogState(() {
+                          kinds.removeAt(i);
+                          controllers.removeAt(i);
+                        }),
+                      ),
+                    ],
+                  ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('financas-edit-cost-add'),
+                    icon: const Icon(Icons.add),
+                    label: Text(l.finCostAdd),
+                    onPressed: () => setDialogState(() {
+                      kinds.add(TransferCostKind.iof);
+                      controllers.add(TextEditingController());
+                    }),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(l.actionCancel),
+            ),
+            FilledButton(
+              // Custo sem valor válido bloqueia o botão (como no diálogo de transferir).
+              onPressed: controllers.every((c) => parseAmount(c.text) != null)
+                  ? () => Navigator.of(context).pop(true)
+                  : null,
+              child: Text(l.actionSave),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true || !mounted) return;
+
+    try {
+      await _repository.updateTransferCosts(out.id!, [
+        for (var i = 0; i < kinds.length; i++) TransferCost(kinds[i], parseAmount(controllers[i].text)!),
+      ]);
+    } on Object catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(financeErrorText(l, e))));
+      return;
+    }
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -295,9 +419,23 @@ class _FinancasTransactionsScreenState
                                 // saem junto com o cadastro que os gerou.
                                 trailing: tx.type.isGenerated
                                     ? null
-                                    : IconButton(
-                                        icon: const Icon(Icons.delete_outline),
-                                        onPressed: () => _delete(tx),
+                                    : Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          // Só a perna de saída: os custos estão na conta de origem
+                                          // e o id da transferência é o dela (ADR 0008).
+                                          if (tx.type == GeneralTransactionType.transferenciaSaida)
+                                            IconButton(
+                                              key: Key('financas-tx-edit-costs-${tx.id}'),
+                                              tooltip: l.txEditCosts,
+                                              icon: const Icon(Icons.edit_outlined),
+                                              onPressed: () => _editCosts(tx),
+                                            ),
+                                          IconButton(
+                                            icon: const Icon(Icons.delete_outline),
+                                            onPressed: () => _delete(tx),
+                                          ),
+                                        ],
                                       ),
                               ),
                             );

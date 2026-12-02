@@ -837,6 +837,12 @@ class AppLocalizationsEn extends AppLocalizations {
       'The other leg of the transfer will also be deleted.';
 
   @override
+  String get txEditCosts => 'Edit costs';
+
+  @override
+  String get txEditCostsTitle => 'Transfer costs';
+
+  @override
   String get txFab => 'Transaction';
 
   @override
@@ -3287,6 +3293,13 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get finErrAttachmentFileRemovalFailed =>
       'An attachment file could not be removed from the device. The thesis was not deleted; try again.';
+
+  @override
+  String get finErrTransferNotFound => 'Transfer not found';
+
+  @override
+  String get finErrTransferCostNotRecognized =>
+      'A cost of this transfer is not in the Taxes or Fees category (it may have been renamed or deleted), so its costs can\'t be edited. If the category was renamed, rename it back to Taxes or Fees. If it was deleted, delete the transfer and create it again.';
 
   @override
   String get portfolioTheses => 'Theses';

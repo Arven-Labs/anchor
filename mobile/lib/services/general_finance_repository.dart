@@ -805,6 +805,98 @@ class GeneralFinanceRepository {
     });
   }
 
+  /// Troca os custos de uma transferência pelos informados (ADR 0008): lista vazia remove todos;
+  /// as pernas (valor, contas, data, referência de câmbio) não são tocadas. [transferId] é o id da
+  /// perna de saída; qualquer outro id (perna de entrada, custo, lançamento comum, inexistente) é
+  /// `transferNotFound`.
+  ///
+  /// Diferenças do `update_transfer_costs_in` do desktop (lido no #362; o #381 muda a busca do
+  /// desktop para só buscar e aceitar todas as categorias com o nome, como aqui): não há
+  /// `workspace_id`; o custo não tem `notes` (`TransferCost` daqui não as leva); e a checagem das
+  /// categorias só BUSCA Taxes/Fees, nunca cria. No #362 o desktop usava `ensure_taxes_category` e
+  /// `ensure_fees_category`, que podem criar (e desfazem na recusa) e reconhecem só a primeira
+  /// Taxes/Fees (`.one()` sem ORDER BY); aqui `_costCategoryIds` aceita todas as categorias com
+  /// o nome.
+  ///
+  /// Os custos novos seguem o `createTransfer`: conta e data da perna de saída, categoria Taxes
+  /// (IOF) ou Fees (tarifa), criada só se faltar e só quando há custo novo para gravar.
+  ///
+  /// O tipo de um custo só existe como o nome da categoria. Se algum custo existente não está em
+  /// uma categoria chamada Taxes ou Fees (renomeada, apagada: `deleteCategory` deixa o lançamento
+  /// sem categoria), o método recusa com `transferCostNotRecognized` e nada muda: substituir
+  /// apagaria sem saber o que era cada linha.
+  ///
+  /// Não há escrita parcial: a ordem é validar, recusar, apagar, gravar, e tudo roda num
+  /// `db.transaction`, cujo rollback desfaz o que já tinha sido escrito se algo lançar no meio
+  /// (por exemplo no `insert`). Essa garantia vem do rollback do sqflite, não só da ordem, e o
+  /// rollback de um erro NO MEIO da escrita não é provado por teste: os testes provam só que as
+  /// recusas (que acontecem antes de qualquer escrita) não mudam nada.
+  Future<void> updateTransferCosts(int transferId, List<TransferCost> costs, {DateTime? now}) async {
+    for (final cost in costs) {
+      if (!cost.valor.isFinite || cost.valor <= 0) {
+        throw FinanceArgumentError(FinanceErrorCode.transferAmountsMustBePositive);
+      }
+    }
+    final db = await AppDatabase.instance();
+    await db.transaction((txn) async {
+      final outRows = await txn.query(
+        'general_transactions',
+        where: 'id = ? AND transaction_type = ? AND transfer_id = ?',
+        whereArgs: [transferId, GeneralTransactionType.transferenciaSaida.value, transferId],
+      );
+      if (outRows.isEmpty) throw FinanceStateError(FinanceErrorCode.transferNotFound);
+      final out = GeneralTransaction.fromMap(outRows.first);
+
+      final existing = await txn.query(
+        'general_transactions',
+        columns: ['category_id'],
+        where: 'transfer_id = ? AND transaction_type = ?',
+        whereArgs: [transferId, GeneralTransactionType.despesa.value],
+      );
+      if (existing.isNotEmpty) {
+        final known = await _costCategoryIds(txn);
+        if (existing.any((row) => !known.contains(row['category_id']))) {
+          throw FinanceStateError(FinanceErrorCode.transferCostNotRecognized);
+        }
+      }
+
+      await txn.delete(
+        'general_transactions',
+        where: 'transfer_id = ? AND transaction_type = ?',
+        whereArgs: [transferId, GeneralTransactionType.despesa.value],
+      );
+      final moment = now ?? DateTime.now();
+      for (final cost in costs) {
+        final category = await _ensureCategory(
+          txn,
+          cost.kind == TransferCostKind.iof ? taxesCategoryName : feesCategoryName,
+          moment,
+        );
+        await txn.insert('general_transactions', {
+          'bank_account_id': out.bankAccountId,
+          'transaction_type': GeneralTransactionType.despesa.value,
+          'category_id': category,
+          'valor': cost.valor,
+          'transaction_date': out.date,
+          'notes': null,
+          'transfer_id': transferId,
+          'created_at': moment.toIso8601String(),
+        });
+      }
+    });
+  }
+
+  /// Os ids de TODAS as categorias chamadas Taxes ou Fees (o nome não é único), sem criar nenhuma.
+  Future<Set<int>> _costCategoryIds(DatabaseExecutor db) async {
+    final rows = await db.query(
+      'general_transaction_categories',
+      columns: ['id'],
+      where: 'nome IN (?, ?)',
+      whereArgs: [taxesCategoryName, feesCategoryName],
+    );
+    return {for (final row in rows) row['id'] as int};
+  }
+
   /// Começo da nota do rendimento conciliado (o mesmo texto do desktop).
   static const reconciliationYieldNote = 'Yield by balance reconciliation';
 

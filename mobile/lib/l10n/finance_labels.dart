@@ -50,6 +50,8 @@ String _financeCodeText(AppLocalizations l, FinanceErrorCode code, Map<String, S
       FinanceErrorCode.thesisNotFound => l.finErrThesisNotFound,
       FinanceErrorCode.attachmentFileNotFound => l.finErrAttachmentFileNotFound,
       FinanceErrorCode.attachmentFileRemovalFailed => l.finErrAttachmentFileRemovalFailed,
+      FinanceErrorCode.transferNotFound => l.finErrTransferNotFound,
+      FinanceErrorCode.transferCostNotRecognized => l.finErrTransferCostNotRecognized,
     };
 
 /// O texto do erro para o usuário. Erro de Finanças vira a frase do `.arb` pelo código;

@@ -1448,6 +1448,18 @@ abstract class AppLocalizations {
   /// **'The other leg of the transfer will also be deleted.'**
   String get txDeleteTransferLeg;
 
+  /// No description provided for @txEditCosts.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit costs'**
+  String get txEditCosts;
+
+  /// No description provided for @txEditCostsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer costs'**
+  String get txEditCostsTitle;
+
   /// No description provided for @txFab.
   ///
   /// In en, this message translates to:
@@ -5151,6 +5163,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'An attachment file could not be removed from the device. The thesis was not deleted; try again.'**
   String get finErrAttachmentFileRemovalFailed;
+
+  /// No description provided for @finErrTransferNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer not found'**
+  String get finErrTransferNotFound;
+
+  /// No description provided for @finErrTransferCostNotRecognized.
+  ///
+  /// In en, this message translates to:
+  /// **'A cost of this transfer is not in the Taxes or Fees category (it may have been renamed or deleted), so its costs can\'t be edited. If the category was renamed, rename it back to Taxes or Fees. If it was deleted, delete the transfer and create it again.'**
+  String get finErrTransferCostNotRecognized;
 
   /// No description provided for @portfolioTheses.
   ///

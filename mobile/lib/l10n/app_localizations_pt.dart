@@ -836,6 +836,12 @@ class AppLocalizationsPt extends AppLocalizations {
       'A outra perna da transferência também será apagada.';
 
   @override
+  String get txEditCosts => 'Editar custos';
+
+  @override
+  String get txEditCostsTitle => 'Custos da transferência';
+
+  @override
   String get txFab => 'Lançamento';
 
   @override
@@ -3287,6 +3293,13 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get finErrAttachmentFileRemovalFailed =>
       'Um arquivo anexado não pôde ser removido do aparelho. A tese não foi apagada; tente de novo.';
+
+  @override
+  String get finErrTransferNotFound => 'Transferência não encontrada';
+
+  @override
+  String get finErrTransferCostNotRecognized =>
+      'Um custo desta transferência não está na categoria Taxes nem Fees (ela pode ter sido renomeada ou apagada), então os custos não podem ser editados. Se a categoria foi renomeada, renomeie-a de volta para Taxes ou Fees. Se foi apagada, apague a transferência e crie de novo.';
 
   @override
   String get portfolioTheses => 'Teses';
