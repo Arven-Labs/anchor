@@ -43,7 +43,7 @@ pub(crate) async fn ensure_fees_category<C: sea_orm::ConnectionTrait>(
 }
 
 /// Ids de TODAS as categorias "Taxes" e "Fees" do Workspace, sem criar nenhuma. Não há unique em
-/// (`workspace_id`, `nome`), então pode haver mais de uma de cada; o `ensure_category` guarda só uma. Serve a
+/// (`workspace_id`, `nome`), então pode haver mais de uma de cada; o `ensure_category` devolve a primeira que o `.one()` achar, sem `ORDER BY`. Serve a
 /// quem precisa reconhecer uma linha pelo nome da categoria (a edição de custo de transferência).
 pub(crate) async fn taxes_and_fees_category_ids<C: sea_orm::ConnectionTrait>(
     db: &C,
