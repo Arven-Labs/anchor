@@ -525,7 +525,7 @@ class GeneralFinanceRepository {
     final rows = await db.query(
       'general_transaction_categories',
       columns: ['id'],
-      where: 'nome = ?',
+      where: 'nome = ? COLLATE NOCASE',
       whereArgs: [nome],
       limit: 1,
     );
