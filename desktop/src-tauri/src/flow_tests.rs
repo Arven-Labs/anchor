@@ -2376,6 +2376,48 @@ async fn a_cost_in_an_unknown_category_is_still_refused_with_or_without_a_duplic
     }
 }
 
+/// O id da categoria "Taxes" de um workspace (tem de existir e ser uma só).
+async fn taxes_category_of(db: &sea_orm::DatabaseConnection, workspace_id: i32) -> i32 {
+    let found = crate::entity::general_transaction_category::Entity::find()
+        .filter(crate::entity::general_transaction_category::Column::WorkspaceId.eq(workspace_id))
+        .filter(crate::entity::general_transaction_category::Column::Nome.eq("Taxes"))
+        .all(db)
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1, "uma Taxes no workspace {workspace_id}");
+    found[0].id
+}
+
+#[tokio::test]
+async fn a_cost_in_the_taxes_of_another_workspace_is_not_recognized_and_nothing_changes() {
+    // O `known` vale só para as categorias do workspace da transferência: uma linha que aponta para a "Taxes" de
+    // outro workspace não é um custo reconhecido. Sem o filtro de workspace no helper, o id dela entraria em `known`.
+    let db = memory_db().await;
+    let (ws_a, _a, _b, transfer_a) = transfer_with_costs(&db, vec![cost("iof", 3.0), cost("fee", 7.0)]).await;
+    let (ws_b, _c, _d, transfer_b) = transfer_with_costs(&db, vec![cost("iof", 5.0)]).await;
+    assert_ne!(ws_a, ws_b);
+    // Estado de partida vindo de uma edição válida (o efeito existe).
+    update_transfer_costs_in(&db, edit_costs(ws_a, transfer_a, vec![cost("iof", 4.0), cost("fee", 7.0)])).await.unwrap();
+    let taxes_a = taxes_category_of(&db, ws_a).await;
+    let taxes_b = taxes_category_of(&db, ws_b).await;
+    assert_ne!(taxes_a, taxes_b);
+    let iof_row = cost_rows(&db, transfer_a).await.into_iter().find(|r| r.category_id == Some(taxes_a)).unwrap();
+    set_row_category(&db, iof_row, taxes_b).await;
+    // O IOF do workspace A passou a apontar para a Taxes do B; a Taxes do A e a Fees do A continuam existindo.
+    assert_eq!(cost_rows(&db, transfer_a).await.iter().filter(|r| r.category_id == Some(taxes_b)).count(), 1);
+    let rows_before = all_general_rows(&db).await;
+    let categories_before = category_names(&db).await;
+
+    let err = update_transfer_costs_in(&db, edit_costs(ws_a, transfer_a, vec![cost("iof", 1.0)])).await.expect_err("Taxes de outro workspace");
+
+    let expected = "a cost of this transfer is not in the Taxes or Fees category: delete the transfer and create it again";
+    assert!(matches!(&err, AppError::InvalidInput(m) if m == expected), "{err:?}");
+    // Linhas e categorias dos dois workspaces intactas, inclusive os custos da transferência do B.
+    assert_eq!(all_general_rows(&db).await, rows_before);
+    assert_eq!(category_names(&db).await, categories_before);
+    assert_eq!(cost_rows(&db, transfer_b).await.len(), 1);
+}
+
 #[tokio::test]
 async fn a_cost_row_still_cannot_be_edited_through_the_generic_update() {
     // A trava da Fase 19 vale também para as linhas de custo: o único caminho é `update_transfer_costs`.
