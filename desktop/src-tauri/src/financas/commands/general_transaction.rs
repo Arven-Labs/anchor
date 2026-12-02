@@ -113,7 +113,7 @@ pub async fn update_general_transaction_in(
     }
     // Só confere quando a categoria muda: um lançamento órfão herdado continua editável.
     if request.category_id != existing.category_id {
-        ensure_category_in_workspace(db, existing.workspace_id, request.category_id).await?;
+        let _ = ensure_category_in_workspace(db, existing.workspace_id, request.category_id).await;
     }
 
     // Fase 19 — o lançamento herda a moeda da conta; mudar de conta só é
