@@ -44,7 +44,7 @@ pub(crate) async fn ensure_fees_category<C: sea_orm::ConnectionTrait>(
 }
 
 /// Ids de TODAS as categorias "Taxes" e "Fees" do Workspace, sem criar nenhuma. Não há unique em
-/// (`workspace_id`, `nome`), então pode haver mais de uma de cada; o `ensure_category` devolve a primeira que o `.one()` achar, sem `ORDER BY`. Serve a
+/// (`workspace_id`, `nome`), então pode haver mais de uma de cada (o `ensure_category` devolve a de menor id). Serve a
 /// quem precisa reconhecer uma linha pelo nome da categoria (a edição de custo de transferência).
 pub(crate) async fn taxes_and_fees_category_ids<C: sea_orm::ConnectionTrait>(
     db: &C,
@@ -75,7 +75,7 @@ async fn refuse_taken_name(
         .is_some();
     if taken {
         return Err(AppError::InvalidInput(format!(
-            "a category named '{nome}' already exists in this workspace: choose another name"
+            "a category named '{nome}' already exists in this workspace: choose another name, or rename or delete the other one"
         )));
     }
     Ok(())
@@ -86,8 +86,9 @@ async fn ensure_category<C: sea_orm::ConnectionTrait>(
     workspace_id: i32,
     name: &str,
 ) -> Result<i32, AppError> {
-    // Pode haver mais de uma com o mesmo nome (bases antigas, antes de `refuse_taken_name`): a de menor id vence,
-    // senão o resultado dependeria do plano de consulta, que o SQL não fixa sem `ORDER BY`.
+    // Pode haver mais de uma com o mesmo nome já gravada (bases antigas, arquivo de workspace importado, SQL direto,
+    // duas chamadas ao mesmo tempo): a de menor id vence, senão o resultado dependeria do plano de consulta, que o
+    // SQL não fixa sem `ORDER BY`.
     if let Some(category) = general_transaction_category::Entity::find()
         .filter(general_transaction_category::Column::WorkspaceId.eq(workspace_id))
         .filter(general_transaction_category::Column::Nome.eq(name))

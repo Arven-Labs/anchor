@@ -2218,8 +2218,8 @@ async fn a_cost_in_a_renamed_or_missing_category_refuses_the_edit_and_keeps_ever
     }
 }
 
-/// Cria uma categoria direto no banco (o comando de criar não tem unique em (workspace, nome): é o caminho
-/// que o usuário tem para deixar duas categorias com o mesmo nome).
+/// Cria uma categoria direto no banco, sem passar pelo comando de criar (que desde o P24 recusa nome repetido):
+/// simula uma duplicata já gravada (base antiga, arquivo de workspace importado) ou criada pelo `ensure_*`.
 async fn insert_category(db: &sea_orm::DatabaseConnection, workspace_id: i32, nome: &str) -> i32 {
     use sea_orm::{ActiveModelTrait, Set};
     crate::entity::general_transaction_category::ActiveModel {
@@ -2451,9 +2451,10 @@ async fn categories_of(db: &sea_orm::DatabaseConnection, workspace_id: i32) -> V
     rows
 }
 
-/// O texto da recusa de nome repetido (o mesmo que a tela mostra).
+/// O texto interno da recusa de nome repetido (`AppError::InvalidInput`); a tela o mostra com o prefixo
+/// "invalid input: ".
 fn name_already_used(nome: &str) -> String {
-    format!("a category named '{nome}' already exists in this workspace: choose another name")
+    format!("a category named '{nome}' already exists in this workspace: choose another name, or rename or delete the other one")
 }
 
 #[tokio::test]
@@ -2472,8 +2473,10 @@ async fn a_category_name_already_used_in_the_workspace_is_refused_on_create() {
     assert!(matches!(&err, AppError::InvalidInput(m) if *m == expected), "{err:?}");
     assert_eq!(categories_of(&db, home.id).await, before);
 
-    // O que continua aceito: o mesmo nome em outro workspace e outra grafia (a comparação é exata, como a do
-    // `ensure_category`). Os falhos são coletados para o log dizer quais casos caíram.
+    // O que continua aceito: o mesmo nome em outro workspace e outra grafia. A comparação exata é decisão do dono
+    // (P24, Sessão 430), a mesma do `ensure_category` e do `costKindOf` da tela: "Mercado " (com espaço) e "mercado"
+    // são categorias diferentes, ainda que pareçam iguais na lista. Os falhos são coletados para o log dizer quais
+    // casos caíram.
     let mut failures = Vec::new();
     for (workspace_id, nome) in [(work.id, "Mercado"), (home.id, "mercado"), (home.id, "Mercado ")] {
         if let Err(err) = create_category_in(&db, new_category(workspace_id, nome, None)).await {
@@ -2537,7 +2540,9 @@ async fn a_category_that_is_already_a_duplicate_keeps_its_limit_editable_and_can
 }
 
 #[tokio::test]
-async fn the_ensure_helpers_return_the_oldest_category_and_a_new_cost_lands_in_it() {
+async fn ensure_taxes_returns_the_oldest_category_and_a_new_cost_lands_in_it() {
+    // Guarda de contrato: no SQLite a consulta sem `ORDER BY` já devolve a de menor rowid, então este teste passa
+    // também sem o `order_by_asc`; ele pega uma ordem trocada (por exemplo `order_by_desc`), não a ausência dela.
     let db = memory_db().await;
     let (ws, _a, _b, transfer_id) = transfer_with_costs(&db, vec![cost("iof", 3.0)]).await;
     let oldest = taxes_category_of(&db, ws).await;
