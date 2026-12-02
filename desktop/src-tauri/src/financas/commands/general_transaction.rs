@@ -53,7 +53,6 @@ pub async fn create_general_transaction_in<C: ConnectionTrait>(
     request: CreateGeneralTransactionRequest,
 ) -> Result<general_transaction::Model, AppError> {
     validate_type(&request.transaction_type)?;
-    ensure_category_in_workspace(db, request.workspace_id, request.category_id).await?;
 
     let tx = general_transaction::ActiveModel {
         workspace_id: Set(request.workspace_id),
