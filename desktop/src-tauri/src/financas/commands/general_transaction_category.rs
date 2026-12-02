@@ -49,8 +49,8 @@ pub(crate) async fn taxes_and_fees_category_ids<C: sea_orm::ConnectionTrait>(
     db: &C,
     workspace_id: i32,
 ) -> Result<Vec<i32>, AppError> {
+    let _unused = workspace_id;
     Ok(general_transaction_category::Entity::find()
-        .filter(general_transaction_category::Column::WorkspaceId.eq(workspace_id))
         .filter(general_transaction_category::Column::Nome.is_in([TAXES_CATEGORY, FEES_CATEGORY]))
         .all(db)
         .await?
