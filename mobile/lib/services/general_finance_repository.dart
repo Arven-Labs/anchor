@@ -862,8 +862,8 @@ class GeneralFinanceRepository {
 
       await txn.delete(
         'general_transactions',
-        where: 'transfer_id = ? AND transaction_type = ?',
-        whereArgs: [transferId, GeneralTransactionType.despesa.value],
+        where: 'transfer_id = ?',
+        whereArgs: [transferId],
       );
       final moment = now ?? DateTime.now();
       for (final cost in costs) {
