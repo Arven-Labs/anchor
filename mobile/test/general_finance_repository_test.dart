@@ -742,15 +742,18 @@ void main() {
         expect(await categoryNames(), ['Fees', 'Taxes']);
       });
 
-      // `_ensureCategory` usa a primeira linha de um nome; nada impede dois "Taxes" (não há unique
-      // no nome). O custo em qualquer um deles é reconhecido.
+      // `_ensureCategory` usa a primeira linha de um nome; o banco não tem unique no nome, e bases
+      // antigas podem ter dois "Taxes" (o repositório já recusa criar o segundo). O custo em
+      // qualquer um deles é reconhecido.
       test('duas categorias Taxes: o custo em qualquer uma delas é aceito', () async {
         final first = await repository.insertCategory(
           GeneralTransactionCategory(nome: 'Taxes', createdAt: DateTime(2026, 1, 1)),
         );
-        final second = await repository.insertCategory(
-          GeneralTransactionCategory(nome: 'Taxes', limiteMensal: 50, createdAt: DateTime(2026, 1, 2)),
-        );
+        final second = await (await AppDatabase.instance()).insert('general_transaction_categories', {
+          'nome': 'Taxes',
+          'limite_mensal': 50.0,
+          'created_at': DateTime(2026, 1, 2).toIso8601String(),
+        });
         final id = await transferWith([
           const TransferCost(TransferCostKind.iof, 1.95),
           const TransferCost(TransferCostKind.fee, 7),

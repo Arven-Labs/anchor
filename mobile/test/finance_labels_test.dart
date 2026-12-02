@@ -33,6 +33,7 @@ void main() {
               'date': '2026-13-45',
               'loanCurrency': 'BRL',
               'accountCurrency': 'USD',
+              'nome': 'Mercado',
             }),
           );
           expect(text, isNotEmpty, reason: '$code ${l.localeName}');
@@ -47,6 +48,10 @@ void main() {
 
       expect(t(FinanceErrorCode.unknownCurrency, {'currency': 'XYZ'}), 'Moeda fora do catálogo: XYZ');
       expect(t(FinanceErrorCode.amountMustBePositive), 'O valor deve ser maior que zero');
+      expect(
+        t(FinanceErrorCode.categoryNameTaken, {'nome': 'Mercado'}),
+        'Já existe uma categoria chamada "Mercado": escolha outro nome ou renomeie a outra',
+      );
       expect(t(FinanceErrorCode.invalidDate, {'date': 'x'}), 'Data inválida: x');
       expect(t(FinanceErrorCode.accountNotFound), 'Conta não encontrada');
       expect(

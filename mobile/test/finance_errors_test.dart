@@ -109,9 +109,9 @@ void main() {
   );
 
   group('os códigos e os tipos', () {
-    test('há um código por erro do repositório e do domínio (38) e nenhum se repete', () {
-      expect(FinanceErrorCode.values, hasLength(38));
-      expect(FinanceErrorCode.values.toSet(), hasLength(38));
+    test('há um código por erro do repositório e do domínio (39) e nenhum se repete', () {
+      expect(FinanceErrorCode.values, hasLength(39));
+      expect(FinanceErrorCode.values.toSet(), hasLength(39));
     });
 
     test('FinanceArgumentError é um ArgumentError e FinanceStateError é um StateError', () {
@@ -238,6 +238,97 @@ void main() {
           reason: '$limit',
         );
       }
+    });
+
+    group('categoryNameTaken (P27)', () {
+      GeneralTransactionCategory category(String nome, {double? limit, int? id}) =>
+          GeneralTransactionCategory(id: id, nome: nome, limiteMensal: limit, createdAt: DateTime(2026, 1, 1));
+
+      // Uma duplicata como a de uma base antiga: o banco não tem unique no nome.
+      Future<int> legacyDuplicate(String nome, {double? limit}) async =>
+          (await AppDatabase.instance()).insert('general_transaction_categories', {
+            'nome': nome,
+            'limite_mensal': limit,
+            'created_at': DateTime(2026, 1, 2).toIso8601String(),
+          });
+
+      Future<List<(String, double?)>> names() async => [
+        for (final c in await repository.listCategories()) (c.nome, c.limiteMensal),
+      ];
+
+      test('criar com um nome que já existe é recusado e a lista não muda', () async {
+        await repository.insertCategory(category('Mercado', limit: 500));
+
+        await expectLater(
+          repository.insertCategory(category('Mercado', limit: 999)),
+          financeError(FinanceErrorCode.categoryNameTaken, {'nome': 'Mercado'}),
+        );
+
+        expect(await names(), [('Mercado', 500.0)]);
+      });
+
+      test('renomear para o nome de outra categoria é recusado e nada muda', () async {
+        await repository.insertCategory(category('Mercado', limit: 500));
+        final lazer = await repository.insertCategory(category('Lazer', limit: 100));
+
+        await expectLater(
+          repository.updateCategory(category('Mercado', limit: 999, id: lazer)),
+          financeError(FinanceErrorCode.categoryNameTaken, {'nome': 'Mercado'}),
+        );
+
+        expect(await names(), [('Lazer', 100.0), ('Mercado', 500.0)]);
+      });
+
+      test('uma duplicata herdada continua com o limite editável e pode ser renomeada', () async {
+        await repository.insertCategory(category('Mercado', limit: 500));
+        final herdada = await legacyDuplicate('Mercado', limit: 600);
+
+        // Só o limite muda: o nome é o mesmo que já tinha, então a checagem não roda.
+        await repository.updateCategory(category('Mercado', limit: 700, id: herdada));
+        // Os dois nomes empatam na ordenação, então sem ordem.
+        expect(await names(), unorderedEquals([('Mercado', 500.0), ('Mercado', 700.0)]));
+
+        await repository.updateCategory(category('Feira', limit: 700, id: herdada));
+        expect(await names(), [('Feira', 700.0), ('Mercado', 500.0)]);
+      });
+
+      test('a comparação é exata: maiúscula conta, espaço nas pontas não', () async {
+        await repository.insertCategory(category('Mercado'));
+
+        await repository.insertCategory(category('mercado'));
+        await expectLater(
+          repository.insertCategory(category(' Mercado ')),
+          financeError(FinanceErrorCode.categoryNameTaken, {'nome': 'Mercado'}),
+        );
+
+        // `listCategories` ordena sem diferenciar maiúscula: as duas empatam, então sem ordem.
+        expect((await names()).map((n) => n.$1), unorderedEquals(['mercado', 'Mercado']));
+      });
+
+      // Guarda do comportamento, não prova do `ORDER BY id`: a tabela não tem índice em `nome`, o
+      // SQLite varre por rowid e já devolve a menor id sem o `ORDER BY` (a mutação que o tira é
+      // equivalente hoje; a ordem só passa a depender dele se um dia houver índice).
+      test('com duas Taxes herdadas, o custo da transferência cai na mais antiga', () async {
+        final a = await repository.insertAccount(account('Alfa', 'BRL'));
+        final b = await repository.insertAccount(account('Beta', 'BRL'));
+        final oldest = await repository.insertCategory(category('Taxes'));
+        await legacyDuplicate('Taxes');
+
+        final id = await repository.createTransfer(
+          fromAccountId: a,
+          toAccountId: b,
+          valorSaida: 10,
+          valorEntrada: 10,
+          date: '2026-01-02',
+          costs: [const TransferCost(TransferCostKind.iof, 1.5)],
+        );
+
+        final cost = (await repository.listTransactions()).singleWhere(
+          (t) => t.transferId == id && t.type == GeneralTransactionType.despesa,
+        );
+        expect(cost.categoryId, oldest);
+        expect((await repository.listCategories()).where((c) => c.nome == 'Taxes'), hasLength(2));
+      });
     });
 
     test('empréstimo: principal e taxa mensal', () async {

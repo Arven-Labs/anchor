@@ -378,6 +378,7 @@
   "finErrLoanCurrencyMismatch": "O empréstimo é em {loanCurrency} e a conta em {accountCurrency}",
   "finErrCategoryNameRequired": "Informe o nome da categoria",
   "finErrCategoryLimitMustBePositive": "O limite mensal deve ser maior que zero",
+  "finErrCategoryNameTaken": "Já existe uma categoria chamada \"{nome}\": escolha outro nome ou renomeie a outra",
   "finErrTransferAmountsMustBePositive": "Os valores devem ser maiores que zero",
   "finErrTransferSameAccount": "Escolha duas contas diferentes",
   "finErrTransferSameCurrencyAmountsDiffer": "Contas na mesma moeda recebem exatamente o que saiu",

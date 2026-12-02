@@ -28,6 +28,7 @@ String _financeCodeText(AppLocalizations l, FinanceErrorCode code, Map<String, S
       ),
       FinanceErrorCode.categoryNameRequired => l.finErrCategoryNameRequired,
       FinanceErrorCode.categoryLimitMustBePositive => l.finErrCategoryLimitMustBePositive,
+      FinanceErrorCode.categoryNameTaken => l.finErrCategoryNameTaken(args['nome'] ?? ''),
       FinanceErrorCode.transferAmountsMustBePositive => l.finErrTransferAmountsMustBePositive,
       FinanceErrorCode.transferSameAccount => l.finErrTransferSameAccount,
       FinanceErrorCode.transferSameCurrencyAmountsDiffer => l.finErrTransferSameCurrencyAmountsDiffer,

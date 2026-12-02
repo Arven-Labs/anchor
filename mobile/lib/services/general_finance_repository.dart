@@ -510,9 +510,28 @@ class GeneralFinanceRepository {
     return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
 
+  /// Recusa o nome que outra categoria já usa (comparação exata, depois do `trim`): o banco não
+  /// tem unique no nome, e uma base antiga pode ter duplicata, por isso a regra mora aqui.
   Future<int> insertCategory(GeneralTransactionCategory category) async {
     final db = await AppDatabase.instance();
-    return db.insert('general_transaction_categories', _categoryMap(category));
+    final map = _categoryMap(category);
+    return db.transaction((txn) async {
+      await _refuseTakenName(txn, map['nome'] as String);
+      return txn.insert('general_transaction_categories', map);
+    });
+  }
+
+  static Future<void> _refuseTakenName(DatabaseExecutor db, String nome) async {
+    final rows = await db.query(
+      'general_transaction_categories',
+      columns: ['id'],
+      where: 'nome = ?',
+      whereArgs: [nome],
+      limit: 1,
+    );
+    if (rows.isNotEmpty) {
+      throw FinanceArgumentError(FinanceErrorCode.categoryNameTaken, {'nome': nome});
+    }
   }
 
   Future<List<GeneralTransactionCategory>> listCategories() async {
@@ -524,14 +543,27 @@ class GeneralFinanceRepository {
     return rows.map(GeneralTransactionCategory.fromMap).toList();
   }
 
+  /// Só checa o nome quando ele muda: uma duplicata herdada continua com o limite editável.
   Future<void> updateCategory(GeneralTransactionCategory category) async {
     final db = await AppDatabase.instance();
-    await db.update(
-      'general_transaction_categories',
-      _categoryMap(category)..remove('created_at'),
-      where: 'id = ?',
-      whereArgs: [category.id],
-    );
+    final map = _categoryMap(category)..remove('created_at');
+    await db.transaction((txn) async {
+      final current = await txn.query(
+        'general_transaction_categories',
+        columns: ['nome'],
+        where: 'id = ?',
+        whereArgs: [category.id],
+      );
+      if (current.isEmpty || current.first['nome'] != map['nome']) {
+        await _refuseTakenName(txn, map['nome'] as String);
+      }
+      await txn.update(
+        'general_transaction_categories',
+        map,
+        where: 'id = ?',
+        whereArgs: [category.id],
+      );
+    });
   }
 
   /// Apaga a categoria e solta os lançamentos dela (ficam sem categoria; o
@@ -991,9 +1023,15 @@ class GeneralFinanceRepository {
   Future<int> _ensureYieldCategory(DatabaseExecutor db, DateTime now) =>
       _ensureCategory(db, yieldCategoryName, now);
 
-  /// Procura a categoria pelo nome exato e a cria se faltar (a mesma regra do desktop).
+  /// Procura a categoria pelo nome exato e a cria se faltar (a mesma regra do desktop). Com
+  /// duplicatas herdadas vale a mais antiga (menor id).
   Future<int> _ensureCategory(DatabaseExecutor db, String name, DateTime now) async {
-    final rows = await db.query('general_transaction_categories', where: 'nome = ?', whereArgs: [name]);
+    final rows = await db.query(
+      'general_transaction_categories',
+      where: 'nome = ?',
+      whereArgs: [name],
+      orderBy: 'id ASC',
+    );
     if (rows.isNotEmpty) return rows.first['id'] as int;
     return db.insert('general_transaction_categories', {
       'nome': name,
