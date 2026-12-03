@@ -2572,6 +2572,144 @@ async fn deleting_taxes_leaves_the_cost_without_category_and_the_edit_is_still_r
 }
 
 // ---------------------------------------------------------------------------
+// Cura dos lançamentos com categoria morta ou de outro workspace (P32 b e c)
+// ---------------------------------------------------------------------------
+
+/// Roda a cura (o SQL da migration) no banco já migrado, como a migration faria numa base antiga.
+async fn run_orphan_cure(db: &sea_orm::DatabaseConnection) {
+    use sea_orm::ConnectionTrait;
+    db.execute_unprepared(migration::m20261202_100000_null_orphan_general_transaction_categories::CURE_SQL)
+        .await
+        .unwrap();
+}
+
+/// Apaga a categoria direto, sem passar pelo `delete_category_in` (que soltaria os lançamentos): é o que as bases
+/// antigas e os arquivos exportados antes do P29 trazem.
+async fn remove_category_row_only(db: &sea_orm::DatabaseConnection, category_id: i32) {
+    crate::entity::general_transaction_category::Entity::delete_by_id(category_id).exec(db).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_cure_releases_only_the_transactions_whose_category_is_dead_or_foreign() {
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let other_ws = workspace(&db, "Work").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let other_account = bank_account(&db, other_ws.id, "Itaú").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    let dead = insert_category(&db, ws.id, "Antiga").await;
+    let foreign = insert_category(&db, other_ws.id, "Alheia").await;
+    let other_own = insert_category(&db, other_ws.id, "Lazer").await;
+    // (valor, o que o lançamento aponta antes, o que deve apontar depois). O valor identifica a linha.
+    expense(&db, ws.id, account.id, market, 1.0, "2026-10-01").await; // válida, do próprio workspace
+    expense(&db, ws.id, account.id, dead, 2.0, "2026-10-02").await; // categoria que vai sumir
+    expense(&db, ws.id, account.id, foreign, 3.0, "2026-10-03").await; // categoria de outro workspace
+    expense(&db, other_ws.id, other_account.id, other_own, 4.0, "2026-10-04").await; // válida no outro workspace
+    income_in_category(&db, ws.id, account.id, 999_999).await; // id que nunca existiu (valor 100.0)
+    cash_in(&db, ws.id, account.id, 5.0, "2026-10-05").await; // já sem categoria
+    // Os mesmos casos vistos do outro workspace: uma cura presa a um workspace só não pode passar.
+    expense(&db, other_ws.id, other_account.id, 888_888, 6.0, "2026-10-06").await; // id que nunca existiu
+    expense(&db, other_ws.id, other_account.id, market, 7.0, "2026-10-07").await; // categoria do 1º workspace
+    remove_category_row_only(&db, dead).await;
+    let before = all_general_rows(&db).await;
+    // Estado de partida: o efeito existe (4 linhas com referência ruim ou válida, nenhuma curada ainda).
+    assert_eq!(before.iter().filter(|r| r.category_id == Some(dead)).count(), 1);
+    assert_eq!(before.iter().filter(|r| r.category_id == Some(foreign)).count(), 1);
+    assert_eq!(before.iter().filter(|r| r.category_id == Some(999_999)).count(), 1);
+    assert_eq!(before.iter().filter(|r| r.category_id == Some(888_888)).count(), 1);
+    assert_eq!(before.iter().filter(|r| r.category_id == Some(market) && r.workspace_id == other_ws.id).count(), 1);
+
+    run_orphan_cure(&db).await;
+
+    let after = all_general_rows(&db).await;
+    assert_eq!(after.len(), before.len(), "a cura não apaga lançamento");
+    let wrong: Vec<String> = before
+        .iter()
+        .filter_map(|b| {
+            let a = after.iter().find(|a| a.id == b.id).expect("a linha continua existindo");
+            let expected = match b.valor {
+                v if v == 1.0 => Some(market),
+                v if v == 4.0 => Some(other_own),
+                _ => None,
+            };
+            let mut untouched = a.clone();
+            untouched.category_id = b.category_id;
+            (a.category_id != expected || untouched != *b)
+                .then(|| format!("valor {}: depois {:?}, esperado {:?} (linha {a:?})", b.valor, a.category_id, expected))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn running_the_cure_again_changes_nothing() {
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    expense(&db, ws.id, account.id, market, 1.0, "2026-10-01").await;
+    expense(&db, ws.id, account.id, 999_999, 2.0, "2026-10-02").await;
+    run_orphan_cure(&db).await;
+    let once = all_general_rows(&db).await;
+    assert_eq!(rows_in(&once, market), 1, "a válida tem de sobreviver à 1ª rodada");
+    assert_eq!(once.iter().filter(|r| r.category_id.is_none()).count(), 1);
+
+    run_orphan_cure(&db).await;
+
+    assert_eq!(all_general_rows(&db).await, once);
+}
+
+/// Prova o `up` da migration (não só o SQL solto): banco parado na migration anterior, órfãos semeados, depois o
+/// `Migrator::up` real. Cobre também a fiação do `up` e o registro no `Migrator`.
+#[tokio::test]
+async fn the_migration_up_releases_dead_and_foreign_categories_on_an_old_database() {
+    use migration::{Migrator, MigratorTrait};
+    use sea_orm::{ConnectOptions, Database};
+
+    let mut options = ConnectOptions::new("sqlite::memory:");
+    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    let db = Database::connect(options).await.unwrap();
+    // Para na migration anterior à cura, pelo nome, para não quebrar quando entrarem migrations depois dela.
+    let before_cure = Migrator::migrations()
+        .iter()
+        .position(|m| m.name().contains("null_orphan_general_transaction_categories"))
+        .expect("a migration da cura existe") as u32;
+    Migrator::up(&db, Some(before_cure)).await.unwrap();
+
+    let ws = workspace(&db, "Legacy").await;
+    let other_ws = workspace(&db, "Work").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let own = insert_category(&db, ws.id, "Mercado").await;
+    let foreign = insert_category(&db, other_ws.id, "Alheia").await;
+    expense(&db, ws.id, account.id, own, 1.0, "2026-10-01").await;
+    expense(&db, ws.id, account.id, 999_999, 2.0, "2026-10-02").await;
+    expense(&db, ws.id, account.id, foreign, 3.0, "2026-10-03").await;
+    let before = all_general_rows(&db).await;
+    assert_eq!(before.iter().filter(|r| r.category_id.is_some()).count(), 3, "o efeito tem de existir antes");
+
+    Migrator::up(&db, None).await.unwrap();
+
+    let after = all_general_rows(&db).await;
+    let by_value = |v: f64| after.iter().find(|r| r.valor == v).unwrap().category_id;
+    assert_eq!((by_value(1.0), by_value(2.0), by_value(3.0)), (Some(own), None, None));
+}
+
+#[tokio::test]
+async fn the_cure_is_registered_in_the_migrator() {
+    use sea_orm::ConnectionTrait;
+    let db = memory_db().await;
+    let rows = db
+        .query_all_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Sqlite,
+            "SELECT version FROM seaql_migrations WHERE version LIKE '%null_orphan_general_transaction_categories'"
+                .to_owned(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1, "a migration não está no Migrator");
+}
+
+// ---------------------------------------------------------------------------
 // A categoria de um lançamento existe e é do workspace dele (P32 a)
 // ---------------------------------------------------------------------------
 
