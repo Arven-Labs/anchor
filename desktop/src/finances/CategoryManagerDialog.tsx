@@ -315,7 +315,7 @@ function CategoryManagerDialog({
                           variant="outline"
                           size="sm"
                           data-testid="category-delete-cancel"
-                          onClick={() => setConfirmingDeleteId(null)}
+                          onClick={() => undefined}
                         >
                           Cancel
                         </Button>
