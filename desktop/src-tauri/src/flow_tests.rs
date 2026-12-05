@@ -3129,6 +3129,114 @@ async fn moving_a_transaction_to_another_account_of_the_same_workspace_and_curre
     assert_eq!(moved.bank_account_id, second.id);
 }
 
+// ---------------------------------------------------------------------------
+// A conta de uma dívida existe e é do workspace dela (P34)
+// ---------------------------------------------------------------------------
+
+fn new_liability(workspace_id: i32, bank_account_id: i32) -> crate::financas::commands::liability::CreateLiabilityRequest {
+    crate::financas::commands::liability::CreateLiabilityRequest {
+        workspace_id,
+        bank_account_id,
+        linked_asset_id: None,
+        nome: "Car loan".to_string(),
+        titular: "Test holder".to_string(),
+        principal: 1000.0,
+        taxa_percentual: 1.0,
+        indexador: "pre".to_string(),
+        prazo_meses: 3,
+        sistema_amortizacao: "price".to_string(),
+        data_inicio: "2026-10-02".to_string(),
+    }
+}
+
+/// O workspace de fora e as contas dele vêm primeiro: assim o id do workspace e o id da conta própria diferem
+/// (com `ws.id == conta.id`, uma conferência com os argumentos trocados passaria).
+async fn liability_fixture(
+    db: &sea_orm::DatabaseConnection,
+) -> (crate::entity::workspace::Model, crate::entity::bank_account::Model, crate::entity::bank_account::Model) {
+    let other_ws = workspace(db, "Work").await;
+    let theirs = bank_account(db, other_ws.id, "Work account").await;
+    bank_account(db, other_ws.id, "Work savings").await;
+    let ws = workspace(db, "Family").await;
+    let own = bank_account(db, ws.id, "Nubank").await;
+    assert_ne!(ws.id, own.id);
+    (ws, own, theirs)
+}
+
+async fn liability_counts(db: &sea_orm::DatabaseConnection) -> (usize, usize) {
+    let liabilities = crate::entity::liability::Entity::find().all(db).await.unwrap().len();
+    let installments = crate::entity::liability_installment::Entity::find().all(db).await.unwrap().len();
+    (liabilities, installments)
+}
+
+#[tokio::test]
+async fn creating_a_liability_in_an_own_account_writes_the_liability_and_its_installments() {
+    use crate::financas::commands::liability::create_liability_in;
+    let db = memory_db().await;
+    let (ws, own, _) = liability_fixture(&db).await;
+
+    let created = create_liability_in(&db, new_liability(ws.id, own.id)).await.unwrap();
+
+    assert_eq!(created.bank_account_id, own.id);
+    assert_eq!(liability_counts(&db).await, (1, 3));
+    let rows = all_general_rows(&db).await;
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r.transaction_type == "parcela_divida" && r.bank_account_id == own.id));
+}
+
+#[tokio::test]
+async fn creating_a_liability_in_an_account_of_another_workspace_is_refused_and_writes_nothing() {
+    use crate::financas::commands::liability::create_liability_in;
+    let db = memory_db().await;
+    let (ws, own, theirs) = liability_fixture(&db).await;
+    // Uma criação válida primeiro (o efeito existe): a recusa abaixo não pode ser só "o comando não grava nada".
+    create_liability_in(&db, new_liability(ws.id, own.id)).await.unwrap();
+    let rows_before = all_general_rows(&db).await;
+    let counts_before = liability_counts(&db).await;
+    assert_eq!(counts_before, (1, 3));
+
+    let err = create_liability_in(&db, new_liability(ws.id, theirs.id)).await.expect_err("conta de outro workspace");
+
+    assert_eq!(err.to_string(), ACCOUNT_OTHER_WORKSPACE);
+    assert_eq!(liability_counts(&db).await, counts_before);
+    assert_eq!(all_general_rows(&db).await, rows_before);
+}
+
+#[tokio::test]
+async fn creating_a_liability_in_a_missing_account_is_refused_and_writes_nothing() {
+    use crate::financas::commands::liability::create_liability_in;
+    let db = memory_db().await;
+    let (ws, own, _) = liability_fixture(&db).await;
+    create_liability_in(&db, new_liability(ws.id, own.id)).await.unwrap();
+    let rows_before = all_general_rows(&db).await;
+    let counts_before = liability_counts(&db).await;
+    let missing = own.id + 1000;
+
+    let err = create_liability_in(&db, new_liability(ws.id, missing)).await.expect_err("conta inexistente");
+
+    assert_eq!(err.to_string(), format!("not found: bank account {missing}"));
+    assert_eq!(liability_counts(&db).await, counts_before);
+    assert_eq!(all_general_rows(&db).await, rows_before);
+}
+
+#[tokio::test]
+async fn creating_a_liability_in_a_workspace_that_is_not_the_accounts_is_refused_and_writes_nothing() {
+    use crate::financas::commands::liability::create_liability_in;
+    let db = memory_db().await;
+    let (ws, own, _) = liability_fixture(&db).await;
+    create_liability_in(&db, new_liability(ws.id, own.id)).await.unwrap();
+    let rows_before = all_general_rows(&db).await;
+    let counts_before = liability_counts(&db).await;
+
+    // A conta é a própria, mas o request diz outro workspace: o erro é o de "outro workspace" (o helper compara ids,
+    // então um id que nem existe cai no mesmo texto); o teste fixa a recusa e que nada é gravado.
+    let err = create_liability_in(&db, new_liability(ws.id + 1000, own.id)).await.expect_err("workspace que não é o da conta");
+
+    assert_eq!(err.to_string(), ACCOUNT_OTHER_WORKSPACE);
+    assert_eq!(liability_counts(&db).await, counts_before);
+    assert_eq!(all_general_rows(&db).await, rows_before);
+}
+
 #[tokio::test]
 async fn confirming_a_statement_item_in_a_deleted_category_is_refused_and_the_item_stays_pending() {
     use crate::importacao::statement_io::{
