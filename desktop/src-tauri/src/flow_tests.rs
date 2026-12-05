@@ -2943,6 +2943,192 @@ async fn a_legacy_transaction_can_clear_a_dead_category_but_not_move_to_another_
     assert_eq!(cleared.category_id, None);
 }
 
+// ---------------------------------------------------------------------------
+// A conta de um lançamento existe e é do workspace dele (P33)
+// ---------------------------------------------------------------------------
+
+const ACCOUNT_OTHER_WORKSPACE: &str = "invalid input: bank account belongs to another workspace";
+
+#[tokio::test]
+async fn creating_a_transaction_in_an_account_of_another_workspace_is_refused() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let other_ws = workspace(&db, "Work").await;
+    let own = bank_account(&db, ws.id, "Nubank").await;
+    let theirs = bank_account(&db, other_ws.id, "Work account").await;
+    // Uma criação válida primeiro (o efeito existe): a recusa abaixo não pode ser só "o comando não grava nada".
+    create_general_transaction_in(&db, create_expense(ws.id, own.id, None, 50.0)).await.unwrap();
+    let rows_before = all_general_rows(&db).await;
+    assert_eq!(rows_before.len(), 1);
+
+    let err = create_general_transaction_in(&db, create_expense(ws.id, theirs.id, None, 70.0))
+        .await
+        .expect_err("conta de outro workspace");
+
+    assert_eq!(err.to_string(), ACCOUNT_OTHER_WORKSPACE);
+    assert_eq!(all_general_rows(&db).await, rows_before);
+}
+
+#[tokio::test]
+async fn creating_a_transaction_in_a_missing_account_is_refused() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let own = bank_account(&db, ws.id, "Nubank").await;
+    create_general_transaction_in(&db, create_expense(ws.id, own.id, None, 50.0)).await.unwrap();
+    let rows_before = all_general_rows(&db).await;
+    let missing = own.id + 1000;
+
+    let err = create_general_transaction_in(&db, create_expense(ws.id, missing, None, 70.0))
+        .await
+        .expect_err("conta inexistente");
+
+    assert_eq!(err.to_string(), format!("not found: bank account {missing}"));
+    assert_eq!(all_general_rows(&db).await, rows_before);
+}
+
+#[tokio::test]
+async fn creating_a_transaction_in_a_workspace_that_is_not_the_accounts_is_refused_even_without_a_category() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let own = bank_account(&db, ws.id, "Nubank").await;
+    create_general_transaction_in(&db, create_expense(ws.id, own.id, None, 50.0)).await.unwrap();
+    let rows_before = all_general_rows(&db).await;
+
+    // Categoria nula: sem a conferência da conta, nada mais olha o `workspace_id` do request. O id não existe, mas o
+    // erro é o mesmo de "conta de outro workspace" (o helper compara os ids): o teste fixa a recusa, não o texto.
+    let err = create_general_transaction_in(&db, create_expense(ws.id + 1000, own.id, None, 70.0))
+        .await
+        .expect_err("workspace inexistente");
+
+    assert_eq!(err.to_string(), ACCOUNT_OTHER_WORKSPACE);
+    assert_eq!(all_general_rows(&db).await, rows_before);
+}
+
+#[tokio::test]
+async fn moving_a_transaction_to_an_account_of_another_workspace_is_refused_and_nothing_changes() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let other_ws = workspace(&db, "Work").await;
+    let own = bank_account(&db, ws.id, "Nubank").await;
+    let theirs = bank_account(&db, other_ws.id, "Work account").await;
+    let created = create_general_transaction_in(&db, create_expense(ws.id, own.id, None, 50.0)).await.unwrap();
+    update_general_transaction_in(&db, edit_expense(created.id, own.id, None, 60.0)).await.unwrap();
+    let rows_before = all_general_rows(&db).await;
+    assert!(close(rows_before[0].valor, 60.0) && rows_before[0].bank_account_id == own.id);
+
+    // Mesma moeda (BRL): só a conferência do workspace pode recusar.
+    let err = update_general_transaction_in(&db, edit_expense(created.id, theirs.id, None, 99.0))
+        .await
+        .expect_err("conta de outro workspace");
+
+    assert_eq!(err.to_string(), ACCOUNT_OTHER_WORKSPACE);
+    assert_eq!(all_general_rows(&db).await, rows_before);
+}
+
+#[tokio::test]
+async fn the_workspace_refusal_wins_over_the_currency_one_when_moving_to_a_foreign_account() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let other_ws = workspace(&db, "Work").await;
+    let own = bank_account(&db, ws.id, "Nubank").await;
+    let theirs_usd = crate::test_support::bank_account_in(&db, other_ws.id, "Work USD", "USD").await;
+    let created = create_general_transaction_in(&db, create_expense(ws.id, own.id, None, 50.0)).await.unwrap();
+    let rows_before = all_general_rows(&db).await;
+
+    let err = update_general_transaction_in(&db, edit_expense(created.id, theirs_usd.id, None, 99.0))
+        .await
+        .expect_err("conta de outro workspace, em outra moeda");
+
+    assert_eq!(err.to_string(), ACCOUNT_OTHER_WORKSPACE);
+    assert_eq!(all_general_rows(&db).await, rows_before);
+}
+
+#[tokio::test]
+async fn a_legacy_transaction_in_a_foreign_account_stays_editable_while_the_account_does_not_change() {
+    use sea_orm::ActiveModelTrait;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let other_ws = workspace(&db, "Work").await;
+    let theirs = bank_account(&db, other_ws.id, "Work account").await;
+    // Dado de uma base antiga (antes do P33): o lançamento do workspace A aponta para a conta do B.
+    let legacy = crate::entity::general_transaction::ActiveModel {
+        workspace_id: sea_orm::Set(ws.id),
+        bank_account_id: sea_orm::Set(theirs.id),
+        transaction_type: sea_orm::Set("despesa".to_string()),
+        category_id: sea_orm::Set(None),
+        valor: sea_orm::Set(50.0),
+        transaction_date: sea_orm::Set("2026-10-02".to_string()),
+        notes: sea_orm::Set(None),
+        created_at: sea_orm::Set("2026-10-02T00:00:00+00:00".to_string()),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+
+    let updated = update_general_transaction_in(&db, edit_expense(legacy.id, theirs.id, None, 99.0)).await.unwrap();
+
+    assert!(close(updated.valor, 99.0));
+    assert_eq!(updated.bank_account_id, theirs.id, "a edição não mexeu na conta");
+}
+
+#[tokio::test]
+async fn a_legacy_transaction_can_move_to_an_account_of_its_own_workspace_but_not_to_another_foreign_one() {
+    use sea_orm::ActiveModelTrait;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let other_ws = workspace(&db, "Work").await;
+    let own = bank_account(&db, ws.id, "Nubank").await;
+    let theirs = bank_account(&db, other_ws.id, "Work account").await;
+    let other_theirs = bank_account(&db, other_ws.id, "Work savings").await;
+    let legacy = crate::entity::general_transaction::ActiveModel {
+        workspace_id: sea_orm::Set(ws.id),
+        bank_account_id: sea_orm::Set(theirs.id),
+        transaction_type: sea_orm::Set("despesa".to_string()),
+        category_id: sea_orm::Set(None),
+        valor: sea_orm::Set(50.0),
+        transaction_date: sea_orm::Set("2026-10-02".to_string()),
+        notes: sea_orm::Set(None),
+        created_at: sea_orm::Set("2026-10-02T00:00:00+00:00".to_string()),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let rows_before = all_general_rows(&db).await;
+
+    // Trocar uma conta de fora por outra de fora continua recusado: o workspace comparado é o da linha, não o da conta atual.
+    let err = update_general_transaction_in(&db, edit_expense(legacy.id, other_theirs.id, None, 50.0))
+        .await
+        .expect_err("outra conta de fora");
+    assert_eq!(err.to_string(), ACCOUNT_OTHER_WORKSPACE);
+    assert_eq!(all_general_rows(&db).await, rows_before);
+
+    // Sair do estado ruim, para uma conta do próprio workspace, é permitido.
+    let fixed = update_general_transaction_in(&db, edit_expense(legacy.id, own.id, None, 50.0)).await.unwrap();
+    assert_eq!(fixed.bank_account_id, own.id);
+}
+
+#[tokio::test]
+async fn moving_a_transaction_to_another_account_of_the_same_workspace_and_currency_is_accepted() {
+    use crate::financas::commands::general_transaction::create_general_transaction_in;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let first = bank_account(&db, ws.id, "Nubank").await;
+    let second = bank_account(&db, ws.id, "Itaú").await;
+    let created = create_general_transaction_in(&db, create_expense(ws.id, first.id, None, 50.0)).await.unwrap();
+
+    // A conferência não pode recusar toda troca de conta: o caminho feliz continua valendo.
+    let moved = update_general_transaction_in(&db, edit_expense(created.id, second.id, None, 50.0)).await.unwrap();
+
+    assert_eq!(moved.bank_account_id, second.id);
+}
+
 #[tokio::test]
 async fn confirming_a_statement_item_in_a_deleted_category_is_refused_and_the_item_stays_pending() {
     use crate::importacao::statement_io::{
