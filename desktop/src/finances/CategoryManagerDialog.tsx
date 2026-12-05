@@ -37,7 +37,7 @@ type UpdateCategoryRequest = {
 // O custo de uma transferência (IOF ou tarifa) é reconhecido pelo nome da categoria, "Taxes" ou "Fees" (mesma regra
 // de `costKindOf` em `GeneralTransactionSection.tsx`): sem ela, o custo não se edita (ADR 0008).
 function isTransferCostCategory(nome: string): boolean {
-  return nome === "Taxes" || nome === "Fees";
+  return nome.toLowerCase() === "taxes" || nome.toLowerCase() === "fees";
 }
 
 // Fase 12 — cadastro de categorias, Sessão 71 (feedback do dono do projeto
