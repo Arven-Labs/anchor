@@ -195,8 +195,6 @@ function CategoryManagerDialog({
               placeholder="e.g.: Rent, Salary"
               value={nome}
               onChange={(e) => {
-                // O erro do criar era sobre o nome que estava digitado.
-                clearMutationErrors();
                 setNome(e.currentTarget.value);
               }}
             />
