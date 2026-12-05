@@ -140,7 +140,6 @@ function CategoryManagerDialog({
     // apagaria a categoria sem a pessoa ter relido o aviso.
     if (!nextOpen) {
       setConfirmingDeleteId(null);
-      clearMutationErrors();
     }
     onOpenChange(nextOpen);
   }
