@@ -3195,7 +3195,8 @@ async fn creating_a_liability_in_an_account_of_another_workspace_is_refused_and_
     let counts_before = liability_counts(&db).await;
     assert_eq!(counts_before, (1, 3));
 
-    let err = create_liability_in(&db, new_liability(ws.id, theirs.id)).await.expect_err("conta de outro workspace");
+    // `.err().expect(..)`: o `Ok` (`LiabilityView`) não implementa `Debug`, que o `expect_err` exige.
+    let err = create_liability_in(&db, new_liability(ws.id, theirs.id)).await.err().expect("conta de outro workspace");
 
     assert_eq!(err.to_string(), ACCOUNT_OTHER_WORKSPACE);
     assert_eq!(liability_counts(&db).await, counts_before);
@@ -3212,7 +3213,7 @@ async fn creating_a_liability_in_a_missing_account_is_refused_and_writes_nothing
     let counts_before = liability_counts(&db).await;
     let missing = own.id + 1000;
 
-    let err = create_liability_in(&db, new_liability(ws.id, missing)).await.expect_err("conta inexistente");
+    let err = create_liability_in(&db, new_liability(ws.id, missing)).await.err().expect("conta inexistente");
 
     assert_eq!(err.to_string(), format!("not found: bank account {missing}"));
     assert_eq!(liability_counts(&db).await, counts_before);
@@ -3230,7 +3231,10 @@ async fn creating_a_liability_in_a_workspace_that_is_not_the_accounts_is_refused
 
     // A conta é a própria, mas o request diz outro workspace: o erro é o de "outro workspace" (o helper compara ids,
     // então um id que nem existe cai no mesmo texto); o teste fixa a recusa e que nada é gravado.
-    let err = create_liability_in(&db, new_liability(ws.id + 1000, own.id)).await.expect_err("workspace que não é o da conta");
+    let err = create_liability_in(&db, new_liability(ws.id + 1000, own.id))
+        .await
+        .err()
+        .expect("workspace que não é o da conta");
 
     assert_eq!(err.to_string(), ACCOUNT_OTHER_WORKSPACE);
     assert_eq!(liability_counts(&db).await, counts_before);
