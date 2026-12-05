@@ -35,13 +35,14 @@ describe("Anchor — confirmação do apagar categoria, de ponta a ponta", () =>
         `VALUES (${workspace}, 'Nubank', 'Test holder', 'BRL', '2026-01-01T00:00:00Z')`,
     );
     const account = sql(`SELECT id FROM bank_accounts WHERE workspace_id = ${workspace}`);
-    for (const nome of ["Mercado", "Taxes", "Lazer"]) {
+    // "taxes" (minúscula) prova que a regra é pelo nome exato, como `costKindOf` e o backend.
+    for (const nome of ["Mercado", "Taxes", "Fees", "taxes", "Lazer"]) {
       sql(
         "INSERT INTO general_transaction_categories (workspace_id, nome, created_at) " +
           `VALUES (${workspace}, '${nome}', '2026-01-01T00:00:00Z')`,
       );
     }
-    for (const nome of ["Mercado", "Taxes"]) {
+    for (const nome of ["Mercado", "Taxes", "Fees", "taxes"]) {
       const category = sql(
         `SELECT id FROM general_transaction_categories WHERE workspace_id = ${workspace} AND nome = '${nome}'`,
       );
@@ -62,6 +63,8 @@ describe("Anchor — confirmação do apagar categoria, de ponta a ponta", () =>
     const warning = await textOf(byId("category-delete-warning"));
     expect(warning).toContain("1 transaction");
     expect(warning).not.toContain(COSTS_NOT_EDITABLE);
+    // A junção das frases (o espaço do JSX) é a parte mais frágil do texto.
+    expect(warning).toContain("without a category. This can't be undone");
   });
 
   it("o Cancel desarma o Confirm? e a categoria continua na lista", async () => {
@@ -91,15 +94,32 @@ describe("Anchor — confirmação do apagar categoria, de ponta a ponta", () =>
     await byId("category-row-edit-Lazer").waitForDisplayed({ timeout: 20_000 });
   });
 
-  it("o aviso de Taxes diz que o custo de transferência deixa de ser editável", async () => {
-    await deleteButton("Taxes").click();
-    await waitForDeleteLabel("Taxes", "Confirm?", "o Delete de Taxes deveria virar Confirm?");
+  // O lançamento semeado é uma despesa comum, não um custo de transferência: o que se confere aqui é o TEXTO do
+  // aviso. O efeito (o custo sem categoria não se edita) é provado no backend, em `flow_tests.rs`.
+  for (const nome of ["Taxes", "Fees"]) {
+    it(`o aviso de ${nome} diz que o custo de transferência deixa de ser editável`, async () => {
+      await deleteButton(nome).click();
+      await waitForDeleteLabel(nome, "Confirm?", `o Delete de ${nome} deveria virar Confirm?`);
+      await byId("category-delete-warning").waitForDisplayed({ timeout: 20_000 });
+      await waitForText(
+        byId("category-delete-warning"),
+        (text) =>
+          text.includes("1 transaction") &&
+          text.includes(`without a category. Any transfer costs (IOF, fees) among them ${COSTS_NOT_EDITABLE}. This can't be undone`),
+        `o aviso de ${nome} deveria contar o lançamento e dizer que o custo deixa de ser editável`,
+      );
+      await byId("category-delete-cancel").click();
+      await warningIsGone("o aviso deveria sumir ao cancelar");
+    });
+  }
+
+  it("o nome é exato: taxes (minúscula) não leva a frase", async () => {
+    await deleteButton("taxes").click();
+    await waitForDeleteLabel("taxes", "Confirm?", "o Delete de taxes deveria virar Confirm?");
     await byId("category-delete-warning").waitForDisplayed({ timeout: 20_000 });
-    await waitForText(
-      byId("category-delete-warning"),
-      (text) => text.includes("1 transaction") && text.includes(COSTS_NOT_EDITABLE),
-      "o aviso de Taxes deveria contar o lançamento e dizer que o custo deixa de ser editável",
-    );
+    const warning = await textOf(byId("category-delete-warning"));
+    expect(warning).toContain("1 transaction");
+    expect(warning).not.toContain(COSTS_NOT_EDITABLE);
     await byId("category-delete-cancel").click();
     await warningIsGone("o aviso deveria sumir ao cancelar");
   });
