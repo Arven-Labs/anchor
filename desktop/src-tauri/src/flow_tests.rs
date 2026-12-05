@@ -2571,6 +2571,37 @@ async fn deleting_taxes_leaves_the_cost_without_category_and_the_edit_is_still_r
     assert_eq!(all_general_rows(&db).await, rows_before);
 }
 
+/// P32 (g): o apagar solta os lançamentos e apaga a categoria numa transação. Para provar que ela desfaz o 1º passo
+/// quando o 2º falha, um gatilho do banco recusa o `DELETE` da categoria (o `UPDATE` dos lançamentos já rodou).
+/// Limite: fixa a ordem UPDATE e depois DELETE, a do código. Com a ordem trocada o gatilho abortaria antes de qualquer
+/// escrita e o teste passaria sem provar a atomicidade.
+#[tokio::test]
+async fn a_delete_that_fails_after_releasing_the_transactions_leaves_everything_as_it_was() {
+    use sea_orm::ConnectionTrait;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let market = insert_category(&db, ws.id, "Mercado").await;
+    expense(&db, ws.id, account.id, market, 1.0, "2026-10-01").await;
+    expense(&db, ws.id, account.id, market, 2.0, "2026-10-02").await;
+    // Estado de partida: o efeito que o apagar desfaria existe (2 lançamentos na categoria).
+    let before = all_general_rows(&db).await;
+    assert_eq!(before.iter().filter(|r| r.category_id == Some(market)).count(), 2);
+    db.execute_unprepared(
+        "CREATE TRIGGER block_category_delete BEFORE DELETE ON general_transaction_categories \
+         BEGIN SELECT RAISE(ABORT, 'category delete blocked by test'); END",
+    )
+    .await
+    .unwrap();
+
+    let err = delete_category_in(&db, market).await.expect_err("o DELETE da categoria é recusado");
+
+    assert!(format!("{err:?}").contains("category delete blocked by test"), "{err:?}");
+    assert_eq!(all_general_rows(&db).await, before, "o UPDATE dos lançamentos foi desfeito");
+    let still_there = crate::entity::general_transaction_category::Entity::find_by_id(market).one(&db).await.unwrap();
+    assert!(still_there.is_some(), "a categoria continua existindo");
+}
+
 // ---------------------------------------------------------------------------
 // Cura dos lançamentos com categoria morta ou de outro workspace (P32 b e c)
 // ---------------------------------------------------------------------------
