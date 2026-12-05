@@ -366,7 +366,7 @@ function CategoryManagerDialog({
                       fora da vista. A linha continua armada depois do erro (só um apagar com sucesso a desarma):
                       um novo Confirm? tenta de novo. Todo clique de apagar zera o erro antes, então ele é sempre
                       o da linha armada. */}
-                  {isConfirming && deleteMutation.isError && (
+                  {isConfirming && deleteMutation.isError && deleteMutation.error.message === "" && (
                     <TableRow>
                       <TableCell
                         colSpan={4}
