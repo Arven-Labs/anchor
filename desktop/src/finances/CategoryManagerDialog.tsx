@@ -204,7 +204,9 @@ function CategoryManagerDialog({
         </form>
 
         {createMutation.isError && (
-          <p className="text-red-600">{createMutation.error.message}</p>
+          <p className="text-red-600" data-testid="category-create-error">
+            {createMutation.error.message}
+          </p>
         )}
         {updateMutation.isError && (
           <p className="text-red-600" data-testid="category-update-error">
