@@ -120,10 +120,8 @@ pub async fn update_general_transaction_in(
 
     // Fase 19 — o lançamento herda a moeda da conta; mudar de conta só é
     // possível entre contas da mesma moeda (não há conversão do valor).
+    ensure_account_in_workspace(db, request.bank_account_id, existing.workspace_id).await?;
     if request.bank_account_id != existing.bank_account_id {
-        // Só confere quando a conta muda: um lançamento legado numa conta de outro workspace continua editável.
-        // Vem antes da moeda: a recusa de workspace vale também para uma conta de outra moeda.
-        ensure_account_in_workspace(db, request.bank_account_id, existing.workspace_id).await?;
         let currency_of = |id: i32| async move {
             bank_account::Entity::find_by_id(id)
                 .one(db)
