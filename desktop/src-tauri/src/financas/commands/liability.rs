@@ -16,6 +16,7 @@ use crate::financas::domain::liability::{
 use crate::carteira::domain::twr::trailing_twelve_month_pct;
 use crate::entity::{bank_account, general_transaction, liability, liability_installment, portfolio};
 use crate::error::AppError;
+use crate::financas::commands::loan::ensure_account_in_workspace;
 
 const PARCELA_DIVIDA: &str = "parcela_divida";
 
@@ -97,6 +98,13 @@ pub async fn create_liability(
     db: tauri::State<'_, DatabaseConnection>,
     request: CreateLiabilityRequest,
 ) -> Result<LiabilityView, AppError> {
+    create_liability_in(db.inner(), request).await
+}
+
+pub async fn create_liability_in(
+    db: &DatabaseConnection,
+    request: CreateLiabilityRequest,
+) -> Result<LiabilityView, AppError> {
     let sistema = AmortizationSystem::parse(&request.sistema_amortizacao)?;
     let data_inicio = NaiveDate::parse_from_str(&request.data_inicio, "%Y-%m-%d")
         .map_err(|e| AppError::InvalidInput(format!("data_inicio inválida: {e}")))?;
@@ -107,8 +115,11 @@ pub async fn create_liability(
         request.prazo_meses,
         sistema,
     )?;
+    // A FK só garante que a conta existe, não que é deste workspace (e o erro dela é de banco, não tipado); conferir
+    // antes do `begin()` não grava nada.
+    ensure_account_in_workspace(db, request.bank_account_id, request.workspace_id).await?;
 
-    let txn = db.inner().begin().await?;
+    let txn = db.begin().await?;
 
     let created_at = chrono::Utc::now().to_rfc3339();
     let liability_model = liability::ActiveModel {
@@ -175,12 +186,12 @@ pub async fn create_liability(
         .map(|_| annualize_monthly_rate(liability_model.taxa_percentual / 100.0) * 100.0);
 
     let currency = bank_account::Entity::find_by_id(request.bank_account_id)
-        .one(db.inner())
+        .one(db)
         .await?
         .map(|a| a.currency)
         .unwrap_or_else(|| DEFAULT_BASE_CURRENCY.to_string());
     let rates =
-        rates_for(db.inner(), request.workspace_id, &HashSet::from([currency.clone()])).await?;
+        rates_for(db, request.workspace_id, &HashSet::from([currency.clone()])).await?;
 
     Ok(LiabilityView {
         saldo_devedor_in_base: rates.convert(request.principal, &currency),
