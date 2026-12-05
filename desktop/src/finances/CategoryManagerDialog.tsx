@@ -335,7 +335,7 @@ function CategoryManagerDialog({
                         {category.transaction_count === 1 ? "transaction" : "transactions"} without a
                         category.
                         {isTransferCostCategory(category.nome) &&
-                          " Any transfer costs (IOF, fees) among them will also stop being editable."}{" "}
+                          " Any transfer costs (IOF, fees) among them will also stop being editable."}
                         This can't be undone. Click Confirm? to proceed.
                       </TableCell>
                     </TableRow>
