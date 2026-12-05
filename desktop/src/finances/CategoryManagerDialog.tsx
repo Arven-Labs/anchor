@@ -146,8 +146,6 @@ function CategoryManagerDialog({
   }
 
   function startEditing(category: GeneralTransactionCategory) {
-    // O erro de uma ação anterior (renomear, criar, apagar) não fica na tela ao começar esta edição.
-    clearMutationErrors();
     // O "Confirm?" armado numa linha não vale para a edição de outra.
     setConfirmingDeleteId(null);
     setEditingId(category.id);
