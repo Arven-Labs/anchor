@@ -3225,14 +3225,16 @@ async fn creating_a_liability_in_a_missing_account_is_refused_and_writes_nothing
 async fn creating_a_liability_in_a_workspace_that_is_not_the_accounts_is_refused_and_writes_nothing() {
     use crate::financas::commands::liability::create_liability_in;
     let db = memory_db().await;
-    let (ws, own, _) = liability_fixture(&db).await;
+    let (ws, own, theirs) = liability_fixture(&db).await;
     create_liability_in(&db, new_liability(ws.id, own.id)).await.unwrap();
     let rows_before = all_general_rows(&db).await;
     let counts_before = liability_counts(&db).await;
 
-    // A conta é a própria, mas o request diz outro workspace: o erro é o de "outro workspace" (o helper compara ids,
-    // então um id que nem existe cai no mesmo texto); o teste fixa a recusa e que nada é gravado.
-    let err = create_liability_in(&db, new_liability(ws.id + 1000, own.id))
+    // A conta é a própria, mas o request diz OUTRO workspace, que existe: a FK aceitaria, então só a conferência da
+    // conta recusa (com um id de workspace inexistente a FK recusaria sozinha, com erro de banco).
+    let other_workspace_id = theirs.workspace_id;
+    assert_ne!(other_workspace_id, ws.id);
+    let err = create_liability_in(&db, new_liability(other_workspace_id, own.id))
         .await
         .err()
         .expect("workspace que não é o da conta");

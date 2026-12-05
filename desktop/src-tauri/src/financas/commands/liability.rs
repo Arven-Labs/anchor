@@ -115,7 +115,8 @@ pub async fn create_liability_in(
         request.prazo_meses,
         sistema,
     )?;
-    // Sem FK, nada mais garante que a conta existe e é deste workspace; conferir antes do `begin()` não grava nada.
+    // A FK só garante que a conta existe, não que é deste workspace (e o erro dela é de banco, não tipado); conferir
+    // antes do `begin()` não grava nada.
     ensure_account_in_workspace(db, request.bank_account_id, request.workspace_id).await?;
 
     let txn = db.begin().await?;
