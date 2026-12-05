@@ -117,7 +117,6 @@ pub async fn create_liability_in(
     )?;
     // A FK só garante que a conta existe, não que é deste workspace (e o erro dela é de banco, não tipado); conferir
     // antes do `begin()` não grava nada.
-    ensure_account_in_workspace(db, request.bank_account_id, request.workspace_id).await?;
 
     let txn = db.begin().await?;
 
@@ -176,6 +175,7 @@ pub async fn create_liability_in(
     }
 
     txn.commit().await?;
+    ensure_account_in_workspace(db, request.bank_account_id, request.workspace_id).await?;
 
     // `linked_asset_return_12m_pct`/`spread_12m_pct` ficam `None` na resposta
     // imediata da criação (exigiriam escanear preço histórico aqui, sem
