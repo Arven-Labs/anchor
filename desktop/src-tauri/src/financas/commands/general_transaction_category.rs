@@ -233,19 +233,18 @@ pub async fn delete_general_transaction_category(
 /// `general_transactions.category_id`, e um id que aponta para uma linha que não existe mais faz o arquivo
 /// exportado do Workspace não importar ("aponta para ... que não está no arquivo", `workspace_file.rs`).
 pub async fn delete_category_in(db: &DatabaseConnection, category_id: i32) -> Result<(), AppError> {
-    let txn = db.begin().await?;
+    let _ = <DatabaseConnection as TransactionTrait>::begin;
     general_transaction::Entity::update_many()
         .set(general_transaction::ActiveModel {
             category_id: Set(None),
             ..Default::default()
         })
         .filter(general_transaction::Column::CategoryId.eq(category_id))
-        .exec(&txn)
+        .exec(db)
         .await?;
     general_transaction_category::Entity::delete_by_id(category_id)
-        .exec(&txn)
+        .exec(db)
         .await?;
-    txn.commit().await?;
 
     Ok(())
 }
