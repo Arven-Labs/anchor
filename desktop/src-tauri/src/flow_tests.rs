@@ -3157,6 +3157,7 @@ async fn liability_fixture(
     let other_ws = workspace(db, "Work").await;
     let theirs = bank_account(db, other_ws.id, "Work account").await;
     bank_account(db, other_ws.id, "Work savings").await;
+    bank_account(db, other_ws.id, "Work card").await;
     let ws = workspace(db, "Family").await;
     let own = bank_account(db, ws.id, "Nubank").await;
     assert_ne!(ws.id, own.id);
