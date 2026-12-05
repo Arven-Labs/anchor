@@ -16,6 +16,7 @@ use crate::financas::domain::liability::{
 use crate::carteira::domain::twr::trailing_twelve_month_pct;
 use crate::entity::{bank_account, general_transaction, liability, liability_installment, portfolio};
 use crate::error::AppError;
+use crate::financas::commands::loan::ensure_account_in_workspace;
 
 const PARCELA_DIVIDA: &str = "parcela_divida";
 
@@ -114,6 +115,8 @@ pub async fn create_liability_in(
         request.prazo_meses,
         sistema,
     )?;
+    // Sem FK, nada mais garante que a conta existe e é deste workspace; conferir antes do `begin()` não grava nada.
+    ensure_account_in_workspace(db, request.bank_account_id, request.workspace_id).await?;
 
     let txn = db.begin().await?;
 
