@@ -135,8 +135,6 @@ function CategoryManagerDialog({
   function startEditing(category: GeneralTransactionCategory) {
     // O erro do renomear anterior é de outra edição: não fica na tela ao começar esta.
     updateMutation.reset();
-    // O "Confirm?" armado numa linha não vale para a edição de outra.
-    setConfirmingDeleteId(null);
     setEditingId(category.id);
     setEditNome(category.nome);
     setEditLimiteMensal(category.limite_mensal !== null ? String(category.limite_mensal) : "");
