@@ -34,6 +34,12 @@ type UpdateCategoryRequest = {
   limite_mensal: number | null;
 };
 
+// O custo de uma transferência (IOF ou tarifa) é reconhecido pelo nome da categoria, "Taxes" ou "Fees" (mesma regra
+// de `costKindOf` em `GeneralTransactionSection.tsx`): sem ela, o custo não se edita (ADR 0008).
+function isTransferCostCategory(nome: string): boolean {
+  return nome === "Taxes" || nome === "Fees";
+}
+
 // Fase 12 — cadastro de categorias, Sessão 71 (feedback do dono do projeto
 // depois do teste ao vivo do núcleo: escolher numa lista em vez de digitar
 // texto livre a cada lançamento). Popup em vez de aba própria — pedido
@@ -119,9 +125,18 @@ function CategoryManagerDialog({
     }
   }
 
+  function handleOpenChange(nextOpen: boolean) {
+    // O diálogo fica montado depois de fechado: sem isto, reabrir encontraria o "Confirm?" ainda armado, e um clique
+    // apagaria a categoria sem a pessoa ter relido o aviso.
+    if (!nextOpen) setConfirmingDeleteId(null);
+    onOpenChange(nextOpen);
+  }
+
   function startEditing(category: GeneralTransactionCategory) {
     // O erro do renomear anterior é de outra edição: não fica na tela ao começar esta.
     updateMutation.reset();
+    // O "Confirm?" armado numa linha não vale para a edição de outra.
+    setConfirmingDeleteId(null);
     setEditingId(category.id);
     setEditNome(category.nome);
     setEditLimiteMensal(category.limite_mensal !== null ? String(category.limite_mensal) : "");
@@ -139,7 +154,7 @@ function CategoryManagerDialog({
   const categories = categoriesQuery.data ?? [];
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Manage categories</DialogTitle>
@@ -290,10 +305,21 @@ function CategoryManagerDialog({
                       <Button
                         variant={isConfirming ? "destructive" : "outline"}
                         size="sm"
+                        data-testid={`category-row-delete-${category.nome}`}
                         onClick={() => handleDeleteClick(category.id)}
                       >
                         {isConfirming ? "Confirm?" : "Delete"}
                       </Button>
+                      {isConfirming && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          data-testid="category-delete-cancel"
+                          onClick={() => setConfirmingDeleteId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                   {/* O aviso fica na linha armada (não acima da tabela): com muitas categorias, a lista
@@ -307,7 +333,10 @@ function CategoryManagerDialog({
                       >
                         Deleting "{category.nome}" leaves {category.transaction_count}{" "}
                         {category.transaction_count === 1 ? "transaction" : "transactions"} without a
-                        category. This can't be undone. Click Confirm? to proceed.
+                        category.
+                        {isTransferCostCategory(category.nome) &&
+                          " Any transfer costs (IOF, fees) among them will also stop being editable."}{" "}
+                        This can't be undone. Click Confirm? to proceed.
                       </TableCell>
                     </TableRow>
                   )}
