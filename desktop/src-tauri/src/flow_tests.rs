@@ -2573,6 +2573,8 @@ async fn deleting_taxes_leaves_the_cost_without_category_and_the_edit_is_still_r
 
 /// P32 (g): o apagar solta os lançamentos e apaga a categoria numa transação. Para provar que ela desfaz o 1º passo
 /// quando o 2º falha, um gatilho do banco recusa o `DELETE` da categoria (o `UPDATE` dos lançamentos já rodou).
+/// Limite: fixa a ordem UPDATE e depois DELETE, a do código. Com a ordem trocada o gatilho abortaria antes de qualquer
+/// escrita e o teste passaria sem provar a atomicidade.
 #[tokio::test]
 async fn a_delete_that_fails_after_releasing_the_transactions_leaves_everything_as_it_was() {
     use sea_orm::ConnectionTrait;
