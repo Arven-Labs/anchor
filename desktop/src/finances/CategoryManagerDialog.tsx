@@ -127,7 +127,6 @@ function CategoryManagerDialog({
   }
 
   function handleDeleteClick(id: number) {
-    clearMutationErrors();
     if (confirmingDeleteId === id) {
       deleteMutation.mutate(id);
     } else {
