@@ -335,7 +335,6 @@ function CategoryManagerDialog({
                           size="sm"
                           data-testid="category-delete-cancel"
                           onClick={() => {
-                            clearMutationErrors();
                             setConfirmingDeleteId(null);
                           }}
                         >
