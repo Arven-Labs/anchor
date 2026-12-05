@@ -118,7 +118,6 @@ function CategoryManagerDialog({
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    clearMutationErrors();
     createMutation.mutate({
       workspace_id: workspaceId,
       nome,
