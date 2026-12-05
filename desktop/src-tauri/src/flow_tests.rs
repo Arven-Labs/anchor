@@ -3130,18 +3130,23 @@ async fn confirming_a_statement_item_whose_account_was_deleted_is_refused_and_th
     // Uma aprovação válida primeiro (o efeito existe): a recusa abaixo não pode ser só "o confirmar nunca grava".
     confirm_statement_pending_in(&db, ws.id, pending[0].id, edited_from(&pending[0])).await.unwrap();
     assert_eq!(all_general_rows(&db).await.len(), 1);
-    // `delete_bank_account_in` não mexe nos pendentes: o item que sobra ainda aponta para a conta apagada.
+    // `delete_bank_account_in` não mexe nos pendentes: a linha do item que sobra continua no banco apontando para a
+    // conta apagada (a lista some com ela, então só um formulário aberto antes, ou o IPC direto, chega ao confirmar).
     delete_bank_account_in(&db, checking.id).await.unwrap();
     let rows_before = all_general_rows(&db).await;
-    let pending_before = list_statement_pending_in(&db, ws.id).await.unwrap().len();
-    assert_eq!(pending_before, 1, "o item restante devia continuar pendente depois de apagar a conta");
+    let item_before = crate::entity::import_pending::Entity::find_by_id(pending[1].id)
+        .one(&db)
+        .await
+        .unwrap()
+        .expect("a linha do pendente continua no banco");
 
     let err = confirm_statement_pending_in(&db, ws.id, pending[1].id, edited_from(&pending[1]))
         .await
         .expect_err("conta apagada");
 
     assert_eq!(err.to_string(), format!("not found: bank account {}", checking.id));
-    assert_eq!(list_statement_pending_in(&db, ws.id).await.unwrap().len(), pending_before);
+    let item_after = crate::entity::import_pending::Entity::find_by_id(pending[1].id).one(&db).await.unwrap();
+    assert_eq!(item_after, Some(item_before), "o item devia continuar como estava");
     assert_eq!(all_general_rows(&db).await, rows_before, "a recusa gravou uma linha");
 }
 
