@@ -128,7 +128,6 @@ function CategoryManagerDialog({
   function handleOpenChange(nextOpen: boolean) {
     // O diálogo fica montado depois de fechado: sem isto, reabrir encontraria o "Confirm?" ainda armado, e um clique
     // apagaria a categoria sem a pessoa ter relido o aviso.
-    if (!nextOpen) setConfirmingDeleteId(null);
     onOpenChange(nextOpen);
   }
 
