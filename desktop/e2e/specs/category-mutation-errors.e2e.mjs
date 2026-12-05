@@ -152,6 +152,8 @@ describe("Anchor — erros de criar, renomear e apagar categoria, de ponta a pon
   });
 
   it("o Cancel do apagar apaga o erro do apagar", async () => {
+    // Exige antes que o erro exista: sem isso, "o erro sumiu" passa sobre um erro que nunca apareceu.
+    await byId(DELETE_ERROR).waitForDisplayed({ timeout: 20_000 });
     // O Confirm? continua armado depois do erro (só um apagar com sucesso o desarma): o Cancel está na tela.
     await byId("category-delete-cancel").click();
     await errorIsGone(DELETE_ERROR, "o erro do apagar deveria sumir ao cancelar");
