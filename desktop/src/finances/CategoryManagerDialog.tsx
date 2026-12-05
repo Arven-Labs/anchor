@@ -230,11 +230,6 @@ function CategoryManagerDialog({
             {updateMutation.error.message}
           </p>
         )}
-        {deleteMutation.isError && (
-          <p className="text-red-600" data-testid="category-delete-error">
-            {deleteMutation.error.message}
-          </p>
-        )}
         {categoriesQuery.isError && (
           <p className="text-red-600">{categoriesQuery.error.message}</p>
         )}
@@ -364,6 +359,21 @@ function CategoryManagerDialog({
                         {isTransferCostCategory(category.nome) &&
                           " Any transfer costs (IOF, fees) among them will also stop being editable."}{" "}
                         This can't be undone. Click Confirm? to proceed.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {/* O erro do apagar também fica na linha armada: com a lista rolando, um erro no topo ficaria
+                      fora da vista. A linha continua armada depois do erro (só um apagar com sucesso a desarma):
+                      um novo Confirm? tenta de novo. Todo clique de apagar zera o erro antes, então ele é sempre
+                      o da linha armada. */}
+                  {isConfirming && deleteMutation.isError && (
+                    <TableRow>
+                      <TableCell
+                        colSpan={4}
+                        className="whitespace-normal text-red-600"
+                        data-testid="category-delete-error"
+                      >
+                        {deleteMutation.error.message}
                       </TableCell>
                     </TableRow>
                   )}

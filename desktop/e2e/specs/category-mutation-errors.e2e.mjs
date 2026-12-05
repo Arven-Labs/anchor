@@ -126,18 +126,26 @@ describe("Anchor — erros de criar, renomear e apagar categoria, de ponta a pon
     await byId("category-delete-cancel").click();
   });
 
-  it("criar com sucesso depois de um erro do criar: o erro some (já era assim)", async () => {
-    // Caracterização: o `mutate()` do TanStack constrói uma mutation nova, com o estado limpo. Passa de primeira.
+  it("criar com sucesso com o erro do criar na tela: o erro some e a categoria entra na lista", async () => {
+    // O campo continua com "Mercado" (sem digitar, o `onChange` não atua). Apaga o "Mercado" do banco por fora: o
+    // mesmo Add agora é aceito e recria a categoria. Não prova o `mutate()` do TanStack (isso foi lido no código-fonte).
     await createMercadoAndGetRefused();
-    await typeInCreateField("Viagem");
+    const workspace = sql("SELECT id FROM workspace WHERE name = 'E2E Category Errors'");
+    sql(`DELETE FROM general_transaction_categories WHERE workspace_id = ${workspace} AND nome = 'Mercado'`);
     await byId("category-add").click();
-    await byId("category-row-edit-Viagem").waitForDisplayed({ timeout: 20_000 });
+    // A lista em cache ainda tem o "Mercado" velho: só o banco prova que o criar foi aceito.
+    await browser.waitUntil(
+      async () =>
+        sql(`SELECT COUNT(*) FROM general_transaction_categories WHERE workspace_id = ${workspace} AND nome = 'Mercado'`) === "1",
+      { timeoutMsg: "o Add deveria ter recriado a categoria Mercado" },
+    );
     await errorIsGone(CREATE_ERROR, "o erro do criar deveria sumir depois de um criar com sucesso");
   });
 
   it("criar com sucesso apaga o erro do renomear", async () => {
-    await renameLazerToMercadoAndGetRefused();
+    // O nome é digitado ANTES do erro: digitar depois limparia o erro pelo `onChange` e o clique em Add não provaria nada.
     await typeInCreateField("Compras");
+    await renameLazerToMercadoAndGetRefused();
     await byId("category-add").click();
     await byId("category-row-edit-Compras").waitForDisplayed({ timeout: 20_000 });
     await errorIsGone(UPDATE_ERROR, "o erro do renomear deveria sumir depois de criar uma categoria");
