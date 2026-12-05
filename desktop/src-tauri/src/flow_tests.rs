@@ -2989,7 +2989,7 @@ async fn creating_a_transaction_in_a_missing_account_is_refused() {
 }
 
 #[tokio::test]
-async fn creating_a_transaction_in_a_missing_workspace_is_refused_even_without_a_category() {
+async fn creating_a_transaction_in_a_workspace_that_is_not_the_accounts_is_refused_even_without_a_category() {
     use crate::financas::commands::general_transaction::create_general_transaction_in;
     let db = memory_db().await;
     let ws = workspace(&db, "Family").await;
@@ -2997,7 +2997,8 @@ async fn creating_a_transaction_in_a_missing_workspace_is_refused_even_without_a
     create_general_transaction_in(&db, create_expense(ws.id, own.id, None, 50.0)).await.unwrap();
     let rows_before = all_general_rows(&db).await;
 
-    // Categoria nula: sem a conferência da conta, nada mais olha o `workspace_id` do request.
+    // Categoria nula: sem a conferência da conta, nada mais olha o `workspace_id` do request. O id não existe, mas o
+    // erro é o mesmo de "conta de outro workspace" (o helper compara os ids): o teste fixa a recusa, não o texto.
     let err = create_general_transaction_in(&db, create_expense(ws.id + 1000, own.id, None, 70.0))
         .await
         .expect_err("workspace inexistente");
@@ -3074,6 +3075,74 @@ async fn a_legacy_transaction_in_a_foreign_account_stays_editable_while_the_acco
 
     assert!(close(updated.valor, 99.0));
     assert_eq!(updated.bank_account_id, theirs.id, "a edição não mexeu na conta");
+}
+
+#[tokio::test]
+async fn a_legacy_transaction_can_move_to_an_account_of_its_own_workspace_but_not_to_another_foreign_one() {
+    use sea_orm::ActiveModelTrait;
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let other_ws = workspace(&db, "Work").await;
+    let own = bank_account(&db, ws.id, "Nubank").await;
+    let theirs = bank_account(&db, other_ws.id, "Work account").await;
+    let other_theirs = bank_account(&db, other_ws.id, "Work savings").await;
+    let legacy = crate::entity::general_transaction::ActiveModel {
+        workspace_id: sea_orm::Set(ws.id),
+        bank_account_id: sea_orm::Set(theirs.id),
+        transaction_type: sea_orm::Set("despesa".to_string()),
+        category_id: sea_orm::Set(None),
+        valor: sea_orm::Set(50.0),
+        transaction_date: sea_orm::Set("2026-10-02".to_string()),
+        notes: sea_orm::Set(None),
+        created_at: sea_orm::Set("2026-10-02T00:00:00+00:00".to_string()),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let rows_before = all_general_rows(&db).await;
+
+    // Trocar uma conta de fora por outra de fora continua recusado: o workspace comparado é o da linha, não o da conta atual.
+    let err = update_general_transaction_in(&db, edit_expense(legacy.id, other_theirs.id, None, 50.0))
+        .await
+        .expect_err("outra conta de fora");
+    assert_eq!(err.to_string(), ACCOUNT_OTHER_WORKSPACE);
+    assert_eq!(all_general_rows(&db).await, rows_before);
+
+    // Sair do estado ruim, para uma conta do próprio workspace, é permitido.
+    let fixed = update_general_transaction_in(&db, edit_expense(legacy.id, own.id, None, 50.0)).await.unwrap();
+    assert_eq!(fixed.bank_account_id, own.id);
+}
+
+#[tokio::test]
+async fn confirming_a_statement_item_whose_account_was_deleted_is_refused_and_the_item_stays_pending() {
+    use crate::importacao::statement_io::{
+        confirm_statement_pending_in, list_statement_pending_in, parse_inter_csv, stage_statement_parsed,
+    };
+    let db = memory_db().await;
+    let ws = workspace(&db, "Family").await;
+    let checking = crate::test_support::bank_account(&db, ws.id, "Checking").await;
+    stage_statement_parsed(&db, ws.id, checking.id, None, false, "inter_csv", parse_inter_csv(STATEMENT_CSV))
+        .await
+        .unwrap();
+    let pending = list_statement_pending_in(&db, ws.id).await.unwrap();
+    assert_eq!(pending.len(), 2);
+    // Uma aprovação válida primeiro (o efeito existe): a recusa abaixo não pode ser só "o confirmar nunca grava".
+    confirm_statement_pending_in(&db, ws.id, pending[0].id, edited_from(&pending[0])).await.unwrap();
+    assert_eq!(all_general_rows(&db).await.len(), 1);
+    // `delete_bank_account_in` não mexe nos pendentes: o item que sobra ainda aponta para a conta apagada.
+    delete_bank_account_in(&db, checking.id).await.unwrap();
+    let rows_before = all_general_rows(&db).await;
+    let pending_before = list_statement_pending_in(&db, ws.id).await.unwrap().len();
+    assert_eq!(pending_before, 1, "o item restante devia continuar pendente depois de apagar a conta");
+
+    let err = confirm_statement_pending_in(&db, ws.id, pending[1].id, edited_from(&pending[1]))
+        .await
+        .expect_err("conta apagada");
+
+    assert_eq!(err.to_string(), format!("not found: bank account {}", checking.id));
+    assert_eq!(list_statement_pending_in(&db, ws.id).await.unwrap().len(), pending_before);
+    assert_eq!(all_general_rows(&db).await, rows_before, "a recusa gravou uma linha");
 }
 
 #[tokio::test]

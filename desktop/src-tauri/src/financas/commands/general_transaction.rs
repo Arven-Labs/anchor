@@ -54,7 +54,7 @@ pub async fn create_general_transaction_in<C: ConnectionTrait>(
 ) -> Result<general_transaction::Model, AppError> {
     validate_type(&request.transaction_type)?;
     ensure_category_in_workspace(db, request.workspace_id, request.category_id).await?;
-    // Sem FK, nada mais garante que a conta existe e é deste workspace (nem que o workspace existe, com categoria nula).
+    // Sem FK, nada mais garante que a conta existe e é deste workspace (com categoria nula, nada mais olha o `workspace_id`).
     ensure_account_in_workspace(db, request.bank_account_id, request.workspace_id).await?;
 
     let tx = general_transaction::ActiveModel {
