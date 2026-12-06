@@ -372,7 +372,6 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
             data-testid="asset-add-open"
             onClick={() => {
               clearFavoriteError();
-              setIsAddAssetDialogOpen(true);
             }}
           >
             Add asset
