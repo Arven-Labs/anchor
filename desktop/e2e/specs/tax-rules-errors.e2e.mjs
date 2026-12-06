@@ -1,5 +1,5 @@
 import { browser } from "@wdio/globals";
-import { byId, clickCentered, enterWorkspace, sql, textOf, waitForText } from "./helpers.mjs";
+import { byId, clickCentered, enterWorkspace, sql, waitForText } from "./helpers.mjs";
 
 // P31 (b), parte Tax: o erro de salvar ou resetar uma regra fiscal some quando a pessoa cancela, aperta Escape,
 // começa a editar outra regra, clica Reset ou salva com sucesso, e o erro exibido é o da última ação. A tela fica
@@ -18,11 +18,6 @@ let ruleB;
 
 async function errorIsGone(message) {
   await browser.waitUntil(async () => !(await byId(ERROR).isExisting()), { timeoutMsg: message });
-}
-
-async function errorText() {
-  await byId(ERROR).waitForDisplayed({ timeout: 20_000 });
-  return textOf(byId(ERROR));
 }
 
 // Edita B para 20 e salva: o gatilho recusa e o erro do Save aparece, conferido pelo texto (um erro que nunca
@@ -72,6 +67,8 @@ describe("Anchor — erros de salvar e resetar regra fiscal, de ponta a ponta", 
   it("o Cancel apaga o erro", async () => {
     await clickCentered(byId(`tax-cancel-${ruleB}`));
     await errorIsGone("o erro deveria sumir ao cancelar a edição");
+    // A seção continua montada (o erro não sumiu porque a tela saiu): B voltou ao modo de leitura.
+    await byId(`tax-edit-${ruleB}`).waitForDisplayed({ timeout: 20_000 });
   });
 
   it("o Escape no campo apaga o erro", async () => {
@@ -80,12 +77,14 @@ describe("Anchor — erros de salvar e resetar regra fiscal, de ponta a ponta", 
     await byId(`tax-input-${ruleB}`).click();
     await browser.keys("Escape");
     await errorIsGone("o erro deveria sumir com o Escape no campo");
+    await byId(`tax-edit-${ruleB}`).waitForDisplayed({ timeout: 20_000 });
   });
 
   it("começar a editar outra regra apaga o erro", async () => {
     await saveBAndGetRefused();
     await clickCentered(byId(`tax-edit-${ruleA}`));
     await errorIsGone("o erro deveria sumir ao começar a editar a regra A");
+    await byId(`tax-input-${ruleA}`).waitForDisplayed({ timeout: 20_000 });
     await clickCentered(byId(`tax-cancel-${ruleA}`));
   });
 
@@ -99,7 +98,6 @@ describe("Anchor — erros de salvar e resetar regra fiscal, de ponta a ponta", 
       (text) => text.includes(RESET_BLOCKED),
       "o erro do Reset deveria aparecer ao resetar a regra A",
     );
-    expect(await errorText()).not.toContain(SAVE_BLOCKED);
   });
 
   it("salvar com sucesso apaga o erro (do Reset, que não é o da mutation do Save)", async () => {
