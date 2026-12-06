@@ -157,7 +157,6 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
   // erros de linha); e o select de Underlying não trava em `isPending`, então trocar o de um BDR e logo o de outro
   // perde o erro do 1º (o observador passa para o 2º).
   function clearRowErrors() {
-    if (toggleFavoriteMutation.isError) toggleFavoriteMutation.reset();
     if (updateUnderlyingClassMutation.isError) updateUnderlyingClassMutation.reset();
   }
 
