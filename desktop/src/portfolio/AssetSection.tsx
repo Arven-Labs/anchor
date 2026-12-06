@@ -427,7 +427,6 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
                         <Select
                           value={asset.underlying_asset_class ?? "unspecified"}
                           onValueChange={(value) => {
-                            clearFavoriteError();
                             updateUnderlyingClassMutation.mutate({
                               asset_id: asset.id,
                               underlying_asset_class: value === "unspecified" ? null : value,
