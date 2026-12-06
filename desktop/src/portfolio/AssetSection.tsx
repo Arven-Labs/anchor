@@ -462,7 +462,6 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
                         data-testid={`asset-star-${asset.id}`}
                         disabled={toggleFavoriteMutation.isPending}
                         onClick={() => {
-                          clearRowErrors();
                           toggleFavoriteMutation.mutate(asset.id);
                         }}
                         aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
