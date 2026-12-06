@@ -196,17 +196,19 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
                 const isConfirming = confirmingDeleteId === account.id;
                 const isEditing = editingId === account.id;
                 return (
-                  <TableRow key={account.id}>
+                  <TableRow key={account.id} data-testid={`account-row-${account.id}`}>
                     {isEditing ? (
                       <>
                         <TableCell>
                           <Input
+                            data-testid="account-edit-name"
                             value={editNome}
                             onChange={(e) => setEditNome(e.currentTarget.value)}
                           />
                         </TableCell>
                         <TableCell>
                           <Input
+                            data-testid="account-edit-holder"
                             value={editTitular}
                             onChange={(e) => setEditTitular(e.currentTarget.value)}
                           />
@@ -233,10 +235,20 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
                         </TableCell>
                         <TableCell>{formatMoney(account.balance, account.currency)}</TableCell>
                         <TableCell className="flex gap-2">
-                          <Button size="sm" onClick={handleSaveEdit} disabled={updateMutation.isPending}>
+                          <Button
+                            size="sm"
+                            data-testid="account-edit-save"
+                            onClick={handleSaveEdit}
+                            disabled={updateMutation.isPending}
+                          >
                             Save
                           </Button>
-                          <Button size="sm" variant="outline" onClick={() => setEditingId(null)}>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            data-testid="account-edit-cancel"
+                            onClick={() => setEditingId(null)}
+                          >
                             Cancel
                           </Button>
                         </TableCell>
@@ -275,7 +287,12 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
                           )}
                         </TableCell>
                         <TableCell className="flex flex-wrap gap-2">
-                          <Button size="sm" variant="outline" onClick={() => startEditing(account)}>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            data-testid={`account-edit-${account.id}`}
+                            onClick={() => startEditing(account)}
+                          >
                             Edit
                           </Button>
                           <Button
@@ -309,6 +326,7 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
                           <Button
                             variant={isConfirming ? "destructive" : "outline"}
                             size="sm"
+                            data-testid={`account-delete-${account.id}`}
                             onClick={() => handleDeleteClick(account.id)}
                           >
                             {isConfirming ? "Confirm?" : "Delete"}
