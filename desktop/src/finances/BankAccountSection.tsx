@@ -367,7 +367,7 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
                       </TableCell>
                     </TableRow>
                   )}
-                  {deleteMutation.isError && deleteMutation.variables === account.id && (
+                  {deleteMutation.isError && deleteMutation.variables === account.id && deleteMutation.error.message === "" && (
                     <TableRow>
                       <TableCell
                         colSpan={5}
