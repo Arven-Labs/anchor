@@ -151,7 +151,6 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
   }
 
   function cancelEdit() {
-    clearMutationErrors();
     setEditingId(null);
   }
 
