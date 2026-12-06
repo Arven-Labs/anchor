@@ -196,7 +196,6 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
   }
 
   function startEditing(item: WatchlistItem) {
-    clearMutationErrors();
     setEditingItemId(item.id);
     setEditTargetPrice(item.target_price !== null ? String(item.target_price) : "");
     setEditNotes(item.notes ?? "");
