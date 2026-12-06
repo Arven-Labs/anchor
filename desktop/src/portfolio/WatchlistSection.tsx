@@ -105,8 +105,6 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ["watchlists", workspaceId] });
       setSelectedWatchlistId(created.id);
-      // A seleção troca por código, sem passar pelo select: o Delete armado da lista anterior não vale para a nova.
-      setConfirmingDeleteWatchlist(false);
       setNewWatchlistName("");
     },
   });
