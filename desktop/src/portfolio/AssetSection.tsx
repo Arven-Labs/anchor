@@ -158,7 +158,6 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
   // perde o erro do 1º (o observador passa para o 2º).
   function clearRowErrors() {
     if (toggleFavoriteMutation.isError) toggleFavoriteMutation.reset();
-    if (updateUnderlyingClassMutation.isError) updateUnderlyingClassMutation.reset();
   }
 
   // Só busca cotação pras classes de ASSET_CLASSES_WITH_AUTO_QUOTE (Ação
