@@ -157,8 +157,6 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
 
   function handleSaveEdit() {
     if (editingId === null) return;
-    // Os botões Delete das outras contas continuam clicáveis durante a edição: um erro de apagar pode estar na tela.
-    clearMutationErrors();
     updateMutation.mutate({
       bank_account_id: editingId,
       nome: editNome,
