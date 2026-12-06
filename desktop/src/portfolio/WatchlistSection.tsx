@@ -497,7 +497,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                           </TableCell>
                         </TableRow>
                       )}
-                      {removeItemMutation.isError && removeItemMutation.variables === item.id && (
+                      {removeItemMutation.isError && (
                         <TableRow>
                           <TableCell colSpan={5} className="whitespace-normal text-red-600" data-testid="watchlist-item-remove-error">
                             {removeItemMutation.error.message}
