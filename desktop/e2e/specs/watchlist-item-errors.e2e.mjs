@@ -56,13 +56,6 @@ async function saveOneBlockedAndGetRefused() {
   await expectErrorUnder(itemOne, UPDATE_ERROR, UPDATE_BLOCKED);
 }
 
-// Dois cliques: o 1º arma o Delete, o 2º confirma e o gatilho recusa.
-async function removeTwoAndGetRefused() {
-  await byId(`watchlist-item-delete-${itemTwo}`).click();
-  await byId(`watchlist-item-delete-${itemTwo}`).click();
-  await expectErrorUnder(itemTwo, REMOVE_ERROR, REMOVE_BLOCKED);
-}
-
 describe("Anchor — erros de adicionar, salvar e remover item da watchlist, de ponta a ponta", () => {
   // Cada spec roda num app e num banco novos.
   it("semeia a carteira, os ativos e as watchlists, instala os gatilhos e abre a Lista 1", async () => {
@@ -139,8 +132,11 @@ describe("Anchor — erros de adicionar, salvar e remover item da watchlist, de 
 
   it("remover o outro item com o erro do Save na tela troca um erro pelo outro", async () => {
     await saveOneBlockedAndGetRefused();
-    await removeTwoAndGetRefused();
-    await errorIsGone(UPDATE_ERROR, "o erro do Save deveria sumir ao remover o outro item");
+    // O 1º clique só arma o Delete e já apaga o erro (sem isso, a limpeza podia morar só no ramo que confirma).
+    await byId(`watchlist-item-delete-${itemTwo}`).click();
+    await errorIsGone(UPDATE_ERROR, "o erro do Save deveria sumir ao armar o Delete do outro item");
+    await byId(`watchlist-item-delete-${itemTwo}`).click();
+    await expectErrorUnder(itemTwo, REMOVE_ERROR, REMOVE_BLOCKED);
     await byId(`watchlist-item-row-${itemTwo}`).waitForDisplayed({ timeout: 20_000 });
   });
 
@@ -183,6 +179,18 @@ describe("Anchor — erros de adicionar, salvar e remover item da watchlist, de 
     await expectAddError();
     await pickOption(byId("watchlist-select"), "Lista 2");
     await errorIsGone(ADD_ERROR, "o erro do add deveria sumir ao trocar de watchlist");
+  });
+
+  it("criar uma watchlist com o erro do add da outra na tela não leva o erro para a lista nova", async () => {
+    // O formulário ainda tem o ativo e as notas 'Blocked': o add falha na Lista 1. Criar a lista seleciona a nova por
+    // código, sem passar pelo select, e o erro do add não pertence a ela.
+    await pickOption(byId("watchlist-select"), "Lista 1");
+    await byId("watchlist-add-submit").click();
+    await expectAddError();
+    await typeIn("watchlist-new-name", "Lista 3");
+    await byId("watchlist-create-submit").click();
+    await waitForText(byId("watchlist-select"), (text) => text.includes("Lista 3"), "a Lista 3 deveria ficar selecionada");
+    await errorIsGone(ADD_ERROR, "o erro do add da Lista 1 não deveria aparecer na Lista 3");
   });
 
   it("salvar com sucesso depois de um erro do Save: o erro some e as notas novas aparecem", async () => {

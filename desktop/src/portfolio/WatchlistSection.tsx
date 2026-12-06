@@ -330,12 +330,13 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
             <Field label="New watchlist" className="flex-1">
               <Input
                 required
+                data-testid="watchlist-new-name"
                 placeholder="e.g.: Dividend Stocks"
                 value={newWatchlistName}
                 onChange={(e) => setNewWatchlistName(e.currentTarget.value)}
               />
             </Field>
-            <Button type="submit" disabled={createWatchlistMutation.isPending}>
+            <Button type="submit" data-testid="watchlist-create-submit" disabled={createWatchlistMutation.isPending}>
               {createWatchlistMutation.isPending ? "Creating..." : "Create watchlist"}
             </Button>
           </form>
