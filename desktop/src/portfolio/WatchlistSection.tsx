@@ -165,7 +165,6 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
 
   function handleCreateWatchlist(event: FormEvent) {
     event.preventDefault();
-    clearMutationErrors();
     createWatchlistMutation.mutate({ workspace_id: workspaceId, name: newWatchlistName });
   }
 
