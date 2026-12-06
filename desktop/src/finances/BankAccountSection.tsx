@@ -110,7 +110,6 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
 
   // Marca "já na carteira": o saldo deixa de contar no caixa do patrimônio na parte que a renda fixa importada cobre.
   function toggleMirrored(account: BankAccountView) {
-    clearMutationErrors();
     updateMutation.mutate({
       bank_account_id: account.id,
       nome: account.nome,
