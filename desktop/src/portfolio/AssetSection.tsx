@@ -136,6 +136,13 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
     },
   });
 
+  // O erro da estrela some ao seguir para outra ação da tela. O clique em outra estrela já o troca (`mutate()` cria uma
+  // mutation nova); aqui só o select de Underlying e o "Add asset". CVM e Manual details não limpam (abrem outro painel).
+  // Só reseta em erro, para não tirar do observador uma mutation ainda em voo.
+  function clearFavoriteError() {
+    if (toggleFavoriteMutation.isError) toggleFavoriteMutation.reset();
+  }
+
   // Fase 10, item 8, Sessão 86 — edição do subjacente de um BDR já
   // cadastrado, direto na tabela (sem popup, é um campo só). Mesmo padrão
   // de invalidação do toggleFavoriteMutation acima.
@@ -360,7 +367,14 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
         </p>
 
         <div className="mb-4 flex justify-end">
-          <Button type="button" data-testid="asset-add-open" onClick={() => setIsAddAssetDialogOpen(true)}>
+          <Button
+            type="button"
+            data-testid="asset-add-open"
+            onClick={() => {
+              clearFavoriteError();
+              setIsAddAssetDialogOpen(true);
+            }}
+          >
             Add asset
           </Button>
         </div>
@@ -412,12 +426,13 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
                       {asset.asset_class === "bdr" ? (
                         <Select
                           value={asset.underlying_asset_class ?? "unspecified"}
-                          onValueChange={(value) =>
+                          onValueChange={(value) => {
+                            clearFavoriteError();
                             updateUnderlyingClassMutation.mutate({
                               asset_id: asset.id,
                               underlying_asset_class: value === "unspecified" ? null : value,
-                            })
-                          }
+                            });
+                          }}
                         >
                           <SelectTrigger className="w-[9rem]" size="sm" data-testid={`asset-underlying-${asset.id}`}>
                             <SelectValue />
@@ -471,6 +486,13 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
                       )}
                     </TableCell>
                   </TableRow>
+                  {toggleFavoriteMutation.isError && toggleFavoriteMutation.variables === asset.id && (
+                    <TableRow>
+                      <TableCell colSpan={9} className="whitespace-normal text-red-600" data-testid="asset-favorite-error">
+                        {toggleFavoriteMutation.error.message}
+                      </TableCell>
+                    </TableRow>
+                  )}
                   {isExpanded && asset.asset_class === "fii" && (
                     <TableRow>
                       <TableCell colSpan={9} className="bg-muted/30">
