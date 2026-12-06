@@ -486,7 +486,7 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
                       )}
                     </TableCell>
                   </TableRow>
-                  {toggleFavoriteMutation.isError && toggleFavoriteMutation.variables === asset.id && (
+                  {toggleFavoriteMutation.isError && isFavorite && (
                     <TableRow>
                       <TableCell colSpan={9} className="whitespace-normal text-red-600" data-testid="asset-favorite-error">
                         {toggleFavoriteMutation.error.message}
