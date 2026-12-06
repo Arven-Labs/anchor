@@ -203,7 +203,6 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
   }
 
   function cancelEdit() {
-    clearMutationErrors();
     setEditingItemId(null);
   }
 
