@@ -159,7 +159,6 @@ function TaxSettingsSection() {
   }
 
   function resetRule(id: number) {
-    clearMutationErrors();
     resetMutation.mutate(id);
   }
 
