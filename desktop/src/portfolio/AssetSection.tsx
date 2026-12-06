@@ -375,7 +375,6 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
             type="button"
             data-testid="asset-add-open"
             onClick={() => {
-              clearRowErrors();
               setIsAddAssetDialogOpen(true);
             }}
           >
