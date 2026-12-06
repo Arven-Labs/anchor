@@ -184,7 +184,6 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
   // da nova ação mostra o erro dela ao lado do resultado da nova (só o ★ trava o botão enquanto pendente).
   function clearMutationErrors() {
     if (toggleFavoriteMutation.isError) toggleFavoriteMutation.reset();
-    if (createWatchlistMutation.isError) createWatchlistMutation.reset();
     if (deleteWatchlistMutation.isError) deleteWatchlistMutation.reset();
     if (addItemMutation.isError) addItemMutation.reset();
     if (updateItemMutation.isError) updateItemMutation.reset();
