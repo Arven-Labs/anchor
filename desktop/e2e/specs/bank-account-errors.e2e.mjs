@@ -91,6 +91,8 @@ describe("Anchor — erros de salvar, do toggle e de apagar conta, de ponta a po
   });
 
   it("o Cancel apaga o erro do Save", async () => {
+    // Exige antes que o erro exista: sem isso, "o erro sumiu" passa sobre um erro que nunca apareceu.
+    await expectErrorUnder(accountA, UPDATE_ERROR, UPDATE_BLOCKED);
     await byId("account-edit-cancel").click();
     await errorIsGone(UPDATE_ERROR, "o erro deveria sumir ao cancelar a edição");
     await byId(`account-edit-${accountA}`).waitForDisplayed({ timeout: 20_000 });
@@ -110,6 +112,7 @@ describe("Anchor — erros de salvar, do toggle e de apagar conta, de ponta a po
   });
 
   it("armar o Delete de uma conta apaga o erro do toggle", async () => {
+    await expectErrorUnder(accountB, UPDATE_ERROR, UPDATE_BLOCKED);
     await byId(`account-delete-${accountB}`).click();
     await errorIsGone(UPDATE_ERROR, "o erro deveria sumir ao armar o Delete");
     await waitForText(byId(`account-delete-${accountB}`), (text) => text === "Confirm?", "o Delete de B deveria virar Confirm?");
