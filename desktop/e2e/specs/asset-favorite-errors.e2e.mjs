@@ -112,6 +112,8 @@ describe("Anchor — erro da estrela de favorito na aba Assets, de ponta a ponta
     await addAssetAndGetRefused();
     await byId("asset-add-open").click();
     await errorIsGone("o erro da estrela deveria sumir ao abrir o Add asset");
+    // O diálogo precisa estar aberto antes do Escape (senão o Escape sai antes do listener e "fechou" passa sem ter aberto).
+    await $('[role="dialog"]').waitForDisplayed({ timeout: 10_000, timeoutMsg: "o diálogo Add asset deveria abrir" });
     await browser.keys("Escape");
     // O diálogo precisa fechar antes do próximo clique na tabela, senão ele intercepta.
     await $('[role="dialog"]').waitForDisplayed({ reverse: true, timeout: 10_000, timeoutMsg: "o diálogo deveria fechar" });
