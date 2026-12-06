@@ -219,8 +219,8 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
   }
 
   function handleDeleteItemClick(itemId: number) {
-    clearMutationErrors();
     if (confirmingDeleteItemId === itemId) {
+      clearMutationErrors();
       removeItemMutation.mutate(itemId);
     } else {
       setConfirmingDeleteItemId(itemId);
