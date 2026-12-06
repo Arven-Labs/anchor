@@ -285,7 +285,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                   setConfirmingDeleteWatchlist(false);
                 }}
               >
-                <SelectTrigger className="w-full">
+                <SelectTrigger className="w-full" data-testid="watchlist-select">
                   <SelectValue placeholder="Select a watchlist" />
                 </SelectTrigger>
                 <SelectContent>
@@ -333,7 +333,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
               >
                 <Field label="Asset" className="sm:col-span-2">
                   <Select value={newItemAssetId} onValueChange={setNewItemAssetId}>
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger className="w-full" data-testid="watchlist-add-asset">
                       <SelectValue placeholder="Select an asset" />
                     </SelectTrigger>
                     <SelectContent>
@@ -354,10 +354,18 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                   />
                 </Field>
                 <Field label="Notes (optional)">
-                  <Input value={newItemNotes} onChange={(e) => setNewItemNotes(e.currentTarget.value)} />
+                  <Input
+                    data-testid="watchlist-add-notes"
+                    value={newItemNotes}
+                    onChange={(e) => setNewItemNotes(e.currentTarget.value)}
+                  />
                 </Field>
                 <div className="sm:col-span-4">
-                  <Button type="submit" disabled={addItemMutation.isPending || !newItemAssetId}>
+                  <Button
+                    type="submit"
+                    data-testid="watchlist-add-submit"
+                    disabled={addItemMutation.isPending || !newItemAssetId}
+                  >
                     {addItemMutation.isPending ? "Adding..." : "Add item"}
                   </Button>
                 </div>
@@ -391,7 +399,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                     const isConfirmingDelete = confirmingDeleteItemId === item.id;
                     const price = currentPriceFor(item.asset_id);
                     return (
-                      <TableRow key={item.id}>
+                      <TableRow key={item.id} data-testid={`watchlist-item-row-${item.id}`}>
                         <TableCell>{assetFor(item.asset_id)?.ticker ?? `#${item.asset_id}`} — {assetFor(item.asset_id)?.name ?? ""}</TableCell>
                         {isEditing ? (
                           <>
@@ -405,17 +413,27 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                             </TableCell>
                             <TableCell>{price !== null ? price.toFixed(2) : "—"}</TableCell>
                             <TableCell>
-                              <Input value={editNotes} onChange={(e) => setEditNotes(e.currentTarget.value)} />
+                              <Input
+                                data-testid="watchlist-edit-notes"
+                                value={editNotes}
+                                onChange={(e) => setEditNotes(e.currentTarget.value)}
+                              />
                             </TableCell>
                             <TableCell className="flex gap-2">
                               <Button
                                 size="sm"
+                                data-testid="watchlist-edit-save"
                                 onClick={handleSaveEdit}
                                 disabled={updateItemMutation.isPending}
                               >
                                 Save
                               </Button>
-                              <Button size="sm" variant="outline" onClick={() => setEditingItemId(null)}>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                data-testid="watchlist-edit-cancel"
+                                onClick={() => setEditingItemId(null)}
+                              >
                                 Cancel
                               </Button>
                             </TableCell>
@@ -428,11 +446,17 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                             <TableCell>{price !== null ? price.toFixed(2) : "—"}</TableCell>
                             <TableCell>{item.notes ?? "—"}</TableCell>
                             <TableCell className="flex gap-2">
-                              <Button size="sm" variant="outline" onClick={() => startEditing(item)}>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                data-testid={`watchlist-item-edit-${item.id}`}
+                                onClick={() => startEditing(item)}
+                              >
                                 Edit
                               </Button>
                               <Button
                                 size="sm"
+                                data-testid={`watchlist-item-delete-${item.id}`}
                                 variant={isConfirmingDelete ? "destructive" : "outline"}
                                 onClick={() => handleDeleteItemClick(item.id)}
                               >
