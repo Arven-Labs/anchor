@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { Fragment, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppError } from "../types";
@@ -175,9 +175,18 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
     }
   }
 
+  // Um erro de item por vez na tela: seguir para outra ação apaga o anterior. Só reseta a mutation em erro, para não
+  // tirar do observador uma que ainda está em voo.
+  function clearMutationErrors() {
+    if (addItemMutation.isError) addItemMutation.reset();
+    if (updateItemMutation.isError) updateItemMutation.reset();
+    if (removeItemMutation.isError) removeItemMutation.reset();
+  }
+
   function handleAddItem(event: FormEvent) {
     event.preventDefault();
     if (selectedWatchlistId === null || !newItemAssetId) return;
+    clearMutationErrors();
     addItemMutation.mutate({
       watchlist_id: selectedWatchlistId,
       asset_id: Number(newItemAssetId),
@@ -187,13 +196,21 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
   }
 
   function startEditing(item: WatchlistItem) {
+    clearMutationErrors();
     setEditingItemId(item.id);
     setEditTargetPrice(item.target_price !== null ? String(item.target_price) : "");
     setEditNotes(item.notes ?? "");
   }
 
+  function cancelEdit() {
+    clearMutationErrors();
+    setEditingItemId(null);
+  }
+
   function handleSaveEdit() {
     if (editingItemId === null) return;
+    // O Delete dos outros itens continua clicável durante a edição: um erro de remover pode estar na tela.
+    clearMutationErrors();
     updateItemMutation.mutate({
       item_id: editingItemId,
       target_price: editTargetPrice.trim() === "" ? null : Number(editTargetPrice),
@@ -202,6 +219,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
   }
 
   function handleDeleteItemClick(itemId: number) {
+    clearMutationErrors();
     if (confirmingDeleteItemId === itemId) {
       removeItemMutation.mutate(itemId);
     } else {
@@ -281,6 +299,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
               <Select
                 value={selectedWatchlistId !== null ? String(selectedWatchlistId) : ""}
                 onValueChange={(value) => {
+                  clearMutationErrors();
                   setSelectedWatchlistId(Number(value));
                   setConfirmingDeleteWatchlist(false);
                 }}
@@ -372,7 +391,9 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
               </form>
 
               {addItemMutation.isError && (
-                <p className="mb-3 text-red-600">{addItemMutation.error.message}</p>
+                <p className="mb-3 text-red-600" data-testid="watchlist-item-add-error">
+                  {addItemMutation.error.message}
+                </p>
               )}
               {itemsQuery.isError && <p className="mb-3 text-red-600">{itemsQuery.error.message}</p>}
 
@@ -398,8 +419,10 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                     const isEditing = editingItemId === item.id;
                     const isConfirmingDelete = confirmingDeleteItemId === item.id;
                     const price = currentPriceFor(item.asset_id);
+                    // O corpo da linha não foi reindentado ao entrar no Fragment, de propósito: o diff fica só no que mudou.
                     return (
-                      <TableRow key={item.id} data-testid={`watchlist-item-row-${item.id}`}>
+                      <Fragment key={item.id}>
+                      <TableRow data-testid={`watchlist-item-row-${item.id}`}>
                         <TableCell>{assetFor(item.asset_id)?.ticker ?? `#${item.asset_id}`} — {assetFor(item.asset_id)?.name ?? ""}</TableCell>
                         {isEditing ? (
                           <>
@@ -432,7 +455,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                                 size="sm"
                                 variant="outline"
                                 data-testid="watchlist-edit-cancel"
-                                onClick={() => setEditingItemId(null)}
+                                onClick={cancelEdit}
                               >
                                 Cancel
                               </Button>
@@ -466,6 +489,21 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                           </>
                         )}
                       </TableRow>
+                      {updateItemMutation.isError && updateItemMutation.variables?.item_id === item.id && (
+                        <TableRow>
+                          <TableCell colSpan={5} className="whitespace-normal text-red-600" data-testid="watchlist-item-update-error">
+                            {updateItemMutation.error.message}
+                          </TableCell>
+                        </TableRow>
+                      )}
+                      {removeItemMutation.isError && removeItemMutation.variables === item.id && (
+                        <TableRow>
+                          <TableCell colSpan={5} className="whitespace-normal text-red-600" data-testid="watchlist-item-remove-error">
+                            {removeItemMutation.error.message}
+                          </TableCell>
+                        </TableRow>
+                      )}
+                      </Fragment>
                     );
                   })}
                 </TableBody>
