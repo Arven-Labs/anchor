@@ -209,8 +209,6 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
 
   function handleSaveEdit() {
     if (editingItemId === null) return;
-    // O Delete dos outros itens continua clicável durante a edição: um erro de remover pode estar na tela.
-    clearMutationErrors();
     updateItemMutation.mutate({
       item_id: editingItemId,
       target_price: editTargetPrice.trim() === "" ? null : Number(editTargetPrice),
