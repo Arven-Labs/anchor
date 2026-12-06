@@ -141,7 +141,6 @@ function CategoryManagerDialog({
     // encontra uma linha em edição (o rascunho do criar fica).
     if (!nextOpen) {
       setConfirmingDeleteId(null);
-      setEditingId(null);
       clearMutationErrors();
     }
     onOpenChange(nextOpen);
