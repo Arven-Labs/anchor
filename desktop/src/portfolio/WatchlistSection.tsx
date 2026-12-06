@@ -186,7 +186,6 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
   function handleAddItem(event: FormEvent) {
     event.preventDefault();
     if (selectedWatchlistId === null || !newItemAssetId) return;
-    clearMutationErrors();
     addItemMutation.mutate({
       watchlist_id: selectedWatchlistId,
       asset_id: Number(newItemAssetId),
