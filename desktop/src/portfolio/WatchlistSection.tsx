@@ -292,7 +292,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                       </Button>
                     </TableCell>
                   </TableRow>
-                  {toggleFavoriteMutation.isError && toggleFavoriteMutation.variables === favorite.asset_id && (
+                  {toggleFavoriteMutation.isError && (
                     <TableRow>
                       <TableCell colSpan={4} className="whitespace-normal text-red-600" data-testid="watchlist-favorite-error">
                         {toggleFavoriteMutation.error.message}
