@@ -163,11 +163,13 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
 
   function handleCreateWatchlist(event: FormEvent) {
     event.preventDefault();
+    clearMutationErrors();
     createWatchlistMutation.mutate({ workspace_id: workspaceId, name: newWatchlistName });
   }
 
   function handleDeleteWatchlistClick() {
     if (selectedWatchlistId === null) return;
+    clearMutationErrors();
     if (confirmingDeleteWatchlist) {
       deleteWatchlistMutation.mutate(selectedWatchlistId);
     } else {
@@ -175,9 +177,12 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
     }
   }
 
-  // Um erro de item por vez na tela: seguir para outra ação apaga o anterior. Só reseta a mutation em erro, para não
-  // tirar do observador uma que ainda está em voo.
+  // Um erro por vez na tela inteira (favorito, watchlist e item): seguir para outra ação apaga o anterior. Só reseta a
+  // mutation em erro, para não tirar do observador uma que ainda está em voo.
   function clearMutationErrors() {
+    if (toggleFavoriteMutation.isError) toggleFavoriteMutation.reset();
+    if (createWatchlistMutation.isError) createWatchlistMutation.reset();
+    if (deleteWatchlistMutation.isError) deleteWatchlistMutation.reset();
     if (addItemMutation.isError) addItemMutation.reset();
     if (updateItemMutation.isError) updateItemMutation.reset();
     if (removeItemMutation.isError) removeItemMutation.reset();
@@ -261,8 +266,10 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
               {favorites.map((favorite) => {
                 const asset = assetFor(favorite.asset_id);
                 const price = currentPriceFor(favorite.asset_id);
+                // O corpo da linha não foi reindentado ao entrar no Fragment, de propósito: o diff fica só no que mudou.
                 return (
-                  <TableRow key={favorite.id} data-testid={`watchlist-favorite-row-${favorite.asset_id}`}>
+                  <Fragment key={favorite.id}>
+                  <TableRow data-testid={`watchlist-favorite-row-${favorite.asset_id}`}>
                     <TableCell>{asset?.ticker ?? `#${favorite.asset_id}`}</TableCell>
                     <TableCell>{asset?.name ?? "—"}</TableCell>
                     <TableCell>{price !== null ? price.toFixed(2) : "—"}</TableCell>
@@ -272,12 +279,24 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                         size="sm"
                         data-testid={`watchlist-favorite-remove-${favorite.asset_id}`}
                         disabled={toggleFavoriteMutation.isPending}
-                        onClick={() => toggleFavoriteMutation.mutate(favorite.asset_id)}
+                        onClick={() => {
+                          // O mutate já troca o erro do próprio favorito; o clear apaga os das outras ações.
+                          clearMutationErrors();
+                          toggleFavoriteMutation.mutate(favorite.asset_id);
+                        }}
                       >
                         ★ Remove
                       </Button>
                     </TableCell>
                   </TableRow>
+                  {toggleFavoriteMutation.isError && toggleFavoriteMutation.variables === favorite.asset_id && (
+                    <TableRow>
+                      <TableCell colSpan={4} className="whitespace-normal text-red-600" data-testid="watchlist-favorite-error">
+                        {toggleFavoriteMutation.error.message}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  </Fragment>
                 );
               })}
             </TableBody>
@@ -328,6 +347,12 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
             </Button>
           </div>
 
+          {deleteWatchlistMutation.isError && deleteWatchlistMutation.variables === selectedWatchlistId && (
+            <p className="mb-3 text-red-600" data-testid="watchlist-delete-error">
+              {deleteWatchlistMutation.error.message}
+            </p>
+          )}
+
           <form onSubmit={handleCreateWatchlist} className="mb-8 flex items-end gap-4">
             <Field label="New watchlist" className="flex-1">
               <Input
@@ -342,6 +367,12 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
               {createWatchlistMutation.isPending ? "Creating..." : "Create watchlist"}
             </Button>
           </form>
+
+          {createWatchlistMutation.isError && (
+            <p className="mb-3 text-red-600" data-testid="watchlist-create-error">
+              {createWatchlistMutation.error.message}
+            </p>
+          )}
 
           {watchlistsQuery.isError && (
             <p className="mb-3 text-red-600">{watchlistsQuery.error.message}</p>
