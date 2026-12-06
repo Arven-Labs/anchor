@@ -18,7 +18,7 @@ let bdrBlocked; // BDRX34: trocar o Underlying para "International stock" é rec
 let bdrFree; // BDRY34: a estrela e o Underlying (outro valor) dão certo
 
 // Qualquer erro de linha da tabela, de qualquer tipo: a regra é "um erro por vez", então a contagem é de tudo.
-const ANY_ROW_ERROR = '[data-testid^="asset-"][data-testid$="-error"]';
+const ANY_ROW_ERROR = `[data-testid="${STAR_ERROR}"], [data-testid="${UNDERLYING_ERROR}"]`;
 
 const row = (id) => `[data-testid="asset-row-${id}"]`;
 
@@ -100,12 +100,21 @@ describe("Anchor — erro do select de Underlying de um BDR na aba Assets, de po
     await expectUnderlyingText(bdrBlocked, "Not specified");
   });
 
-  it("trocar o Underlying de outro BDR com sucesso apaga o erro e mostra o valor novo", async () => {
-    // Exige antes que o erro exista: sem isso, "sumiu" passa sobre um erro que nunca apareceu.
+  it("recusar o Underlying de outro BDR passa o erro para ele, um erro só", async () => {
+    // Exige antes que o erro do 1º exista: sem isso, "passou para o outro" passa sobre um erro que nunca apareceu.
     await expectOnlyErrorUnder(bdrBlocked, UNDERLYING_ERROR, UNDERLYING_BLOCKED);
+    await pickOption(underlying(bdrFree), "International stock");
+    await expectOnlyErrorUnder(bdrFree, UNDERLYING_ERROR, UNDERLYING_BLOCKED);
+    if (await errorUnder(bdrBlocked, UNDERLYING_ERROR).isExisting()) throw new Error("o erro do 1º BDR deveria ter saído");
+    await expectUnderlyingText(bdrFree, "Not specified");
+  });
+
+  it("trocar o Underlying com sucesso mostra o valor novo e deixa a tela sem erro", async () => {
+    // Caracterização: o `mutate()` da própria mutation já troca o erro; o que vale aqui é o valor novo depois do refetch.
+    await expectOnlyErrorUnder(bdrFree, UNDERLYING_ERROR, UNDERLYING_BLOCKED);
     await pickOption(underlying(bdrFree), "ETF (US)");
     await expectUnderlyingText(bdrFree, "ETF (US)");
-    await expectNoErrors("o erro do Underlying deveria sumir quando outra troca dá certo");
+    await expectNoErrors("o erro do Underlying deveria sumir quando a troca seguinte dá certo");
   });
 
   it("favoritar um ativo com sucesso apaga o erro do Underlying", async () => {

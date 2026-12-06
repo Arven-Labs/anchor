@@ -153,7 +153,9 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
   // Um erro de linha por vez na tabela (estrela ou Underlying): seguir para outra ação apaga o anterior. O `mutate()` só
   // troca o erro da PRÓPRIA mutation, então o clique da estrela, o select de Underlying e o "Add asset" chamam isto.
   // CVM data e Manual details não limpam (abrem outro painel). Só reseta em erro, para não tirar do observador uma
-  // mutation ainda em voo.
+  // mutation ainda em voo. Limites: uma ação em voo que falha DEPOIS da nova mostra o erro dela ao lado do outro (dois
+  // erros de linha); e o select de Underlying não trava em `isPending`, então trocar o de um BDR e logo o de outro
+  // perde o erro do 1º (o observador passa para o 2º).
   function clearRowErrors() {
     if (toggleFavoriteMutation.isError) toggleFavoriteMutation.reset();
     if (updateUnderlyingClassMutation.isError) updateUnderlyingClassMutation.reset();
