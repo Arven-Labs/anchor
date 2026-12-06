@@ -186,5 +186,12 @@ describe("Anchor — erros de remover favorito, criar e apagar watchlist, de pon
     await createWatchlist("Lista 3");
     await expectNoErrors("o erro de criar deveria sumir quando a criação seguinte dá certo");
     await expectSelected("Lista 3");
+    // Só depois de a criação terminar: o clear síncrono do clique já apagou o erro antes disso.
+    await expectNoErrors("a criação que deu certo não deveria deixar erro na tela");
+  });
+
+  it("criar uma watchlist desarma o Delete: a lista nova não nasce com o Confirm? armado", async () => {
+    // O Delete de "Locked" ficou armado desde o `it` 8 (a falha de apagar não desarma); criar "Lista 3" trocou a seleção.
+    await expectDeleteButton("Delete");
   });
 });

@@ -178,7 +178,8 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
   }
 
   // Um erro por vez na tela inteira (favorito, watchlist e item): seguir para outra ação apaga o anterior. Só reseta a
-  // mutation em erro, para não tirar do observador uma que ainda está em voo.
+  // mutation em erro, para não tirar do observador uma que ainda está em voo. Limite: uma ação em voo que falha DEPOIS
+  // da nova ação mostra o erro dela ao lado do resultado da nova (só o ★ trava o botão enquanto pendente).
   function clearMutationErrors() {
     if (toggleFavoriteMutation.isError) toggleFavoriteMutation.reset();
     if (createWatchlistMutation.isError) createWatchlistMutation.reset();
