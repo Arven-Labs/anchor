@@ -137,7 +137,6 @@ function TaxSettingsSection() {
   // que está em erro: `reset()` numa mutation em voo a tira do observador e reabilitaria o botão dela.
   function clearMutationErrors() {
     if (updateMutation.isError) updateMutation.reset();
-    if (resetMutation.isError) resetMutation.reset();
   }
 
   function startEdit(rule: TaxRule) {
