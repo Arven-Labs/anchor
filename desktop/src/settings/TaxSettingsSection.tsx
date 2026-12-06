@@ -154,7 +154,6 @@ function TaxSettingsSection() {
   function saveEdit(rule: TaxRule) {
     const value = fromDisplay(rule.rule_key, draft);
     if (!Number.isFinite(value) || value < 0) return;
-    clearMutationErrors();
     updateMutation.mutate({ id: rule.id, value });
   }
 
