@@ -299,7 +299,6 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
               <Select
                 value={selectedWatchlistId !== null ? String(selectedWatchlistId) : ""}
                 onValueChange={(value) => {
-                  clearMutationErrors();
                   setSelectedWatchlistId(Number(value));
                   setConfirmingDeleteWatchlist(false);
                 }}
