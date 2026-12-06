@@ -490,7 +490,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                           </>
                         )}
                       </TableRow>
-                      {updateItemMutation.isError && updateItemMutation.variables?.item_id === item.id && (
+                      {updateItemMutation.isError && (
                         <TableRow>
                           <TableCell colSpan={5} className="whitespace-normal text-red-600" data-testid="watchlist-item-update-error">
                             {updateItemMutation.error.message}
