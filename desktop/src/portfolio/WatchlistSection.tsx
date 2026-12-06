@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { Fragment, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppError } from "../types";
@@ -175,9 +175,18 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
     }
   }
 
+  // Um erro de item por vez na tela: seguir para outra ação apaga o anterior. Só reseta a mutation em erro, para não
+  // tirar do observador uma que ainda está em voo.
+  function clearMutationErrors() {
+    if (addItemMutation.isError) addItemMutation.reset();
+    if (updateItemMutation.isError) updateItemMutation.reset();
+    if (removeItemMutation.isError) removeItemMutation.reset();
+  }
+
   function handleAddItem(event: FormEvent) {
     event.preventDefault();
     if (selectedWatchlistId === null || !newItemAssetId) return;
+    clearMutationErrors();
     addItemMutation.mutate({
       watchlist_id: selectedWatchlistId,
       asset_id: Number(newItemAssetId),
@@ -187,13 +196,21 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
   }
 
   function startEditing(item: WatchlistItem) {
+    clearMutationErrors();
     setEditingItemId(item.id);
     setEditTargetPrice(item.target_price !== null ? String(item.target_price) : "");
     setEditNotes(item.notes ?? "");
   }
 
+  function cancelEdit() {
+    clearMutationErrors();
+    setEditingItemId(null);
+  }
+
   function handleSaveEdit() {
     if (editingItemId === null) return;
+    // O Delete dos outros itens continua clicável durante a edição: um erro de remover pode estar na tela.
+    clearMutationErrors();
     updateItemMutation.mutate({
       item_id: editingItemId,
       target_price: editTargetPrice.trim() === "" ? null : Number(editTargetPrice),
@@ -202,6 +219,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
   }
 
   function handleDeleteItemClick(itemId: number) {
+    clearMutationErrors();
     if (confirmingDeleteItemId === itemId) {
       removeItemMutation.mutate(itemId);
     } else {
@@ -281,11 +299,12 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
               <Select
                 value={selectedWatchlistId !== null ? String(selectedWatchlistId) : ""}
                 onValueChange={(value) => {
+                  clearMutationErrors();
                   setSelectedWatchlistId(Number(value));
                   setConfirmingDeleteWatchlist(false);
                 }}
               >
-                <SelectTrigger className="w-full">
+                <SelectTrigger className="w-full" data-testid="watchlist-select">
                   <SelectValue placeholder="Select a watchlist" />
                 </SelectTrigger>
                 <SelectContent>
@@ -311,12 +330,13 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
             <Field label="New watchlist" className="flex-1">
               <Input
                 required
+                data-testid="watchlist-new-name"
                 placeholder="e.g.: Dividend Stocks"
                 value={newWatchlistName}
                 onChange={(e) => setNewWatchlistName(e.currentTarget.value)}
               />
             </Field>
-            <Button type="submit" disabled={createWatchlistMutation.isPending}>
+            <Button type="submit" data-testid="watchlist-create-submit" disabled={createWatchlistMutation.isPending}>
               {createWatchlistMutation.isPending ? "Creating..." : "Create watchlist"}
             </Button>
           </form>
@@ -333,7 +353,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
               >
                 <Field label="Asset" className="sm:col-span-2">
                   <Select value={newItemAssetId} onValueChange={setNewItemAssetId}>
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger className="w-full" data-testid="watchlist-add-asset">
                       <SelectValue placeholder="Select an asset" />
                     </SelectTrigger>
                     <SelectContent>
@@ -354,17 +374,27 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                   />
                 </Field>
                 <Field label="Notes (optional)">
-                  <Input value={newItemNotes} onChange={(e) => setNewItemNotes(e.currentTarget.value)} />
+                  <Input
+                    data-testid="watchlist-add-notes"
+                    value={newItemNotes}
+                    onChange={(e) => setNewItemNotes(e.currentTarget.value)}
+                  />
                 </Field>
                 <div className="sm:col-span-4">
-                  <Button type="submit" disabled={addItemMutation.isPending || !newItemAssetId}>
+                  <Button
+                    type="submit"
+                    data-testid="watchlist-add-submit"
+                    disabled={addItemMutation.isPending || !newItemAssetId}
+                  >
                     {addItemMutation.isPending ? "Adding..." : "Add item"}
                   </Button>
                 </div>
               </form>
 
-              {addItemMutation.isError && (
-                <p className="mb-3 text-red-600">{addItemMutation.error.message}</p>
+              {addItemMutation.isError && addItemMutation.variables?.watchlist_id === selectedWatchlistId && (
+                <p className="mb-3 text-red-600" data-testid="watchlist-item-add-error">
+                  {addItemMutation.error.message}
+                </p>
               )}
               {itemsQuery.isError && <p className="mb-3 text-red-600">{itemsQuery.error.message}</p>}
 
@@ -390,8 +420,10 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                     const isEditing = editingItemId === item.id;
                     const isConfirmingDelete = confirmingDeleteItemId === item.id;
                     const price = currentPriceFor(item.asset_id);
+                    // O corpo da linha não foi reindentado ao entrar no Fragment, de propósito: o diff fica só no que mudou.
                     return (
-                      <TableRow key={item.id}>
+                      <Fragment key={item.id}>
+                      <TableRow data-testid={`watchlist-item-row-${item.id}`}>
                         <TableCell>{assetFor(item.asset_id)?.ticker ?? `#${item.asset_id}`} — {assetFor(item.asset_id)?.name ?? ""}</TableCell>
                         {isEditing ? (
                           <>
@@ -405,17 +437,27 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                             </TableCell>
                             <TableCell>{price !== null ? price.toFixed(2) : "—"}</TableCell>
                             <TableCell>
-                              <Input value={editNotes} onChange={(e) => setEditNotes(e.currentTarget.value)} />
+                              <Input
+                                data-testid="watchlist-edit-notes"
+                                value={editNotes}
+                                onChange={(e) => setEditNotes(e.currentTarget.value)}
+                              />
                             </TableCell>
                             <TableCell className="flex gap-2">
                               <Button
                                 size="sm"
+                                data-testid="watchlist-edit-save"
                                 onClick={handleSaveEdit}
                                 disabled={updateItemMutation.isPending}
                               >
                                 Save
                               </Button>
-                              <Button size="sm" variant="outline" onClick={() => setEditingItemId(null)}>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                data-testid="watchlist-edit-cancel"
+                                onClick={cancelEdit}
+                              >
                                 Cancel
                               </Button>
                             </TableCell>
@@ -428,11 +470,17 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                             <TableCell>{price !== null ? price.toFixed(2) : "—"}</TableCell>
                             <TableCell>{item.notes ?? "—"}</TableCell>
                             <TableCell className="flex gap-2">
-                              <Button size="sm" variant="outline" onClick={() => startEditing(item)}>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                data-testid={`watchlist-item-edit-${item.id}`}
+                                onClick={() => startEditing(item)}
+                              >
                                 Edit
                               </Button>
                               <Button
                                 size="sm"
+                                data-testid={`watchlist-item-delete-${item.id}`}
                                 variant={isConfirmingDelete ? "destructive" : "outline"}
                                 onClick={() => handleDeleteItemClick(item.id)}
                               >
@@ -442,6 +490,21 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                           </>
                         )}
                       </TableRow>
+                      {updateItemMutation.isError && updateItemMutation.variables?.item_id === item.id && (
+                        <TableRow>
+                          <TableCell colSpan={5} className="whitespace-normal text-red-600" data-testid="watchlist-item-update-error">
+                            {updateItemMutation.error.message}
+                          </TableCell>
+                        </TableRow>
+                      )}
+                      {removeItemMutation.isError && removeItemMutation.variables === item.id && (
+                        <TableRow>
+                          <TableCell colSpan={5} className="whitespace-normal text-red-600" data-testid="watchlist-item-remove-error">
+                            {removeItemMutation.error.message}
+                          </TableCell>
+                        </TableRow>
+                      )}
+                      </Fragment>
                     );
                   })}
                 </TableBody>
