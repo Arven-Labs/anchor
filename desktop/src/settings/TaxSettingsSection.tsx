@@ -132,15 +132,35 @@ function TaxSettingsSection() {
   const rules = rulesQuery.data ?? [];
   const conflictIds = new Set((syncMutation.data?.conflicts ?? []).map((c) => c.id));
 
+  // Um erro por vez, o da última ação: `(update.error ?? reset.error)` mostra sempre o do Save se os dois estiverem em
+  // erro, e um erro de uma ação anterior não fica na tela depois de a pessoa seguir para outra. Só reseta a mutation
+  // que está em erro: `reset()` numa mutation em voo a tira do observador e reabilitaria o botão dela.
+  function clearMutationErrors() {
+    if (updateMutation.isError) updateMutation.reset();
+    if (resetMutation.isError) resetMutation.reset();
+  }
+
   function startEdit(rule: TaxRule) {
+    clearMutationErrors();
     setEditingId(rule.id);
     setDraft(toDisplay(rule.rule_key, rule.value));
+  }
+
+  function cancelEdit() {
+    clearMutationErrors();
+    setEditingId(null);
   }
 
   function saveEdit(rule: TaxRule) {
     const value = fromDisplay(rule.rule_key, draft);
     if (!Number.isFinite(value) || value < 0) return;
+    clearMutationErrors();
     updateMutation.mutate({ id: rule.id, value });
+  }
+
+  function resetRule(id: number) {
+    clearMutationErrors();
+    resetMutation.mutate(id);
   }
 
   return (
@@ -218,7 +238,7 @@ function TaxSettingsSection() {
                       onChange={(e) => setDraft(e.currentTarget.value)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") saveEdit(rule);
-                        if (e.key === "Escape") setEditingId(null);
+                        if (e.key === "Escape") cancelEdit();
                       }}
                     />
                     <span className="text-sm text-muted-foreground">
@@ -274,7 +294,7 @@ function TaxSettingsSection() {
                       size="sm"
                       variant="ghost"
                       data-testid={`tax-cancel-${rule.id}`}
-                      onClick={() => setEditingId(null)}
+                      onClick={cancelEdit}
                     >
                       Cancel
                     </Button>
@@ -294,7 +314,7 @@ function TaxSettingsSection() {
                         size="sm"
                         variant="ghost"
                         data-testid={`tax-reset-${rule.id}`}
-                        onClick={() => resetMutation.mutate(rule.id)}
+                        onClick={() => resetRule(rule.id)}
                         disabled={resetMutation.isPending}
                       >
                         Reset
