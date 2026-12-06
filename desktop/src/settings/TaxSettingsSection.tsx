@@ -238,7 +238,7 @@ function TaxSettingsSection() {
                       onChange={(e) => setDraft(e.currentTarget.value)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") saveEdit(rule);
-                        if (e.key === "Escape") cancelEdit();
+                        if (e.key === "Escape") setEditingId(null);
                       }}
                     />
                     <span className="text-sm text-muted-foreground">
