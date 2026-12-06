@@ -6364,4 +6364,15 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **`delete_liability`**: lido na Sessão 439, **não vira item** (todos os `delete_*` recebem só o id, padrão consistente).
 - **Onde a previsão falhou**: o "passa de primeira" da caracterização (passava por outro caminho) e o falso verde do Cancel do apagar.
 - **Em aberto**: P31 (b) a (e), P30, P25, P26; IOF por tabela (fonte oficial).
-- **Mesclado**: não. #452 aguarda o dono.
+- **Mesclado**: sim, #452 (confirmado `MERGED`).
+
+### Sessão 441 — desktop: fechar o diálogo de categorias descarta a edição em andamento (P31 (d) e (e); PR #460)
+- **Pedido**: "vamos no p31"; escopo escolhido pelo dono: "(d) + (e) no diálogo de categorias". Individual, plan mode, plano aprovado. **Assumido, sem o dono responder:** zerar só `editingId` (o rascunho do criar fica), sem `security-auditor`, **sem revisão adversarial separada** (1 linha de produção e 2 testes; o dono pode pedi-la).
+- **Levantamento do que sobrou (leitura, `main` de 2026-12-06)**: (b) `BankAccountSection.tsx` nunca exibe o erro de renomear nem o de apagar (só o do criar), sem e2e; `TaxSettingsSection.tsx` exibe o erro mas Cancel e Edit não o zeram (`taxes.e2e.mjs` existe); `WatchlistSection.tsx` só exibe o erro do "Add item" (5 mutations sem erro). (c) o `clearMutationErrors` do (a) só reseta mutation em `isError`, e nenhuma das 3 seções chama `reset()` em mutation pendente: quase sem objeto hoje; o `onSuccess` fechando a edição de outra linha continua possível e não foi medido.
+- **Mudança** (`CategoryManagerDialog.tsx`): `setEditingId(null)` em `handleOpenChange(false)`.
+- **Testes** (`category-mutation-errors.e2e.mjs`, 2 novos): T1 (fechar e reabrir não deixa linha em edição) e T2 (renomear com erro e depois com sucesso: o erro some e o nome novo está no banco, caracterização).
+- **Rodada vermelha** (`1deacfe`, lida no log do wdio): 13 passaram e 1 caiu, **só o T1**, por elemento ausente (`category-row-edit-Lazer` não aparece depois de reabrir, porque a linha continua em edição), não pelo `expect`. O T2 passou de primeira, como previsto. Verde em `7d645e2`.
+- **Mutação** (1 PR, #461, fechado; nome lido no log, run `pull_request`): M1 (sem o `setEditingId(null)`) → caiu só em "fechar e reabrir o diálogo não deixa nenhuma linha em edição". O T2 não tem mutação própria (caracterização: o que prova é o `mutate()` do TanStack, lido na Sessão 440).
+- **Não verificado**: a tela real; o texto digitado que se perde ao fechar (decisão assumida); (b) e (c).
+- **Em aberto**: P31 (b) (Tax, Bank, Watchlist) e (c); P30, P25, P26; IOF por tabela (fonte oficial).
+- **Mesclado**: não. #460 aguarda o dono.

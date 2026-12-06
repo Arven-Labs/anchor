@@ -153,6 +153,28 @@ describe("Anchor — erros de criar, renomear e apagar categoria, de ponta a pon
     await byId("category-row-edit-Lazer").waitForDisplayed({ timeout: 20_000 });
   });
 
+  it("renomear com sucesso depois de um erro do renomear: o erro some e o nome novo entra no banco", async () => {
+    // Caracterização (P31 e): o `mutate()` do TanStack constrói uma mutation nova, então o erro anterior some. Passa de
+    // primeira; o que o teste prova é o fluxo inteiro (erro, correção do nome, Save), conferido pelo banco.
+    const workspace = sql("SELECT id FROM workspace WHERE name = 'E2E Category Errors'");
+    await byId("category-row-edit-Compras").click();
+    await byId("category-edit-name").setValue("Mercado");
+    await byId("category-edit-save").click();
+    await byId(UPDATE_ERROR).waitForDisplayed({ timeout: 20_000 });
+    await byId("category-edit-name").setValue("Mercearia");
+    await browser.waitUntil(async () => (await byId("category-edit-name").getValue()) === "Mercearia", {
+      timeoutMsg: "o campo de edição deveria ficar com o nome Mercearia",
+    });
+    await byId("category-edit-save").click();
+    await browser.waitUntil(
+      async () =>
+        sql(`SELECT COUNT(*) FROM general_transaction_categories WHERE workspace_id = ${workspace} AND nome = 'Mercearia'`) === "1",
+      { timeoutMsg: "o Save deveria ter gravado o nome Mercearia" },
+    );
+    await errorIsGone(UPDATE_ERROR, "o erro do renomear deveria sumir depois de um Save com sucesso");
+    await byId("category-row-edit-Mercearia").waitForDisplayed({ timeout: 20_000 });
+  });
+
   it("apagar uma categoria que o banco recusa mostra o erro do apagar e a categoria continua", async () => {
     await deleteLazerAndGetRefused();
     await byId("category-row-edit-Lazer").waitForDisplayed({ timeout: 20_000 });
@@ -186,5 +208,17 @@ describe("Anchor — erros de criar, renomear e apagar categoria, de ponta a pon
     await closeDialogWithEscape();
     await openDialog();
     await errorIsGone(UPDATE_ERROR, "reabrir o diálogo não deveria encontrar o erro do renomear");
+  });
+
+  // P31 (d): fechar o diálogo descarta a edição em andamento. O `it` anterior deixa Lazer em edição (o diálogo fica
+  // montado): cancela antes, para o cenário não depender do que ele deixou.
+  it("fechar e reabrir o diálogo não deixa nenhuma linha em edição", async () => {
+    if (await byId("category-edit-cancel").isExisting()) await byId("category-edit-cancel").click();
+    await byId("category-row-edit-Lazer").click();
+    await byId("category-edit-name").waitForDisplayed({ timeout: 20_000 });
+    await closeDialogWithEscape();
+    await openDialog();
+    await byId("category-row-edit-Lazer").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("category-edit-name").isExisting()).toBe(false);
   });
 });
