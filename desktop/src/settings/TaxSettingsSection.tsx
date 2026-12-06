@@ -147,7 +147,6 @@ function TaxSettingsSection() {
   }
 
   function cancelEdit() {
-    clearMutationErrors();
     setEditingId(null);
   }
 
