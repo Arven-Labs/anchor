@@ -143,7 +143,6 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
   }
 
   function startEditing(account: BankAccountView) {
-    clearMutationErrors();
     setEditingId(account.id);
     setEditNome(account.nome);
     setEditTitular(account.titular);
