@@ -125,6 +125,8 @@ describe("Anchor — erros de salvar, do toggle e de apagar conta, de ponta a po
   });
 
   it("o toggle com o erro do apagar na tela troca um erro pelo outro", async () => {
+    // Exige antes que o erro do apagar exista: sem isso, "sumiu" passa sobre um erro que nunca apareceu.
+    await expectErrorUnder(accountB, DELETE_ERROR, DELETE_BLOCKED);
     await toggleMirrored(accountA);
     await expectErrorUnder(accountA, UPDATE_ERROR, UPDATE_BLOCKED);
     await errorIsGone(DELETE_ERROR, "o erro do apagar deveria sumir ao usar o toggle");
@@ -152,5 +154,28 @@ describe("Anchor — erros de salvar, do toggle e de apagar conta, de ponta a po
     await byId("account-edit-save").click();
     await errorIsGone(UPDATE_ERROR, "o erro deveria sumir depois de um Save com sucesso");
     await waitForText(byId(`account-row-${accountA}`), (text) => text.includes("Ok"), "o titular novo deveria aparecer na linha de A");
+  });
+
+  // O Delete das outras contas continua clicável com A em edição: a ordem "editar A, depois o apagar de B falha" também
+  // tem de deixar um erro só.
+  it("salvar A com o erro do apagar de B na tela deixa só o erro do Save", async () => {
+    await byId(`account-edit-${accountA}`).click();
+    // B ficou armada nos testes anteriores só se foi a última a armar: arma e confirma sem depender disso.
+    await byId(`account-delete-${accountB}`).click();
+    if ((await errorsOf(DELETE_ERROR)).length === 0) await byId(`account-delete-${accountB}`).click();
+    await expectErrorUnder(accountB, DELETE_ERROR, DELETE_BLOCKED);
+    await typeIn("account-edit-holder", "Blocked");
+    await byId("account-edit-save").click();
+    await expectErrorUnder(accountA, UPDATE_ERROR, UPDATE_BLOCKED);
+    await errorIsGone(DELETE_ERROR, "o erro do apagar de B deveria sumir ao salvar A");
+  });
+
+  it("cancelar a edição de A apaga o erro do apagar de B", async () => {
+    // A continua em edição (o Save falhou). Apagar B falha de novo, e o Cancel de A tem de levar o erro do apagar.
+    await byId(`account-delete-${accountB}`).click();
+    if ((await errorsOf(DELETE_ERROR)).length === 0) await byId(`account-delete-${accountB}`).click();
+    await expectErrorUnder(accountB, DELETE_ERROR, DELETE_BLOCKED);
+    await byId("account-edit-cancel").click();
+    await errorIsGone(DELETE_ERROR, "o erro do apagar deveria sumir ao cancelar a edição de A");
   });
 });
