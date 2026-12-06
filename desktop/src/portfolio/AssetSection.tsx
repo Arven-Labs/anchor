@@ -136,13 +136,6 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
     },
   });
 
-  // O erro da estrela some ao seguir para outra ação da tela. O clique em outra estrela já o troca (`mutate()` cria uma
-  // mutation nova); aqui só o select de Underlying e o "Add asset". CVM e Manual details não limpam (abrem outro painel).
-  // Só reseta em erro, para não tirar do observador uma mutation ainda em voo.
-  function clearFavoriteError() {
-    if (toggleFavoriteMutation.isError) toggleFavoriteMutation.reset();
-  }
-
   // Fase 10, item 8, Sessão 86 — edição do subjacente de um BDR já
   // cadastrado, direto na tabela (sem popup, é um campo só). Mesmo padrão
   // de invalidação do toggleFavoriteMutation acima.
@@ -156,6 +149,17 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
       queryClient.invalidateQueries({ queryKey: ["assets"] });
     },
   });
+
+  // Um erro de linha por vez na tabela (estrela ou Underlying): seguir para outra ação apaga o anterior. O `mutate()` só
+  // troca o erro da PRÓPRIA mutation, então o clique da estrela, o select de Underlying e o "Add asset" chamam isto.
+  // CVM data e Manual details não limpam (abrem outro painel). Só reseta em erro, para não tirar do observador uma
+  // mutation ainda em voo. Limites: uma ação em voo que falha DEPOIS da nova mostra o erro dela ao lado do outro (dois
+  // erros de linha); e o select de Underlying não trava em `isPending`, então trocar o de um BDR e logo o de outro
+  // perde o erro do 1º (o observador passa para o 2º).
+  function clearRowErrors() {
+    if (toggleFavoriteMutation.isError) toggleFavoriteMutation.reset();
+    if (updateUnderlyingClassMutation.isError) updateUnderlyingClassMutation.reset();
+  }
 
   // Só busca cotação pras classes de ASSET_CLASSES_WITH_AUTO_QUOTE (Ação
   // BR/FII, mesmo endpoint Yahoo) — as outras ainda não têm coletor
@@ -371,7 +375,7 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
             type="button"
             data-testid="asset-add-open"
             onClick={() => {
-              clearFavoriteError();
+              clearRowErrors();
               setIsAddAssetDialogOpen(true);
             }}
           >
@@ -427,7 +431,7 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
                         <Select
                           value={asset.underlying_asset_class ?? "unspecified"}
                           onValueChange={(value) => {
-                            clearFavoriteError();
+                            clearRowErrors();
                             updateUnderlyingClassMutation.mutate({
                               asset_id: asset.id,
                               underlying_asset_class: value === "unspecified" ? null : value,
@@ -457,7 +461,10 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
                         size="sm"
                         data-testid={`asset-star-${asset.id}`}
                         disabled={toggleFavoriteMutation.isPending}
-                        onClick={() => toggleFavoriteMutation.mutate(asset.id)}
+                        onClick={() => {
+                          clearRowErrors();
+                          toggleFavoriteMutation.mutate(asset.id);
+                        }}
                         aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
                       >
                         {isFavorite ? "★" : "☆"}
@@ -490,6 +497,13 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
                     <TableRow>
                       <TableCell colSpan={9} className="whitespace-normal text-red-600" data-testid="asset-favorite-error">
                         {toggleFavoriteMutation.error.message}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {updateUnderlyingClassMutation.isError && updateUnderlyingClassMutation.variables?.asset_id === asset.id && (
+                    <TableRow>
+                      <TableCell colSpan={9} className="whitespace-normal text-red-600" data-testid="asset-underlying-error">
+                        {updateUnderlyingClassMutation.error.message}
                       </TableCell>
                     </TableRow>
                   )}
