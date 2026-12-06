@@ -371,7 +371,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
             </Button>
           </form>
 
-          {createWatchlistMutation.isError && (
+          {createWatchlistMutation.isError && selectedWatchlistId === -1 && (
             <p className="mb-3 text-red-600" data-testid="watchlist-create-error">
               {createWatchlistMutation.error.message}
             </p>
