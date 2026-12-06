@@ -141,7 +141,6 @@ function TaxSettingsSection() {
   }
 
   function startEdit(rule: TaxRule) {
-    clearMutationErrors();
     setEditingId(rule.id);
     setDraft(toDisplay(rule.rule_key, rule.value));
   }
