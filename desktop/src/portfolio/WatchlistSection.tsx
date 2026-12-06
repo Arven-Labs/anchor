@@ -284,7 +284,6 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                         disabled={toggleFavoriteMutation.isPending}
                         onClick={() => {
                           // O mutate já troca o erro do próprio favorito; o clear apaga os das outras ações.
-                          clearMutationErrors();
                           toggleFavoriteMutation.mutate(favorite.asset_id);
                         }}
                       >
