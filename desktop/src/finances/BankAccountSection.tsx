@@ -356,7 +356,7 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
                       </>
                     )}
                   </TableRow>
-                  {updateMutation.isError && updateMutation.variables?.bank_account_id === account.id && (
+                  {updateMutation.isError && (
                     <TableRow>
                       <TableCell
                         colSpan={5}
