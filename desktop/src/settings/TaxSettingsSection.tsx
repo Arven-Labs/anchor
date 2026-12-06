@@ -182,7 +182,7 @@ function TaxSettingsSection() {
 
       {rulesQuery.isError && <p className="text-red-600">{rulesQuery.error.message}</p>}
       {(updateMutation.isError || resetMutation.isError) && (
-        <p className="text-sm text-red-600">
+        <p className="text-sm text-red-600" data-testid="tax-rules-error">
           {(updateMutation.error ?? resetMutation.error)?.message}
         </p>
       )}
@@ -270,7 +270,12 @@ function TaxSettingsSection() {
                     >
                       Save
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      data-testid={`tax-cancel-${rule.id}`}
+                      onClick={() => setEditingId(null)}
+                    >
                       Cancel
                     </Button>
                   </div>
