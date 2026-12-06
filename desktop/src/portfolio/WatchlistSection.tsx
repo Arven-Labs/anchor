@@ -171,7 +171,6 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
 
   function handleDeleteWatchlistClick() {
     if (selectedWatchlistId === null) return;
-    clearMutationErrors();
     if (confirmingDeleteWatchlist) {
       deleteWatchlistMutation.mutate(selectedWatchlistId);
     } else {
