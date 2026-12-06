@@ -500,7 +500,7 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
                       </TableCell>
                     </TableRow>
                   )}
-                  {updateUnderlyingClassMutation.isError && updateUnderlyingClassMutation.variables?.asset_id === asset.id && (
+                  {updateUnderlyingClassMutation.isError && (
                     <TableRow>
                       <TableCell colSpan={9} className="whitespace-normal text-red-600" data-testid="asset-underlying-error">
                         {updateUnderlyingClassMutation.error.message}
