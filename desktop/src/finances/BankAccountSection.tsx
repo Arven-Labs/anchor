@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { Fragment, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppError } from "../types";
@@ -101,8 +101,16 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
     },
   });
 
+  // Um erro por vez: o erro de uma ação não fica na tela depois de a pessoa seguir para outra. Só reseta a mutation
+  // que está em erro: `reset()` numa mutation em voo a tira do observador e reabilitaria o botão dela.
+  function clearMutationErrors() {
+    if (updateMutation.isError) updateMutation.reset();
+    if (deleteMutation.isError) deleteMutation.reset();
+  }
+
   // Marca "já na carteira": o saldo deixa de contar no caixa do patrimônio na parte que a renda fixa importada cobre.
   function toggleMirrored(account: BankAccountView) {
+    clearMutationErrors();
     updateMutation.mutate({
       bank_account_id: account.id,
       nome: account.nome,
@@ -126,6 +134,7 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
   }
 
   function handleDeleteClick(id: number) {
+    clearMutationErrors();
     if (confirmingDeleteId === id) {
       deleteMutation.mutate(id);
     } else {
@@ -134,14 +143,22 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
   }
 
   function startEditing(account: BankAccountView) {
+    clearMutationErrors();
     setEditingId(account.id);
     setEditNome(account.nome);
     setEditTitular(account.titular);
     setEditCurrency(account.currency);
   }
 
+  function cancelEdit() {
+    clearMutationErrors();
+    setEditingId(null);
+  }
+
   function handleSaveEdit() {
     if (editingId === null) return;
+    // Os botões Delete das outras contas continuam clicáveis durante a edição: um erro de apagar pode estar na tela.
+    clearMutationErrors();
     updateMutation.mutate({
       bank_account_id: editingId,
       nome: editNome,
@@ -195,18 +212,24 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
               {accounts.map((account) => {
                 const isConfirming = confirmingDeleteId === account.id;
                 const isEditing = editingId === account.id;
+                // Os erros de salvar e de apagar ficam numa linha logo abaixo da conta (com a lista rolando, um erro
+                // no topo ficaria fora da vista). `variables` diz de qual conta é: o Save e o toggle usam a mesma
+                // mutation. O corpo da linha não foi reindentado para manter o diff pequeno.
                 return (
-                  <TableRow key={account.id}>
+                  <Fragment key={account.id}>
+                  <TableRow data-testid={`account-row-${account.id}`}>
                     {isEditing ? (
                       <>
                         <TableCell>
                           <Input
+                            data-testid="account-edit-name"
                             value={editNome}
                             onChange={(e) => setEditNome(e.currentTarget.value)}
                           />
                         </TableCell>
                         <TableCell>
                           <Input
+                            data-testid="account-edit-holder"
                             value={editTitular}
                             onChange={(e) => setEditTitular(e.currentTarget.value)}
                           />
@@ -233,10 +256,20 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
                         </TableCell>
                         <TableCell>{formatMoney(account.balance, account.currency)}</TableCell>
                         <TableCell className="flex gap-2">
-                          <Button size="sm" onClick={handleSaveEdit} disabled={updateMutation.isPending}>
+                          <Button
+                            size="sm"
+                            data-testid="account-edit-save"
+                            onClick={handleSaveEdit}
+                            disabled={updateMutation.isPending}
+                          >
                             Save
                           </Button>
-                          <Button size="sm" variant="outline" onClick={() => setEditingId(null)}>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            data-testid="account-edit-cancel"
+                            onClick={cancelEdit}
+                          >
                             Cancel
                           </Button>
                         </TableCell>
@@ -275,7 +308,12 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
                           )}
                         </TableCell>
                         <TableCell className="flex flex-wrap gap-2">
-                          <Button size="sm" variant="outline" onClick={() => startEditing(account)}>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            data-testid={`account-edit-${account.id}`}
+                            onClick={() => startEditing(account)}
+                          >
                             Edit
                           </Button>
                           <Button
@@ -309,6 +347,7 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
                           <Button
                             variant={isConfirming ? "destructive" : "outline"}
                             size="sm"
+                            data-testid={`account-delete-${account.id}`}
                             onClick={() => handleDeleteClick(account.id)}
                           >
                             {isConfirming ? "Confirm?" : "Delete"}
@@ -317,6 +356,29 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
                       </>
                     )}
                   </TableRow>
+                  {updateMutation.isError && updateMutation.variables?.bank_account_id === account.id && (
+                    <TableRow>
+                      <TableCell
+                        colSpan={5}
+                        className="whitespace-normal text-red-600"
+                        data-testid="account-update-error"
+                      >
+                        {updateMutation.error.message}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {deleteMutation.isError && deleteMutation.variables === account.id && (
+                    <TableRow>
+                      <TableCell
+                        colSpan={5}
+                        className="whitespace-normal text-red-600"
+                        data-testid="account-delete-error"
+                      >
+                        {deleteMutation.error.message}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  </Fragment>
                 );
               })}
             </TableBody>
