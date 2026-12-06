@@ -108,8 +108,17 @@ function CategoryManagerDialog({
     },
   });
 
+  // Um erro de mutation por vez: o erro de uma ação não fica na tela depois de a pessoa seguir para outra. Só reseta
+  // a mutation que está em erro: `reset()` numa mutation em voo a tira do observador e reabilitaria o botão dela.
+  function clearMutationErrors() {
+    if (createMutation.isError) createMutation.reset();
+    if (updateMutation.isError) updateMutation.reset();
+    if (deleteMutation.isError) deleteMutation.reset();
+  }
+
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    clearMutationErrors();
     createMutation.mutate({
       workspace_id: workspaceId,
       nome,
@@ -118,6 +127,7 @@ function CategoryManagerDialog({
   }
 
   function handleDeleteClick(id: number) {
+    clearMutationErrors();
     if (confirmingDeleteId === id) {
       deleteMutation.mutate(id);
     } else {
@@ -128,13 +138,16 @@ function CategoryManagerDialog({
   function handleOpenChange(nextOpen: boolean) {
     // O diálogo fica montado depois de fechado: sem isto, reabrir encontraria o "Confirm?" ainda armado, e um clique
     // apagaria a categoria sem a pessoa ter relido o aviso.
-    if (!nextOpen) setConfirmingDeleteId(null);
+    if (!nextOpen) {
+      setConfirmingDeleteId(null);
+      clearMutationErrors();
+    }
     onOpenChange(nextOpen);
   }
 
   function startEditing(category: GeneralTransactionCategory) {
-    // O erro do renomear anterior é de outra edição: não fica na tela ao começar esta.
-    updateMutation.reset();
+    // O erro de uma ação anterior (renomear, criar, apagar) não fica na tela ao começar esta edição.
+    clearMutationErrors();
     // O "Confirm?" armado numa linha não vale para a edição de outra.
     setConfirmingDeleteId(null);
     setEditingId(category.id);
@@ -181,7 +194,11 @@ function CategoryManagerDialog({
               data-testid="category-name"
               placeholder="e.g.: Rent, Salary"
               value={nome}
-              onChange={(e) => setNome(e.currentTarget.value)}
+              onChange={(e) => {
+                // O erro do criar era sobre o nome que estava digitado.
+                clearMutationErrors();
+                setNome(e.currentTarget.value);
+              }}
             />
           </Field>
           <Field label="Monthly limit (optional)">
@@ -204,7 +221,9 @@ function CategoryManagerDialog({
         </form>
 
         {createMutation.isError && (
-          <p className="text-red-600">{createMutation.error.message}</p>
+          <p className="text-red-600" data-testid="category-create-error">
+            {createMutation.error.message}
+          </p>
         )}
         {updateMutation.isError && (
           <p className="text-red-600" data-testid="category-update-error">
@@ -272,7 +291,7 @@ function CategoryManagerDialog({
                         variant="outline"
                         data-testid="category-edit-cancel"
                         onClick={() => {
-                          updateMutation.reset();
+                          clearMutationErrors();
                           setEditingId(null);
                         }}
                       >
@@ -315,7 +334,10 @@ function CategoryManagerDialog({
                           variant="outline"
                           size="sm"
                           data-testid="category-delete-cancel"
-                          onClick={() => setConfirmingDeleteId(null)}
+                          onClick={() => {
+                            clearMutationErrors();
+                            setConfirmingDeleteId(null);
+                          }}
                         >
                           Cancel
                         </Button>
@@ -337,6 +359,21 @@ function CategoryManagerDialog({
                         {isTransferCostCategory(category.nome) &&
                           " Any transfer costs (IOF, fees) among them will also stop being editable."}{" "}
                         This can't be undone. Click Confirm? to proceed.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {/* O erro do apagar também fica na linha armada: com a lista rolando, um erro no topo ficaria
+                      fora da vista. A linha continua armada depois do erro (só um apagar com sucesso a desarma):
+                      um novo Confirm? tenta de novo. Todo clique de apagar zera o erro antes, então ele é sempre
+                      o da linha armada. */}
+                  {isConfirming && deleteMutation.isError && (
+                    <TableRow>
+                      <TableCell
+                        colSpan={4}
+                        className="whitespace-normal text-red-600"
+                        data-testid="category-delete-error"
+                      >
+                        {deleteMutation.error.message}
                       </TableCell>
                     </TableRow>
                   )}
