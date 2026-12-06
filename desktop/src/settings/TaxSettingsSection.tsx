@@ -294,7 +294,7 @@ function TaxSettingsSection() {
                       size="sm"
                       variant="ghost"
                       data-testid={`tax-cancel-${rule.id}`}
-                      onClick={cancelEdit}
+                      onClick={() => setEditingId(null)}
                     >
                       Cancel
                     </Button>
