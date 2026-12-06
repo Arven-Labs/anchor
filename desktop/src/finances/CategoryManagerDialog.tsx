@@ -137,9 +137,11 @@ function CategoryManagerDialog({
 
   function handleOpenChange(nextOpen: boolean) {
     // O diálogo fica montado depois de fechado: sem isto, reabrir encontraria o "Confirm?" ainda armado, e um clique
-    // apagaria a categoria sem a pessoa ter relido o aviso.
+    // apagaria a categoria sem a pessoa ter relido o aviso. A edição em andamento também é descartada: reabrir não
+    // encontra uma linha em edição (o rascunho do criar fica).
     if (!nextOpen) {
       setConfirmingDeleteId(null);
+      setEditingId(null);
       clearMutationErrors();
     }
     onOpenChange(nextOpen);
