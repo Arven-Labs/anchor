@@ -262,7 +262,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                 const asset = assetFor(favorite.asset_id);
                 const price = currentPriceFor(favorite.asset_id);
                 return (
-                  <TableRow key={favorite.id}>
+                  <TableRow key={favorite.id} data-testid={`watchlist-favorite-row-${favorite.asset_id}`}>
                     <TableCell>{asset?.ticker ?? `#${favorite.asset_id}`}</TableCell>
                     <TableCell>{asset?.name ?? "—"}</TableCell>
                     <TableCell>{price !== null ? price.toFixed(2) : "—"}</TableCell>
@@ -270,6 +270,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
                       <Button
                         variant="outline"
                         size="sm"
+                        data-testid={`watchlist-favorite-remove-${favorite.asset_id}`}
                         disabled={toggleFavoriteMutation.isPending}
                         onClick={() => toggleFavoriteMutation.mutate(favorite.asset_id)}
                       >
@@ -318,6 +319,7 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
             </Field>
             <Button
               type="button"
+              data-testid="watchlist-delete"
               variant={confirmingDeleteWatchlist ? "destructive" : "outline"}
               disabled={selectedWatchlistId === null}
               onClick={handleDeleteWatchlistClick}
