@@ -360,7 +360,7 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
         </p>
 
         <div className="mb-4 flex justify-end">
-          <Button type="button" onClick={() => setIsAddAssetDialogOpen(true)}>
+          <Button type="button" data-testid="asset-add-open" onClick={() => setIsAddAssetDialogOpen(true)}>
             Add asset
           </Button>
         </div>
@@ -396,7 +396,7 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
               const isExpanded = expandedAssetId === asset.id;
               return (
                 <Fragment key={asset.id}>
-                  <TableRow>
+                  <TableRow data-testid={`asset-row-${asset.id}`}>
                     <TableCell>{asset.ticker}</TableCell>
                     <TableCell>{asset.name}</TableCell>
                     <TableCell>
@@ -419,7 +419,7 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
                             })
                           }
                         >
-                          <SelectTrigger className="w-[9rem]" size="sm">
+                          <SelectTrigger className="w-[9rem]" size="sm" data-testid={`asset-underlying-${asset.id}`}>
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -440,6 +440,7 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
                         type="button"
                         variant="ghost"
                         size="sm"
+                        data-testid={`asset-star-${asset.id}`}
                         disabled={toggleFavoriteMutation.isPending}
                         onClick={() => toggleFavoriteMutation.mutate(asset.id)}
                         aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
