@@ -185,7 +185,6 @@ function WatchlistSection({ workspaceId }: { workspaceId: number }) {
   function clearMutationErrors() {
     if (toggleFavoriteMutation.isError) toggleFavoriteMutation.reset();
     if (createWatchlistMutation.isError) createWatchlistMutation.reset();
-    if (deleteWatchlistMutation.isError) deleteWatchlistMutation.reset();
     if (addItemMutation.isError) addItemMutation.reset();
     if (updateItemMutation.isError) updateItemMutation.reset();
     if (removeItemMutation.isError) removeItemMutation.reset();
