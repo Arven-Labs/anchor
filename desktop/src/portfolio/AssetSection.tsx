@@ -433,7 +433,7 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
                       {asset.asset_class === "bdr" ? (
                         <Select
                           value={asset.underlying_asset_class ?? "unspecified"}
-                          disabled={rowActionPending}
+                          disabled={toggleFavoriteMutation.isPending}
                           onValueChange={(value) => {
                             clearRowErrors();
                             updateUnderlyingClassMutation.mutate({
