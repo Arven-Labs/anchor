@@ -56,8 +56,14 @@ void main() {
       expect(formatMoney(1e22, 'USD', locale: 'en'), 'USD 10,000,000,000,000,000,000,000.00');
     });
 
-    test('logo abaixo do limiar o caminho de antes segue valendo: 9.99e20', () {
+    // Caracterização: não mata limiar nenhum (todo limiar >= 2^53 é equivalente), só documenta que o caminho antigo vale.
+    test('logo abaixo do limiar o texto é o de antes: 9.99e20', () {
       expect(formatMoney(9.99e20, 'USD', locale: 'en'), 'USD 999,000,000,000,000,000,000.00');
+    });
+
+    // 2^52 - 0,5 é exato como double e tem fração: um limiar baixo demais mandaria o valor ao ramo BigInt, que a perderia.
+    test('valor grande com fração mantém os centavos: 2^52 - 0,5', () {
+      expect(formatMoney(4503599627370495.5, 'USD', locale: 'en'), 'USD 4,503,599,627,370,495.50');
     });
   });
 
