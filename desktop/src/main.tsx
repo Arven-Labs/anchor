@@ -12,7 +12,7 @@ import "./index.css";
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: { networkMode: "always", refetchOnReconnect: true },
-    mutations: { networkMode: "always" },
+    mutations: {},
   },
 });
 
