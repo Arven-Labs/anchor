@@ -9,7 +9,9 @@ import { byId, enterWorkspace, pickOption, sql, waitForText } from "./helpers.mj
 // com um CTE recursivo grande (o CTE direto no corpo do gatilho não é permitido; a view é). O tamanho é CPU e varia com
 // o runner: o teste só precisa que o save dure mais que a asserção. A tela fica aberta entre os `it`, então depois da
 // 1ª falha os seguintes caem em cascata: só a 1ª na ordem do log é atribuível.
-const SLOW_STEPS = 15_000_000;
+// O que o spec prova é o atributo `disabled` (nativo do botão), não que um clique durante o save é ignorado.
+// 15 M passos levaram ~1,65 s no sqlite local do revisor (janela estreita para amostrar a cada 100 ms); 40 M dão ~4 s.
+const SLOW_STEPS = 40_000_000;
 
 let assetEtf; // ABCD3: salvar a estrela dele demora
 let bdrSlow; // BDRX34: salvar o Underlying dele demora
@@ -18,21 +20,36 @@ let bdrOther; // BDRY34: só observado (o select dele trava quando OUTRO salva)
 const underlying = (id) => byId(`asset-underlying-${id}`);
 const star = (id) => byId(`asset-star-${id}`);
 
-async function expectLocked(elements, message) {
-  await browser.waitUntil(
-    async () => {
-      for (const element of elements) if (await element.isEnabled()) return false;
-      return true;
-    },
-    { timeout: 15_000, timeoutMsg: message },
-  );
+// Os elementos vêm com nome, para o log dizer qual ficou habilitado (atribui a mutação sem rodar de novo).
+async function expectLocked(named, message) {
+  let enabled = [];
+  try {
+    await browser.waitUntil(
+      async () => {
+        enabled = [];
+        for (const [name, element] of named) if (await element.isEnabled()) enabled.push(name);
+        return enabled.length === 0;
+      },
+      { timeout: 15_000, interval: 100 },
+    );
+  } catch {
+    throw new Error(`${message}; habilitados na última leitura: ${enabled.join(", ")}`);
+  }
 }
+
+const allControls = () => [
+  ["estrela ABCD3", star(assetEtf)],
+  ["estrela BDRX34", star(bdrSlow)],
+  ["estrela BDRY34", star(bdrOther)],
+  ["select BDRX34", underlying(bdrSlow)],
+  ["select BDRY34", underlying(bdrOther)],
+];
 
 // O fim do save: tudo volta a ficar habilitado (prova também que a trava solta, não fica presa).
 async function expectAllUnlocked(message) {
   await browser.waitUntil(
     async () => {
-      for (const element of [star(assetEtf), star(bdrSlow), star(bdrOther), underlying(bdrSlow), underlying(bdrOther)]) {
+      for (const [, element] of allControls()) {
         if (!(await element.isEnabled())) return false;
       }
       return true;
@@ -82,20 +99,14 @@ describe("Anchor — trava da linha enquanto a estrela ou o Underlying salvam, n
 
   it("enquanto o Underlying de um BDR salva, as estrelas e todos os selects de Underlying travam, e soltam no fim", async () => {
     await pickOption(underlying(bdrSlow), "ETF (US)");
-    await expectLocked(
-      [star(assetEtf), star(bdrSlow), star(bdrOther), underlying(bdrSlow), underlying(bdrOther)],
-      "estrelas e selects de Underlying deveriam travar enquanto o Underlying salva",
-    );
+    await expectLocked(allControls(), "estrelas e selects de Underlying deveriam travar enquanto o Underlying salva");
     await expectAllUnlocked("a trava deveria soltar quando o Underlying terminar de salvar");
     await expectText(underlying(bdrSlow), "ETF (US)", "o Underlying do BDRX34 deveria mostrar o valor salvo");
   });
 
   it("enquanto a estrela salva, ela e os selects de Underlying travam, e soltam no fim", async () => {
     await star(assetEtf).click();
-    await expectLocked(
-      [star(assetEtf), star(bdrSlow), star(bdrOther), underlying(bdrSlow), underlying(bdrOther)],
-      "a estrela e os selects de Underlying deveriam travar enquanto a estrela salva",
-    );
+    await expectLocked(allControls(), "a estrela e os selects de Underlying deveriam travar enquanto a estrela salva");
     await expectAllUnlocked("a trava deveria soltar quando a estrela terminar de salvar");
     await browser.waitUntil(async () => (await star(assetEtf).getAttribute("aria-label")) === "Remove from favorites", {
       timeoutMsg: "a estrela do ABCD3 deveria virar favorita",

@@ -150,13 +150,15 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
     },
   });
 
+  // A estrela e os selects de Underlying de TODAS as linhas travam juntos enquanto qualquer um dos dois salva: pela UI
+  // não há duas ações de linha em voo, então um erro não fica ao lado de outro nem é perdido pela mutation seguinte.
+  const rowActionPending = toggleFavoriteMutation.isPending || updateUnderlyingClassMutation.isPending;
+
   // Um erro de linha por vez na tabela (estrela ou Underlying): seguir para outra ação apaga o anterior. O `mutate()` só
   // troca o erro da PRÓPRIA mutation, então o clique da estrela, o select de Underlying e o "Add asset" chamam isto.
   // CVM data e Manual details não limpam (abrem outro painel). Só reseta em erro, para não tirar do observador uma
-  // mutation ainda em voo. A estrela e os selects de Underlying travam juntos enquanto qualquer um dos dois salva
-  // (`rowActionPending`), então nunca há duas ações de linha em voo: não há erro ao lado de erro nem erro perdido.
-  const rowActionPending = toggleFavoriteMutation.isPending || updateUnderlyingClassMutation.isPending;
-
+  // mutation ainda em voo (o "Add asset" não trava: uma ação em voo que falhe depois do clique mostra o erro atrás do
+  // diálogo e ele não é apagado).
   function clearRowErrors() {
     if (toggleFavoriteMutation.isError) toggleFavoriteMutation.reset();
     if (updateUnderlyingClassMutation.isError) updateUnderlyingClassMutation.reset();
