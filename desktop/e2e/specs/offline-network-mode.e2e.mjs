@@ -3,8 +3,8 @@ import { byId, enterWorkspace, sql } from "./helpers.mjs";
 
 // P36: o React Query pausa mutations e queries quando a janela diz "offline" (`networkMode` padrão `online`), mas o
 // `invoke` do Tauri é IPC local e não usa a rede. Com o evento `offline`, a estrela ficava presa em `isPending` e nada
-// gravava. O teste dispara o evento à mão (o CI não tira a rede do runner): prova a reação do app AO evento, não que o
-// webview o emite sozinho. A tela fica aberta entre os `it`, então depois da 1ª falha os seguintes caem em cascata: só a
+// gravava. O teste dispara os eventos `offline` e `online` à mão (o CI não tira a rede do runner): prova a reação do app AOS
+// eventos, não que o webview os emite sozinho. A tela fica aberta entre os `it`, então depois da 1ª falha os seguintes caem em cascata: só a
 // 1ª na ordem do log é atribuível.
 let assetId;
 let workspaceId;
@@ -60,6 +60,7 @@ describe("Anchor — as mutations e queries seguem rodando com o evento offline 
   });
 
   it("ao voltar online, as queries ativas e velhas são relidas (refetchOnReconnect)", async () => {
+    // Depende do `offline` do 2º `it` (o `online` só dispara a releitura se o estado de rede mudou): isolado, falharia.
     // O favorito entra pelo banco, por fora do app: só uma releitura mostra a estrela nova. A premissa vem antes (o
     // rótulo ainda é o velho), para não passar sobre uma releitura que outro gatilho (foco) já tenha feito.
     await expectStar("Add to favorites", "a estrela deveria estar sem favorito antes de voltar online");
