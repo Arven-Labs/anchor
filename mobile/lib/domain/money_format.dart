@@ -13,7 +13,7 @@ String formatMoney(double value, String currency, {required String locale}) {
   final absolute = shown.abs();
   // `toStringAsFixed` devolve notação exponencial (sem ponto) a partir de 1e21; todo double desse tamanho é inteiro, e
   // `BigInt.from` dá os dígitos exatos do valor binário (1e23 sai 99999999999999991611392). Infinity e NaN seguem lançando.
-  final fixed = absolute >= 1e21 ? '${BigInt.from(absolute)}.00' : absolute.toStringAsFixed(2);
+  final fixed = absolute >= 1e21 ? '${BigInt.from(shown)}.00' : absolute.toStringAsFixed(2);
   final parts = fixed.split('.');
   final digits = parts[0];
   final grouped = StringBuffer();
