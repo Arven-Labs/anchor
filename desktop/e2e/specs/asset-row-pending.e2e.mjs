@@ -20,20 +20,22 @@ let bdrOther; // BDRY34: só observado (o select dele trava quando OUTRO salva)
 const underlying = (id) => byId(`asset-underlying-${id}`);
 const star = (id) => byId(`asset-star-${id}`);
 
-// Os elementos vêm com nome, para o log dizer qual ficou habilitado (atribui a mutação sem rodar de novo).
+// Os elementos vêm com nome, para o log dizer qual ficou habilitado (atribui a mutação sem rodar de novo). Guarda a
+// leitura COMPLETA com menos habilitados: a última leitura já é depois de o save terminar (tudo habilitado) e não diz nada.
 async function expectLocked(named, message) {
-  let enabled = [];
+  let fewest = null;
   try {
     await browser.waitUntil(
       async () => {
-        enabled = [];
+        const enabled = [];
         for (const [name, element] of named) if (await element.isEnabled()) enabled.push(name);
+        if (fewest === null || enabled.length < fewest.length) fewest = enabled;
         return enabled.length === 0;
       },
       { timeout: 15_000, interval: 100 },
     );
   } catch {
-    throw new Error(`${message}; habilitados na última leitura: ${enabled.join(", ")}`);
+    throw new Error(`${message}; menos habilitados numa leitura: ${fewest === null ? "nenhuma leitura" : fewest.join(", ")}`);
   }
 }
 
