@@ -152,7 +152,7 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
 
   // A estrela e os selects de Underlying de TODAS as linhas travam juntos enquanto qualquer um dos dois salva: pela UI
   // não há duas ações de linha em voo, então um erro não fica ao lado de outro nem é perdido pela mutation seguinte.
-  const rowActionPending = toggleFavoriteMutation.isPending || updateUnderlyingClassMutation.isPending;
+  const rowActionPending = updateUnderlyingClassMutation.isPending;
 
   // Um erro de linha por vez na tabela (estrela ou Underlying): seguir para outra ação apaga o anterior. O `mutate()` só
   // troca o erro da PRÓPRIA mutation, então o clique da estrela, o select de Underlying e o "Add asset" chamam isto.
