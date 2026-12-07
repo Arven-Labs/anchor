@@ -7,6 +7,7 @@ import { byId, enterWorkspace, sql } from "./helpers.mjs";
 // webview o emite sozinho. A tela fica aberta entre os `it`, então depois da 1ª falha os seguintes caem em cascata: só a
 // 1ª na ordem do log é atribuível.
 let assetId;
+let workspaceId;
 
 const star = () => byId(`asset-star-${assetId}`);
 const favoriteCount = () => Number(sql(`SELECT count(*) FROM asset_favorites WHERE asset_id = ${assetId}`));
@@ -23,8 +24,8 @@ describe("Anchor — as mutations e queries seguem rodando com o evento offline 
   // Cada spec roda num app e num banco novos.
   it("semeia o ativo e abre a aba Assets com a estrela habilitada", async () => {
     await enterWorkspace("E2E Offline Mode");
-    const workspace = sql("SELECT id FROM workspace WHERE name = 'E2E Offline Mode'");
-    sql(`INSERT INTO portfolio (workspace_id, name, created_at) VALUES (${workspace}, 'Main', '2026-01-01T00:00:00Z')`);
+    workspaceId = sql("SELECT id FROM workspace WHERE name = 'E2E Offline Mode'");
+    sql(`INSERT INTO portfolio (workspace_id, name, created_at) VALUES (${workspaceId}, 'Main', '2026-01-01T00:00:00Z')`);
     sql(
       "INSERT INTO assets (ticker, name, asset_class, currency, exposure_type, exposure_value, created_at) " +
         "VALUES ('ABCD3', 'ABCD3', 'etf_br', 'BRL', 'pais', 'BR', '2026-01-01T00:00:00Z')",
@@ -56,6 +57,17 @@ describe("Anchor — as mutations e queries seguem rodando com o evento offline 
     await star().click();
     await expectFavoriteCount(0, "o favorito deveria ser removido mesmo offline");
     await expectStar("Add to favorites", "a estrela deveria voltar a 'Add to favorites'");
+  });
+
+  it("ao voltar online, as queries ativas e velhas são relidas (refetchOnReconnect)", async () => {
+    // O favorito entra pelo banco, por fora do app: só uma releitura mostra a estrela nova. A premissa vem antes (o
+    // rótulo ainda é o velho), para não passar sobre uma releitura que outro gatilho (foco) já tenha feito.
+    await expectStar("Add to favorites", "a estrela deveria estar sem favorito antes de voltar online");
+    sql(
+      "INSERT INTO asset_favorites (workspace_id, asset_id, created_at) " +
+        `VALUES (${workspaceId}, ${assetId}, '2026-01-01T00:00:00Z')`,
+    );
     await browser.execute(() => window.dispatchEvent(new Event("online")));
+    await expectStar("Remove from favorites", "ao voltar online a lista de favoritos deveria ser relida");
   });
 });
