@@ -10,7 +10,9 @@ String formatMoney(double value, String currency, {required String locale}) {
   final portuguese = isPortuguese(locale);
   final shown = value.abs() < 0.005 ? 0.0 : value;
   final negative = shown < 0;
-  final fixed = shown.abs().toStringAsFixed(2);
+  final absolute = shown.abs();
+  // `toStringAsFixed` devolve notação exponencial (sem ponto) a partir de 1e21; todo double desse tamanho é inteiro.
+  final fixed = absolute >= 1e21 ? '${BigInt.from(absolute)}.00' : absolute.toStringAsFixed(2);
   final parts = fixed.split('.');
   final digits = parts[0];
   final grouped = StringBuffer();
