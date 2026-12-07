@@ -37,6 +37,34 @@ void main() {
     test('locale desconhecido cai em inglês', () {
       expect(formatMoney(1234.56, 'USD', locale: 'fr'), 'USD 1,234.56');
     });
+
+    // P26: `toStringAsFixed` devolve notação exponencial (sem ponto) a partir de 1e21. 1e21 e 1e22 são exatamente
+    // representáveis como double (5^21 e 5^22 cabem em 53 bits); 1e23 não é, por isso não entra.
+    test('en: 1e21 sai com todos os dígitos e sem estourar', () {
+      expect(formatMoney(1e21, 'USD', locale: 'en'), 'USD 1,000,000,000,000,000,000,000.00');
+    });
+
+    test('pt: 1e21 sai com todos os dígitos e sem estourar', () {
+      expect(formatMoney(1e21, 'USD', locale: 'pt'), 'USD 1.000.000.000.000.000.000.000,00');
+    });
+
+    test('1e21 negativo leva o sinal uma vez só', () {
+      expect(formatMoney(-1e21, 'BRL', locale: 'pt'), 'BRL -1.000.000.000.000.000.000.000,00');
+    });
+
+    test('acima do limiar, não só no valor exato: 1e22', () {
+      expect(formatMoney(1e22, 'USD', locale: 'en'), 'USD 10,000,000,000,000,000,000,000.00');
+    });
+
+    // Caracterização: não mata limiar nenhum (todo limiar >= 2^53 é equivalente), só documenta que o caminho antigo vale.
+    test('logo abaixo do limiar o texto é o de antes: 9.99e20', () {
+      expect(formatMoney(9.99e20, 'USD', locale: 'en'), 'USD 999,000,000,000,000,000,000.00');
+    });
+
+    // 2^52 - 0,5 é exato como double e tem fração: um limiar baixo demais mandaria o valor ao ramo BigInt, que a perderia.
+    test('valor grande com fração mantém os centavos: 2^52 - 0,5', () {
+      expect(formatMoney(4503599627370495.5, 'USD', locale: 'en'), 'USD 4,503,599,627,370,495.50');
+    });
   });
 
   group('formatReadingDate', () {
