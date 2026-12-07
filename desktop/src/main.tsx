@@ -11,7 +11,7 @@ import "./index.css";
 // explícito: ao reconectar, as queries ativas e velhas são relidas, como antes.
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { networkMode: "always", refetchOnReconnect: true },
+    queries: { networkMode: "always" },
     mutations: { networkMode: "always" },
   },
 });
