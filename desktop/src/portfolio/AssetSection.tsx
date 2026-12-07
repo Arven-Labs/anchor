@@ -464,7 +464,6 @@ function AssetSection({ workspaceId }: { workspaceId: number }) {
                         variant="ghost"
                         size="sm"
                         data-testid={`asset-star-${asset.id}`}
-                        disabled={rowActionPending}
                         onClick={() => {
                           clearRowErrors();
                           toggleFavoriteMutation.mutate(asset.id);
