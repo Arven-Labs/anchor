@@ -385,6 +385,77 @@ void main() {
     });
   });
 
+  // P37 g: lucro +Infinity e TWR -Infinity só tinham teste unitário (os rótulos); aqui a tela inteira.
+  // Caracterização: o código já trata (d1), então estes testes passam de primeira e a prova são as mutações.
+  group('P37 g: +Infinity e -Infinity na tela', () {
+    // PETR4 R$ 1e308 + AAPL US$ 3e307 x 5 = R$ 1,5e308: cada classe é finita (a alocação não lança), a soma
+    // passa de 1,797e308 e dá Infinity. Custo R$ 1 + US$ 1 x 5 = R$ 6: lucro +Infinity e percentual +Infinity.
+    testWidgets('card de lucro +Infinity: "—" nos dois textos e nem verde nem vermelho', (tester) async {
+      await pumpHome(
+        tester,
+        loadPositions: () async => [
+          row('PETR4', quantity: 1, avg: 1, price: 1e308),
+          row('AAPL', currency: 'USD', quantity: 1, avg: 1, price: 3e307),
+        ],
+      );
+
+      final scheme = schemeOf(tester, 'home-profit-text');
+      expect(tester.takeException(), isNull);
+      // premissa: o total é não finito (o 'BRL —' não distingue +Infinity de -Infinity ou NaN; o sinal
+      // vem da conta acima e só as mutações de cor o provam)
+      expect(text(tester, 'home-total-value-text'), 'BRL —');
+      expect(text(tester, 'home-profit-text'), '—');
+      expect(text(tester, 'home-profit-amount'), 'BRL —');
+      expect(textColor(tester, 'home-profit-text'), isNot(scheme.primary));
+      expect(textColor(tester, 'home-profit-text'), isNot(scheme.error));
+      expect(textColor(tester, 'home-profit-amount'), isNot(scheme.primary));
+      expect(textColor(tester, 'home-profit-amount'), isNot(scheme.error));
+      expect(textColor(tester, 'home-profit-text'), bigBase(tester, 'home-profit-text'));
+      expect(textColor(tester, 'home-profit-amount'), smallBase(tester, 'home-profit-amount'));
+    });
+
+    // 12M: o acumulado do mês 0 é -100% (base 0) e o do mês 12 é -200% (fim -1): -1 / 0 = -Infinity.
+    // O acumulado -200% é injetado: se o cálculo real chega a ele não foi verificado.
+    testWidgets('card TWR com 12M -Infinity: "—", acumulado finito e nem verde nem vermelho', (tester) async {
+      await pumpHome(
+        tester,
+        loadProfitability: () async => twrResult(13, (i) => i == 0 ? -100 : (i == 12 ? -200 : 0)),
+      );
+      await settleUntil(tester, () => has('home-twr-text'));
+
+      final scheme = schemeOf(tester, 'home-twr-text');
+      // premissa: é o card grande (com o acumulado)
+      expect(text(tester, 'home-twr-cumulative'), 'Acumulado: -200,0%');
+      expect(text(tester, 'home-twr-text'), '—');
+      expect(textColor(tester, 'home-twr-text'), isNot(scheme.primary));
+      expect(textColor(tester, 'home-twr-text'), isNot(scheme.error));
+      expect(textColor(tester, 'home-twr-text'), bigBase(tester, 'home-twr-text'));
+    });
+
+    // Menos de 13 meses: o acumulado vira o número grande, e o 12M e a linha do acumulado somem.
+    for (final (nome, valor) in [('+Infinity', double.infinity), ('-Infinity', double.negativeInfinity)]) {
+      testWidgets('card TWR com acumulado $nome (menos de 13 meses): "—" e nem verde nem vermelho', (
+        tester,
+      ) async {
+        await pumpHome(
+          tester,
+          loadProfitability: () async => twrResult(5, (i) => i == 4 ? valor : 0),
+        );
+        await settleUntil(tester, () => has('home-twr-text'));
+
+        final scheme = schemeOf(tester, 'home-twr-text');
+        expect(has('home-twr-cumulative'), isFalse); // premissa: sem 12M, o acumulado é o grande
+        // premissa: é o card grande (com estilo), não o "—" sem estilo de "sem mês medido", que tem a mesma chave
+        expect(tester.widget<Text>(find.byKey(const Key('home-twr-text'))).style, isNotNull);
+        expect(bigBase(tester, 'home-twr-text'), isNotNull);
+        expect(text(tester, 'home-twr-text'), '—');
+        expect(textColor(tester, 'home-twr-text'), isNot(scheme.primary));
+        expect(textColor(tester, 'home-twr-text'), isNot(scheme.error));
+        expect(textColor(tester, 'home-twr-text'), bigBase(tester, 'home-twr-text'));
+      });
+    }
+  });
+
   testWidgets('esconder um widget e salvar persiste depois de recarregar a tela', (
     tester,
   ) async {
