@@ -280,8 +280,6 @@ class _CategoryDialogState extends State<_CategoryDialog> {
 
   @override
   void dispose() {
-    _nome.dispose();
-    _limit.dispose();
     super.dispose();
   }
 
