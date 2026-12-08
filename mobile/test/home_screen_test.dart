@@ -593,7 +593,9 @@ void main() {
       .toList();
 
   group('P37 e: barra de alocação com valor não finito', () {
-    testWidgets('ativo de valor Infinity não lança e as duas fatias aparecem', (tester) async {
+    testWidgets('ativo de valor Infinity não lança, a barra é neutra e as duas linhas aparecem', (
+      tester,
+    ) async {
       await pumpHome(
         tester,
         loadPositions: () async => [
@@ -606,11 +608,12 @@ void main() {
       // premissa: a Home montou e a alocação tem as duas classes
       expect(has('home-allocation-row-acao_br'), isTrue);
       expect(has('home-allocation-row-acao_internacional'), isTrue);
-      // a fatia Infinity (share NaN) fica com o mínimo; a finita (share 0) também
-      expect(allocationFlexes(tester), [1, 1]);
+      // com o total não finito nenhuma proporção é conhecida: sem fatias, só o bloco neutro
+      expect(allocationFlexes(tester), isEmpty);
+      expect(has('home-allocation-bar-neutral'), isTrue);
     });
 
-    // A legenda escreve `${formatFixed(share * 100, 1)}%`: com share NaN saía "NaN%".
+    // O percentual da legenda é o último Text da linha (o nome da classe vem antes).
     String legendPercent(WidgetTester tester, String rowKey) => tester
         .widgetList<Text>(
           find.descendant(of: find.byKey(Key(rowKey)), matching: find.byType(Text)),
@@ -653,15 +656,34 @@ void main() {
       expect(has('home-allocation-row-acao_internacional'), isTrue);
       expect(legendPercent(tester, 'home-allocation-row-acao_br'), '—');
       expect(legendPercent(tester, 'home-allocation-row-acao_internacional'), '—');
-      expect(allocationFlexes(tester), [1, 1]);
+      expect(allocationFlexes(tester), isEmpty);
+      expect(has('home-allocation-bar-neutral'), isTrue);
     });
 
-    testWidgets('controle: valores finitos dividem a barra pela proporção', (tester) async {
+    testWidgets('controle: valores finitos dividem a barra e a legenda pela proporção', (tester) async {
       await pumpHome(tester);
 
       expect(tester.takeException(), isNull);
       // PETR4 10 × 25 = 250 e AAPL 2 × 12 × 5 = 120: 250/370 e 120/370 de 1000
       expect(allocationFlexes(tester), [676, 324]);
+      expect(has('home-allocation-bar-neutral'), isFalse);
+      // a guarda da legenda não pode ser larga demais: carteira normal mostra o percentual
+      expect(legendPercent(tester, 'home-allocation-row-acao_br'), '67,6%');
+      expect(legendPercent(tester, 'home-allocation-row-acao_internacional'), '32,4%');
+    });
+
+    testWidgets('controle: total finito e enorme (R\$ 1e308) ainda mostra 100,0% e a barra cheia', (
+      tester,
+    ) async {
+      await pumpHome(
+        tester,
+        loadPositions: () async => [row('PETR4', quantity: 1, avg: 20, price: 1e308)],
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(legendPercent(tester, 'home-allocation-row-acao_br'), '100,0%');
+      expect(allocationFlexes(tester), [1000]);
+      expect(has('home-allocation-bar-neutral'), isFalse);
     });
   });
 }
