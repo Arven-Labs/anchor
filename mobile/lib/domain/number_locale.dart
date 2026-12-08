@@ -23,4 +23,4 @@ String toFixedPlain(double value, int decimals) {
 /// Mesmo arredondamento e mesmo sinal, mas nunca em notação científica (`toFixedPlain`); não
 /// agrupa milhar (isso é do `formatMoney`).
 String formatFixed(double value, int decimals, {required String locale}) =>
-    withDecimalSeparator(toFixedPlain(value, decimals), locale);
+    withDecimalSeparator(value.toStringAsFixed(decimals), locale);
