@@ -301,6 +301,76 @@ void main() {
     });
   });
 
+  // P37 d1: a cor do texto que a tela de fato usa (o tema herdado quando a cor é nula).
+  Color? textColor(WidgetTester tester, String key) =>
+      tester.widget<Text>(find.byKey(Key(key))).style?.color;
+  ColorScheme schemeOf(WidgetTester tester, String key) =>
+      Theme.of(tester.element(find.byKey(Key(key)))).colorScheme;
+
+  group('P37 d1: cor e texto com valor não finito', () {
+    // Custo médio 1e308 × 10 = Infinity: lucro -Infinity e percentual NaN, com o valor finito.
+    testWidgets('card de lucro não finito: "—" no percentual e nem verde nem vermelho', (
+      tester,
+    ) async {
+      await pumpHome(
+        tester,
+        loadPositions: () async => [row('PETR4', quantity: 10, avg: 1e308, price: 25)],
+      );
+
+      final scheme = schemeOf(tester, 'home-profit-text');
+      expect(text(tester, 'home-profit-text'), '—');
+      expect(text(tester, 'home-profit-amount'), 'BRL —');
+      expect(textColor(tester, 'home-profit-text'), isNot(scheme.primary));
+      expect(textColor(tester, 'home-profit-text'), isNot(scheme.error));
+      expect(textColor(tester, 'home-profit-amount'), isNot(scheme.primary));
+      expect(textColor(tester, 'home-profit-amount'), isNot(scheme.error));
+    });
+
+    testWidgets('card de lucro finito: perda vermelha e ganho verde', (tester) async {
+      await pumpHome(
+        tester,
+        loadPositions: () async => [row('PETR4', quantity: 10, avg: 20, price: 5)],
+      );
+      final scheme = schemeOf(tester, 'home-profit-text');
+      expect(text(tester, 'home-profit-text'), '-75,0%');
+      expect(textColor(tester, 'home-profit-text'), scheme.error);
+      expect(textColor(tester, 'home-profit-amount'), scheme.error);
+
+      await pumpHome(tester);
+      expect(textColor(tester, 'home-profit-text'), scheme.primary);
+      expect(textColor(tester, 'home-profit-amount'), scheme.primary);
+    });
+
+    // Acumulado de -100% no mês 0 zera a base do 12M (end / 0): +50 dá Infinity, -100 dá NaN.
+    for (final (nome, fim) in [('Infinity', 50.0), ('NaN', -100.0)]) {
+      testWidgets('card TWR com 12M $nome: "—" e nem verde nem vermelho', (tester) async {
+        await pumpHome(
+          tester,
+          loadProfitability: () async =>
+              twrResult(13, (i) => i == 0 ? -100 : (i == 12 ? fim : 0)),
+        );
+        await settleUntil(tester, () => has('home-twr-text'));
+
+        final scheme = schemeOf(tester, 'home-twr-text');
+        expect(text(tester, 'home-twr-text'), '—');
+        expect(textColor(tester, 'home-twr-text'), isNot(scheme.primary));
+        expect(textColor(tester, 'home-twr-text'), isNot(scheme.error));
+      });
+    }
+
+    testWidgets('card TWR finito: ganho verde e perda vermelha', (tester) async {
+      await pumpHome(tester, loadProfitability: () async => twrResult(5, (i) => i * 2.0));
+      await settleUntil(tester, () => has('home-twr-text'));
+      final scheme = schemeOf(tester, 'home-twr-text');
+      expect(textColor(tester, 'home-twr-text'), scheme.primary);
+
+      await pumpHome(tester, loadProfitability: () async => twrResult(5, (i) => -i * 2.0));
+      await settleUntil(tester, () => has('home-twr-text'));
+      expect(text(tester, 'home-twr-text'), '-8,0%');
+      expect(textColor(tester, 'home-twr-text'), scheme.error);
+    });
+  });
+
   testWidgets('esconder um widget e salvar persiste depois de recarregar a tela', (
     tester,
   ) async {
