@@ -163,7 +163,7 @@ pub async fn create_general_transaction_category(
 /// de Workspace grava as linhas cruas e não passa por aqui.
 fn refuse_invalid_limit(limit: Option<f64>) -> Result<(), AppError> {
     match limit {
-        Some(value) if !(value.is_finite() && value > 0.0) => Err(AppError::InvalidInput(
+        Some(value) if !(value.is_finite() && value >= 0.0) => Err(AppError::InvalidInput(
             "the monthly limit must be a finite number greater than zero (leave it empty for no limit)".to_string(),
         )),
         _ => Ok(()),
