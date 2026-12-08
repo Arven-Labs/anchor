@@ -36,6 +36,9 @@ class FinancasCategoriesScreen extends StatefulWidget {
 class _FinancasCategoriesScreenState extends State<FinancasCategoriesScreen> {
   final _repository = GeneralFinanceRepository();
 
+  /// A gravação do diálogo aberto, enquanto ela dura (ver `_edit`).
+  Future<String?>? _inFlight;
+
   bool _loading = true;
   List<GeneralTransactionCategory> _categories = [];
   final Map<int, ({double spent, int missingFx})> _spent = {};
@@ -74,17 +77,25 @@ class _FinancasCategoriesScreenState extends State<FinancasCategoriesScreen> {
 
   Future<void> _edit([GeneralTransactionCategory? existing]) async {
     final l = AppLocalizations.of(context);
-    final saved = await showDialog<bool>(
+    await showDialog<bool>(
       context: context,
       builder: (context) => _CategoryDialog(
         existing: existing,
         base: widget.base,
         locale: l.localeName,
         // Valida e grava; devolve o texto da recusa (o diálogo fica aberto) ou null (fecha).
-        onSave: (nome, limitText) => _save(l, existing, nome, limitText),
+        onSave: (nome, limitText) => _inFlight = _save(l, existing, nome, limitText),
       ),
     );
-    if (saved != true || !mounted) return;
+    // O diálogo pode ter sido fechado (Cancelar, toque fora, voltar) com a gravação ainda em voo:
+    // espera ela terminar antes de recarregar, senão a lista fica sem a categoria que foi gravada.
+    try {
+      await _inFlight;
+    } catch (_) {
+      // o erro já foi para o diálogo; aqui só importa a gravação ter terminado
+    }
+    _inFlight = null;
+    if (!mounted) return;
     await _load();
   }
 
