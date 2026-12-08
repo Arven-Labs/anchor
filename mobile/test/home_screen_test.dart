@@ -618,9 +618,9 @@ void main() {
         .last
         .data!;
 
-    testWidgets('legenda: percentual não finito escreve "—" e a fatia finita fica em 0,0%', (
-      tester,
-    ) async {
+    // Com o total Infinity a fatia finita (R$ 120) tem share 120/Infinity = 0, mas "0,0%" afirma
+    // um número que não existe: a proporção real é desconhecida. Toda a legenda escreve "—".
+    testWidgets('legenda: com o total não finito todo percentual escreve "—"', (tester) async {
       await pumpHome(
         tester,
         loadPositions: () async => [
@@ -630,8 +630,30 @@ void main() {
       );
 
       expect(has('home-allocation-row-acao_br'), isTrue);
+      expect(has('home-allocation-row-acao_internacional'), isTrue);
       expect(legendPercent(tester, 'home-allocation-row-acao_br'), '—');
-      expect(legendPercent(tester, 'home-allocation-row-acao_internacional'), '0,0%');
+      expect(legendPercent(tester, 'home-allocation-row-acao_internacional'), '—');
+    });
+
+    // Nenhum ativo é Infinity (R$ 1e308 e US$ 2e307 × 5 = R$ 1e308), mas o total estoura: as duas
+    // fatias são finitas, com share 0, e a legenda diria "0,0%" para as duas.
+    testWidgets('legenda: duas classes finitas cuja soma estoura escrevem "—" nas duas', (
+      tester,
+    ) async {
+      await pumpHome(
+        tester,
+        loadPositions: () async => [
+          row('PETR4', quantity: 1, avg: 20, price: 1e308),
+          row('AAPL', currency: 'USD', quantity: 1, avg: 10, price: 2e307),
+        ],
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(has('home-allocation-row-acao_br'), isTrue);
+      expect(has('home-allocation-row-acao_internacional'), isTrue);
+      expect(legendPercent(tester, 'home-allocation-row-acao_br'), '—');
+      expect(legendPercent(tester, 'home-allocation-row-acao_internacional'), '—');
+      expect(allocationFlexes(tester), [1, 1]);
     });
 
     testWidgets('controle: valores finitos dividem a barra pela proporção', (tester) async {
