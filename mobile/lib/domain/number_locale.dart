@@ -14,7 +14,7 @@ String withDecimalSeparator(String dotted, String locale) =>
 /// `BigInt.from` dá os dígitos exatos do valor binário (1e23 sai `99999999999999991611392`).
 /// Não finito segue o `toStringAsFixed` (`Infinity`, `NaN`): quem mostra trata antes.
 String toFixedPlain(double value, int decimals) {
-  if (!value.isFinite || value.abs() < 1e21) return value.toStringAsFixed(decimals);
+  if (value.abs() < 1e21) return value.toStringAsFixed(decimals);
   final digits = BigInt.from(value).toString();
   return decimals == 0 ? digits : '$digits.${'0' * decimals}';
 }
