@@ -2289,8 +2289,9 @@ void main() {
       await pumpUntil(() async => find.text(refusal).evaluate().isNotEmpty);
       expect(find.text(refusal), findsOneWidget);
       expect((await tester.runAsync(allRows))!, beforeStale);
-      // A frase some sozinha; sem isso a do passo seguinte seria contada duas vezes.
-      await tester.pump(const Duration(seconds: 6));
+      // Tira a SnackBar à mão (esperar o tempo dela não a removeu no CI): sem isso a frase do passo
+      // seguinte seria a desta, e o teste de "recusa sem abrir o diálogo" passaria pela frase velha.
+      ScaffoldMessenger.of(tester.element(find.byType(Scaffold).first)).clearSnackBars();
       await tester.pumpAndSettle();
       expect(find.text(refusal), findsNothing);
 
@@ -2301,7 +2302,7 @@ void main() {
       expect(find.text(refusal), findsOneWidget);
       expect(find.byKey(const Key('financas-edit-cost-valor-0')), findsNothing);
       expect((await tester.runAsync(allRows))!, before);
-      await tester.pump(const Duration(seconds: 6));
+      ScaffoldMessenger.of(tester.element(find.byType(Scaffold).first)).clearSnackBars();
       await tester.pumpAndSettle();
 
       // A saída que a frase oferece: com a categoria de volta em Taxes, o mesmo salvar passa.
