@@ -52,7 +52,7 @@ String foreignHoldingsCsv(
         h.custodiaId == null ? '' : custodiaLabels[h.custodiaId] ?? '',
         h.currency,
         _quantity(h.quantity),
-        toFixedPlain(h.costBrl, 2),
+        h.costBrl.toStringAsFixed(2),
         '${h.fxApproximate}',
         '${h.incomplete}',
         h.dirpfGroup ?? '',
