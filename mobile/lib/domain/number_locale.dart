@@ -16,7 +16,7 @@ String withDecimalSeparator(String dotted, String locale) =>
 String toFixedPlain(double value, int decimals) {
   if (!value.isFinite || value.abs() < 1e21) return value.toStringAsFixed(decimals);
   final digits = BigInt.from(value).toString();
-  return decimals == 0 ? digits : '$digits.${'0' * decimals}';
+  return '$digits.${'0' * decimals}';
 }
 
 /// `toStringAsFixed` com o separador decimal do [locale] (vírgula em `pt`, ponto no resto).
