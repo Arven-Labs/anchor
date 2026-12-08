@@ -74,7 +74,8 @@ class _ProfitabilityScreenState extends State<ProfitabilityScreen> {
   String _pct(double value, String locale) =>
       value.isFinite ? '${value >= 0 ? '+' : ''}${formatFixed(value, 2, locale: locale)}%' : '—';
 
-  /// Valor em reais; não finito escreve `R$ —` (como o `formatMoney`, que escreve `<moeda> —`).
+  /// Valor em reais; não finito escreve `R$ —`, igual ao `formatMoney` para esse caso. O resto não é
+  /// igual: sem agrupamento de milhar e, a partir de 1e21, `toStringAsFixed` escreve `1e+21` (P37 b e c).
   String _brl(double value, String locale) => value.isFinite ? 'R\$ ${formatFixed(value, 2, locale: locale)}' : 'R\$ —';
 
   @override

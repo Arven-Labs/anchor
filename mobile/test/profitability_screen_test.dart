@@ -157,28 +157,60 @@ void main() {
   testWidgets('P37 f: valor não finito escreve "—" nos percentuais e no valor final, sem cor de ganho ou perda', (
     tester,
   ) async {
+    // +Infinity, NaN (Infinity − Infinity) e −Infinity, no valor final, no mês e no acumulado.
     final nonFinite = ProfitabilityResult(
       months: [
         _month('2026-01', 0, double.infinity, 300, double.infinity, double.infinity),
-        _month('2026-02', double.infinity, double.infinity, 0, double.nan, double.nan),
+        _month('2026-02', double.infinity, double.nan, 0, double.nan, double.nan),
+        _month('2026-03', double.nan, double.negativeInfinity, 0, double.negativeInfinity, double.negativeInfinity),
       ],
       excluded: const [],
     );
     await _pump(tester, compute: () async => nonFinite);
 
-    // premissa: a lista montou com os dois meses
+    // premissa: a lista montou com os três meses
     expect(find.text('2026-01'), findsOneWidget);
     expect(find.text('2026-02'), findsOneWidget);
+    expect(find.text('2026-03'), findsOneWidget);
     expect(find.text('Acumulado: —'), findsOneWidget);
-    expect(find.text('Valor final: R\$ —'), findsNWidgets(2));
-    expect(find.text('Acumulado —'), findsNWidgets(2));
+    expect(find.text('Valor final: R\$ —'), findsNWidgets(3));
+    expect(find.text('Acumulado —'), findsNWidgets(3));
     final monthPct = tester.widgetList<Text>(find.text('—')).toList();
-    expect(monthPct, hasLength(2));
-    final scheme = Theme.of(tester.element(find.text('2026-01'))).colorScheme;
+    expect(monthPct, hasLength(3));
+    // sem cor de ganho nem de perda: a cor é a do estilo base (nula no estilo do mês)
     for (final t in monthPct) {
-      expect(t.style?.color, isNot(scheme.primary));
-      expect(t.style?.color, isNot(scheme.error));
+      expect(t.style?.color, isNull);
     }
+  });
+
+  // 13 meses: a linha "Últimos 12 meses" passa por `_pct(trailing)` (com menos, ela é `null` e
+  // sai "—" sem passar por ele). Acumulado do 1º mês 10% e do 13º 21%: 1,21 / 1,10 − 1 = +10%.
+  List<MonthlyReturn> thirteenMonths(List<double> cumulative) => [
+    for (var i = 0; i < 13; i++)
+      _month(i < 12 ? '2025-${(i + 1).toString().padLeft(2, '0')}' : '2026-01', 100, 100, 0, 0, cumulative[i]),
+  ];
+
+  testWidgets('P37 f: com 13 meses finitos a linha dos 12 meses mostra o percentual com sinal', (tester) async {
+    final cumulative = [10.0, for (var i = 1; i < 12; i++) 15.0, 21.0];
+    await _pump(
+      tester,
+      compute: () async => ProfitabilityResult(months: thirteenMonths(cumulative), excluded: const []),
+    );
+
+    expect(find.text('2026-01'), findsOneWidget); // premissa: os 13 meses montaram
+    expect(find.text('Últimos 12 meses: +10,00%'), findsOneWidget);
+  });
+
+  testWidgets('P37 f: com 13 meses e o último acumulado Infinity a linha dos 12 meses escreve "—"', (tester) async {
+    final cumulative = [10.0, for (var i = 1; i < 12; i++) 15.0, double.infinity];
+    await _pump(
+      tester,
+      compute: () async => ProfitabilityResult(months: thirteenMonths(cumulative), excluded: const []),
+    );
+
+    expect(find.text('2026-01'), findsOneWidget); // premissa: os 13 meses montaram
+    expect(find.text('Acumulado: —'), findsOneWidget);
+    expect(find.text('Últimos 12 meses: —'), findsOneWidget);
   });
 
   testWidgets('P37 f, controle: valor finito mantém "+", "-" e as cores de ganho e perda', (tester) async {
