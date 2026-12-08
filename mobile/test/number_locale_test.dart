@@ -73,7 +73,10 @@ void main() {
     });
 
     test('logo abaixo de 1e21 segue o toStringAsFixed', () {
-      for (final value in [1e20, 1e21.nextDown, -1e21.nextDown]) {
+      // Dart não tem `nextDown`: entre 2^69 e 2^70 o passo entre doubles é 2^17 = 131072, então
+      // `1e21 - 131072` é o maior double abaixo de 1e21.
+      const justBelow = 1e21 - 131072;
+      for (final value in [1e20, justBelow, -justBelow]) {
         expect(formatFixed(value, 2, locale: 'en'), value.toStringAsFixed(2), reason: '$value');
       }
     });
