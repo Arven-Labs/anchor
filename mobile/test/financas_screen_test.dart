@@ -286,6 +286,84 @@ void main() {
     expect(find.byKey(Key('financas-category-over-$lazer')), findsNothing);
   });
 
+  // P37 d3: fixa o pior caso ALCANÇÁVEL da barra (`(spent / limit).clamp(0, 1)`): `spent` só soma
+  // despesas positivas e o repositório recusa limite não finito ou <= 0, então o gasto chega no
+  // máximo a Infinity (duas despesas de 1e308), que o `clamp` leva a 1,0. NaN (só viria de 0/0, com
+  // limite 0 gravado fora do repositório) não é construído aqui: a ausência dele vem da leitura.
+  testWidgets('categorias: gasto não finito enche a barra em 1,0 e a proporção normal continua', (
+    tester,
+  ) async {
+    late int cartao;
+    late int mercado;
+    late int lazer;
+    final hoje = DateTime(2026, 6, 15);
+    final month = toIsoDay(hoje).substring(0, 7);
+    await tester.runAsync(() async {
+      cartao = await account('Nubank', 'BRL');
+      mercado = await repository.insertCategory(
+        GeneralTransactionCategory(
+          nome: 'Mercado',
+          limiteMensal: 500,
+          createdAt: DateTime(2026, 1, 1),
+        ),
+      );
+      lazer = await repository.insertCategory(
+        GeneralTransactionCategory(
+          nome: 'Lazer',
+          limiteMensal: 1000,
+          createdAt: DateTime(2026, 1, 1),
+        ),
+      );
+      Future<void> spend(int category, double valor) => repository.insertTransaction(
+        GeneralTransaction(
+          bankAccountId: cartao,
+          type: GeneralTransactionType.despesa,
+          categoryId: category,
+          valor: valor,
+          date: '$month-01',
+          createdAt: DateTime(2026, 1, 1),
+        ),
+      );
+      await spend(mercado, 1e308);
+      await spend(mercado, 1e308);
+      await spend(lazer, 250);
+    });
+
+    await tester.pumpWidget(
+      localizedApp(
+        FinancasCategoriesScreen(
+          base: 'BRL',
+          ratesToBrl: const {},
+          now: hoje,
+          accounts: [
+            BankAccount(
+              id: cartao,
+              nome: 'Nubank',
+              titular: 'Eu',
+              currency: 'BRL',
+              createdAt: DateTime(2026, 1, 1),
+            ),
+          ],
+        ),
+      ),
+    );
+    for (var i = 0; i < 200; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+      if (find.byKey(Key('financas-category-spent-$mercado')).evaluate().isNotEmpty) break;
+    }
+
+    double? bar(int id) =>
+        tester.widget<LinearProgressIndicator>(find.byKey(Key('financas-category-bar-$id'))).value;
+    // premissa: o gasto de Mercado é de fato não finito (a tela o escreve como "BRL —", que NaN
+    // também daria; quem separa Infinity de NaN é a barra em 1,0, já que NaN != 1,0)
+    expect(textOf(tester, 'financas-category-spent-$mercado').data, 'BRL — de BRL 500,00');
+    expect(textOf(tester, 'financas-category-over-$mercado').data, 'Estourou em BRL —');
+    expect(bar(mercado), 1.0);
+    expect(bar(lazer), 0.25);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('transferir move o saldo de uma conta para a outra', (tester) async {
     late int a;
     late int b;
