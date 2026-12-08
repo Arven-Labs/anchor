@@ -222,7 +222,7 @@ pub async fn update_category_in(
     // Só um limite NOVO é checado: uma base antiga pode ter 0 ou um valor negativo (o comando os aceitava), e a
     // categoria continua podendo ser renomeada com o limite que já tinha. `NaN != x` é sempre verdadeiro, então
     // ele é checado (e recusado).
-    if request.limite_mensal != existing.limite_mensal {
+    if request.limite_mensal == existing.limite_mensal {
         refuse_invalid_limit(request.limite_mensal)?;
     }
 
