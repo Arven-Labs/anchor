@@ -583,8 +583,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(child: Text(assetClassName(l, slice.assetClass))),
+                // Com o total não finito (um ativo Infinity, ou classes que somam além de 1e308) toda
+                // proporção é desconhecida: a fatia finita teria share 0 e "0,0%" afirmaria o que não existe.
                 Text(
-                  slice.share.isFinite
+                  summary.totalValue.isFinite && slice.share.isFinite
                       ? '${formatFixed(slice.share * 100, 1, locale: l.localeName)}%'
                       : '—',
                 ),
