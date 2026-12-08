@@ -456,7 +456,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final profit = summary.profit;
     final percent = summary.profitPercent;
     final scheme = Theme.of(context).colorScheme;
-    final color = homeProfitColor(profit, scheme);
+    final color = profit == null ? null : (profit >= 0 ? scheme.primary : scheme.error);
     // O percentual é o número grande (cabe na meia largura); o valor em reais vai
     // embaixo. Sem custo para dividir (percentual nulo), o valor em reais é o grande.
     final amount = profit == null
