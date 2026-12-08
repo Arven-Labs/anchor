@@ -597,7 +597,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 Text(
                   summary.totalValue.isFinite && slice.share.isFinite
                       ? '${formatFixed(slice.share * 100, 1, locale: l.localeName)}%'
-                      : '—',
+                      : '0,0%',
                 ),
               ],
             ),
