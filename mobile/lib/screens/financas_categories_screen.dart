@@ -302,7 +302,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
       // `State` ainda montado: um 2º `pop` fecharia a tela de baixo (P30, 2ª leitura I-A).
       if (ModalRoute.of(context)?.isActive ?? false) Navigator.of(context).pop(true);
     } else {
-      setState(() => _error = error);
+      setState(() {});
     }
   }
 
