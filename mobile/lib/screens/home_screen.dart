@@ -595,7 +595,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 // máximo do `double`) toda proporção é desconhecida: a fatia finita teria share 0 e
                 // "0,0%" afirmaria o que não existe.
                 Text(
-                  summary.totalValue.isFinite && slice.share.isFinite
+                  slice.share.isFinite
                       ? '${formatFixed(slice.share * 100, 1, locale: l.localeName)}%'
                       : '—',
                 ),
