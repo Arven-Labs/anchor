@@ -571,7 +571,7 @@ class _HomeScreenState extends State<HomeScreen> {
               : Container(
                   key: const Key('home-allocation-bar-neutral'),
                   height: 14,
-                  color: Theme.of(context).colorScheme.outlineVariant,
+                  color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0),
                 ),
         ),
         const SizedBox(height: 12),
