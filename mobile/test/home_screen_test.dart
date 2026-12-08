@@ -681,6 +681,9 @@ void main() {
       );
 
       expect(tester.takeException(), isNull);
+      // premissa (diagnóstico: a 1ª rodada não achou a linha): os textos que a tela mostra
+      final shown = tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).whereType<String>().toList();
+      expect(has('home-allocation-row-acao_br'), isTrue, reason: 'textos na tela: $shown');
       expect(legendPercent(tester, 'home-allocation-row-acao_br'), '100,0%');
       expect(allocationFlexes(tester), [1000]);
       expect(has('home-allocation-bar-neutral'), isFalse);

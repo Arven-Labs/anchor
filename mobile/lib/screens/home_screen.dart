@@ -555,16 +555,24 @@ class _HomeScreenState extends State<HomeScreen> {
       children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(6),
-          child: Row(
-            children: [
-              for (final (i, slice) in summary.allocation.indexed)
-                Expanded(
-                  // `NaN.round()` lança: um ativo de valor Infinity dá share NaN (Infinity/Infinity).
-                  flex: slice.share.isFinite ? (slice.share * 1000).round().clamp(1, 1000) : 1,
-                  child: Container(height: 14, color: _colorAt(i)),
+          // Com o total não finito nenhuma proporção é conhecida (a legenda escreve "—"): bloco neutro,
+          // sem fatias, em vez de uma divisão 50/50 que não existe.
+          child: summary.totalValue.isFinite
+              ? Row(
+                  children: [
+                    for (final (i, slice) in summary.allocation.indexed)
+                      Expanded(
+                        // `NaN.round()` lança. Com o total finito o share também é finito (defesa).
+                        flex: slice.share.isFinite ? (slice.share * 1000).round().clamp(1, 1000) : 1,
+                        child: Container(height: 14, color: _colorAt(i)),
+                      ),
+                  ],
+                )
+              : Container(
+                  key: const Key('home-allocation-bar-neutral'),
+                  height: 14,
+                  color: Theme.of(context).colorScheme.outlineVariant,
                 ),
-            ],
-          ),
         ),
         const SizedBox(height: 12),
         for (final (i, slice) in summary.allocation.indexed)
@@ -583,8 +591,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(child: Text(assetClassName(l, slice.assetClass))),
-                // Com o total não finito (um ativo Infinity, ou classes que somam além de 1e308) toda
-                // proporção é desconhecida: a fatia finita teria share 0 e "0,0%" afirmaria o que não existe.
+                // Com o total não finito (um ativo Infinity, ou classes que somam além de ~1,8e308, o
+                // máximo do `double`) toda proporção é desconhecida: a fatia finita teria share 0 e
+                // "0,0%" afirmaria o que não existe.
                 Text(
                   summary.totalValue.isFinite && slice.share.isFinite
                       ? '${formatFixed(slice.share * 100, 1, locale: l.localeName)}%'
