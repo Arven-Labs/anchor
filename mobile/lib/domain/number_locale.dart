@@ -9,10 +9,17 @@ bool isPortuguese(String locale) => locale == 'pt' || locale.startsWith('pt_');
 String withDecimalSeparator(String dotted, String locale) =>
     isPortuguese(locale) ? dotted.replaceAll('.', ',') : dotted;
 
-/// ESQUELETO (P37 b e c): ainda é o `toStringAsFixed` puro, que a partir de 1e21 escreve `1e+21`.
-String toFixedPlain(double value, int decimals) => value.toStringAsFixed(decimals);
+/// `toStringAsFixed` que nunca escreve notação científica. O do Dart devolve `1e+21` a partir de
+/// 1e21 (sem ponto, que nenhum `parse` do app lê); todo double desse tamanho é inteiro, e
+/// `BigInt.from` dá os dígitos exatos do valor binário (1e23 sai `99999999999999991611392`).
+/// Não finito segue o `toStringAsFixed` (`Infinity`, `NaN`): quem mostra trata antes.
+String toFixedPlain(double value, int decimals) {
+  if (!value.isFinite || value.abs() < 1e21) return value.toStringAsFixed(decimals);
+  final digits = BigInt.from(value).toString();
+  return decimals == 0 ? digits : '$digits.${'0' * decimals}';
+}
 
 /// `toStringAsFixed` com o separador decimal do [locale] (vírgula em `pt`, ponto no resto).
 /// Mesmo arredondamento e mesmo sinal; não agrupa milhar (isso é do `formatMoney`).
 String formatFixed(double value, int decimals, {required String locale}) =>
-    withDecimalSeparator(value.toStringAsFixed(decimals), locale);
+    withDecimalSeparator(toFixedPlain(value, decimals), locale);
