@@ -53,7 +53,8 @@ void main() {
     expect(csv, contains('\n2026,AAPL,Apple,,,USD,2.5,1234.50,false,false,,,\n'));
   });
 
-  // P37 c: `toStringAsFixed` escreve `1e+21` a partir de 1e21; o importador do desktop não lê expoente.
+  // P37 c: `toStringAsFixed` escreve `1e+21` a partir de 1e21. O desktop lê expoente (`f64::from_str`) e
+  // escreve só dígitos: o CSV passa a sair igual ao dele, sem notação científica.
   test('P37 c: quantidade e custo a partir de 1e21 saem com todos os dígitos', () {
     final csv = foreignHoldingsCsv([holding(quantity: 1e21, cost: 1e22)], {});
 

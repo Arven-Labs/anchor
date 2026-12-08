@@ -33,12 +33,13 @@ void main() {
       expect(suggestIof(120.5, 0.38, locale: 'pt'), '0,46');
     });
 
-    // P37 c: `toStringAsFixed` escreve `2e+21` a partir de 1e21 e o campo ficava com texto que o
-    // `parseAmount` recusa. Hipótese minha: o resultado de 2e21 x 100 / 100 tem 22 dígitos inteiros
-    // (os dígitos exatos do valor binário não são conferidos).
+    // P37 c: `toStringAsFixed` escreve `1e+21` a partir de 1e21; o campo ficava com texto em notação
+    // científica (o `parseAmount` ainda o lê, é só feio). 2^70 x 100 / 100 é exato em double (100 = 25 x 4
+    // e 25 cabe na mantissa), então o texto esperado é determinístico: 2^70 = 1180591620717411303424.
     test('a partir de 1e21 escreve os dígitos, sem notação científica', () {
-      expect(suggestIof(2e21, 100, locale: 'en'), matches(RegExp(r'^\d{22}\.\d{2}$')));
-      expect(suggestIof(2e21, 100, locale: 'pt'), matches(RegExp(r'^\d{22},\d{2}$')));
+      const sent = 1180591620717411303424.0;
+      expect(suggestIof(sent, 100, locale: 'en'), '1180591620717411303424.00');
+      expect(suggestIof(sent, 100, locale: 'pt'), '1180591620717411303424,00');
     });
   });
 

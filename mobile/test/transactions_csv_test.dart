@@ -93,7 +93,8 @@ void main() {
     expect(result.exported, 1);
   });
 
-  // P37 c: `toStringAsFixed(8)` escreve `1e+21` a partir de 1e21; o importador do desktop não lê expoente.
+  // P37 c: `toStringAsFixed(8)` escreve `1e+21` a partir de 1e21. O desktop lê expoente (`f64::from_str`) e
+  // escreve só dígitos: o CSV passa a sair igual ao dele, sem notação científica.
   test('P37 c: quantidade, preço, total e tarifa a partir de 1e21 saem com todos os dígitos', () {
     final result = transactionsCsv(
       [asset(1, 'PETR4')],

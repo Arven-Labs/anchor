@@ -72,6 +72,14 @@ void main() {
       expect(formatFixed(-1e22, 0, locale: 'pt'), '-10000000000000000000000');
     });
 
+    test('o maior double finito sai com 309 dígitos exatos', () {
+      final text = toFixedPlain(double.maxFinite, 0);
+      expect(text.length, 309);
+      expect(text, startsWith('17976931348623157'));
+      expect(formatFixed(double.maxFinite, 2, locale: 'en'), '$text.00');
+    });
+
+    // Caracterização (passa de primeira): abaixo de 1e21 a função devolve o próprio `toStringAsFixed`.
     test('logo abaixo de 1e21 segue o toStringAsFixed', () {
       // Dart não tem `nextDown`: entre 2^69 e 2^70 o passo entre doubles é 2^17 = 131072, então
       // `1e21 - 131072` é o maior double abaixo de 1e21.
