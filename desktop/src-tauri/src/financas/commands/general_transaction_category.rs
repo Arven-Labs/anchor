@@ -155,10 +155,26 @@ pub async fn create_general_transaction_category(
     create_category_in(db.inner(), request).await
 }
 
+/// O limite mensal é vazio (sem limite) ou um número finito maior que zero, a mesma regra do celular
+/// (`general_finance_repository.dart`). O desktop só compara `spent_this_month > limite` e mostra o número, então
+/// o motivo é a paridade com o celular, que divide o gasto pelo limite (limite 0 com gasto 0 dá NaN), e o dado
+/// ruim: com limite negativo a categoria aparece "estourada" mesmo sem gasto. Não finito não chega pelo IPC (o JSON
+/// do Tauri não carrega NaN nem Infinity); a regra o recusa para o comando valer sozinho. A importação de arquivo
+/// de Workspace grava as linhas cruas e não passa por aqui.
+fn refuse_invalid_limit(limit: Option<f64>) -> Result<(), AppError> {
+    match limit {
+        Some(value) if !(value.is_finite() && value > 0.0) => Err(AppError::InvalidInput(
+            "the monthly limit must be a finite number greater than zero (leave it empty for no limit)".to_string(),
+        )),
+        _ => Ok(()),
+    }
+}
+
 pub async fn create_category_in(
     db: &DatabaseConnection,
     request: CreateGeneralTransactionCategoryRequest,
 ) -> Result<general_transaction_category::Model, AppError> {
+    refuse_invalid_limit(request.limite_mensal)?;
     refuse_taken_name(db, request.workspace_id, &request.nome).await?;
     let category = general_transaction_category::ActiveModel {
         workspace_id: Set(request.workspace_id),
@@ -202,6 +218,13 @@ pub async fn update_category_in(
                     request.general_transaction_category_id
                 ))
             })?;
+
+    // Só um limite NOVO é checado: uma base antiga pode ter 0 ou um valor negativo (o comando os aceitava), e a
+    // categoria continua podendo ser renomeada com o limite que já tinha. `NaN != x` é sempre verdadeiro, então
+    // ele é checado (e recusado).
+    if request.limite_mensal != existing.limite_mensal {
+        refuse_invalid_limit(request.limite_mensal)?;
+    }
 
     // Só um nome NOVO é checado: uma duplicata que já existe numa base antiga continua com o limite editável.
     if request.nome != existing.nome {
