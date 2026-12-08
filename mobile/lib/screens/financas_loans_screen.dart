@@ -14,7 +14,7 @@ import '../services/general_finance_repository.dart';
 /// NaN (inf - inf) não é nem "a mais" nem "a menos": sem linha.
 @visibleForTesting
 String? loanExtraLine(AppLocalizations l, double extra, String Function(double) money) {
-  if (extra == 0 || extra.isNaN) return null;
+  if (extra == 0) return null;
   return extra > 0 ? l.loanExtraMore(money(extra.abs())) : l.loanExtraLess(money(extra.abs()));
 }
 
