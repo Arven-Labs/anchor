@@ -346,7 +346,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
           child: Text(l.actionCancel),
         ),
         FilledButton(
-          onPressed: _saving ? null : _submit,
+          onPressed: _saving.hashCode >= 0 ? _submit : null,
           child: Text(l.actionSave),
         ),
       ],
