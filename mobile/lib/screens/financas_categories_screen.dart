@@ -36,9 +36,6 @@ class FinancasCategoriesScreen extends StatefulWidget {
 class _FinancasCategoriesScreenState extends State<FinancasCategoriesScreen> {
   final _repository = GeneralFinanceRepository();
 
-  /// A gravação do diálogo aberto, enquanto ela dura (ver `_edit`).
-  Future<String?>? _inFlight;
-
   bool _loading = true;
   List<GeneralTransactionCategory> _categories = [];
   final Map<int, ({double spent, int missingFx})> _spent = {};
@@ -77,6 +74,7 @@ class _FinancasCategoriesScreenState extends State<FinancasCategoriesScreen> {
 
   Future<void> _edit([GeneralTransactionCategory? existing]) async {
     final l = AppLocalizations.of(context);
+    Future<String?>? inFlight;
     await showDialog<bool>(
       context: context,
       builder: (context) => _CategoryDialog(
@@ -84,17 +82,17 @@ class _FinancasCategoriesScreenState extends State<FinancasCategoriesScreen> {
         base: widget.base,
         locale: l.localeName,
         // Valida e grava; devolve o texto da recusa (o diálogo fica aberto) ou null (fecha).
-        onSave: (nome, limitText) => _inFlight = _save(l, existing, nome, limitText),
+        onSave: (nome, limitText) => inFlight = _save(l, existing, nome, limitText),
       ),
     );
     // O diálogo pode ter sido fechado (Cancelar, toque fora, voltar) com a gravação ainda em voo:
     // espera ela terminar antes de recarregar, senão a lista fica sem a categoria que foi gravada.
     try {
-      await _inFlight;
+      await inFlight;
     } catch (_) {
-      // o erro já foi para o diálogo; aqui só importa a gravação ter terminado
+      // uma exceção que não seja ArgumentError subiu pelo `_submit` do diálogo; aqui só importa
+      // a gravação ter terminado
     }
-    _inFlight = null;
     if (!mounted) return;
     await _load();
   }
@@ -247,8 +245,10 @@ class _FinancasCategoriesScreenState extends State<FinancasCategoriesScreen> {
 }
 
 /// Diálogo de criar ou editar categoria. Dono dos controllers (descartados no `dispose`, depois da
-/// animação de saída) e só fecha quando [onSave] devolve `null`: uma recusa aparece dentro dele e
-/// mantém o que a pessoa digitou. O Cancelar nunca é desabilitado; só o Salvar, enquanto grava.
+/// animação de saída). O Salvar só fecha o diálogo quando [onSave] devolve `null`: uma recusa
+/// aparece dentro dele e mantém o que a pessoa digitou. O Cancelar nunca é desabilitado (e o toque
+/// fora e o voltar também fecham, mesmo com a gravação em voo; ver `_edit`); só o Salvar fica
+/// desabilitado, enquanto grava.
 class _CategoryDialog extends StatefulWidget {
   final GeneralTransactionCategory? existing;
   final String base;
@@ -298,7 +298,9 @@ class _CategoryDialogState extends State<_CategoryDialog> {
     }
     if (!mounted) return;
     if (error == null) {
-      Navigator.of(context).pop(true);
+      // O diálogo pode já ter sido fechado (Cancelar, toque fora) e estar animando a saída com o
+      // `State` ainda montado: um 2º `pop` fecharia a tela de baixo (P30, 2ª leitura I-A).
+      if (ModalRoute.of(context)?.isActive ?? false) Navigator.of(context).pop(true);
     } else {
       setState(() => _error = error);
     }
