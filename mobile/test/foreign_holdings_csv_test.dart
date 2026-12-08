@@ -54,7 +54,8 @@ void main() {
   });
 
   // P37 c: `toStringAsFixed` escreve `1e+21` a partir de 1e21. O desktop lê expoente (`f64::from_str`) e
-  // escreve só dígitos: o CSV passa a sair igual ao dele, sem notação científica.
+  // escreve só dígitos: o CSV passa a sair sem notação científica, como o dele (os dígitos de um valor não
+  // redondo, como 1e23, podem diferir dos do desktop; 1e21 e 1e22, testados aqui, saem iguais).
   test('P37 c: quantidade e custo a partir de 1e21 saem com todos os dígitos', () {
     final csv = foreignHoldingsCsv([holding(quantity: 1e21, cost: 1e22)], {});
 
