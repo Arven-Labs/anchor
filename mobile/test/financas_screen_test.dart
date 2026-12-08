@@ -1564,11 +1564,11 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Future<void> waitDialogGone(WidgetTester tester) async {
+    Future<void> waitDialogGone(WidgetTester tester, {String title = 'New category'}) async {
       for (var i = 0; i < 200; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
         await tester.pump(const Duration(milliseconds: 50));
-        if (find.text('New category').evaluate().isEmpty) break;
+        if (find.text(title).evaluate().isEmpty) break;
       }
       await tester.pumpAndSettle();
     }
@@ -1643,6 +1643,92 @@ void main() {
       expect(find.text('Novo'), findsOneWidget);
       final nomes = (await tester.runAsync(() => repository.listCategories()))!.map((c) => c.nome);
       expect(nomes, containsAll(['Mercado', 'Novo']));
+    });
+
+    // I1 da revisão: fechar o diálogo (Cancelar, toque fora, voltar) com a gravação em voo não
+    // pode deixar a lista velha. O DB só avança em tempo real dentro do `runAsync`, então tocar
+    // Cancelar logo depois de Salvar fecha o diálogo ANTES de a gravação terminar.
+    testWidgets('fechar o diálogo com a gravação em voo grava e mostra a categoria na lista', (tester) async {
+      await openNewCategoryWithMercado(tester);
+      await tester.enterText(find.byType(TextField).first, 'Lazer');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('New category'), findsNothing, reason: 'o diálogo fechou antes de a gravação acabar');
+
+      await waitFor(tester, find.text('Lazer'));
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Lazer'), findsOneWidget, reason: 'a lista foi recarregada depois da gravação');
+      final nomes = (await tester.runAsync(() => repository.listCategories()))!.map((c) => c.nome);
+      expect(nomes, containsAll(['Mercado', 'Lazer']));
+    });
+
+    // I4 da revisão: a edição de uma categoria existente pelo diálogo.
+    Future<void> openEditMercado(WidgetTester tester) async {
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('editar: esvaziar o limite e salvar tira o limite da categoria e fecha o diálogo', (tester) async {
+      await tester.runAsync(() async {
+        await repository.insertCategory(
+          GeneralTransactionCategory(nome: 'Mercado', limiteMensal: 500, createdAt: DateTime(2026, 1, 1)),
+        );
+      });
+      await tester.pumpWidget(
+        localizedApp(
+          const FinancasCategoriesScreen(base: 'BRL', ratesToBrl: {}, accounts: []),
+          locale: 'en',
+        ),
+      );
+      await waitFor(tester, find.text('Mercado'));
+      await openEditMercado(tester);
+      expect(find.text('Edit category'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, '');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await waitDialogGone(tester, title: 'Edit category');
+
+      expect(tester.takeException(), isNull);
+      final lista = (await tester.runAsync(() => repository.listCategories()))!;
+      expect(lista, hasLength(1));
+      expect(lista.single.nome, 'Mercado');
+      expect(lista.single.limiteMensal, isNull);
+    });
+
+    testWidgets('editar: renomear para um nome que outra categoria já usa é recusado dentro do diálogo', (tester) async {
+      await tester.runAsync(() async {
+        for (final nome in ['Mercado', 'Lazer']) {
+          await repository.insertCategory(
+            GeneralTransactionCategory(nome: nome, limiteMensal: 500, createdAt: DateTime(2026, 1, 1)),
+          );
+        }
+      });
+      await tester.pumpWidget(
+        localizedApp(
+          const FinancasCategoriesScreen(base: 'BRL', ratesToBrl: {}, accounts: []),
+          locale: 'en',
+        ),
+      );
+      await waitFor(tester, find.text('Mercado'));
+      // a ordem da lista não é a do insert: edita a categoria 'Mercado' pelo menu da linha dela
+      await tester.tap(find.descendant(
+        of: find.ancestor(of: find.text('Mercado'), matching: find.byType(Card)),
+        matching: find.byType(PopupMenuButton<String>),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'Lazer');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await waitFor(tester, find.textContaining('already exists'));
+
+      expect(find.text('Edit category'), findsOneWidget, reason: 'o diálogo não fecha na recusa');
+      expect(find.byKey(const Key('financas-category-error')), findsOneWidget);
+      final nomes = (await tester.runAsync(() => repository.listCategories()))!.map((c) => c.nome);
+      expect(nomes, unorderedEquals(['Mercado', 'Lazer']));
     });
 
     // O limite preenchido na edição segue o separador do idioma (antes: `toString()`, ponto).
