@@ -610,6 +610,30 @@ void main() {
       expect(allocationFlexes(tester), [1, 1]);
     });
 
+    // A legenda escreve `${formatFixed(share * 100, 1)}%`: com share NaN saía "NaN%".
+    String legendPercent(WidgetTester tester, String rowKey) => tester
+        .widgetList<Text>(
+          find.descendant(of: find.byKey(Key(rowKey)), matching: find.byType(Text)),
+        )
+        .last
+        .data!;
+
+    testWidgets('legenda: percentual não finito escreve "—" e a fatia finita fica em 0,0%', (
+      tester,
+    ) async {
+      await pumpHome(
+        tester,
+        loadPositions: () async => [
+          row('PETR4', quantity: 10, avg: 20, price: 1e308),
+          row('AAPL', currency: 'USD', quantity: 2, avg: 10, price: 12),
+        ],
+      );
+
+      expect(has('home-allocation-row-acao_br'), isTrue);
+      expect(legendPercent(tester, 'home-allocation-row-acao_br'), '—');
+      expect(legendPercent(tester, 'home-allocation-row-acao_internacional'), '0,0%');
+    });
+
     testWidgets('controle: valores finitos dividem a barra pela proporção', (tester) async {
       await pumpHome(tester);
 

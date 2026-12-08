@@ -559,7 +559,8 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               for (final (i, slice) in summary.allocation.indexed)
                 Expanded(
-                  flex: (slice.share * 1000).round().clamp(1, 1000),
+                  // `NaN.round()` lança: um ativo de valor Infinity dá share NaN (Infinity/Infinity).
+                  flex: slice.share.isFinite ? (slice.share * 1000).round().clamp(1, 1000) : 1,
                   child: Container(height: 14, color: _colorAt(i)),
                 ),
             ],
