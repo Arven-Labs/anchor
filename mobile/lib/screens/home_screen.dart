@@ -557,7 +557,7 @@ class _HomeScreenState extends State<HomeScreen> {
           borderRadius: BorderRadius.circular(6),
           // Com o total não finito nenhuma proporção é conhecida (a legenda escreve "—"): bloco neutro,
           // sem fatias, em vez de uma divisão 50/50 que não existe.
-          child: summary.totalValue.isFinite
+          child: summary.totalValue.isFinite && summary.allocation.isEmpty
               ? Row(
                   children: [
                     for (final (i, slice) in summary.allocation.indexed)
