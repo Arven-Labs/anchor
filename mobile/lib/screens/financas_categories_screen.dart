@@ -74,65 +74,29 @@ class _FinancasCategoriesScreenState extends State<FinancasCategoriesScreen> {
 
   Future<void> _edit([GeneralTransactionCategory? existing]) async {
     final l = AppLocalizations.of(context);
-    final nomeController = TextEditingController(text: existing?.nome);
-    final limitController = TextEditingController(
-      text: existing?.limiteMensal == null
-          ? null
-          : withDecimalSeparator(existing!.limiteMensal.toString(), l.localeName),
-    );
-
     final saved = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(existing == null ? l.catNew : l.catEdit),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nomeController,
-              decoration: InputDecoration(
-                labelText: l.finFieldName,
-                hintText: l.catNameHint,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: limitController,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: InputDecoration(
-                labelText: l.catMonthlyLimit(widget.base),
-                helperText: l.catNoLimitHelp,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(l.actionCancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(l.actionSave),
-          ),
-        ],
+      builder: (context) => _CategoryDialog(
+        existing: existing,
+        base: widget.base,
+        locale: l.localeName,
+        // Valida e grava; devolve o texto da recusa (o diálogo fica aberto) ou null (fecha).
+        onSave: (nome, limitText) => _save(l, existing, nome, limitText),
       ),
     );
-
-    final nome = nomeController.text.trim();
-    final limitText = limitController.text.trim();
-    nomeController.dispose();
-    limitController.dispose();
     if (saved != true || !mounted) return;
+    await _load();
+  }
 
-    final messenger = ScaffoldMessenger.of(context);
+  /// Valida e grava a categoria. Devolve o texto da recusa, ou `null` se gravou.
+  Future<String?> _save(
+    AppLocalizations l,
+    GeneralTransactionCategory? existing,
+    String nome,
+    String limitText,
+  ) async {
     final limit = limitText.isEmpty ? null : parseAmount(limitText);
-    if (nome.isEmpty || (limitText.isNotEmpty && limit == null)) {
-      messenger.showSnackBar(SnackBar(content: Text(l.catInvalid)));
-      return;
-    }
+    if (nome.isEmpty || (limitText.isNotEmpty && limit == null)) return l.catInvalid;
     final category = GeneralTransactionCategory(
       id: existing?.id,
       nome: nome,
@@ -146,10 +110,9 @@ class _FinancasCategoriesScreenState extends State<FinancasCategoriesScreen> {
         await _repository.updateCategory(category);
       }
     } on ArgumentError catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(financeErrorText(l, e))));
-      return;
+      return financeErrorText(l, e);
     }
-    await _load();
+    return null;
   }
 
   Future<void> _delete(GeneralTransactionCategory category) async {
@@ -268,6 +231,112 @@ class _FinancasCategoriesScreenState extends State<FinancasCategoriesScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Diálogo de criar ou editar categoria. Dono dos controllers (descartados no `dispose`, depois da
+/// animação de saída) e só fecha quando [onSave] devolve `null`: uma recusa aparece dentro dele e
+/// mantém o que a pessoa digitou. O Cancelar nunca é desabilitado; só o Salvar, enquanto grava.
+class _CategoryDialog extends StatefulWidget {
+  final GeneralTransactionCategory? existing;
+  final String base;
+  final String locale;
+
+  /// Devolve o texto da recusa, ou `null` se gravou.
+  final Future<String?> Function(String nome, String limitText) onSave;
+
+  const _CategoryDialog({
+    required this.existing,
+    required this.base,
+    required this.locale,
+    required this.onSave,
+  });
+
+  @override
+  State<_CategoryDialog> createState() => _CategoryDialogState();
+}
+
+class _CategoryDialogState extends State<_CategoryDialog> {
+  late final TextEditingController _nome = TextEditingController(text: widget.existing?.nome);
+  late final TextEditingController _limit = TextEditingController(
+    text: widget.existing?.limiteMensal == null
+        ? null
+        : withDecimalSeparator(widget.existing!.limiteMensal.toString(), widget.locale),
+  );
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _nome.dispose();
+    _limit.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    String? error;
+    try {
+      error = await widget.onSave(_nome.text.trim(), _limit.text.trim());
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+    if (!mounted) return;
+    if (error == null) {
+      Navigator.of(context).pop(true);
+    } else {
+      setState(() => _error = error);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    return AlertDialog(
+      title: Text(widget.existing == null ? l.catNew : l.catEdit),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _nome,
+            decoration: InputDecoration(
+              labelText: l.finFieldName,
+              hintText: l.catNameHint,
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _limit,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: l.catMonthlyLimit(widget.base),
+              helperText: l.catNoLimitHelp,
+            ),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _error!,
+              key: const Key('financas-category-error'),
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(l.actionCancel),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _submit,
+          child: Text(l.actionSave),
+        ),
+      ],
     );
   }
 }
