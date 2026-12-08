@@ -130,7 +130,7 @@ class _ProfitabilityScreenState extends State<ProfitabilityScreen> {
       final trailing = trailingTwelveMonthPct(cumulative);
       widgets
         ..add(Text(l.profitabilityCumulative(_pct(cumulative.last, locale))))
-        ..add(Text(l.profitabilityTrailing12(trailing == null ? '—' : _pct(trailing, locale))))
+        ..add(Text(l.profitabilityTrailing12(trailing == null ? '—' : '${formatFixed(trailing, 2, locale: locale)}%')))
         ..add(const SizedBox(height: 8));
       final scheme = Theme.of(context).colorScheme;
       for (final m in result.months) {
