@@ -269,6 +269,15 @@ void main() {
     expect(formatHoldingQuantity(1.5, locale: 'en'), '1.5');
   });
 
+  // P37 c: `toStringAsFixed(8)` escreve `1e+21` a partir de 1e21 (a tela mostrava a quantidade assim).
+  test('a quantidade a partir de 1e21 mostra todos os dígitos, sem notação científica', () {
+    expect(formatHoldingQuantity(1e21, locale: 'pt'), '1000000000000000000000');
+    expect(formatHoldingQuantity(1e22, locale: 'en'), '10000000000000000000000');
+    // 3 x 2^100 (exato em double) com `toStringAsFixed(8)` dava `3.802951800684688e+30`, e o regex dos zeros
+    // à direita comia o `0` do expoente (`...e+3`): valor errado, não só feio. 1e21 e 1e22 não distinguem isso.
+    expect(formatHoldingQuantity(3802951800684688204490109616128.0, locale: 'en'), '3802951800684688204490109616128');
+  });
+
   test('a nota e a legenda do informe avisam dos limites', () {
     expect(pt.foreignHoldingsNote, contains('não valor de mercado'));
     expect(pt.foreignHoldingsNote, contains('país'));

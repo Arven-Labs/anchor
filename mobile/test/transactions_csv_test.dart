@@ -93,6 +93,24 @@ void main() {
     expect(result.exported, 1);
   });
 
+  // P37 c: `toStringAsFixed(8)` escreve `1e+21` a partir de 1e21. O desktop lê expoente (`f64::from_str`) e
+  // escreve só dígitos: o CSV passa a sair sem notação científica, como o dele (os dígitos de um valor não
+  // redondo, como 1e23, podem diferir dos do desktop; 1e21 e 1e22, testados aqui, saem iguais).
+  test('P37 c: quantidade, preço, total e tarifa a partir de 1e21 saem com todos os dígitos', () {
+    final result = transactionsCsv(
+      [asset(1, 'PETR4')],
+      [],
+      [tx(assetId: 1, quantity: 1e21, unitPrice: 1e22, total: 1e23, fee: 2e21)],
+    );
+
+    expect(
+      result.csv,
+      '$header\n2026-03-10,compra,PETR4,acao_br,BRL,1000000000000000000000,10000000000000000000000,'
+      '99999999999999991611392,2000000000000000000000,,,,,,,,\n',
+    );
+    expect(result.csv, isNot(contains('e+')));
+  });
+
   test('X1: o câmbio digitado sai na 17ª coluna, sem zeros à direita; sem ele a coluna fica vazia', () {
     final result = transactionsCsv(
       [asset(1, 'AAPL', assetClass: AssetClass.acaoInternacional, currency: 'USD')],

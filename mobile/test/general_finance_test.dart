@@ -32,6 +32,15 @@ void main() {
       // 120,5 x 0,38 / 100 = 0,4579
       expect(suggestIof(120.5, 0.38, locale: 'pt'), '0,46');
     });
+
+    // P37 c: `toStringAsFixed` escreve `1e+21` a partir de 1e21; o campo ficava com texto em notação
+    // científica (o `parseAmount` ainda o lê, é só feio). 2^70 x 100 / 100 é exato em double (100 = 25 x 4
+    // e 25 cabe na mantissa), então o texto esperado é determinístico: 2^70 = 1180591620717411303424.
+    test('a partir de 1e21 escreve os dígitos, sem notação científica', () {
+      const sent = 1180591620717411303424.0;
+      expect(suggestIof(sent, 100, locale: 'en'), '1180591620717411303424.00');
+      expect(suggestIof(sent, 100, locale: 'pt'), '1180591620717411303424,00');
+    });
   });
 
   group('saldo', () {

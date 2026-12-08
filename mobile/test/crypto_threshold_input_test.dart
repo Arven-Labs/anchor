@@ -128,6 +128,24 @@ void main() {
       }
     });
 
+    // P37 b: `toStringAsFixed(8)` escreve `1e+21` a partir de 1e21, e o `parseBoundary` não lê expoente: o
+    // Salvar travava com o texto que o próprio app escreveu. Digitar 22 dígitos já é aceito.
+    test('a partir de 1e21 escreve os dígitos, sem notação científica', () {
+      for (final locale in ['pt', 'en']) {
+        expect(formatBoundary(1e21, locale: locale), '1000000000000000000000', reason: locale);
+        expect(formatBoundary(-1e22, locale: locale), '-10000000000000000000000', reason: locale);
+        expect(formatBoundary(1e23, locale: locale), '99999999999999991611392', reason: locale);
+      }
+    });
+
+    test('ida e volta a partir de 1e21: o texto mostrado volta como o mesmo número', () {
+      for (final locale in ['pt', 'en']) {
+        for (final value in [1e21, -1e21, 1e22, 1e23]) {
+          expect(parseBoundary(formatBoundary(value, locale: locale)), value, reason: '$value ($locale)');
+        }
+      }
+    });
+
     test('ida e volta: o que é mostrado volta como o mesmo número', () {
       for (final locale in ['pt', 'en']) {
         for (final value in [0.0, 7.0, -1.0, 0.5, 1.25, 55.0, 0.0005, 12345.678]) {

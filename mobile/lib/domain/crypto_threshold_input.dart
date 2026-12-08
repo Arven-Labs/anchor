@@ -41,7 +41,7 @@ bool? draftHigherIsBetter(String green, String red) {
 /// zeros à direita, sem `-0`, sem notação científica e sem separador de milhar. Até 8
 /// casas, para um limite pequeno não virar zero. `parseBoundary` lê de volta os dois.
 String formatBoundary(double value, {required String locale}) {
-  var text = value.toStringAsFixed(8);
+  var text = toFixedPlain(value, 8);
   if (text.contains('.')) {
     text = text.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
   }

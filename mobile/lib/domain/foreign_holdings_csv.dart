@@ -5,6 +5,7 @@
 // ficha, como o usuário informou no ativo (vazias quando não informados).
 
 import 'foreign_tax.dart';
+import 'number_locale.dart';
 
 const foreignHoldingsCsvHeader = [
   'year',
@@ -29,7 +30,7 @@ String _field(String value) {
 
 /// Quantidade sem zeros à direita e com ponto decimal (`10`, `2.5`).
 String _quantity(double quantity) {
-  final text = quantity.toStringAsFixed(8);
+  final text = toFixedPlain(quantity, 8);
   return text.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
 }
 
@@ -51,7 +52,7 @@ String foreignHoldingsCsv(
         h.custodiaId == null ? '' : custodiaLabels[h.custodiaId] ?? '',
         h.currency,
         _quantity(h.quantity),
-        h.costBrl.toStringAsFixed(2),
+        toFixedPlain(h.costBrl, 2),
         '${h.fxApproximate}',
         '${h.incomplete}',
         h.dirpfGroup ?? '',
