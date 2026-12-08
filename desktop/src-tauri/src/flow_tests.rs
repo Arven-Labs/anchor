@@ -3391,6 +3391,120 @@ async fn a_category_that_is_already_a_duplicate_keeps_its_limit_editable_and_can
     );
 }
 
+// ---------------------------------------------------------------------------
+// Limite mensal da categoria: finito e maior que zero, ou vazio (P37 h)
+// ---------------------------------------------------------------------------
+
+/// O texto interno da recusa de limite inválido (`AppError::InvalidInput`), copiado do código.
+const MONTHLY_LIMIT_REFUSED: &str =
+    "the monthly limit must be a finite number greater than zero (leave it empty for no limit)";
+
+/// Valores que o comando recusa: zero, negativo e não finito (o JSON do app não carrega NaN nem Infinity, mas o
+/// comando é público para o resto do código, e o mobile recusa os mesmos, `general_finance_repository.dart`).
+fn refused_limits() -> Vec<f64> {
+    vec![0.0, -0.0, -5.0, f64::NEG_INFINITY, f64::INFINITY, f64::NAN]
+}
+
+#[tokio::test]
+async fn a_category_limit_that_is_zero_negative_or_not_finite_is_refused_on_create() {
+    let db = memory_db().await;
+    let home = workspace(&db, "Home").await;
+    // Estado de partida vindo de uma criação válida (o efeito existe).
+    let first = create_category_in(&db, new_category(home.id, "Mercado", Some(500.0))).await.unwrap();
+    let before = vec![(first.id, "Mercado".to_string(), Some(500.0))];
+    assert_eq!(categories_of(&db, home.id).await, before);
+
+    // Os casos recusados são coletados para o log dizer quais passaram.
+    let mut accepted = Vec::new();
+    for limit in refused_limits() {
+        match create_category_in(&db, new_category(home.id, "Lazer", Some(limit))).await {
+            Err(AppError::InvalidInput(m)) if m == MONTHLY_LIMIT_REFUSED => {}
+            other => accepted.push(format!("{limit:?}: {other:?}")),
+        }
+    }
+    assert!(accepted.is_empty(), "limites que deviam ser recusados: {accepted:#?}");
+    assert_eq!(categories_of(&db, home.id).await, before, "a recusa criou uma categoria");
+}
+
+#[tokio::test]
+async fn an_empty_or_positive_category_limit_is_still_accepted_on_create() {
+    let db = memory_db().await;
+    let home = workspace(&db, "Home").await;
+
+    // Mínimo positivo, valor comum e valor enorme porém finito (1e308 é finito, o limite não tem teto).
+    let mut refused = Vec::new();
+    for (nome, limit) in [("Sem limite", None), ("Mínimo", Some(0.01)), ("Comum", Some(500.0)), ("Enorme", Some(1e308))] {
+        if let Err(err) = create_category_in(&db, new_category(home.id, nome, limit)).await {
+            refused.push(format!("{nome} {limit:?}: {err:?}"));
+        }
+    }
+    assert!(refused.is_empty(), "limites que deviam passar: {refused:#?}");
+    let stored: Vec<_> = categories_of(&db, home.id).await.into_iter().map(|c| c.2).collect();
+    assert_eq!(stored, vec![None, Some(0.01), Some(500.0), Some(1e308)]);
+}
+
+#[tokio::test]
+async fn a_category_limit_that_is_zero_negative_or_not_finite_is_refused_on_update_and_nothing_changes() {
+    let db = memory_db().await;
+    let home = workspace(&db, "Home").await;
+    let mercado = create_category_in(&db, new_category(home.id, "Mercado", Some(500.0))).await.unwrap();
+    // Uma atualização válida primeiro, para o efeito existir.
+    update_category_in(&db, rename_category(mercado.id, "Mercado", Some(600.0))).await.unwrap();
+    let before = vec![(mercado.id, "Mercado".to_string(), Some(600.0))];
+    assert_eq!(categories_of(&db, home.id).await, before);
+
+    let mut accepted = Vec::new();
+    for limit in refused_limits() {
+        match update_category_in(&db, rename_category(mercado.id, "Renomeada", Some(limit))).await {
+            Err(AppError::InvalidInput(m)) if m == MONTHLY_LIMIT_REFUSED => {}
+            other => accepted.push(format!("{limit:?}: {other:?}")),
+        }
+    }
+    assert!(accepted.is_empty(), "limites que deviam ser recusados: {accepted:#?}");
+    assert_eq!(categories_of(&db, home.id).await, before, "nem o nome nem o limite podem ter mudado");
+
+    // Continua aceito: tirar o limite (None) e pôr um positivo.
+    update_category_in(&db, rename_category(mercado.id, "Mercado", None)).await.unwrap();
+    update_category_in(&db, rename_category(mercado.id, "Mercado", Some(0.01))).await.unwrap();
+    assert_eq!(categories_of(&db, home.id).await, vec![(mercado.id, "Mercado".to_string(), Some(0.01))]);
+}
+
+#[tokio::test]
+async fn a_legacy_category_limit_that_is_not_valid_stays_as_it_is_when_only_the_name_changes() {
+    use sea_orm::{ActiveModelTrait, Set};
+    let db = memory_db().await;
+    let home = workspace(&db, "Home").await;
+    // Base antiga: o comando aceitava 0 e valores negativos. Criada direto, porque o comando agora os recusa.
+    let mut legacy = Vec::new();
+    for (nome, limit) in [("Zero", 0.0), ("Negativo", -5.0)] {
+        let row = crate::entity::general_transaction_category::ActiveModel {
+            workspace_id: Set(home.id),
+            nome: Set(nome.to_string()),
+            limite_mensal: Set(Some(limit)),
+            created_at: Set("2026-10-01T00:00:00Z".to_string()),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        legacy.push((row.id, limit));
+    }
+
+    // O limite não muda (o mesmo valor volta da tela): renomear não fica preso a um limite que já existia.
+    let mut refused = Vec::new();
+    for (id, limit) in &legacy {
+        if let Err(err) = update_category_in(&db, rename_category(*id, &format!("Renomeada {id}"), Some(*limit))).await {
+            refused.push(format!("{id} {limit:?}: {err:?}"));
+        }
+    }
+    assert!(refused.is_empty(), "renomear sem mexer no limite devia passar: {refused:#?}");
+    // Mudar o limite para outro valor inválido continua recusado, e para um válido passa.
+    let (zero_id, _) = legacy[0];
+    let err = update_category_in(&db, rename_category(zero_id, "Zero", Some(-1.0))).await.expect_err("-1");
+    assert!(matches!(&err, AppError::InvalidInput(m) if m == MONTHLY_LIMIT_REFUSED), "{err:?}");
+    update_category_in(&db, rename_category(zero_id, "Zero", Some(50.0))).await.unwrap();
+}
+
 #[tokio::test]
 async fn ensure_taxes_returns_the_oldest_category_and_a_new_cost_lands_in_it() {
     // Guarda de contrato: sem `ORDER BY` o SQLite provavelmente já devolve a de menor rowid (no #381 o caso "Taxes
