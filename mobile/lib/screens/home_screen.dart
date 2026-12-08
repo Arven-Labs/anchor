@@ -562,7 +562,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     for (final (i, slice) in summary.allocation.indexed)
                       Expanded(
-                        // `NaN.round()` lança. Com o total finito o share também é finito (defesa).
+                        // `NaN.round()` lança. Com o total finito o share é finito na prática; a guarda é defesa.
                         flex: slice.share.isFinite ? (slice.share * 1000).round().clamp(1, 1000) : 1,
                         child: Container(height: 14, color: _colorAt(i)),
                       ),

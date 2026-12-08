@@ -611,6 +611,16 @@ void main() {
       // com o total não finito nenhuma proporção é conhecida: sem fatias, só o bloco neutro
       expect(allocationFlexes(tester), isEmpty);
       expect(has('home-allocation-bar-neutral'), isTrue);
+      // o bloco é visível: altura 14, largura do ClipRRect da barra e a cor neutra do tema
+      final neutral = find.byKey(const Key('home-allocation-bar-neutral'));
+      final bar = find.ancestor(of: neutral, matching: find.byType(ClipRRect));
+      expect(tester.getSize(neutral).height, 14);
+      expect(tester.getSize(neutral).width, tester.getSize(bar.first).width);
+      expect(tester.getSize(neutral).width, greaterThan(0));
+      expect(
+        tester.widget<Container>(neutral).color,
+        Theme.of(tester.element(neutral)).colorScheme.outlineVariant,
+      );
     });
 
     // O percentual da legenda é o último Text da linha (o nome da classe vem antes).
