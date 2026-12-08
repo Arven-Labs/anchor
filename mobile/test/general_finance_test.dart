@@ -63,6 +63,19 @@ void main() {
     test('conta sem lançamento não aparece no mapa', () {
       expect(computeBalances(const [], '2026-01-01'), isEmpty);
     });
+
+    // P37 (a), premissa do alcance: dois valores que o `parseAmount` aceita somam Infinity no saldo, e é
+    // esse saldo que a tela de lançamentos entrega ao `formatMoney`. Sem isto o teste do texto não prova que o caso existe.
+    test('dois lançamentos de 1e308 somam um saldo Infinity, e a tela o mostra sem lançar', () {
+      expect(parseAmount('1e308'), 1e308);
+      final balances = computeBalances([
+        tx(1, receita, 1e308, '2026-01-02'),
+        tx(1, receita, 1e308, '2026-01-03'),
+      ], '2026-02-01');
+
+      expect(balances[1], double.infinity);
+      expect(formatMoney(balances[1]!, 'USD', locale: 'en'), 'USD —');
+    });
   });
 
   group('conversão para a moeda base', () {
