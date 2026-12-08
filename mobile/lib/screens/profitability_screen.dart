@@ -70,7 +70,12 @@ class _ProfitabilityScreenState extends State<ProfitabilityScreen> {
     await _load();
   }
 
-  String _pct(double value, String locale) => '${value >= 0 ? '+' : ''}${formatFixed(value, 2, locale: locale)}%';
+  /// Percentual com sinal. Infinity e NaN (quantidade perto de 1e308) não têm dígitos nem sinal: `—`.
+  String _pct(double value, String locale) =>
+      value.isFinite ? '${value >= 0 ? '+' : ''}${formatFixed(value, 2, locale: locale)}%' : '—';
+
+  /// Valor em reais; não finito escreve `R$ —` (como o `formatMoney`, que escreve `<moeda> —`).
+  String _brl(double value, String locale) => value.isFinite ? 'R\$ ${formatFixed(value, 2, locale: locale)}' : 'R\$ —';
 
   @override
   Widget build(BuildContext context) {
@@ -132,7 +137,7 @@ class _ProfitabilityScreenState extends State<ProfitabilityScreen> {
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(m.yearMonth),
-            subtitle: Text(l.profitabilityFinalValue('R\$ ${formatFixed(m.emv, 2, locale: locale)}')),
+            subtitle: Text(l.profitabilityFinalValue(_brl(m.emv, locale))),
             trailing: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -141,7 +146,7 @@ class _ProfitabilityScreenState extends State<ProfitabilityScreen> {
                   _pct(m.rMonthPct, locale),
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
-                    color: m.rMonthPct >= 0 ? scheme.primary : scheme.error,
+                    color: m.rMonthPct.isFinite ? (m.rMonthPct >= 0 ? scheme.primary : scheme.error) : null,
                   ),
                 ),
                 Text(
