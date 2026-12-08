@@ -296,7 +296,6 @@ class _CategoryDialogState extends State<_CategoryDialog> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
-    if (!mounted) return;
     if (error == null) {
       // O diálogo pode já ter sido fechado (Cancelar, toque fora) e estar animando a saída com o
       // `State` ainda montado: um 2º `pop` fecharia a tela de baixo (P30, 2ª leitura I-A).
