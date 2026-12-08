@@ -515,7 +515,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final trailing = trailingTwelveMonthPct([
       for (final m in months) m.rCumulativePct,
     ]);
-    final big = trailing ?? cumulative;
+    final big = trailing ?? (cumulative.isFinite ? cumulative : 0.0);
     final scheme = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
