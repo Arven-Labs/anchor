@@ -9,7 +9,7 @@ import 'number_locale.dart';
 /// português por padrão.
 String formatMoney(double value, String currency, {required String locale}) {
   // Infinity e NaN (um saldo que somou valores perto de 1e308) não têm dígitos: texto fixo, sem sinal.
-  if (!value.isFinite) return '$currency —';
+  if (value.abs() > 1e300 || value.isNaN) return '$currency —';
   final portuguese = isPortuguese(locale);
   final shown = value.abs() < 0.005 ? 0.0 : value;
   final negative = shown < 0;
