@@ -242,7 +242,7 @@ class _FinancasCategoriesScreenState extends State<FinancasCategoriesScreen> {
                     const SizedBox(height: 6),
                     LinearProgressIndicator(
                       key: Key('financas-category-bar-${category.id}'),
-                      value: (spent.spent / limit).clamp(0.0, 1.0),
+                      value: (spent.spent / limit).clamp(0.0, 2.0),
                       color: over ? Theme.of(context).colorScheme.error : null,
                     ),
                     if (over)
