@@ -88,7 +88,7 @@ class _FinancasCategoriesScreenState extends State<FinancasCategoriesScreen> {
     // O diálogo pode ter sido fechado (Cancelar, toque fora, voltar) com a gravação ainda em voo:
     // espera ela terminar antes de recarregar, senão a lista fica sem a categoria que foi gravada.
     try {
-      await inFlight;
+      inFlight?.ignore();
     } catch (_) {
       // uma exceção que não seja ArgumentError subiu pelo `_submit` do diálogo; aqui só importa
       // a gravação ter terminado
