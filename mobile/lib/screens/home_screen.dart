@@ -583,7 +583,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(child: Text(assetClassName(l, slice.assetClass))),
-                Text('${formatFixed(slice.share * 100, 1, locale: l.localeName)}%'),
+                Text(
+                  slice.share.isFinite
+                      ? '${formatFixed(slice.share * 100, 1, locale: l.localeName)}%'
+                      : '—',
+                ),
               ],
             ),
           ),
