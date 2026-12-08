@@ -288,7 +288,6 @@ class _CategoryDialogState extends State<_CategoryDialog> {
   Future<void> _submit() async {
     setState(() {
       _saving = true;
-      _error = null;
     });
     String? error;
     try {
