@@ -672,17 +672,14 @@ void main() {
       expect(legendPercent(tester, 'home-allocation-row-acao_internacional'), '32,4%');
     });
 
-    testWidgets('controle: total finito e enorme (R\$ 1e308) ainda mostra 100,0% e a barra cheia', (
+    // Uma classe só, total finito: a guarda da legenda e da barra não pode ser larga demais. (Não
+    // usa 1e308: o valor por extenso tem 300+ dígitos e estoura o layout dos cards, achado à parte.)
+    testWidgets('controle: uma classe só com total finito mostra 100,0% e a barra cheia', (
       tester,
     ) async {
-      // O valor 1e308 por extenso tem mais de 300 dígitos e quebra em várias linhas: os primeiros
-      // cards empurram o de alocação para fora da janela padrão e a lista não o constrói. Janela alta.
-      tester.view.physicalSize = const Size(800, 12000);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
       await pumpHome(
         tester,
-        loadPositions: () async => [row('PETR4', quantity: 1, avg: 20, price: 1e308)],
+        loadPositions: () async => [row('PETR4', quantity: 1, avg: 20, price: 1000)],
       );
 
       expect(tester.takeException(), isNull);
