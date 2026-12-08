@@ -1664,6 +1664,25 @@ void main() {
       expect(nomes, containsAll(['Mercado', 'Lazer']));
     });
 
+    // I-A da 2ª leitura: Cancelar durante a gravação e a gravação terminando ENQUANTO o diálogo
+    // ainda anima a saída (relógio avançado só 20 ms): o `_submit` retoma com o `State` ainda
+    // montado e não pode dar um 2º `pop` que feche a tela de categorias.
+    testWidgets('gravação que termina durante a animação de saída do diálogo não fecha a tela', (tester) async {
+      await openNewCategoryWithMercado(tester);
+      await tester.enterText(find.byType(TextField).first, 'Lazer');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Categories'), findsOneWidget, reason: 'a tela de categorias continua aberta');
+      await waitFor(tester, find.text('Lazer'));
+      expect(find.text('Lazer'), findsOneWidget);
+    });
+
     // I4 da revisão: a edição de uma categoria existente pelo diálogo.
     Future<void> openEditMercado(WidgetTester tester) async {
       await tester.tap(find.byType(PopupMenuButton<String>));
@@ -1692,6 +1711,7 @@ void main() {
       await waitDialogGone(tester, title: 'Edit category');
 
       expect(tester.takeException(), isNull);
+      expect(find.text('Edit category'), findsNothing, reason: 'o diálogo fechou depois de gravar');
       final lista = (await tester.runAsync(() => repository.listCategories()))!;
       expect(lista, hasLength(1));
       expect(lista.single.nome, 'Mercado');
