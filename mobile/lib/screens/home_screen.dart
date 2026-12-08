@@ -31,7 +31,7 @@ String homeProfitAmountLabel(double profit, String base, {required String locale
 /// "+23,3%" (pt) / "+23.3%" (en): o lucro sobre o custo, com sinal. Valor não finito sai só "—":
 /// um sinal ou "Infinity"/"NaN" afirmaria um número que não existe.
 @visibleForTesting
-String homeProfitPercentLabel(double percent, {required String locale}) => percent.isFinite
+String homeProfitPercentLabel(double percent, {required String locale}) => !percent.isNaN
     ? '${percent >= 0 ? '+' : '-'}${formatFixed(percent.abs(), 1, locale: locale)}%'
     : '—';
 
