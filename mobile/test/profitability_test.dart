@@ -390,4 +390,24 @@ void main() {
       expect(r.excluded, isEmpty);
     });
   });
+
+  // P37 f, premissa de alcance: a tela só recebe valor não finito se `computeProfitability` o
+  // devolve. Quantidade 1e308 × fechamento 10 = Infinity (nada no cálculo recusa); no mês
+  // seguinte `Infinity − Infinity` dá NaN no retorno.
+  group('valor não finito (P37 f)', () {
+    test('quantidade 1e308 dá valor e retorno Infinity em janeiro e NaN em fevereiro', () {
+      final r = _run(
+        txs: [_buy(1, jan10, 1e308, 300)],
+        closes: {'PETR4': {'2026-01': 10.0, '2026-02': 10.0}},
+        today: DateTime(2026, 2, 28),
+      );
+      expect(r.months.map((m) => m.yearMonth), ['2026-01', '2026-02']);
+      expect(r.months[0].emv, double.infinity);
+      expect(r.months[0].rMonthPct, double.infinity);
+      expect(r.months[0].rCumulativePct, double.infinity);
+      expect(r.months[1].emv, double.infinity);
+      expect(r.months[1].rMonthPct.isNaN, isTrue);
+      expect(r.months[1].rCumulativePct.isNaN, isTrue);
+    });
+  });
 }

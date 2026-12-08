@@ -151,4 +151,41 @@ void main() {
       findsOneWidget,
     );
   });
+
+  // P37 f: o que `computeProfitability` devolve com quantidade 1e308 (ver `profitability_test.dart`).
+  // Antes: "+Infinity%", "NaN%" e "Valor final: R$ Infinity", e a cor do mês afirmava ganho/perda.
+  testWidgets('P37 f: valor não finito escreve "—" nos percentuais e no valor final, sem cor de ganho ou perda', (
+    tester,
+  ) async {
+    final nonFinite = ProfitabilityResult(
+      months: [
+        _month('2026-01', 0, double.infinity, 300, double.infinity, double.infinity),
+        _month('2026-02', double.infinity, double.infinity, 0, double.nan, double.nan),
+      ],
+      excluded: const [],
+    );
+    await _pump(tester, compute: () async => nonFinite);
+
+    // premissa: a lista montou com os dois meses
+    expect(find.text('2026-01'), findsOneWidget);
+    expect(find.text('2026-02'), findsOneWidget);
+    expect(find.text('Acumulado: —'), findsOneWidget);
+    expect(find.text('Valor final: R\$ —'), findsNWidgets(2));
+    expect(find.text('Acumulado —'), findsNWidgets(2));
+    final monthPct = tester.widgetList<Text>(find.text('—')).toList();
+    expect(monthPct, hasLength(2));
+    final scheme = Theme.of(tester.element(find.text('2026-01'))).colorScheme;
+    for (final t in monthPct) {
+      expect(t.style?.color, isNot(scheme.primary));
+      expect(t.style?.color, isNot(scheme.error));
+    }
+  });
+
+  testWidgets('P37 f, controle: valor finito mantém "+", "-" e as cores de ganho e perda', (tester) async {
+    await _pump(tester, compute: () async => _twoMonths);
+
+    final scheme = Theme.of(tester.element(find.text('2026-01'))).colorScheme;
+    expect(tester.widget<Text>(find.text('+9,84%')).style?.color, scheme.primary);
+    expect(tester.widget<Text>(find.text('-10,00%')).style?.color, scheme.error);
+  });
 }
