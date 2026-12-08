@@ -30,7 +30,7 @@ String _field(String value) {
 
 /// Quantidade sem zeros à direita e com ponto decimal (`10`, `2.5`).
 String _quantity(double quantity) {
-  final text = toFixedPlain(quantity, 8);
+  final text = quantity.toStringAsFixed(8);
   return text.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
 }
 
