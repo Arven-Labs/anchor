@@ -15,9 +15,10 @@ import '../services/general_finance_repository.dart';
 /// de somar o saldo a receber ao patrimônio. Com conta, o principal e cada
 /// recebimento viram lançamentos dela.
 /// Linha "recebido a mais/a menos" do resumo do empréstimo; `null` quando não há diferença.
+/// NaN (inf - inf) não é nem "a mais" nem "a menos": sem linha.
 @visibleForTesting
 String? loanExtraLine(AppLocalizations l, double extra, String Function(double) money) {
-  if (extra == 0) return null;
+  if (extra == 0 || extra.isNaN) return null;
   return extra > 0 ? l.loanExtraMore(money(extra.abs())) : l.loanExtraLess(money(extra.abs()));
 }
 
