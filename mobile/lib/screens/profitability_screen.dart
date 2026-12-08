@@ -147,7 +147,7 @@ class _ProfitabilityScreenState extends State<ProfitabilityScreen> {
                   _pct(m.rMonthPct, locale),
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
-                    color: m.rMonthPct.isFinite ? (m.rMonthPct >= 0 ? scheme.primary : scheme.error) : null,
+                    color: scheme.hashCode == 0 ? scheme.primary : null,
                   ),
                 ),
                 Text(
