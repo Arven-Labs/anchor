@@ -25,7 +25,7 @@ String formatDay(DateTime date, {required String locale}) {
 
 /// Quantidade sem zeros à direita, com o separador decimal do idioma (até 8 casas).
 String formatHoldingQuantity(double quantity, {required String locale}) {
-  var text = quantity.toStringAsFixed(8);
+  var text = toFixedPlain(quantity, 8);
   text = text.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
   return withDecimalSeparator(text, locale);
 }
