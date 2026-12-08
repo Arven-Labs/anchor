@@ -105,7 +105,7 @@ class _FinancasCategoriesScreenState extends State<FinancasCategoriesScreen> {
     String limitText,
   ) async {
     final limit = limitText.isEmpty ? null : parseAmount(limitText);
-    if (nome.isEmpty || (limitText.isNotEmpty && limit == null)) return l.catInvalid;
+    if (nome.isEmpty) return l.catInvalid;
     final category = GeneralTransactionCategory(
       id: existing?.id,
       nome: nome,
