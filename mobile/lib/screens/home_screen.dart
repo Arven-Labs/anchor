@@ -33,6 +33,11 @@ String homeProfitAmountLabel(double profit, String base, {required String locale
 String homeProfitPercentLabel(double percent, {required String locale}) =>
     '${percent >= 0 ? '+' : '-'}${formatFixed(percent.abs(), 1, locale: locale)}%';
 
+/// Cor do lucro: verde ganho, vermelho perda, sem cor sem lucro.
+@visibleForTesting
+Color? homeProfitColor(double? profit, ColorScheme scheme) =>
+    profit == null ? null : (profit >= 0 ? scheme.primary : scheme.error);
+
 const _allocationColors = [
   Color(0xFF4ADE80),
   Color(0xFF60A5FA),
@@ -448,9 +453,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final profit = summary.profit;
     final percent = summary.profitPercent;
     final scheme = Theme.of(context).colorScheme;
-    final color = profit == null
-        ? null
-        : (profit >= 0 ? scheme.primary : scheme.error);
+    final color = homeProfitColor(profit, scheme);
     // O percentual é o número grande (cabe na meia largura); o valor em reais vai
     // embaixo. Sem custo para dividir (percentual nulo), o valor em reais é o grande.
     final amount = profit == null
