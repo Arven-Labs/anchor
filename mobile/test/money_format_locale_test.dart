@@ -65,6 +65,43 @@ void main() {
     test('valor grande com fração mantém os centavos: 2^52 - 0,5', () {
       expect(formatMoney(4503599627370495.5, 'USD', locale: 'en'), 'USD 4,503,599,627,370,495.50');
     });
+
+    // P37 (a): Infinity e NaN não lançam; o texto é "<moeda> —", igual nos dois idiomas e sem sinal.
+    // O laço coleta todos os casos que falham (e o que lançou), em vez de parar no primeiro.
+    test('valor não finito vira "<moeda> —", sem lançar, em pt e en', () {
+      String mostrar(double value, String currency, String locale) {
+        try {
+          return formatMoney(value, currency, locale: locale);
+        } catch (e) {
+          return 'LANÇOU ${e.runtimeType}';
+        }
+      }
+
+      final errados = <String>[];
+      for (final value in [double.infinity, double.negativeInfinity, double.nan]) {
+        for (final locale in ['pt', 'en']) {
+          for (final currency in ['USD', 'BRL']) {
+            final got = mostrar(value, currency, locale);
+            if (got != '$currency —') errados.add('$value $currency $locale: $got');
+          }
+        }
+      }
+      expect(errados, isEmpty, reason: errados.join('\n'));
+    });
+
+    // Controle: o maior double finito não é tratado como não finito (a guarda não pode pegar o que é número).
+    test('o maior double finito ainda sai com todos os dígitos', () {
+      final got = formatMoney(double.maxFinite, 'USD', locale: 'en');
+      expect(got, startsWith('USD 179,769,313,486,231'));
+      expect(got, endsWith('.00'));
+    });
+
+    // Espelho do controle: uma guarda alargada só para o lado negativo (`value < -1e300`) passaria no de cima.
+    test('o menor double finito ainda sai com sinal e todos os dígitos', () {
+      final got = formatMoney(-double.maxFinite, 'USD', locale: 'en');
+      expect(got, startsWith('USD -179,769,313,486,231'));
+      expect(got, endsWith('.00'));
+    });
   });
 
   group('formatReadingDate', () {
