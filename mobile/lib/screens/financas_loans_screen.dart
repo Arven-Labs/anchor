@@ -14,6 +14,13 @@ import '../services/general_finance_repository.dart';
 /// opcionais, baixas manuais (o que entrou e o que abate do saldo) e a opção
 /// de somar o saldo a receber ao patrimônio. Com conta, o principal e cada
 /// recebimento viram lançamentos dela.
+/// Linha "recebido a mais/a menos" do resumo do empréstimo; `null` quando não há diferença.
+@visibleForTesting
+String? loanExtraLine(AppLocalizations l, double extra, String Function(double) money) {
+  if (extra == 0) return null;
+  return extra > 0 ? l.loanExtraMore(money(extra.abs())) : l.loanExtraLess(money(extra.abs()));
+}
+
 class FinancasLoansScreen extends StatefulWidget {
   final List<BankAccount> accounts;
 
@@ -588,10 +595,7 @@ class _FinancasLoansScreenState extends State<FinancasLoansScreen> {
               formatReadingDate(loan.dataInicio, locale: locale),
             ),
             if (interest > 0) l.loanInterest(money(interest)),
-            if (extra != 0)
-              extra > 0
-                  ? l.loanExtraMore(money(extra.abs()))
-                  : l.loanExtraLess(money(extra.abs())),
+            ?loanExtraLine(l, extra, money),
           ].join('\n'),
           key: Key('financas-loan-summary-${loan.id}'),
         ),

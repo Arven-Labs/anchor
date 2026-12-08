@@ -95,6 +95,13 @@ void main() {
       expect(got, startsWith('USD 179,769,313,486,231'));
       expect(got, endsWith('.00'));
     });
+
+    // Espelho do controle: uma guarda alargada só para o lado negativo (`value < -1e300`) passaria no de cima.
+    test('o menor double finito ainda sai com sinal e todos os dígitos', () {
+      final got = formatMoney(-double.maxFinite, 'USD', locale: 'en');
+      expect(got, startsWith('USD -179,769,313,486,231'));
+      expect(got, endsWith('.00'));
+    });
   });
 
   group('formatReadingDate', () {
