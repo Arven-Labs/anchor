@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'package:anchor_mobile/domain/money_format.dart';
 import 'package:anchor_mobile/l10n/app_localizations_en.dart';
