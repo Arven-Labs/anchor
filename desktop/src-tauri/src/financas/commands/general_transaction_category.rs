@@ -156,8 +156,11 @@ pub async fn create_general_transaction_category(
 }
 
 /// O limite mensal é vazio (sem limite) ou um número finito maior que zero, a mesma regra do celular
-/// (`general_finance_repository.dart`). Zero e negativo não medem nada (a categoria ficaria "estourada" sempre) e
-/// não finito faria a barra de gasto dividir por zero ou por infinito.
+/// (`general_finance_repository.dart`). O desktop só compara `spent_this_month > limite` e mostra o número, então
+/// o motivo é a paridade com o celular, que divide o gasto pelo limite (limite 0 com gasto 0 dá NaN), e o dado
+/// ruim: com limite negativo a categoria aparece "estourada" mesmo sem gasto. Não finito não chega pelo IPC (o JSON
+/// do Tauri não carrega NaN nem Infinity); a regra o recusa para o comando valer sozinho. A importação de arquivo
+/// de Workspace grava as linhas cruas e não passa por aqui.
 fn refuse_invalid_limit(limit: Option<f64>) -> Result<(), AppError> {
     match limit {
         Some(value) if !(value.is_finite() && value > 0.0) => Err(AppError::InvalidInput(

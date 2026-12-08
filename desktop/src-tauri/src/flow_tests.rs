@@ -3417,7 +3417,8 @@ async fn a_category_limit_that_is_zero_negative_or_not_finite_is_refused_on_crea
     // Os casos recusados são coletados para o log dizer quais passaram.
     let mut accepted = Vec::new();
     for limit in refused_limits() {
-        match create_category_in(&db, new_category(home.id, "Lazer", Some(limit))).await {
+        // Um nome por caso: se um limite for aceito por engano, os seguintes não caem em "nome já usado".
+        match create_category_in(&db, new_category(home.id, &format!("Lazer {limit:?}"), Some(limit))).await {
             Err(AppError::InvalidInput(m)) if m == MONTHLY_LIMIT_REFUSED => {}
             other => accepted.push(format!("{limit:?}: {other:?}")),
         }
@@ -3433,14 +3434,21 @@ async fn an_empty_or_positive_category_limit_is_still_accepted_on_create() {
 
     // Mínimo positivo, valor comum e valor enorme porém finito (1e308 é finito, o limite não tem teto).
     let mut refused = Vec::new();
-    for (nome, limit) in [("Sem limite", None), ("Mínimo", Some(0.01)), ("Comum", Some(500.0)), ("Enorme", Some(1e308))] {
+    let cases = [
+        ("Sem limite", None),
+        ("Subnormal", Some(5e-324)),
+        ("Mínimo", Some(0.01)),
+        ("Comum", Some(500.0)),
+        ("Enorme", Some(1e308)),
+    ];
+    for (nome, limit) in cases {
         if let Err(err) = create_category_in(&db, new_category(home.id, nome, limit)).await {
             refused.push(format!("{nome} {limit:?}: {err:?}"));
         }
     }
     assert!(refused.is_empty(), "limites que deviam passar: {refused:#?}");
     let stored: Vec<_> = categories_of(&db, home.id).await.into_iter().map(|c| c.2).collect();
-    assert_eq!(stored, vec![None, Some(0.01), Some(500.0), Some(1e308)]);
+    assert_eq!(stored, vec![None, Some(5e-324), Some(0.01), Some(500.0), Some(1e308)]);
 }
 
 #[tokio::test]
@@ -3455,7 +3463,7 @@ async fn a_category_limit_that_is_zero_negative_or_not_finite_is_refused_on_upda
 
     let mut accepted = Vec::new();
     for limit in refused_limits() {
-        match update_category_in(&db, rename_category(mercado.id, "Renomeada", Some(limit))).await {
+        match update_category_in(&db, rename_category(mercado.id, &format!("Renomeada {limit:?}"), Some(limit))).await {
             Err(AppError::InvalidInput(m)) if m == MONTHLY_LIMIT_REFUSED => {}
             other => accepted.push(format!("{limit:?}: {other:?}")),
         }
