@@ -582,4 +582,40 @@ void main() {
       expect(layout.every((c) => !c.visible), isTrue);
     });
   });
+
+  // P37 e: a barra de alocação usa `(share * 1000).round()`, e `NaN.round()` lança. Um ativo de
+  // valor Infinity (10 × 1e308) dá `Infinity / Infinity = NaN` no `share` dele.
+  List<int> allocationFlexes(WidgetTester tester) => tester
+      .widgetList<Expanded>(
+        find.byWidgetPredicate((w) => w is Expanded && w.child is Container),
+      )
+      .map((e) => e.flex)
+      .toList();
+
+  group('P37 e: barra de alocação com valor não finito', () {
+    testWidgets('ativo de valor Infinity não lança e as duas fatias aparecem', (tester) async {
+      await pumpHome(
+        tester,
+        loadPositions: () async => [
+          row('PETR4', quantity: 10, avg: 20, price: 1e308),
+          row('AAPL', currency: 'USD', quantity: 2, avg: 10, price: 12),
+        ],
+      );
+
+      expect(tester.takeException(), isNull);
+      // premissa: a Home montou e a alocação tem as duas classes
+      expect(has('home-allocation-row-acao_br'), isTrue);
+      expect(has('home-allocation-row-acao_internacional'), isTrue);
+      // a fatia Infinity (share NaN) fica com o mínimo; a finita (share 0) também
+      expect(allocationFlexes(tester), [1, 1]);
+    });
+
+    testWidgets('controle: valores finitos dividem a barra pela proporção', (tester) async {
+      await pumpHome(tester);
+
+      expect(tester.takeException(), isNull);
+      // PETR4 10 × 25 = 250 e AAPL 2 × 12 × 5 = 120: 250/370 e 120/370 de 1000
+      expect(allocationFlexes(tester), [676, 324]);
+    });
+  });
 }
