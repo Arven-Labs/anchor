@@ -14,7 +14,7 @@ String formatMoney(double value, String currency, {required String locale}) {
   final shown = value.abs() < 0.005 ? 0.0 : value;
   final negative = shown < 0;
   final absolute = shown.abs();
-  final fixed = toFixedPlain(absolute, 2);
+  final fixed = absolute.toStringAsFixed(2);
   final parts = fixed.split('.');
   final digits = parts[0];
   final grouped = StringBuffer();
