@@ -389,7 +389,7 @@ void main() {
   // Caracterização: o código já trata (d1), então estes testes passam de primeira e a prova são as mutações.
   group('P37 g: +Infinity e -Infinity na tela', () {
     // PETR4 R$ 1e308 + AAPL US$ 3e307 x 5 = R$ 1,5e308: cada classe é finita (a alocação não lança), a soma
-    // passa de 1,797e308 e dá Infinity. Custo 1 + 1: lucro +Infinity e percentual +Infinity.
+    // passa de 1,797e308 e dá Infinity. Custo R$ 1 + US$ 1 x 5 = R$ 6: lucro +Infinity e percentual +Infinity.
     testWidgets('card de lucro +Infinity: "—" nos dois textos e nem verde nem vermelho', (tester) async {
       await pumpHome(
         tester,
@@ -401,7 +401,8 @@ void main() {
 
       final scheme = schemeOf(tester, 'home-profit-text');
       expect(tester.takeException(), isNull);
-      // premissa: o total é mesmo não finito (senão o teste não prova o +Infinity)
+      // premissa: o total é não finito (o 'BRL —' não distingue +Infinity de -Infinity ou NaN; o sinal
+      // vem da conta acima e só as mutações de cor o provam)
       expect(text(tester, 'home-total-value-text'), 'BRL —');
       expect(text(tester, 'home-profit-text'), '—');
       expect(text(tester, 'home-profit-amount'), 'BRL —');
@@ -444,6 +445,9 @@ void main() {
 
         final scheme = schemeOf(tester, 'home-twr-text');
         expect(has('home-twr-cumulative'), isFalse); // premissa: sem 12M, o acumulado é o grande
+        // premissa: é o card grande (com estilo), não o "—" sem estilo de "sem mês medido", que tem a mesma chave
+        expect(tester.widget<Text>(find.byKey(const Key('home-twr-text'))).style, isNotNull);
+        expect(bigBase(tester, 'home-twr-text'), isNotNull);
         expect(text(tester, 'home-twr-text'), '—');
         expect(textColor(tester, 'home-twr-text'), isNot(scheme.primary));
         expect(textColor(tester, 'home-twr-text'), isNot(scheme.error));
