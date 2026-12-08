@@ -32,6 +32,14 @@ void main() {
       // 120,5 x 0,38 / 100 = 0,4579
       expect(suggestIof(120.5, 0.38, locale: 'pt'), '0,46');
     });
+
+    // P37 c: `toStringAsFixed` escreve `2e+21` a partir de 1e21 e o campo ficava com texto que o
+    // `parseAmount` recusa. Hipótese minha: o resultado de 2e21 x 100 / 100 tem 22 dígitos inteiros
+    // (os dígitos exatos do valor binário não são conferidos).
+    test('a partir de 1e21 escreve os dígitos, sem notação científica', () {
+      expect(suggestIof(2e21, 100, locale: 'en'), matches(RegExp(r'^\d{22}\.\d{2}$')));
+      expect(suggestIof(2e21, 100, locale: 'pt'), matches(RegExp(r'^\d{22},\d{2}$')));
+    });
   });
 
   group('saldo', () {

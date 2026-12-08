@@ -9,6 +9,9 @@ bool isPortuguese(String locale) => locale == 'pt' || locale.startsWith('pt_');
 String withDecimalSeparator(String dotted, String locale) =>
     isPortuguese(locale) ? dotted.replaceAll('.', ',') : dotted;
 
+/// ESQUELETO (P37 b e c): ainda é o `toStringAsFixed` puro, que a partir de 1e21 escreve `1e+21`.
+String toFixedPlain(double value, int decimals) => value.toStringAsFixed(decimals);
+
 /// `toStringAsFixed` com o separador decimal do [locale] (vírgula em `pt`, ponto no resto).
 /// Mesmo arredondamento e mesmo sinal; não agrupa milhar (isso é do `formatMoney`).
 String formatFixed(double value, int decimals, {required String locale}) =>
