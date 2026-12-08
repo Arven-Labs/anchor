@@ -28,10 +28,18 @@ String homeProfitAmountLabel(double profit, String base, {required String locale
     ? '${profit >= 0 ? '+' : '-'}${formatMoney(profit.abs(), base, locale: locale)}'
     : formatMoney(profit, base, locale: locale);
 
-/// "+23,3%" (pt) / "+23.3%" (en): o lucro sobre o custo, com sinal.
+/// "+23,3%" (pt) / "+23.3%" (en): o lucro sobre o custo, com sinal. Valor não finito sai só "—":
+/// um sinal ou "Infinity"/"NaN" afirmaria um número que não existe.
 @visibleForTesting
-String homeProfitPercentLabel(double percent, {required String locale}) =>
-    '${percent >= 0 ? '+' : '-'}${formatFixed(percent.abs(), 1, locale: locale)}%';
+String homeProfitPercentLabel(double percent, {required String locale}) => percent.isFinite
+    ? '${percent >= 0 ? '+' : '-'}${formatFixed(percent.abs(), 1, locale: locale)}%'
+    : '—';
+
+/// Cor do lucro: verde ganho, vermelho perda, sem cor sem lucro ou com lucro não finito
+/// (a cor afirmaria ganho ou perda que não se mede).
+@visibleForTesting
+Color? homeProfitColor(double? profit, ColorScheme scheme) =>
+    profit == null || !profit.isFinite ? null : (profit >= 0 ? scheme.primary : scheme.error);
 
 const _allocationColors = [
   Color(0xFF4ADE80),
@@ -448,9 +456,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final profit = summary.profit;
     final percent = summary.profitPercent;
     final scheme = Theme.of(context).colorScheme;
-    final color = profit == null
-        ? null
-        : (profit >= 0 ? scheme.primary : scheme.error);
+    final color = homeProfitColor(profit, scheme);
     // O percentual é o número grande (cabe na meia largura); o valor em reais vai
     // embaixo. Sem custo para dividir (percentual nulo), o valor em reais é o grande.
     final amount = profit == null
@@ -519,7 +525,7 @@ class _HomeScreenState extends State<HomeScreen> {
             homeProfitPercentLabel(big, locale: l.localeName),
             key: const Key('home-twr-text'),
             style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-              color: big >= 0 ? scheme.primary : scheme.error,
+              color: homeProfitColor(big, scheme),
             ),
           ),
         ),

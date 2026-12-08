@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'package:anchor_mobile/domain/money_format.dart';
 import 'package:anchor_mobile/l10n/app_localizations_en.dart';
@@ -24,6 +25,46 @@ void main() {
       expect(homeProfitAmountLabel(70, 'BRL', locale: 'pt'), '+BRL 70,00');
       expect(homeProfitAmountLabel(-30, 'BRL', locale: 'en'), '-BRL 30.00');
       expect(homeProfitAmountLabel(0, 'BRL', locale: 'en'), '+BRL 0.00');
+    });
+  });
+
+  group('homeProfitPercentLabel', () {
+    test('não finito sai só "—", sem sinal e sem "Infinity" nem "NaN", em pt e en', () {
+      final errados = <String>[];
+      for (final value in [double.infinity, double.negativeInfinity, double.nan]) {
+        for (final locale in ['pt', 'en']) {
+          final got = homeProfitPercentLabel(value, locale: locale);
+          if (got != '—') errados.add('$value $locale: $got');
+        }
+      }
+      expect(errados, isEmpty, reason: errados.join('\n'));
+    });
+
+    test('finito continua com sinal e uma casa: +23,3%, -12.5%, zero', () {
+      expect(homeProfitPercentLabel(23.3, locale: 'pt'), '+23,3%');
+      expect(homeProfitPercentLabel(-12.5, locale: 'en'), '-12.5%');
+      expect(homeProfitPercentLabel(0, locale: 'en'), '+0.0%');
+    });
+  });
+
+  group('homeProfitColor', () {
+    const scheme = ColorScheme.light();
+
+    test('lucro não finito não afirma ganho nem perda: sem cor', () {
+      final errados = <String>[];
+      for (final value in [double.infinity, double.negativeInfinity, double.nan]) {
+        final got = homeProfitColor(value, scheme);
+        if (got != null) errados.add('$value: $got');
+      }
+      expect(errados, isEmpty, reason: errados.join('\n'));
+    });
+
+    test('lucro finito: ganho e zero primary, perda error, ausente sem cor', () {
+      expect(homeProfitColor(70, scheme), scheme.primary);
+      expect(homeProfitColor(0, scheme), scheme.primary);
+      expect(homeProfitColor(-30, scheme), scheme.error);
+      expect(homeProfitColor(null, scheme), isNull);
+      expect(scheme.primary, isNot(scheme.error));
     });
   });
 
