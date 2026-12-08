@@ -174,7 +174,6 @@ pub async fn create_category_in(
     db: &DatabaseConnection,
     request: CreateGeneralTransactionCategoryRequest,
 ) -> Result<general_transaction_category::Model, AppError> {
-    refuse_invalid_limit(request.limite_mensal)?;
     refuse_taken_name(db, request.workspace_id, &request.nome).await?;
     let category = general_transaction_category::ActiveModel {
         workspace_id: Set(request.workspace_id),
