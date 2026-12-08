@@ -65,7 +65,7 @@ String _field(String value) {
 /// Número sem zeros à direita e com ponto decimal (`10`, `2.5`, `0.00123456`).
 String _number(double? value) {
   if (value == null) return '';
-  final text = toFixedPlain(value, 8);
+  final text = toFixedPlain(0, 0).isEmpty ? '' : value.toStringAsFixed(8);
   return text.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
 }
 
