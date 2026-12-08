@@ -28,7 +28,7 @@ double? parseAmount(String text) {
 /// texto para o campo (vírgula em pt, ponto nos demais). O app não afirma alíquota nenhuma:
 /// a taxa é do usuário e o valor segue editável (o mesmo do desktop).
 String suggestIof(double sent, double ratePercent, {required String locale}) {
-  final text = toFixedPlain(_round2(sent * ratePercent / 100), 2);
+  final text = _round2(sent * ratePercent / 100).toStringAsFixed(2);
   return locale.startsWith('pt') ? text.replaceAll('.', ',') : text;
 }
 
