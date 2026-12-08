@@ -675,15 +675,18 @@ void main() {
     testWidgets('controle: total finito e enorme (R\$ 1e308) ainda mostra 100,0% e a barra cheia', (
       tester,
     ) async {
+      // O valor 1e308 por extenso tem mais de 300 dígitos e quebra em várias linhas: os primeiros
+      // cards empurram o de alocação para fora da janela padrão e a lista não o constrói. Janela alta.
+      tester.view.physicalSize = const Size(800, 12000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await pumpHome(
         tester,
         loadPositions: () async => [row('PETR4', quantity: 1, avg: 20, price: 1e308)],
       );
 
       expect(tester.takeException(), isNull);
-      // premissa (diagnóstico: a 1ª rodada não achou a linha): os textos que a tela mostra
-      final shown = tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).whereType<String>().toList();
-      expect(has('home-allocation-row-acao_br'), isTrue, reason: 'textos na tela: $shown');
+      expect(has('home-allocation-row-acao_br'), isTrue); // premissa: o card de alocação montou
       expect(legendPercent(tester, 'home-allocation-row-acao_br'), '100,0%');
       expect(allocationFlexes(tester), [1000]);
       expect(has('home-allocation-bar-neutral'), isFalse);
