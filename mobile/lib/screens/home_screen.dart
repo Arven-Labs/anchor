@@ -24,7 +24,7 @@ import '../services/yahoo_quote_service.dart';
 /// "+BRL 70,00" (pt) / "+BRL 70.00" (en): o lucro com sinal, na moeda base. Valor não finito
 /// sai sem sinal ("BRL —"): o `formatMoney` já não afirma número, e um "+" ou "-" afirmaria.
 @visibleForTesting
-String homeProfitAmountLabel(double profit, String base, {required String locale}) => profit.isFinite
+String homeProfitAmountLabel(double profit, String base, {required String locale}) => !profit.isNaN
     ? '${profit >= 0 ? '+' : '-'}${formatMoney(profit.abs(), base, locale: locale)}'
     : formatMoney(profit, base, locale: locale);
 
