@@ -525,7 +525,7 @@ class _HomeScreenState extends State<HomeScreen> {
             homeProfitPercentLabel(big, locale: l.localeName),
             key: const Key('home-twr-text'),
             style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-              color: big >= 0 ? scheme.primary : scheme.error,
+              color: homeProfitColor(big, scheme),
             ),
           ),
         ),
