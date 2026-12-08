@@ -596,7 +596,7 @@ class _FinancasLoansScreenState extends State<FinancasLoansScreen> {
               formatReadingDate(loan.dataInicio, locale: locale),
             ),
             if (interest > 0) l.loanInterest(money(interest)),
-            ?loanExtraLine(l, extra, money),
+            ?loanExtraLine(l, -extra, money),
           ].join('\n'),
           key: Key('financas-loan-summary-${loan.id}'),
         ),
