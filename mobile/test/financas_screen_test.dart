@@ -1542,8 +1542,12 @@ void main() {
       expect(find.text('Enter the name and, if any, a limit greater than zero.'), findsOneWidget);
     });
 
-    // P27: o nome repetido é recusado pelo repositório e a tela diz isso, sem exceção solta.
-    testWidgets('criar uma categoria com nome repetido mostra a recusa e não muda a lista', (tester) async {
+    // P27 + P30 (b): o nome repetido é recusado pelo repositório; o diálogo CONTINUA aberto, com o
+    // que a pessoa digitou, e a recusa aparece dentro dele. Sem o `unfocus` antigo: salvar com o
+    // campo focado não pode lançar "controller used after being disposed" (P30 a).
+    const takenText = 'A category named "Mercado" already exists: choose another name, or rename the other one';
+
+    Future<void> openNewCategoryWithMercado(WidgetTester tester) async {
       await tester.runAsync(() async {
         await repository.insertCategory(
           GeneralTransactionCategory(nome: 'Mercado', limiteMensal: 500, createdAt: DateTime(2026, 1, 1)),
@@ -1556,25 +1560,89 @@ void main() {
         ),
       );
       await waitFor(tester, find.text('Mercado'));
-
       await tester.tap(find.widgetWithText(FloatingActionButton, 'Category'));
       await tester.pumpAndSettle();
+    }
+
+    Future<void> waitDialogGone(WidgetTester tester) async {
+      for (var i = 0; i < 200; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+        await tester.pump(const Duration(milliseconds: 50));
+        if (find.text('New category').evaluate().isEmpty) break;
+      }
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('nome repetido: o diálogo fica aberto com o digitado e a recusa aparece nele', (tester) async {
+      await openNewCategoryWithMercado(tester);
       await tester.enterText(find.byType(TextField).first, 'Mercado');
-      // Tira o foco antes de salvar: o `_edit` descarta os controllers assim que o diálogo fecha, e
-      // com o campo focado a perda de foco o reconstruiria durante a animação de saída (hipótese
-      // lida no erro do CI, "controller used after being disposed"; P30).
-      FocusManager.instance.primaryFocus?.unfocus();
-      await tester.pump();
+      await tester.enterText(find.byType(TextField).last, '777');
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await waitFor(tester, find.textContaining('already exists'));
 
-      expect(
-        find.text('A category named "Mercado" already exists: choose another name, or rename the other one'),
-        findsOneWidget,
-      );
       expect(tester.takeException(), isNull);
-      expect(find.text('Mercado'), findsOneWidget);
+      expect(find.text('New category'), findsOneWidget, reason: 'o diálogo não fecha na recusa');
+      expect(find.byKey(const Key('financas-category-error')), findsOneWidget);
+      expect(find.text(takenText), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Mercado'), findsOneWidget, reason: 'o nome digitado fica');
+      expect(find.widgetWithText(TextField, '777'), findsOneWidget, reason: 'o limite digitado fica');
       expect(await tester.runAsync(() => repository.listCategories()), hasLength(1));
+    });
+
+    testWidgets('depois da recusa, corrigir o nome e salvar cria a categoria e fecha o diálogo', (tester) async {
+      await openNewCategoryWithMercado(tester);
+      await tester.enterText(find.byType(TextField).first, 'Mercado');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await waitFor(tester, find.textContaining('already exists'));
+      expect(find.text('New category'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField).first, 'Lazer');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await waitDialogGone(tester);
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('New category'), findsNothing);
+      expect(find.byKey(const Key('financas-category-error')), findsNothing);
+      expect(find.text('Lazer'), findsOneWidget, reason: 'a lista mostra a nova');
+      final nomes = (await tester.runAsync(() => repository.listCategories()))!.map((c) => c.nome);
+      expect(nomes, containsAll(['Mercado', 'Lazer']));
+    });
+
+    testWidgets('Cancelar fecha o diálogo mesmo depois de uma recusa e nada é criado', (tester) async {
+      await openNewCategoryWithMercado(tester);
+      await tester.enterText(find.byType(TextField).first, 'Mercado');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await waitFor(tester, find.textContaining('already exists'));
+      expect(find.text('New category'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('New category'), findsNothing);
+      expect(await tester.runAsync(() => repository.listCategories()), hasLength(1));
+    });
+
+    testWidgets('nome em branco: o diálogo fica aberto e a mensagem aparece nele', (tester) async {
+      await openNewCategoryWithMercado(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('New category'), findsOneWidget, reason: 'o diálogo não fecha na recusa');
+      expect(find.byKey(const Key('financas-category-error')), findsOneWidget);
+      expect(find.text('Enter the name and, if any, a limit greater than zero.'), findsOneWidget);
+    });
+
+    testWidgets('salvar com o campo focado cria a categoria sem exceção solta', (tester) async {
+      await openNewCategoryWithMercado(tester);
+      await tester.enterText(find.byType(TextField).first, 'Novo');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await waitDialogGone(tester);
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Novo'), findsOneWidget);
+      final nomes = (await tester.runAsync(() => repository.listCategories()))!.map((c) => c.nome);
+      expect(nomes, containsAll(['Mercado', 'Novo']));
     });
 
     // O limite preenchido na edição segue o separador do idioma (antes: `toString()`, ponto).
