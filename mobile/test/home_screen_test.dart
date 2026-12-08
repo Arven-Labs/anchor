@@ -301,11 +301,16 @@ void main() {
     });
   });
 
-  // P37 d1: a cor do texto que a tela de fato usa (o tema herdado quando a cor é nula).
+  // P37 d1: a cor do estilo passado ao Text (com `copyWith(color: null)` ela é a do estilo base:
+  // `headlineSmall` no número grande, `bodyMedium` no valor embaixo).
   Color? textColor(WidgetTester tester, String key) =>
       tester.widget<Text>(find.byKey(Key(key))).style?.color;
   ColorScheme schemeOf(WidgetTester tester, String key) =>
       Theme.of(tester.element(find.byKey(Key(key)))).colorScheme;
+  Color? bigBase(WidgetTester tester, String key) =>
+      Theme.of(tester.element(find.byKey(Key(key)))).textTheme.headlineSmall?.color;
+  Color? smallBase(WidgetTester tester, String key) =>
+      Theme.of(tester.element(find.byKey(Key(key)))).textTheme.bodyMedium?.color;
 
   group('P37 d1: cor e texto com valor não finito', () {
     // Custo médio 1e308 × 10 = Infinity: lucro -Infinity e percentual NaN, com o valor finito.
@@ -324,6 +329,9 @@ void main() {
       expect(textColor(tester, 'home-profit-text'), isNot(scheme.error));
       expect(textColor(tester, 'home-profit-amount'), isNot(scheme.primary));
       expect(textColor(tester, 'home-profit-amount'), isNot(scheme.error));
+      // e é exatamente a cor do estilo base (nenhuma terceira cor)
+      expect(textColor(tester, 'home-profit-text'), bigBase(tester, 'home-profit-text'));
+      expect(textColor(tester, 'home-profit-amount'), smallBase(tester, 'home-profit-amount'));
     });
 
     testWidgets('card de lucro finito: perda vermelha e ganho verde', (tester) async {
@@ -342,7 +350,10 @@ void main() {
     });
 
     // Acumulado de -100% no mês 0 zera a base do 12M (end / 0): +50 dá Infinity, -100 dá NaN.
-    for (final (nome, fim) in [('Infinity', 50.0), ('NaN', -100.0)]) {
+    for (final (nome, fim, acumulado) in [
+      ('Infinity', 50.0, 'Acumulado: +50,0%'),
+      ('NaN', -100.0, 'Acumulado: -100,0%'),
+    ]) {
       testWidgets('card TWR com 12M $nome: "—" e nem verde nem vermelho', (tester) async {
         await pumpHome(
           tester,
@@ -352,9 +363,12 @@ void main() {
         await settleUntil(tester, () => has('home-twr-text'));
 
         final scheme = schemeOf(tester, 'home-twr-text');
+        // premissa: é o card grande (com o acumulado), não o "—" sem estilo de "sem mês medido"
+        expect(text(tester, 'home-twr-cumulative'), acumulado);
         expect(text(tester, 'home-twr-text'), '—');
         expect(textColor(tester, 'home-twr-text'), isNot(scheme.primary));
         expect(textColor(tester, 'home-twr-text'), isNot(scheme.error));
+        expect(textColor(tester, 'home-twr-text'), bigBase(tester, 'home-twr-text'));
       });
     }
 
