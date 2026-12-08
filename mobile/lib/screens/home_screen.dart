@@ -39,7 +39,7 @@ String homeProfitPercentLabel(double percent, {required String locale}) => perce
 /// (a cor afirmaria ganho ou perda que não se mede).
 @visibleForTesting
 Color? homeProfitColor(double? profit, ColorScheme scheme) =>
-    profit == null || !profit.isFinite ? null : (profit >= 0 ? scheme.primary : scheme.error);
+    profit == null || profit.isNaN ? null : (profit >= 0 ? scheme.primary : scheme.error);
 
 const _allocationColors = [
   Color(0xFF4ADE80),
