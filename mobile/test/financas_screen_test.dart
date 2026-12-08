@@ -1192,6 +1192,64 @@ void main() {
     expect(find.text('Nenhum empréstimo cadastrado ainda.'), findsOneWidget);
   });
 
+  // P37 d2, caracterização: a linha "Recebido a mais/a menos" do resumo (`?loanExtraLine(...)` no
+  // `_card`) só aparece com recebido != baixado; o teste acima baixa só com recebido == baixado.
+  testWidgets('tela de empréstimos: o resumo diz "recebido a mais" e depois "a menos"', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      localizedApp(FinancasLoansScreen(accounts: const [], now: DateTime(2026, 3, 15))),
+    );
+    Future<void> settle(bool Function() ready) async {
+      for (var i = 0; i < 200; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+        await tester.pump();
+        if (ready()) break;
+      }
+    }
+
+    String summary() => tester
+        .widget<Text>(find.byWidgetPredicate(
+          (w) => w is Text && (w.key as ValueKey?)?.value.toString().contains('financas-loan-summary-') == true,
+        ))
+        .data!;
+
+    Future<void> repay(String received, String writtenOff) async {
+      await tester.tap(find.text('Registrar baixa'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('financas-repay-received')), received);
+      await tester.enterText(find.byKey(const Key('financas-repay-written-off')), writtenOff);
+      await tester.tap(find.widgetWithText(FilledButton, 'Registrar'));
+      await tester.pumpAndSettle();
+    }
+
+    await settle(() => find.text('Nenhum empréstimo cadastrado ainda.').evaluate().isNotEmpty);
+    await tester.tap(find.text('Empréstimo'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('financas-loan-new-borrower')), 'Irmão');
+    await tester.enterText(find.byKey(const Key('financas-loan-principal')), '1000');
+    await tester.tap(find.widgetWithText(FilledButton, 'Cadastrar'));
+    await tester.pumpAndSettle();
+    await settle(() => find.text('Irmão').evaluate().isNotEmpty);
+    expect(summary(), contains('A receber BRL 1.000,00'));
+    expect(summary(), isNot(contains('Recebido a')), reason: 'sem baixa, sem diferença');
+
+    await tester.tap(find.text('Irmão'));
+    await tester.pumpAndSettle();
+    // recebeu 300 e baixou 200: 100 a mais
+    await repay('300', '200');
+    await settle(() => summary().contains('A receber BRL 800,00'));
+    expect(summary(), contains('A receber BRL 800,00'));
+    expect(summary(), contains('Recebido a mais: BRL 100,00'));
+
+    // recebeu 50 e baixou 300: o acumulado (100 - 250) passa a 150 a menos
+    await repay('50', '300');
+    await settle(() => summary().contains('A receber BRL 500,00'));
+    expect(summary(), contains('A receber BRL 500,00'));
+    expect(summary(), contains('Recebido a menos: BRL 150,00'));
+    expect(summary(), isNot(contains('Recebido a mais')));
+  });
+
   testWidgets('o botão Categorias abre a tela de categorias', (tester) async {
     await pumpScreen(tester);
 
