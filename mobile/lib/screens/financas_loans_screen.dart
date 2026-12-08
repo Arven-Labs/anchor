@@ -15,7 +15,7 @@ import '../services/general_finance_repository.dart';
 @visibleForTesting
 String? loanExtraLine(AppLocalizations l, double extra, String Function(double) money) {
   if (extra == 0 || extra.isNaN) return null;
-  return extra > 0 ? l.loanExtraMore(money(extra.abs())) : l.loanExtraLess(money(extra.abs()));
+  return extra < 0 ? l.loanExtraMore(money(extra.abs())) : l.loanExtraLess(money(extra.abs()));
 }
 
 /// Empréstimos concedidos a terceiros: devedor, principal, juros simples
