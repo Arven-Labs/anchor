@@ -2182,13 +2182,38 @@ void main() {
       expect(costs, hasLength(2));
     });
 
+    testWidgets('transferência sem custo: o lápis abre o diálogo vazio, sem frase de recusa', (tester) async {
+      late BankAccount alfa;
+      await tester.runAsync(() async {
+        final a = await account('Alfa', 'BRL');
+        final b = await account('Beta', 'BRL');
+        alfa = named(a, 'Alfa');
+        await repository.createTransfer(
+          fromAccountId: a,
+          toAccountId: b,
+          valorSaida: 100,
+          valorEntrada: 100,
+          date: '2026-01-05',
+        );
+      });
+
+      await tester.pumpWidget(localizedApp(FinancasTransactionsScreen(key: const ValueKey('alfa'), account: alfa)));
+      await waitFor(tester, find.byKey(const Key('financas-account-balance')));
+      await tester.tap(find.byTooltip('Editar custos'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('financas-edit-cost-add')), findsOneWidget);
+      expect(find.byKey(const Key('financas-edit-cost-valor-0')), findsNothing);
+      expect(find.textContaining('não está na categoria Taxes nem Fees'), findsNothing);
+    });
+
     // A frase pt de `finErrTransferCostNotRecognized`, por extenso: é o que o usuário lê.
     const refusal =
         'Um custo desta transferência não está na categoria Taxes nem Fees (ela pode ter sido renomeada ou apagada), '
         'então os custos não podem ser editados. Se a categoria foi renomeada, renomeie-a de volta para Taxes ou Fees. '
         'Se foi apagada, apague a transferência e crie de novo.';
 
-    testWidgets('custo em categoria renomeada: o salvar mostra a frase e não muda nada; renomeada de volta, salva', (
+    testWidgets('custo em categoria renomeada: o lápis mostra a frase sem abrir o diálogo; com a tela desatualizada o salvar recusa; renomeada de volta, salva', (
       tester,
     ) async {
       late BankAccount alfa;
@@ -2250,15 +2275,34 @@ void main() {
       await saveWith('2,4');
       await pumpUntil(() async => (await costRows()).single.valor == 2.4);
 
+      // Camada de baixo (o repositório): a tela foi carregada com a categoria ainda em Taxes e ela
+      // é renomeada depois (por outra tela), então a checagem da tela não vê e o diálogo abre; só o
+      // salvar recusa.
+      await tester.pumpWidget(localizedApp(FinancasTransactionsScreen(key: const ValueKey('antiga'), account: alfa)));
+      await waitFor(tester, find.byKey(const Key('financas-account-balance')));
       await tester.runAsync(() => renameOnlyCategory('Imposto'));
-      final before = (await tester.runAsync(allRows))!;
-
-      await openDialog('recusa');
+      final beforeStale = (await tester.runAsync(allRows))!;
+      await tester.tap(find.byTooltip('Editar custos'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('financas-edit-cost-valor-0')), findsOneWidget);
       await saveWith('9,9');
       await pumpUntil(() async => find.text(refusal).evaluate().isNotEmpty);
-
       expect(find.text(refusal), findsOneWidget);
+      expect((await tester.runAsync(allRows))!, beforeStale);
+      // A frase some sozinha; sem isso a do passo seguinte seria contada duas vezes.
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      expect(find.text(refusal), findsNothing);
+
+      // Camada de cima (a tela): com a lista recém-carregada, o lápis já recusa, sem abrir o
+      // diálogo e sem tocar no banco.
+      final before = (await tester.runAsync(allRows))!;
+      await openDialog('recusa');
+      expect(find.text(refusal), findsOneWidget);
+      expect(find.byKey(const Key('financas-edit-cost-valor-0')), findsNothing);
       expect((await tester.runAsync(allRows))!, before);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
 
       // A saída que a frase oferece: com a categoria de volta em Taxes, o mesmo salvar passa.
       await tester.runAsync(() => renameOnlyCategory('Taxes'));
