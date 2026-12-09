@@ -2311,5 +2311,64 @@ void main() {
       await saveWith('9,9');
       await pumpUntil(() async => (await costRows()).single.valor == 9.9);
     });
+
+    // Duas formas de a categoria deixar de ser reconhecida, cada uma com a tela recém-aberta: só a
+    // checagem da tela recusa aqui (o diálogo nem abre).
+    Future<void> expectRefusedWithoutDialog(WidgetTester tester, BankAccount alfa) async {
+      await tester.pumpWidget(localizedApp(FinancasTransactionsScreen(key: const ValueKey('recusa'), account: alfa)));
+      await waitFor(tester, find.byKey(const Key('financas-account-balance')));
+      await tester.tap(find.byTooltip('Editar custos'));
+      await tester.pumpAndSettle();
+      expect(find.text(refusal), findsOneWidget);
+      expect(find.byKey(const Key('financas-edit-cost-valor-0')), findsNothing);
+    }
+
+    testWidgets('só um dos custos fora de Taxes e Fees já basta para o lápis recusar', (tester) async {
+      late BankAccount alfa;
+      await tester.runAsync(() async {
+        final a = await account('Alfa', 'BRL');
+        final b = await account('Beta', 'BRL');
+        alfa = named(a, 'Alfa');
+        await repository.createTransfer(
+          fromAccountId: a,
+          toAccountId: b,
+          valorSaida: 100,
+          valorEntrada: 100,
+          date: '2026-01-05',
+          // Um custo em Fees (id menor, primeiro) e outro em Taxes: só o 2º fica sem categoria válida.
+          costs: [const TransferCost(TransferCostKind.fee, 7), const TransferCost(TransferCostKind.iof, 1.95)],
+        );
+        final taxes = (await repository.listCategories()).singleWhere((c) => c.nome == 'Taxes');
+        await repository.updateCategory(
+          GeneralTransactionCategory(id: taxes.id, nome: 'Imposto', createdAt: taxes.createdAt),
+        );
+      });
+
+      await expectRefusedWithoutDialog(tester, alfa);
+    });
+
+    testWidgets('custo cuja categoria foi apagada (fica sem categoria) também recusa antes de abrir', (tester) async {
+      late BankAccount alfa;
+      await tester.runAsync(() async {
+        final a = await account('Alfa', 'BRL');
+        final b = await account('Beta', 'BRL');
+        alfa = named(a, 'Alfa');
+        await repository.createTransfer(
+          fromAccountId: a,
+          toAccountId: b,
+          valorSaida: 100,
+          valorEntrada: 100,
+          date: '2026-01-05',
+          costs: [const TransferCost(TransferCostKind.iof, 1.95)],
+        );
+        final taxes = (await repository.listCategories()).singleWhere((c) => c.nome == 'Taxes');
+        await repository.deleteCategory(taxes.id!);
+        // Premissa: o custo ficou sem categoria, não só com a categoria escondida.
+        final cost = (await repository.listTransactions()).singleWhere((t) => t.type == GeneralTransactionType.despesa);
+        expect(cost.categoryId, isNull);
+      });
+
+      await expectRefusedWithoutDialog(tester, alfa);
+    });
   });
 }

@@ -237,8 +237,10 @@ class _FinancasTransactionsScreenState
   /// Edita os custos de uma transferência (ADR 0008): o diálogo abre com os custos que ela já tem
   /// e o salvar substitui o conjunto inteiro; remover todos os custos grava a lista vazia. As
   /// pernas não se editam. [out] é a perna de saída, na conta de origem, onde os custos também
-  /// estão. O tipo vem do nome da categoria (Fees é tarifa, o resto aparece como IOF): um custo
-  /// fora de Taxes e Fees é recusado no salvar, com a frase do erro.
+  /// estão. O tipo vem do nome da categoria (Fees é tarifa, Taxes é IOF): se algum custo está fora
+  /// de Taxes e Fees (categoria renomeada ou apagada), o diálogo nem abre e a frase do erro sai na
+  /// hora. Com a lista de categorias desta tela velha, o diálogo abre e a recusa vem no salvar,
+  /// do repositório.
   Future<void> _editCosts(GeneralTransaction out) async {
     final l = AppLocalizations.of(context);
     final messenger = ScaffoldMessenger.of(context);
