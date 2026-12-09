@@ -27,6 +27,9 @@ mod finance_api;
 mod finance_core;
 mod ipns_key;
 mod lan_sweep;
+// ADR 0009, etapa 1: esqueleto sem uso até os comandos entrarem (remover o `allow` na implementação).
+#[allow(dead_code)]
+mod modules;
 mod pin_content_cipher;
 mod storage;
 mod sync_registry;

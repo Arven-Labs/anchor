@@ -1,0 +1,302 @@
+// Módulos que a pessoa escolhe usar (ADR 0009): catálogo como dado, escolha por instalação.
+// Mora na raiz, como `workspace_currency.rs` e `collection.rs`, para nenhum domínio depender de um
+// comando de outro (ADR 0007, passo 2).
+//
+// ESQUELETO da etapa 1: compila e devolve valores neutros, para os testes abaixo falharem por
+// asserção (e não por erro de compilação). A implementação entra no commit seguinte.
+
+use sea_orm::DatabaseConnection;
+use serde::Serialize;
+
+use crate::error::AppError;
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Module {
+    Teses,
+    Carteira,
+    Financas,
+    Importacao,
+    Alertas,
+    WalletViewer,
+    Sync,
+}
+
+pub struct ModuleInfo {
+    pub module: Module,
+    pub id: &'static str,
+    /// Núcleo: sempre ligado, não se desliga.
+    pub core: bool,
+    /// Ainda não existe para o usuário ("em breve"): nunca fica ligado.
+    pub available: bool,
+    /// Valor quando não há linha na tabela.
+    pub on_by_default: bool,
+    /// Módulos que precisam estar ligados para este funcionar.
+    pub requires: &'static [Module],
+}
+
+pub const CATALOG: [ModuleInfo; 7] = [
+    ModuleInfo { module: Module::Teses, id: "teses", core: true, available: true, on_by_default: true, requires: &[] },
+    ModuleInfo {
+        module: Module::Carteira,
+        id: "carteira",
+        core: true,
+        available: true,
+        on_by_default: true,
+        requires: &[Module::Teses],
+    },
+    ModuleInfo {
+        module: Module::Financas,
+        id: "financas",
+        core: false,
+        available: true,
+        on_by_default: true,
+        requires: &[Module::Carteira],
+    },
+    ModuleInfo {
+        module: Module::Importacao,
+        id: "importacao",
+        core: false,
+        available: true,
+        on_by_default: true,
+        requires: &[Module::Carteira, Module::Financas],
+    },
+    ModuleInfo {
+        module: Module::Alertas,
+        id: "alertas",
+        core: false,
+        available: true,
+        on_by_default: true,
+        requires: &[Module::Teses],
+    },
+    ModuleInfo {
+        module: Module::WalletViewer,
+        id: "wallet_viewer",
+        core: false,
+        available: true,
+        on_by_default: false,
+        requires: &[],
+    },
+    ModuleInfo {
+        module: Module::Sync,
+        id: "sync",
+        core: false,
+        available: false,
+        on_by_default: false,
+        requires: &[],
+    },
+];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ModuleState {
+    pub id: &'static str,
+    pub core: bool,
+    pub available: bool,
+    pub enabled: bool,
+    pub requires: Vec<&'static str>,
+}
+
+/// `true` quando a tabela está vazia: instalação nova, o app mostra o onboarding.
+pub async fn needs_onboarding(_db: &DatabaseConnection) -> Result<bool, AppError> {
+    Ok(false)
+}
+
+/// Estado efetivo do módulo: núcleo é sempre `true`, indisponível é sempre `false`, e sem linha vale o padrão.
+pub async fn is_enabled(_db: &DatabaseConnection, _module: Module) -> Result<bool, AppError> {
+    Ok(false)
+}
+
+pub async fn get_modules(_db: &DatabaseConnection) -> Result<Vec<ModuleState>, AppError> {
+    Ok(Vec::new())
+}
+
+/// Onboarding: grava a escolha inteira de uma vez (as dependências entram sozinhas).
+pub async fn onboard(_db: &DatabaseConnection, _selection: &[Module]) -> Result<Vec<ModuleState>, AppError> {
+    Ok(Vec::new())
+}
+
+/// Configurações → Módulos: liga ou desliga um módulo.
+pub async fn set_enabled(_db: &DatabaseConnection, _module: Module, _enabled: bool) -> Result<Vec<ModuleState>, AppError> {
+    Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use migration::{Migrator, MigratorTrait};
+    use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
+
+    use super::*;
+    use crate::test_support::{memory_db, workspace};
+
+    /// A mensagem de um `InvalidInput`, ou `None` para qualquer outro resultado (inclusive `Ok`).
+    fn refusal<T>(result: Result<T, AppError>) -> Option<String> {
+        match result {
+            Err(AppError::InvalidInput(message)) => Some(message),
+            _ => None,
+        }
+    }
+
+    fn enabled_ids(states: &[ModuleState]) -> Vec<&'static str> {
+        states.iter().filter(|state| state.enabled).map(|state| state.id).collect()
+    }
+
+    /// Banco parado na migration anterior à dos módulos, como o de quem atualiza o app.
+    async fn db_before_the_modules_migration() -> DatabaseConnection {
+        let mut options = ConnectOptions::new("sqlite::memory:");
+        options.max_connections(1).min_connections(1).sqlx_logging(false);
+        let db = Database::connect(options).await.unwrap();
+        let before = Migrator::migrations()
+            .iter()
+            .position(|m| m.name().contains("create_app_modules"))
+            .expect("a migration dos módulos existe") as u32;
+        Migrator::up(&db, Some(before)).await.unwrap();
+        db
+    }
+
+    // ------------------------------------------------------------------ instalação nova e catálogo
+
+    #[tokio::test]
+    async fn a_fresh_install_needs_onboarding_and_refuses_nothing() {
+        let db = memory_db().await;
+        assert!(needs_onboarding(&db).await.unwrap(), "sem nenhuma linha, a instalação é nova");
+        let mut wrong = Vec::new();
+        for info in CATALOG.iter() {
+            let expected = info.core || (info.available && info.on_by_default);
+            if is_enabled(&db, info.module).await.unwrap() != expected {
+                wrong.push(format!("{}: esperado {expected}", info.id));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[tokio::test]
+    async fn the_catalog_lists_the_core_the_unavailable_and_the_dependencies() {
+        let db = memory_db().await;
+        let states = get_modules(&db).await.unwrap();
+        let ids: Vec<&str> = states.iter().map(|state| state.id).collect();
+        assert_eq!(ids, ["teses", "carteira", "financas", "importacao", "alertas", "wallet_viewer", "sync"]);
+        let find = |id: &str| states.iter().find(|state| state.id == id).expect("módulo do catálogo");
+        assert!(find("teses").core && find("carteira").core);
+        assert!(!find("alertas").core);
+        assert!(!find("sync").available && !find("sync").enabled);
+        assert_eq!(find("importacao").requires, ["carteira", "financas"]);
+    }
+
+    // ------------------------------------------------------------------ migration
+
+    #[tokio::test]
+    async fn the_migration_keeps_every_module_on_for_an_install_that_already_has_workspaces() {
+        let db = db_before_the_modules_migration().await;
+        workspace(&db, "Pessoal").await;
+        workspace(&db, "Empresa").await;
+        db.execute_unprepared("INSERT INTO wallet_viewer_settings (enabled, updated_at) VALUES (1, '2026-12-01T00:00:00Z')")
+            .await
+            .unwrap();
+        Migrator::up(&db, None).await.unwrap();
+        assert!(!needs_onboarding(&db).await.unwrap(), "quem já usa o app não vê o onboarding");
+        let states = get_modules(&db).await.unwrap();
+        assert_eq!(
+            enabled_ids(&states),
+            ["teses", "carteira", "financas", "importacao", "alertas", "wallet_viewer"],
+            "o wallet viewer estava ligado e continua"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_migration_leaves_the_wallet_viewer_off_when_it_was_never_turned_on() {
+        let db = db_before_the_modules_migration().await;
+        workspace(&db, "Pessoal").await;
+        Migrator::up(&db, None).await.unwrap();
+        let states = get_modules(&db).await.unwrap();
+        assert_eq!(enabled_ids(&states), ["teses", "carteira", "financas", "importacao", "alertas"]);
+    }
+
+    #[tokio::test]
+    async fn the_migration_seeds_nothing_on_a_fresh_install() {
+        let db = db_before_the_modules_migration().await;
+        Migrator::up(&db, None).await.unwrap();
+        assert!(needs_onboarding(&db).await.unwrap(), "sem workspace, a instalação é nova");
+    }
+
+    // ------------------------------------------------------------------ onboarding
+
+    #[tokio::test]
+    async fn choosing_import_in_the_onboarding_also_turns_on_finances() {
+        let db = memory_db().await;
+        let states = onboard(&db, &[Module::Importacao]).await.unwrap();
+        assert_eq!(enabled_ids(&states), ["teses", "carteira", "financas", "importacao"]);
+        assert!(!needs_onboarding(&db).await.unwrap(), "depois do onboarding a instalação não é mais nova");
+        assert_eq!(get_modules(&db).await.unwrap(), states);
+    }
+
+    #[tokio::test]
+    async fn an_empty_choice_keeps_only_the_core() {
+        let db = memory_db().await;
+        let states = onboard(&db, &[]).await.unwrap();
+        assert_eq!(enabled_ids(&states), ["teses", "carteira"]);
+        assert!(!is_enabled(&db, Module::Alertas).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_module_is_refused_and_nothing_is_saved() {
+        let db = memory_db().await;
+        assert_eq!(
+            refusal(onboard(&db, &[Module::Sync]).await),
+            Some("module 'sync' is not available yet".to_string())
+        );
+        assert!(needs_onboarding(&db).await.unwrap(), "a recusa não grava nada");
+        assert_eq!(
+            refusal(set_enabled(&db, Module::Sync, true).await),
+            Some("module 'sync' is not available yet".to_string())
+        );
+    }
+
+    // ------------------------------------------------------------------ Configurações → Módulos
+
+    #[tokio::test]
+    async fn the_core_cannot_be_turned_off() {
+        let db = memory_db().await;
+        onboard(&db, &[]).await.unwrap();
+        assert_eq!(
+            refusal(set_enabled(&db, Module::Teses, false).await),
+            Some("module 'teses' is part of the core and cannot be turned off".to_string())
+        );
+        assert!(is_enabled(&db, Module::Teses).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn finances_cannot_be_turned_off_while_import_depends_on_it() {
+        let db = memory_db().await;
+        onboard(&db, &[Module::Importacao]).await.unwrap();
+        assert_eq!(
+            refusal(set_enabled(&db, Module::Financas, false).await),
+            Some("module 'financas' is required by 'importacao'; turn that off first".to_string())
+        );
+        assert!(is_enabled(&db, Module::Financas).await.unwrap(), "a recusa não mudou nada");
+    }
+
+    #[tokio::test]
+    async fn turning_off_the_dependent_first_lets_finances_go() {
+        let db = memory_db().await;
+        onboard(&db, &[Module::Importacao]).await.unwrap();
+        set_enabled(&db, Module::Importacao, false).await.unwrap();
+        let states = set_enabled(&db, Module::Financas, false).await.unwrap();
+        assert_eq!(enabled_ids(&states), ["teses", "carteira"]);
+    }
+
+    #[tokio::test]
+    async fn turning_import_on_later_also_turns_on_finances() {
+        let db = memory_db().await;
+        onboard(&db, &[]).await.unwrap();
+        let states = set_enabled(&db, Module::Importacao, true).await.unwrap();
+        assert_eq!(enabled_ids(&states), ["teses", "carteira", "financas", "importacao"]);
+    }
+
+    #[tokio::test]
+    async fn changing_one_module_on_a_fresh_install_writes_the_whole_set() {
+        let db = memory_db().await;
+        let states = set_enabled(&db, Module::Alertas, false).await.unwrap();
+        assert_eq!(enabled_ids(&states), ["teses", "carteira", "financas", "importacao"]);
+        assert!(!needs_onboarding(&db).await.unwrap(), "as linhas entram todas juntas, nunca só uma");
+        assert!(!is_enabled(&db, Module::WalletViewer).await.unwrap(), "o padrão do wallet viewer é desligado");
+    }
+}

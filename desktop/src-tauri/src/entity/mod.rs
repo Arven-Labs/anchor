@@ -4,6 +4,7 @@ pub mod prelude;
 
 pub mod alert_event;
 pub mod alert_rule;
+pub mod app_modules;
 pub mod asset_attachments;
 pub mod asset_favorites;
 pub mod asset_valuations;
