@@ -61,7 +61,8 @@ pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
     Ok(())
 }
 
-async fn has_table(db: &DatabaseConnection, name: &str) -> Result<bool, DbErr> {
+/// `name` é sempre uma constante do código (entra no SQL por `format!`, sem parâmetro vinculado).
+pub(crate) async fn has_table(db: &DatabaseConnection, name: &'static str) -> Result<bool, DbErr> {
     let row = db
         .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,

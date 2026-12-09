@@ -235,16 +235,22 @@ pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool)
 /// Quem já usava o app antes dos módulos: tudo ligado e sem onboarding. O wallet viewer mantém o que
 /// tinha na tabela antiga (`wallet_viewer_settings`; sem linha, desligado). Chamado só por
 /// `db::migrate`, no run em que a tabela `app_modules` nasce num banco que já tinha dados.
+/// Lê a tabela antiga só se ela ainda existir: uma migration futura que a renomeie ou apague não
+/// pode impedir o app de abrir (ausente = wallet viewer desligado).
 pub async fn seed_existing_install(db: &DatabaseConnection) -> Result<(), AppError> {
-    let row = db
-        .query_one_raw(Statement::from_string(
-            DbBackend::Sqlite,
-            "SELECT COUNT(*) AS n FROM wallet_viewer_settings WHERE enabled = 1".to_owned(),
-        ))
-        .await?;
-    let wallet_was_on = match row {
-        Some(row) => row.try_get::<i64>("", "n")? > 0,
-        None => false,
+    let wallet_was_on = if crate::db::has_table(db, "wallet_viewer_settings").await? {
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT COUNT(*) AS n FROM wallet_viewer_settings WHERE enabled = 1".to_owned(),
+            ))
+            .await?;
+        match row {
+            Some(row) => row.try_get::<i64>("", "n")? > 0,
+            None => false,
+        }
+    } else {
+        false
     };
     let wanted: Vec<Module> = CATALOG
         .iter()
@@ -343,6 +349,17 @@ mod tests {
         let db = db_before_the_modules_migration().await;
         workspace(&db, "Pessoal").await;
         crate::db::migrate(&db).await.unwrap();
+        let states = get_modules(&db).await.unwrap();
+        assert_eq!(enabled_ids(&states), ["teses", "carteira", "financas", "importacao", "alertas"]);
+    }
+
+    #[tokio::test]
+    async fn updating_does_not_depend_on_the_old_wallet_table_still_existing() {
+        let db = db_before_the_modules_migration().await;
+        workspace(&db, "Pessoal").await;
+        db.execute_unprepared("DROP TABLE wallet_viewer_settings").await.unwrap();
+        let result = crate::db::migrate(&db).await;
+        assert!(result.is_ok(), "{result:?}");
         let states = get_modules(&db).await.unwrap();
         assert_eq!(enabled_ids(&states), ["teses", "carteira", "financas", "importacao", "alertas"]);
     }
