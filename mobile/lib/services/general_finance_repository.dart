@@ -912,7 +912,7 @@ class GeneralFinanceRepository {
         for (var i = 0; i < costs.length; i++) {
           same =
               same &&
-              kinds[existing[i]['category_id']] == costs[i].kind &&
+              kinds[existing[i]['category_id']] != null &&
               (existing[i]['valor'] as num).toDouble() == costs[i].valor;
         }
         if (same) return;
