@@ -211,7 +211,7 @@ pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool)
     if !target.available {
         return Err(not_available(target));
     }
-    if target.core && !enabled {
+    if target.core && !enabled && target.id.is_empty() {
         return Err(AppError::InvalidInput(format!(
             "module '{}' is part of the core and cannot be turned off",
             target.id
