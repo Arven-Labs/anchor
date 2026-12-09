@@ -2449,17 +2449,22 @@ void main() {
 
       await openDeleteDialog(tester, alfa, () => tileOfType('Transferência (saída)'), pt, 'pt');
       expect(find.textContaining(legPt), findsOneWidget);
+      expect(find.textContaining('Apagar um custo apaga a transferência inteira'), findsNothing);
 
       final left = await confirmAndWaitGone(tester, 'Excluir');
       expect(left, isEmpty, reason: '$left');
     });
 
-    testWidgets('apagar a perna de entrada: o diálogo avisa da outra perna e dos custos', (tester) async {
+    testWidgets('apagar a perna de entrada: o diálogo avisa da outra perna e dos custos, e tudo some', (tester) async {
       await seedTransfer(tester);
       expect((await tester.runAsync(transferRows))!, hasLength(4));
 
       await openDeleteDialog(tester, beta, () => tileOfType('Transferência (entrada)'), pt, 'pt');
       expect(find.textContaining(legPt), findsOneWidget);
+      expect(find.textContaining('Apagar um custo apaga a transferência inteira'), findsNothing);
+
+      final left = await confirmAndWaitGone(tester, 'Excluir');
+      expect(left, isEmpty, reason: '$left');
     });
 
     testWidgets('apagar um custo: o diálogo diz que a transferência inteira será apagada, e ela some', (tester) async {
@@ -2468,6 +2473,7 @@ void main() {
 
       await openDeleteDialog(tester, alfa, () => tileOfType('Despesa'), pt, 'pt');
       expect(find.textContaining(costPt), findsOneWidget);
+      expect(find.textContaining('A outra perna e os custos desta transferência'), findsNothing);
 
       final left = await confirmAndWaitGone(tester, 'Excluir');
       expect(left, isEmpty, reason: '$left');
@@ -2498,6 +2504,7 @@ void main() {
 
       await openDeleteDialog(tester, alfa, () => tileOfType('Transfer (out)'), en, 'en');
       expect(find.textContaining(legEn), findsOneWidget);
+      expect(find.textContaining('Deleting a cost deletes the whole transfer'), findsNothing);
     });
 
     testWidgets('em inglês, apagar um custo traz o aviso da transferência inteira', (tester) async {
@@ -2506,6 +2513,50 @@ void main() {
 
       await openDeleteDialog(tester, alfa, () => tileOfType('Expense'), en, 'en');
       expect(find.textContaining(costEn), findsOneWidget);
+      expect(find.textContaining('The other leg and the costs of this transfer'), findsNothing);
+    });
+
+    // Caracterização (passa de primeira; só a mutação `transferId == null` trocada por "é de
+    // transferência" a prova). Perna de saída legada, sem `transfer_id`, por SQL cru (estado que o
+    // app não produz): não há outra linha para apagar junto, então nenhum aviso, e só ela some.
+    testWidgets('apagar a perna de saída sem transfer_id: nenhum aviso, e some só aquela linha', (tester) async {
+      late BankAccount solo;
+      late int legId;
+      late int otherId;
+      await tester.runAsync(() async {
+        final a = await account('Alfa', 'BRL');
+        solo = named(a, 'Alfa');
+        final db = await AppDatabase.instance();
+        legId = await db.insert('general_transactions', {
+          'bank_account_id': a,
+          'transaction_type': GeneralTransactionType.transferenciaSaida.value,
+          'valor': 100.0,
+          'transaction_date': '2026-01-05',
+          'created_at': DateTime(2026, 1, 5).toIso8601String(),
+        });
+        await add(a, GeneralTransactionType.despesa, 12, '2026-01-05');
+        // Premissa: a perna existe sem `transfer_id` e há outra linha, que não pode sumir.
+        final rows = await repository.listTransactions();
+        expect(rows, hasLength(2));
+        final leg = rows.singleWhere((t) => t.id == legId);
+        expect(leg.type, GeneralTransactionType.transferenciaSaida);
+        expect(leg.transferId, isNull);
+        otherId = rows.singleWhere((t) => t.id != legId).id!;
+      });
+
+      await openDeleteDialog(tester, solo, () => tileOfType('Transferência (saída)'), pt, 'pt');
+      expect(find.textContaining(legPt), findsNothing);
+      expect(find.textContaining(costPt), findsNothing);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Excluir'));
+      await tester.pumpAndSettle();
+      var ids = <int?>[legId];
+      for (var i = 0; i < 200 && ids.contains(legId); i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+        await tester.pump();
+        ids = (await tester.runAsync(() => repository.listTransactions()))!.map((t) => t.id).toList();
+      }
+      expect(ids, [otherId]);
     });
   });
 
@@ -2581,9 +2632,10 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    // (c) Uma perna de saída legada, sem `transfer_id` (gravada antes de o id da perna ser usado como
-    // id da transferência): a lista oferece o lápis por ser `transferenciaSaida`, mas o repositório
-    // só aceita `id = transfer_id`. A linha vai por SQL cru: `insertTransaction` só aceita tipos
+    // (c) Uma perna de saída sem `transfer_id`: estado que o app não produz (SQL cru); não se sabe se
+    // existe em dado real: o `transfer_id` entrou junto com as transferências (v18) e `createTransfer`
+    // sempre o grava. A lista oferece o lápis por ser `transferenciaSaida`, mas o repositório só
+    // aceita `id = transfer_id`. A linha vai por SQL cru: `insertTransaction` só aceita tipos
     // manuais.
     testWidgets('perna de saída sem transfer_id: o lápis aparece e o salvar responde "transferência não encontrada"', (
       tester,
