@@ -257,7 +257,7 @@ class _FinancasTransactionsScreenState
     );
     if (unrecognized) {
       messenger.showSnackBar(
-        SnackBar(content: Text(financeErrorText(l, FinanceStateError(FinanceErrorCode.transferCostNotRecognized)))),
+        SnackBar(content: Text(financeErrorText(l, FinanceStateError(FinanceErrorCode.transferNotFound)))),
       );
       return;
     }
