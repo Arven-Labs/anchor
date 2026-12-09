@@ -836,10 +836,6 @@ class AppLocalizationsPt extends AppLocalizations {
       'A outra perna e os custos desta transferência também serão apagados.';
 
   @override
-  String get txDeleteTransferCost =>
-      'Apagar um custo apaga a transferência inteira: as duas pernas e todos os custos.';
-
-  @override
   String get txEditCosts => 'Editar custos';
 
   @override

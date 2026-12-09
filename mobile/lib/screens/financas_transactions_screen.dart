@@ -196,15 +196,15 @@ class _FinancasTransactionsScreenState
     await _load();
   }
 
+  /// Custo de transferência: despesa com `transfer_id` (ADR 0008).
+  static bool _isTransferCost(GeneralTransaction tx) =>
+      tx.transferId != null && tx.type == GeneralTransactionType.despesa;
+
   Future<void> _delete(GeneralTransaction tx) async {
     final l = AppLocalizations.of(context);
-    // `deleteTransaction` apaga todas as linhas com o `transfer_id`: apagar um custo leva a
-    // transferência inteira, e apagar uma perna leva a outra perna e os custos.
-    final transferWarning = tx.transferId == null
-        ? ''
-        : tx.type == GeneralTransactionType.despesa
-        ? '\n${l.txDeleteTransferCost}'
-        : '\n${l.txDeleteTransferLeg}';
+    // `deleteTransaction` apaga todas as linhas com o `transfer_id`: apagar uma perna leva a outra
+    // perna e os custos. A linha de custo não tem o botão (ver `_isTransferCost`).
+    final transferWarning = tx.transferId == null ? '' : '\n${l.txDeleteTransferLeg}';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -454,10 +454,13 @@ class _FinancasTransactionsScreenState
                                               icon: const Icon(Icons.edit_outlined),
                                               onPressed: () => _editCosts(tx),
                                             ),
-                                          IconButton(
-                                            icon: const Icon(Icons.delete_outline),
-                                            onPressed: () => _delete(tx),
-                                          ),
+                                          // Apagar um custo apagaria a transferência inteira: os
+                                          // custos se mexem pelo lápis da perna de saída.
+                                          if (!_isTransferCost(tx))
+                                            IconButton(
+                                              icon: const Icon(Icons.delete_outline),
+                                              onPressed: () => _delete(tx),
+                                            ),
                                         ],
                                       ),
                               ),

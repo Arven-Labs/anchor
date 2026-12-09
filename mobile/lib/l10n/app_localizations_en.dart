@@ -837,10 +837,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'The other leg and the costs of this transfer will also be deleted.';
 
   @override
-  String get txDeleteTransferCost =>
-      'Deleting a cost deletes the whole transfer: both legs and all costs.';
-
-  @override
   String get txEditCosts => 'Edit costs';
 
   @override
