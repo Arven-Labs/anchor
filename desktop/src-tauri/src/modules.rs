@@ -118,7 +118,7 @@ fn effective(info: &ModuleInfo, stored: &HashMap<String, bool>) -> bool {
     if !info.available {
         return false;
     }
-    stored.get(info.id).copied().unwrap_or(info.on_by_default)
+    stored.get(info.id).copied().unwrap_or(false)
 }
 
 async fn read_stored(db: &DatabaseConnection) -> Result<HashMap<String, bool>, AppError> {
