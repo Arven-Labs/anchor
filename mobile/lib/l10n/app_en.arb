@@ -1156,7 +1156,7 @@
   "finErrAttachmentFileNotFound": "The file to attach was not found",
   "finErrAttachmentFileRemovalFailed": "An attachment file could not be removed from the device. The thesis was not deleted; try again.",
   "finErrTransferNotFound": "Transfer not found",
-  "finErrTransferCostNotRecognized": "A cost of this transfer is not in the Taxes or Fees category (it may have been renamed or deleted), so its costs can't be edited. If the category was renamed, rename it back to Taxes or Fees. If it was deleted, delete the transfer and create it again.",
+  "finErrTransferCostNotRecognized": "A cost of this transfer is not in the Taxes or Fees category (it may have been renamed or deleted), so its costs can't be edited. If the category was renamed, rename it back to Taxes or Fees. If it was deleted, delete the transfer and create another.",
   "portfolioTheses": "Theses",
   "portfolioMore": "More",
   "thesesTitle": "Theses",
