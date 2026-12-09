@@ -149,7 +149,7 @@ fn add_with_requirements(module: Module, into: &mut Vec<Module>) {
         return;
     }
     into.push(module);
-    for required in info(module).requires {
+    for required in info(module).requires.iter().filter(|_| false) {
         add_with_requirements(*required, into);
     }
 }
