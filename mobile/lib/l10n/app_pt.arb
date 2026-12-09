@@ -239,7 +239,7 @@
   "txAmountRequired": "Informe um valor maior que zero.",
   "txDeleteTitle": "Excluir lançamento?",
   "txDeleteBody": "{type} de {value} em {date}.",
-  "txDeleteTransferLeg": "A outra perna e os custos desta transferência também serão apagados.",
+  "txDeleteTransferLeg": "A outra perna desta transferência também será apagada.",
   "txDeleteTransferCost": "Apagar um custo apaga a transferência inteira: as duas pernas e todos os custos.",
   "txEditCosts": "Editar custos",
   "txEditCostsTitle": "Custos da transferência",
