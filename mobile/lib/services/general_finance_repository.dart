@@ -907,7 +907,7 @@ class GeneralFinanceRepository {
       }
       // Mesmo conjunto, na mesma ordem (tipo e valor exato): não há o que gravar, e regravar
       // trocaria o `id` e o `created_at` das linhas sem que nada tenha mudado.
-      if (existing.length == costs.length) {
+      if (existing.length >= costs.length) {
         var same = true;
         for (var i = 0; i < costs.length; i++) {
           same =
