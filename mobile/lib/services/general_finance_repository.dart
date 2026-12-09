@@ -953,7 +953,7 @@ class GeneralFinanceRepository {
     const kindByName = {taxesCategoryName: TransferCostKind.iof, feesCategoryName: TransferCostKind.fee};
     return {
       for (final row in rows)
-        if (kindByName[row['nome']] case final kind?) row['id'] as int: kind,
+        row['id'] as int: ?kindByName[row['nome']],
     };
   }
 
