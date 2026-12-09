@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../domain/finance_error.dart';
 import '../domain/general_finance.dart';
 import '../domain/generated_tx_info.dart';
 import '../domain/money_format.dart';
@@ -236,8 +237,10 @@ class _FinancasTransactionsScreenState
   /// Edita os custos de uma transferência (ADR 0008): o diálogo abre com os custos que ela já tem
   /// e o salvar substitui o conjunto inteiro; remover todos os custos grava a lista vazia. As
   /// pernas não se editam. [out] é a perna de saída, na conta de origem, onde os custos também
-  /// estão. O tipo vem do nome da categoria (Fees é tarifa, o resto aparece como IOF): um custo
-  /// fora de Taxes e Fees é recusado no salvar, com a frase do erro.
+  /// estão. O tipo vem do nome da categoria (Fees é tarifa, Taxes é IOF): se algum custo está fora
+  /// de Taxes e Fees (categoria renomeada ou apagada), o diálogo nem abre e a frase do erro sai na
+  /// hora. Com a lista de categorias desta tela velha, o diálogo abre e a recusa vem no salvar,
+  /// do repositório.
   Future<void> _editCosts(GeneralTransaction out) async {
     final l = AppLocalizations.of(context);
     final messenger = ScaffoldMessenger.of(context);
@@ -245,6 +248,19 @@ class _FinancasTransactionsScreenState
       for (final t in _transactions)
         if (t.transferId == out.id && t.type == GeneralTransactionType.despesa) t,
     ]..sort((a, b) => a.id!.compareTo(b.id!));
+    // A recusa do repositório (`updateTransferCosts`) só vem no salvar; aqui ela vem antes de abrir,
+    // com a mesma frase. O repositório continua a autoridade (a lista desta tela pode estar velha).
+    final unrecognized = current.any(
+      (t) =>
+          _categoryName(t.categoryId) != GeneralFinanceRepository.taxesCategoryName &&
+          _categoryName(t.categoryId) != GeneralFinanceRepository.feesCategoryName,
+    );
+    if (unrecognized) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(financeErrorText(l, FinanceStateError(FinanceErrorCode.transferCostNotRecognized)))),
+      );
+      return;
+    }
     final kinds = [
       for (final t in current)
         _categoryName(t.categoryId) == GeneralFinanceRepository.feesCategoryName
