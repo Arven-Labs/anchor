@@ -200,7 +200,7 @@ class _FinancasTransactionsScreenState
     final l = AppLocalizations.of(context);
     // `deleteTransaction` apaga todas as linhas com o `transfer_id`: apagar um custo leva a
     // transferência inteira, e apagar uma perna leva a outra perna e os custos.
-    final transferWarning = tx.transferId == null
+    final transferWarning = tx.id == null
         ? ''
         : tx.type == GeneralTransactionType.despesa
         ? '\n${l.txDeleteTransferCost}'
