@@ -51,7 +51,7 @@ String _financeCodeText(AppLocalizations l, FinanceErrorCode code, Map<String, S
       FinanceErrorCode.thesisNotFound => l.finErrThesisNotFound,
       FinanceErrorCode.attachmentFileNotFound => l.finErrAttachmentFileNotFound,
       FinanceErrorCode.attachmentFileRemovalFailed => l.finErrAttachmentFileRemovalFailed,
-      FinanceErrorCode.transferNotFound => l.finErrTransferNotFound,
+      FinanceErrorCode.transferNotFound => l.finErrTransferCostNotRecognized,
       FinanceErrorCode.transferCostNotRecognized => l.finErrTransferCostNotRecognized,
     };
 
