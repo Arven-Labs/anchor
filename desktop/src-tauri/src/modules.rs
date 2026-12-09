@@ -159,7 +159,7 @@ async fn write_all(db: &DatabaseConnection, enabled: &[Module]) -> Result<(), Ap
     let txn = db.begin().await?;
     app_modules::Entity::delete_many().exec(&txn).await?;
     let now = chrono::Utc::now().to_rfc3339();
-    for info in CATALOG.iter().filter(|info| is_stored(info)) {
+    for info in CATALOG.iter().filter(|info| is_stored(info) && enabled.contains(&info.module)) {
         app_modules::ActiveModel {
             module: Set(info.id.to_string()),
             enabled: Set(enabled.contains(&info.module)),
