@@ -198,7 +198,7 @@ class _FinancasTransactionsScreenState
 
   /// Custo de transferência: despesa com `transfer_id` (ADR 0008).
   static bool _isTransferCost(GeneralTransaction tx) =>
-      tx.transferId != null && tx.type == GeneralTransactionType.despesa;
+      tx.transferId != null;
 
   Future<void> _delete(GeneralTransaction tx) async {
     final l = AppLocalizations.of(context);
