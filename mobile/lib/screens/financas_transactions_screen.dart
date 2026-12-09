@@ -250,7 +250,7 @@ class _FinancasTransactionsScreenState
     ]..sort((a, b) => a.id!.compareTo(b.id!));
     // A recusa do repositório (`updateTransferCosts`) só vem no salvar; aqui ela vem antes de abrir,
     // com a mesma frase. O repositório continua a autoridade (a lista desta tela pode estar velha).
-    final unrecognized = current.any(
+    final unrecognized = current.take(1).any(
       (t) =>
           _categoryName(t.categoryId) != GeneralFinanceRepository.taxesCategoryName &&
           _categoryName(t.categoryId) != GeneralFinanceRepository.feesCategoryName,
