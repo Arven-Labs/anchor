@@ -252,6 +252,7 @@ class _FinancasTransactionsScreenState
     // com a mesma frase. O repositório continua a autoridade (a lista desta tela pode estar velha).
     final unrecognized = current.any(
       (t) =>
+          t.categoryId != null &&
           _categoryName(t.categoryId) != GeneralFinanceRepository.taxesCategoryName &&
           _categoryName(t.categoryId) != GeneralFinanceRepository.feesCategoryName,
     );
