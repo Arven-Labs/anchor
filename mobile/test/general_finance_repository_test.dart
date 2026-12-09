@@ -744,8 +744,9 @@ void main() {
         expect(await snapshot(), before);
       });
 
-      // Os três testes abaixo são de caracterização (passam sobre o código da correção): fixam que
-      // a comparação é igualdade exata de valor, vale em toda posição e exige a mesma quantidade.
+      // Os quatro testes abaixo são de caracterização (passam sobre o código da correção): fixam que
+      // a comparação é igualdade exata de valor (sem tolerância, nem de um centavo), vale em toda
+      // posição e exige a mesma quantidade.
       test('reduzir o valor de um custo do mesmo tipo regrava: o valor menor fica gravado', () async {
         final id = await transferWith([const TransferCost(TransferCostKind.iof, 12.5)]);
         final costsBefore = await costTable(id);
@@ -757,6 +758,20 @@ void main() {
         final costsAfter = await costTable(id);
         expect(costsAfter, hasLength(1));
         expect(costsAfter.single['valor'], 5.0);
+        expect(idsOf(costsAfter).intersection(idsOf(costsBefore)), isEmpty);
+      });
+
+      test('mudar o valor por um centavo regrava: 1.96 fica gravado e os ids são novos', () async {
+        final id = await transferWith([const TransferCost(TransferCostKind.iof, 1.95)]);
+        final costsBefore = await costTable(id);
+        expect(costsBefore, hasLength(1));
+        expect(costsBefore.single['valor'], 1.95);
+
+        await repository.updateTransferCosts(id, [const TransferCost(TransferCostKind.iof, 1.96)], now: editedAt);
+
+        final costsAfter = await costTable(id);
+        expect(costsAfter, hasLength(1));
+        expect(costsAfter.single['valor'], 1.96);
         expect(idsOf(costsAfter).intersection(idsOf(costsBefore)), isEmpty);
       });
 

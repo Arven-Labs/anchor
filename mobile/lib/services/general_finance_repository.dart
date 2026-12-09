@@ -867,8 +867,11 @@ class GeneralFinanceRepository {
   ///
   /// A comparação olha SÓ tipo e valor, na ordem do `id`. Conta, data e nota das linhas existentes
   /// NÃO são comparadas nem normalizadas quando nada muda (antes, regravar as reescrevia a partir
-  /// da perna de saída). No mobile nada produz essas divergências (só `createTransfer` e este
-  /// método gravam custos), mas um dado vindo de fora não é normalizado se nada mudou.
+  /// da perna de saída). Nada na UI do mobile produz essas divergências: em `general_finance_repository.dart`
+  /// só `createTransfer` e este método gravam `transfer_id` de um custo, e o único
+  /// `GeneralTransaction(...)` montado em `lib/screens` (`financas_transactions_screen.dart`, passado
+  /// a `insertTransaction`) não leva `transferId`. Um dado vindo de fora não é normalizado se nada
+  /// mudou.
   ///
   /// Não há escrita parcial: a ordem é validar, recusar, comparar, apagar, gravar, e tudo roda num
   /// `db.transaction`, cujo rollback desfaz o que já tinha sido escrito se algo lançar no meio
