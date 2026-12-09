@@ -744,6 +744,59 @@ void main() {
         expect(await snapshot(), before);
       });
 
+      // Os três testes abaixo são de caracterização (passam sobre o código da correção): fixam que
+      // a comparação é igualdade exata de valor, vale em toda posição e exige a mesma quantidade.
+      test('reduzir o valor de um custo do mesmo tipo regrava: o valor menor fica gravado', () async {
+        final id = await transferWith([const TransferCost(TransferCostKind.iof, 12.5)]);
+        final costsBefore = await costTable(id);
+        expect(costsBefore, hasLength(1));
+        expect(costsBefore.single['valor'], 12.5);
+
+        await repository.updateTransferCosts(id, [const TransferCost(TransferCostKind.iof, 5)], now: editedAt);
+
+        final costsAfter = await costTable(id);
+        expect(costsAfter, hasLength(1));
+        expect(costsAfter.single['valor'], 5.0);
+        expect(idsOf(costsAfter).intersection(idsOf(costsBefore)), isEmpty);
+      });
+
+      test('mudar só o valor da 2ª linha regrava: o valor novo fica gravado', () async {
+        final id = await transferWith([
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.fee, 7),
+        ]);
+        final costsBefore = await costTable(id);
+        expect(costsBefore, hasLength(2));
+        expect([for (final row in costsBefore) row['valor']], [1.95, 7.0]);
+
+        await repository.updateTransferCosts(id, [
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.fee, 8),
+        ], now: editedAt);
+
+        final costsAfter = await costTable(id);
+        expect(costsAfter, hasLength(2));
+        expect([for (final row in costsAfter) row['valor']], [1.95, 8.0]);
+        expect(idsOf(costsAfter).intersection(idsOf(costsBefore)), isEmpty);
+      });
+
+      test('remover a última linha com o prefixo igual regrava: fica 1 linha e os ids são novos', () async {
+        final id = await transferWith([
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.fee, 7),
+        ]);
+        final costsBefore = await costTable(id);
+        expect(costsBefore, hasLength(2));
+        expect([for (final row in costsBefore) row['valor']], [1.95, 7.0]);
+
+        await repository.updateTransferCosts(id, [const TransferCost(TransferCostKind.iof, 1.95)], now: editedAt);
+
+        final costsAfter = await costTable(id);
+        expect(costsAfter, hasLength(1));
+        expect(costsAfter.single['valor'], 1.95);
+        expect(idsOf(costsAfter).intersection(idsOf(costsBefore)), isEmpty);
+      });
+
       // A comparação é por ordem de `id`: o diálogo devolve os custos na ordem em que foram gravados,
       // então a mesma lista em outra ordem conta como mudança e regrava.
       test('o mesmo conjunto em outra ordem regrava: os ids são novos e a ordem nova fica gravada', () async {
