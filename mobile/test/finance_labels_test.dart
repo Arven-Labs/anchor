@@ -71,6 +71,14 @@ void main() {
         t(FinanceErrorCode.transferSameCurrencyAmountsDiffer),
         'Contas na mesma moeda recebem exatamente o que saiu',
       );
+      // P25 (d): textos copiados do `app_pt.arb`.
+      expect(t(FinanceErrorCode.transferNotFound), 'Transferência não encontrada');
+      expect(
+        t(FinanceErrorCode.transferCostNotRecognized),
+        'Um custo desta transferência não está na categoria Taxes nem Fees (ela pode ter sido renomeada ou apagada), '
+        'então os custos não podem ser editados. Se a categoria foi renomeada, renomeie-a de volta para Taxes ou Fees. '
+        'Se foi apagada, apague a transferência e crie de novo.',
+      );
     });
 
     test('en: tradução fixada', () {
@@ -100,6 +108,14 @@ void main() {
       expect(
         t(FinanceErrorCode.transferSameCurrencyAmountsDiffer),
         'Accounts in the same currency receive exactly what left',
+      );
+      // P25 (d): textos copiados do `app_en.arb`.
+      expect(t(FinanceErrorCode.transferNotFound), 'Transfer not found');
+      expect(
+        t(FinanceErrorCode.transferCostNotRecognized),
+        'A cost of this transfer is not in the Taxes or Fees category (it may have been renamed or deleted), '
+        "so its costs can't be edited. If the category was renamed, rename it back to Taxes or Fees. "
+        'If it was deleted, delete the transfer and create it again.',
       );
     });
 
