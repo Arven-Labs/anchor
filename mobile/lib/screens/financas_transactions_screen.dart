@@ -447,7 +447,7 @@ class _FinancasTransactionsScreenState
                                         children: [
                                           // Só a perna de saída: os custos estão na conta de origem
                                           // e o id da transferência é o dela (ADR 0008).
-                                          if (tx.type == GeneralTransactionType.transferenciaSaida)
+                                          if (tx.type == GeneralTransactionType.transferenciaSaida && tx.transferId != null)
                                             IconButton(
                                               key: Key('financas-tx-edit-costs-${tx.id}'),
                                               tooltip: l.txEditCosts,
