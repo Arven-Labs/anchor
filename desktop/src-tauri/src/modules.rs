@@ -81,7 +81,7 @@ pub static CATALOG: [ModuleInfo; 7] = [
         core: false,
         available: true,
         on_by_default: false,
-        requires: &[],
+        requires: &[Module::Sync],
     },
     ModuleInfo {
         module: Module::Sync,
