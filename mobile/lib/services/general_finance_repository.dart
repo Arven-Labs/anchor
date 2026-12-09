@@ -860,9 +860,15 @@ class GeneralFinanceRepository {
   ///
   /// Se os custos novos são iguais aos gravados (mesma quantidade, e em cada posição, na ordem do
   /// `id`, o mesmo tipo e o mesmo valor exato), o método volta sem escrever: regravar trocaria o
-  /// `id` e o `created_at` das linhas sem nada ter mudado. A comparação vem DEPOIS da recusa acima,
-  /// então um conjunto igual com categoria renomeada continua recusado. Qualquer diferença (inclusive
-  /// só a ordem) regrava tudo; não há atualização linha a linha.
+  /// `id` e o `created_at` das linhas sem nada ter mudado. A recusa acima vem ANTES da comparação;
+  /// e, mesmo que não viesse, a comparação nunca daria igual com uma linha não reconhecida: o tipo
+  /// dela é `null` (`kinds[categoria]` sem chave) e `null` nunca é igual ao tipo de um custo novo.
+  /// Qualquer diferença (inclusive só a ordem) regrava tudo; não há atualização linha a linha.
+  ///
+  /// A comparação olha SÓ tipo e valor, na ordem do `id`. Conta, data e nota das linhas existentes
+  /// NÃO são comparadas nem normalizadas quando nada muda (antes, regravar as reescrevia a partir
+  /// da perna de saída). No mobile nada produz essas divergências (só `createTransfer` e este
+  /// método gravam custos), mas um dado vindo de fora não é normalizado se nada mudou.
   ///
   /// Não há escrita parcial: a ordem é validar, recusar, comparar, apagar, gravar, e tudo roda num
   /// `db.transaction`, cujo rollback desfaz o que já tinha sido escrito se algo lançar no meio
@@ -944,9 +950,10 @@ class GeneralFinanceRepository {
       where: 'nome IN (?, ?)',
       whereArgs: [taxesCategoryName, feesCategoryName],
     );
+    const kindByName = {taxesCategoryName: TransferCostKind.iof, feesCategoryName: TransferCostKind.fee};
     return {
       for (final row in rows)
-        row['id'] as int: row['nome'] == taxesCategoryName ? TransferCostKind.iof : TransferCostKind.fee,
+        if (kindByName[row['nome']] case final kind?) row['id'] as int: kind,
     };
   }
 
