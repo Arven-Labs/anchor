@@ -2371,4 +2371,141 @@ void main() {
       await expectRefusedWithoutDialog(tester, alfa);
     });
   });
+
+  // P25 (e): `deleteTransaction` apaga TODAS as linhas com o mesmo `transfer_id` (as duas pernas e
+  // todos os custos), inclusive quando quem se apaga é uma linha de custo. O diálogo de apagar tem de
+  // dizer isso, caso a caso; o texto vem do prompt da tarefa (literais, não dos getters).
+  group('apagar um lançamento de transferência na lista da conta', () {
+    BankAccount named(int id, String nome) =>
+        BankAccount(id: id, nome: nome, titular: 'Eu', currency: 'BRL', createdAt: DateTime(2026, 1, 1));
+
+    const legPt = 'A outra perna e os custos desta transferência também serão apagados.';
+    const legEn = 'The other leg and the costs of this transfer will also be deleted.';
+    const costPt = 'Apagar um custo apaga a transferência inteira: as duas pernas e todos os custos.';
+    const costEn = 'Deleting a cost deletes the whole transfer: both legs and all costs.';
+
+    late BankAccount alfa;
+    late BankAccount beta;
+    late int transferId;
+
+    // Uma transferência Alfa -> Beta com dois custos (tarifa e IOF): quatro linhas com o mesmo
+    // `transfer_id`, três delas na conta de origem.
+    Future<void> seedTransfer(WidgetTester tester) async {
+      await tester.runAsync(() async {
+        final a = await account('Alfa', 'BRL');
+        final b = await account('Beta', 'BRL');
+        alfa = named(a, 'Alfa');
+        beta = named(b, 'Beta');
+        transferId = await repository.createTransfer(
+          fromAccountId: a,
+          toAccountId: b,
+          valorSaida: 100,
+          valorEntrada: 100,
+          date: '2026-01-05',
+          costs: [const TransferCost(TransferCostKind.fee, 7), const TransferCost(TransferCostKind.iof, 1.95)],
+        );
+      });
+    }
+
+    Future<List<GeneralTransaction>> transferRows() async =>
+        (await repository.listTransactions()).where((t) => t.id == transferId || t.transferId == transferId).toList();
+
+    // O cartão da lista que mostra o tipo [typeName] (o tipo está no subtítulo do cartão).
+    Finder tileOfType(String typeName) =>
+        find.ancestor(of: find.textContaining(typeName), matching: find.byType(ListTile)).first;
+
+    // Abre a tela da conta e o diálogo de apagar da linha de [tile]; confere que o diálogo abriu.
+    Future<void> openDeleteDialog(
+      WidgetTester tester,
+      BankAccount screenAccount,
+      Finder Function() tile,
+      AppLocalizations l,
+      String locale,
+    ) async {
+      await tester.pumpWidget(localizedApp(FinancasTransactionsScreen(account: screenAccount), locale: locale));
+      await waitFor(tester, find.byKey(const Key('financas-account-balance')));
+      await tester.tap(find.descendant(of: tile(), matching: find.byIcon(Icons.delete_outline)));
+      await tester.pumpAndSettle();
+      expect(find.text(l.txDeleteTitle), findsOneWidget, reason: 'o diálogo de apagar não abriu');
+    }
+
+    // Confirma o diálogo e espera o SQLite (fora do relógio falso) terminar de apagar a transferência.
+    Future<List<GeneralTransaction>> confirmAndWaitGone(WidgetTester tester, String confirmLabel) async {
+      await tester.tap(find.widgetWithText(FilledButton, confirmLabel));
+      await tester.pumpAndSettle();
+      var left = (await tester.runAsync(transferRows))!;
+      for (var i = 0; i < 200 && left.isNotEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+        await tester.pump();
+        left = (await tester.runAsync(transferRows))!;
+      }
+      return left;
+    }
+
+    testWidgets('apagar a perna de saída: o diálogo avisa da outra perna e dos custos, e tudo some', (tester) async {
+      await seedTransfer(tester);
+      // Premissa: as quatro linhas existem e a perna de saída está na lista de Alfa.
+      expect((await tester.runAsync(transferRows))!, hasLength(4));
+
+      await openDeleteDialog(tester, alfa, () => tileOfType('Transferência (saída)'), pt, 'pt');
+      expect(find.textContaining(legPt), findsOneWidget);
+
+      final left = await confirmAndWaitGone(tester, 'Excluir');
+      expect(left, isEmpty, reason: '$left');
+    });
+
+    testWidgets('apagar a perna de entrada: o diálogo avisa da outra perna e dos custos', (tester) async {
+      await seedTransfer(tester);
+      expect((await tester.runAsync(transferRows))!, hasLength(4));
+
+      await openDeleteDialog(tester, beta, () => tileOfType('Transferência (entrada)'), pt, 'pt');
+      expect(find.textContaining(legPt), findsOneWidget);
+    });
+
+    testWidgets('apagar um custo: o diálogo diz que a transferência inteira será apagada, e ela some', (tester) async {
+      await seedTransfer(tester);
+      expect((await tester.runAsync(transferRows))!, hasLength(4));
+
+      await openDeleteDialog(tester, alfa, () => tileOfType('Despesa'), pt, 'pt');
+      expect(find.textContaining(costPt), findsOneWidget);
+
+      final left = await confirmAndWaitGone(tester, 'Excluir');
+      expect(left, isEmpty, reason: '$left');
+    });
+
+    testWidgets('apagar um lançamento sem transferência: o diálogo não traz nenhum dos dois avisos', (tester) async {
+      late BankAccount solo;
+      await tester.runAsync(() async {
+        final a = await account('Alfa', 'BRL');
+        solo = named(a, 'Alfa');
+        await add(a, GeneralTransactionType.despesa, 12, '2026-01-05');
+        // Premissa: a linha existe e não pertence a nenhuma transferência.
+        final rows = await repository.listTransactions();
+        expect(rows, hasLength(1));
+        expect(rows.single.transferId, isNull);
+      });
+
+      await openDeleteDialog(tester, solo, () => tileOfType('Despesa'), pt, 'pt');
+      expect(find.textContaining('Despesa de'), findsOneWidget, reason: 'o corpo do diálogo não apareceu');
+      expect(find.textContaining('transferência'), findsNothing);
+      expect(find.textContaining(legPt), findsNothing);
+      expect(find.textContaining(costPt), findsNothing);
+    });
+
+    testWidgets('em inglês, a perna de saída traz o aviso da outra perna e dos custos', (tester) async {
+      await seedTransfer(tester);
+      expect((await tester.runAsync(transferRows))!, hasLength(4));
+
+      await openDeleteDialog(tester, alfa, () => tileOfType('Transfer (out)'), en, 'en');
+      expect(find.textContaining(legEn), findsOneWidget);
+    });
+
+    testWidgets('em inglês, apagar um custo traz o aviso da transferência inteira', (tester) async {
+      await seedTransfer(tester);
+      expect((await tester.runAsync(transferRows))!, hasLength(4));
+
+      await openDeleteDialog(tester, alfa, () => tileOfType('Expense'), en, 'en');
+      expect(find.textContaining(costEn), findsOneWidget);
+    });
+  });
 }
