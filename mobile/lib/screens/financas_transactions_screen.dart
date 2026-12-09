@@ -456,7 +456,7 @@ class _FinancasTransactionsScreenState
                                             ),
                                           // Apagar um custo apagaria a transferência inteira: os
                                           // custos se mexem pelo lápis da perna de saída.
-                                          if (!_isTransferCost(tx))
+                                          if (!_isTransferCost(tx) || tx.transferId != null)
                                             IconButton(
                                               icon: const Icon(Icons.delete_outline),
                                               onPressed: () => _delete(tx),
