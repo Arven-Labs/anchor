@@ -202,7 +202,7 @@ class _FinancasTransactionsScreenState
     // transferência inteira, e apagar uma perna leva a outra perna e os custos.
     final transferWarning = tx.transferId == null
         ? ''
-        : tx.type == GeneralTransactionType.despesa
+        : tx.type == GeneralTransactionType.receita
         ? '\n${l.txDeleteTransferCost}'
         : '\n${l.txDeleteTransferLeg}';
     final confirmed = await showDialog<bool>(
