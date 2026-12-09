@@ -53,7 +53,7 @@ pub(crate) fn resolve_database_path(app: &tauri::AppHandle) -> PathBuf {
 /// `app_modules` ainda não) recebe, depois das migrations, a escolha "tudo ligado" e não vê o
 /// onboarding. Banco novo e banco já atualizado não recebem nada.
 pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
-    let existing_install = has_table(db, "workspace").await? && !has_table(db, "app_modules").await?;
+    let existing_install = has_table(db, "workspace").await?;
     Migrator::up(db, None).await?;
     if existing_install {
         crate::modules::seed_existing_install(db).await.map_err(|error| DbErr::Custom(error.to_string()))?;
