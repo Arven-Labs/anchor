@@ -833,7 +833,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get txDeleteTransferLeg =>
-      'A outra perna e os custos desta transferência também serão apagados.';
+      'A outra perna desta transferência também será apagada.';
 
   @override
   String get txDeleteTransferCost =>
