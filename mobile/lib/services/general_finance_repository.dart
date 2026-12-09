@@ -138,7 +138,7 @@ class GeneralFinanceRepository {
     if (tx.type != GeneralTransactionType.despesa) map['category_id'] = null;
     // Lançamento manual nunca é de transferência: com `transfer_id` ele viraria um custo falso, e
     // `deleteTransaction` apagaria tudo o que divide o id.
-    map['transfer_id'] = null;
+    map['transfer_id'] = tx.transferId;
     return db.insert('general_transactions', map);
   }
 
