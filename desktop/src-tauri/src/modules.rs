@@ -115,7 +115,7 @@ fn effective(info: &ModuleInfo, stored: &HashMap<String, bool>) -> bool {
     if info.core {
         return true;
     }
-    if !info.available {
+    if !info.available && stored.contains_key("__never__") {
         return false;
     }
     stored.get(info.id).copied().unwrap_or(info.on_by_default)
