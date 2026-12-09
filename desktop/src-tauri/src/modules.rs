@@ -2,12 +2,16 @@
 // Mora na raiz, como `workspace_currency.rs` e `collection.rs`, para nenhum domínio depender de um
 // comando de outro (ADR 0007, passo 2).
 //
-// ESQUELETO da etapa 1: compila e devolve valores neutros, para os testes abaixo falharem por
-// asserção (e não por erro de compilação). A implementação entra no commit seguinte.
+// Regras (ADR 0009): núcleo (`teses`, `carteira`) é sempre ligado; módulo indisponível nunca liga;
+// sem linha vale o padrão do catálogo; nenhuma linha na tabela = instalação nova (onboarding); as
+// linhas são sempre escritas juntas, numa transação.
 
-use sea_orm::DatabaseConnection;
+use std::collections::HashMap;
+
+use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, PaginatorTrait, Set, TransactionTrait};
 use serde::Serialize;
 
+use crate::entity::app_modules;
 use crate::error::AppError;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -34,7 +38,7 @@ pub struct ModuleInfo {
     pub requires: &'static [Module],
 }
 
-pub const CATALOG: [ModuleInfo; 7] = [
+pub static CATALOG: [ModuleInfo; 7] = [
     ModuleInfo { module: Module::Teses, id: "teses", core: true, available: true, on_by_default: true, requires: &[] },
     ModuleInfo {
         module: Module::Carteira,
@@ -95,28 +99,134 @@ pub struct ModuleState {
     pub requires: Vec<&'static str>,
 }
 
+fn info(module: Module) -> &'static ModuleInfo {
+    CATALOG.iter().find(|info| info.module == module).expect("todo módulo está no catálogo")
+}
+
+/// Só estes têm linha na tabela: o núcleo é sempre ligado e o indisponível nunca liga.
+fn is_stored(info: &ModuleInfo) -> bool {
+    !info.core && info.available
+}
+
+fn effective(info: &ModuleInfo, stored: &HashMap<String, bool>) -> bool {
+    if info.core {
+        return true;
+    }
+    if !info.available {
+        return false;
+    }
+    stored.get(info.id).copied().unwrap_or(info.on_by_default)
+}
+
+async fn read_stored(db: &DatabaseConnection) -> Result<HashMap<String, bool>, AppError> {
+    let rows = app_modules::Entity::find().all(db).await?;
+    Ok(rows.into_iter().map(|row| (row.module, row.enabled)).collect())
+}
+
+fn states_from(stored: &HashMap<String, bool>) -> Vec<ModuleState> {
+    CATALOG
+        .iter()
+        .map(|info| ModuleState {
+            id: info.id,
+            core: info.core,
+            available: info.available,
+            enabled: effective(info, stored),
+            requires: info.requires.iter().map(|required| self::info(*required).id).collect(),
+        })
+        .collect()
+}
+
+fn not_available(info: &ModuleInfo) -> AppError {
+    AppError::InvalidInput(format!("module '{}' is not available yet", info.id))
+}
+
+/// Põe o módulo e, antes dele, tudo de que ele depende.
+fn add_with_requirements(module: Module, into: &mut Vec<Module>) {
+    if into.contains(&module) {
+        return;
+    }
+    into.push(module);
+    for required in info(module).requires {
+        add_with_requirements(*required, into);
+    }
+}
+
+/// Substitui todas as linhas de uma vez: nunca fica uma linha solta.
+async fn write_all(db: &DatabaseConnection, enabled: &[Module]) -> Result<(), AppError> {
+    let txn = db.begin().await?;
+    app_modules::Entity::delete_many().exec(&txn).await?;
+    let now = chrono::Utc::now().to_rfc3339();
+    for info in CATALOG.iter().filter(|info| is_stored(info)) {
+        app_modules::ActiveModel {
+            module: Set(info.id.to_string()),
+            enabled: Set(enabled.contains(&info.module)),
+            updated_at: Set(now.clone()),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await?;
+    }
+    txn.commit().await?;
+    Ok(())
+}
+
 /// `true` quando a tabela está vazia: instalação nova, o app mostra o onboarding.
-pub async fn needs_onboarding(_db: &DatabaseConnection) -> Result<bool, AppError> {
-    Ok(false)
+pub async fn needs_onboarding(db: &DatabaseConnection) -> Result<bool, AppError> {
+    Ok(app_modules::Entity::find().count(db).await? == 0)
 }
 
 /// Estado efetivo do módulo: núcleo é sempre `true`, indisponível é sempre `false`, e sem linha vale o padrão.
-pub async fn is_enabled(_db: &DatabaseConnection, _module: Module) -> Result<bool, AppError> {
-    Ok(false)
+pub async fn is_enabled(db: &DatabaseConnection, module: Module) -> Result<bool, AppError> {
+    Ok(effective(info(module), &read_stored(db).await?))
 }
 
-pub async fn get_modules(_db: &DatabaseConnection) -> Result<Vec<ModuleState>, AppError> {
-    Ok(Vec::new())
+pub async fn get_modules(db: &DatabaseConnection) -> Result<Vec<ModuleState>, AppError> {
+    Ok(states_from(&read_stored(db).await?))
 }
 
 /// Onboarding: grava a escolha inteira de uma vez (as dependências entram sozinhas).
-pub async fn onboard(_db: &DatabaseConnection, _selection: &[Module]) -> Result<Vec<ModuleState>, AppError> {
-    Ok(Vec::new())
+pub async fn onboard(db: &DatabaseConnection, selection: &[Module]) -> Result<Vec<ModuleState>, AppError> {
+    let mut wanted = Vec::new();
+    for module in selection {
+        let chosen = info(*module);
+        if !chosen.available {
+            return Err(not_available(chosen));
+        }
+        add_with_requirements(*module, &mut wanted);
+    }
+    write_all(db, &wanted).await?;
+    get_modules(db).await
 }
 
 /// Configurações → Módulos: liga ou desliga um módulo.
-pub async fn set_enabled(_db: &DatabaseConnection, _module: Module, _enabled: bool) -> Result<Vec<ModuleState>, AppError> {
-    Ok(Vec::new())
+pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool) -> Result<Vec<ModuleState>, AppError> {
+    let target = info(module);
+    if !target.available {
+        return Err(not_available(target));
+    }
+    if target.core && !enabled {
+        return Err(AppError::InvalidInput(format!(
+            "module '{}' is part of the core and cannot be turned off",
+            target.id
+        )));
+    }
+    let stored = read_stored(db).await?;
+    let mut wanted: Vec<Module> =
+        CATALOG.iter().filter(|info| effective(info, &stored)).map(|info| info.module).collect();
+    if enabled {
+        add_with_requirements(module, &mut wanted);
+    } else {
+        let dependent = CATALOG.iter().find(|info| info.requires.contains(&module) && wanted.contains(&info.module));
+        if let Some(dependent) = dependent {
+            return Err(AppError::InvalidInput(format!(
+                "module '{}' is required by '{}'; turn that off first",
+                target.id, dependent.id
+            )));
+        }
+        wanted.retain(|wanted_module| *wanted_module != module);
+    }
+    write_all(db, &wanted).await?;
+    get_modules(db).await
 }
 
 #[cfg(test)]
