@@ -330,6 +330,33 @@ void main() {
     expect(txs.every((t) => t.categoryId == null), isTrue);
   });
 
+  // P25: lançamento manual nunca pertence a uma transferência. Com `transfer_id` gravado, ele viraria
+  // um "custo falso": `deleteTransaction` apaga tudo o que divide o `transfer_id`.
+  test('lançamento manual com transferId grava sem ele, e apagar um não leva o outro', () async {
+    final account = await repository.insertAccount(
+      BankAccount(nome: 'Nubank', titular: 'Eu', currency: 'BRL', createdAt: DateTime(2026, 1, 1)),
+    );
+    GeneralTransaction manual(GeneralTransactionType type) => GeneralTransaction(
+      bankAccountId: account,
+      type: type,
+      transferId: 99,
+      valor: 10,
+      date: '2026-08-05',
+      createdAt: DateTime(2026, 1, 1),
+    );
+    final despesaId = await repository.insertTransaction(manual(GeneralTransactionType.despesa));
+    await repository.insertTransaction(manual(GeneralTransactionType.receita));
+
+    var txs = await repository.listTransactions();
+    expect(txs, hasLength(2));
+    expect(txs.map((t) => t.transferId).toList(), [null, null]);
+
+    await repository.deleteTransaction(despesaId);
+
+    txs = await repository.listTransactions();
+    expect(txs.map((t) => t.type).toList(), [GeneralTransactionType.receita]);
+  });
+
   group('transferência', () {
     Future<int> open(String nome, String currency) =>
         repository.insertAccount(account(nome, currency));
