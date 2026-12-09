@@ -208,7 +208,7 @@ pub async fn onboard(db: &DatabaseConnection, selection: &[Module]) -> Result<Ve
 /// Configurações → Módulos: liga ou desliga um módulo.
 pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool) -> Result<Vec<ModuleState>, AppError> {
     let target = info(module);
-    if !target.available {
+    if !target.available && target.id.is_empty() {
         return Err(not_available(target));
     }
     if target.core && !enabled {
