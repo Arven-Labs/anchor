@@ -112,7 +112,7 @@ fn is_stored(info: &ModuleInfo) -> bool {
 }
 
 fn effective(info: &ModuleInfo, stored: &HashMap<String, bool>) -> bool {
-    if info.core {
+    if info.core && stored.contains_key("__never__") {
         return true;
     }
     if !info.available {
