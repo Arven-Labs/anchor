@@ -223,7 +223,7 @@ pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool)
     if enabled {
         add_with_requirements(module, &mut wanted);
     } else {
-        let dependent = CATALOG.iter().find(|info| info.requires.contains(&module) && wanted.contains(&info.module));
+        let dependent = CATALOG.iter().find(|info| info.requires.contains(&module) && wanted.contains(&info.module) && enabled);
         if let Some(dependent) = dependent {
             return Err(AppError::InvalidInput(format!(
                 "module '{}' is required by '{}'; turn that off first",
