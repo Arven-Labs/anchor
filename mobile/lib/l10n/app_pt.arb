@@ -893,7 +893,7 @@
   "finErrAttachmentFileNotFound": "O arquivo a anexar não foi encontrado",
   "finErrAttachmentFileRemovalFailed": "Um arquivo anexado não pôde ser removido do aparelho. A tese não foi apagada; tente de novo.",
   "finErrTransferNotFound": "Transferência não encontrada",
-  "finErrTransferCostNotRecognized": "Um custo desta transferência não está na categoria Taxes nem Fees (ela pode ter sido renomeada ou apagada), então os custos não podem ser editados. Se a categoria foi renomeada, renomeie-a de volta para Taxes ou Fees. Se foi apagada, apague a transferência e crie de novo.",
+  "finErrTransferCostNotRecognized": "Um custo desta transferência não está na categoria Taxes nem Fees (ela pode ter sido renomeada ou apagada), então os custos não podem ser editados. Se a categoria foi renomeada, renomeie-a de volta para Taxes ou Fees. Se foi apagada, apague a transferência e crie outra.",
   "portfolioTheses": "Teses",
   "portfolioMore": "Mais",
   "thesesTitle": "Teses",
