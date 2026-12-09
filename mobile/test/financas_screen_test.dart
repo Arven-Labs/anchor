@@ -2508,4 +2508,128 @@ void main() {
       expect(find.textContaining(costEn), findsOneWidget);
     });
   });
+
+  // P25 (f) e (c): testes de CARACTERIZAÇÃO, sobre código que já existe (passam de primeira; só as
+  // mutações os provam).
+  group('editar os custos: caminhos de erro da tela (caracterização)', () {
+    BankAccount named(int id, String nome) =>
+        BankAccount(id: id, nome: nome, titular: 'Eu', currency: 'BRL', createdAt: DateTime(2026, 1, 1));
+
+    Future<void> openCostDialog(WidgetTester tester, BankAccount screenAccount) async {
+      await tester.pumpWidget(localizedApp(FinancasTransactionsScreen(account: screenAccount)));
+      await waitFor(tester, find.byKey(const Key('financas-account-balance')));
+      await tester.tap(find.byTooltip('Editar custos'));
+      await tester.pumpAndSettle();
+    }
+
+    // Espera, fora do relógio falso, a SnackBar do erro aparecer.
+    Future<void> waitForSnackBar(WidgetTester tester) async {
+      for (var i = 0; i < 200 && find.byType(SnackBar).evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pump();
+    }
+
+    // (f) `_editCosts` captura `on Object`: uma exceção que NÃO é FinanceArgumentError nem
+    // FinanceStateError também vira SnackBar. O banco falha de verdade: a tabela dos lançamentos é
+    // derrubada depois de a tela carregar e antes de o salvar, então o `updateTransferCosts` real
+    // lança `DatabaseException` (no such table). Limite: que o SQLite desfaz a escrita quando ela
+    // falha no meio fica NÃO PROVADO aqui, porque a falha vem na primeira leitura da transação, antes
+    // de qualquer escrita.
+    testWidgets('erro que não é de Finanças no salvar vira SnackBar, o diálogo fecha e a tela continua', (tester) async {
+      late BankAccount alfa;
+      await tester.runAsync(() async {
+        final a = await account('Alfa', 'BRL');
+        final b = await account('Beta', 'BRL');
+        alfa = named(a, 'Alfa');
+        await repository.createTransfer(
+          fromAccountId: a,
+          toAccountId: b,
+          valorSaida: 100,
+          valorEntrada: 100,
+          date: '2026-01-05',
+          costs: [const TransferCost(TransferCostKind.iof, 1.95)],
+        );
+      });
+
+      await openCostDialog(tester, alfa);
+      // Premissa: o diálogo abriu com o custo que a transferência tem.
+      expect(find.byKey(const Key('financas-edit-cost-valor-0')), findsOneWidget);
+      await tester.runAsync(() async {
+        final db = await AppDatabase.instance();
+        await db.execute('DROP TABLE general_transactions');
+      });
+
+      await tester.enterText(find.byKey(const Key('financas-edit-cost-valor-0')), '2,4');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Salvar'));
+      await tester.pumpAndSettle();
+      await waitForSnackBar(tester);
+
+      // (1) A SnackBar mostra a mensagem da própria exceção (o nome da tabela que sumiu), e não a
+      // frase de uma recusa de Finanças.
+      final snack = find.byType(SnackBar);
+      expect(snack, findsOneWidget);
+      expect(find.descendant(of: snack, matching: find.textContaining('general_transactions')), findsOneWidget);
+      expect(find.descendant(of: snack, matching: find.textContaining('Taxes nem Fees')), findsNothing);
+      // (2) O diálogo fechou e a tela continua montada.
+      expect(find.byKey(const Key('financas-edit-cost-valor-0')), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(FinancasTransactionsScreen), findsOneWidget);
+      // (3) Nenhuma exceção ficou sem tratamento.
+      expect(tester.takeException(), isNull);
+    });
+
+    // (c) Uma perna de saída legada, sem `transfer_id` (gravada antes de o id da perna ser usado como
+    // id da transferência): a lista oferece o lápis por ser `transferenciaSaida`, mas o repositório
+    // só aceita `id = transfer_id`. A linha vai por SQL cru: `insertTransaction` só aceita tipos
+    // manuais.
+    testWidgets('perna de saída sem transfer_id: o lápis aparece e o salvar responde "transferência não encontrada"', (
+      tester,
+    ) async {
+      late BankAccount alfa;
+      late int legId;
+      await tester.runAsync(() async {
+        final a = await account('Alfa', 'BRL');
+        alfa = named(a, 'Alfa');
+        final db = await AppDatabase.instance();
+        legId = await db.insert('general_transactions', {
+          'bank_account_id': a,
+          'transaction_type': GeneralTransactionType.transferenciaSaida.value,
+          'valor': 100.0,
+          'transaction_date': '2026-01-05',
+          'created_at': DateTime(2026, 1, 5).toIso8601String(),
+        });
+        // Premissa: a linha existe, é a perna de saída e não tem `transfer_id`.
+        final leg = (await repository.listTransactions()).single;
+        expect(leg.id, legId);
+        expect(leg.type, GeneralTransactionType.transferenciaSaida);
+        expect(leg.transferId, isNull);
+      });
+
+      await tester.pumpWidget(localizedApp(FinancasTransactionsScreen(account: alfa)));
+      await waitFor(tester, find.byKey(const Key('financas-account-balance')));
+      // Premissa: o lápis aparece nessa linha legada.
+      expect(find.byKey(Key('financas-tx-edit-costs-$legId')), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Editar custos'));
+      await tester.pumpAndSettle();
+      // O diálogo abre (a linha não tem custos, então a checagem da tela não recusa) e deixa
+      // acrescentar um custo.
+      expect(find.byKey(const Key('financas-edit-cost-add')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('financas-edit-cost-add')));
+      await tester.pump();
+      await tester.enterText(find.byKey(const Key('financas-edit-cost-valor-0')), '2,4');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Salvar'));
+      await tester.pumpAndSettle();
+      await waitForSnackBar(tester);
+
+      expect(find.text(pt.finErrTransferNotFound), findsOneWidget);
+      // Nada foi gravado: continua só a perna legada.
+      final rows = (await tester.runAsync(() => repository.listTransactions()))!;
+      expect(rows.map((t) => t.id), [legId]);
+    });
+  });
 }
