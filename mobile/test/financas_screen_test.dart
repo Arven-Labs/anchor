@@ -2467,16 +2467,22 @@ void main() {
       expect(left, isEmpty, reason: '$left');
     });
 
-    testWidgets('apagar um custo: o diálogo diz que a transferência inteira será apagada, e ela some', (tester) async {
+    // Apagar um custo apagaria a transferência inteira (`deleteTransaction` apaga pelo
+    // `transfer_id`); por isso a linha de custo não tem o botão. Os custos se mexem pelo lápis da
+    // perna de saída. O controle é a perna de saída, que mantém o apagar e o lápis.
+    testWidgets('a linha de custo não tem botão de apagar; a perna de saída continua com apagar e lápis', (tester) async {
       await seedTransfer(tester);
       expect((await tester.runAsync(transferRows))!, hasLength(4));
 
-      await openDeleteDialog(tester, alfa, () => tileOfType('Despesa'), pt, 'pt');
-      expect(find.textContaining(costPt), findsOneWidget);
-      expect(find.textContaining('A outra perna e os custos desta transferência'), findsNothing);
+      await tester.pumpWidget(localizedApp(FinancasTransactionsScreen(account: alfa), locale: 'pt'));
+      await waitFor(tester, find.byKey(const Key('financas-account-balance')));
+      final costTiles = find.ancestor(of: find.textContaining('Despesa'), matching: find.byType(ListTile));
+      expect(costTiles, findsNWidgets(2), reason: 'a tarifa e o IOF têm de estar na lista');
+      expect(find.descendant(of: costTiles, matching: find.byIcon(Icons.delete_outline)), findsNothing);
 
-      final left = await confirmAndWaitGone(tester, 'Excluir');
-      expect(left, isEmpty, reason: '$left');
+      final legTile = tileOfType('Transferência (saída)');
+      expect(find.descendant(of: legTile, matching: find.byIcon(Icons.delete_outline)), findsOneWidget);
+      expect(find.descendant(of: legTile, matching: find.byIcon(Icons.edit_outlined)), findsOneWidget);
     });
 
     testWidgets('apagar um lançamento sem transferência: o diálogo não traz nenhum dos dois avisos', (tester) async {
@@ -2507,13 +2513,15 @@ void main() {
       expect(find.textContaining('Deleting a cost deletes the whole transfer'), findsNothing);
     });
 
-    testWidgets('em inglês, apagar um custo traz o aviso da transferência inteira', (tester) async {
+    testWidgets('em inglês, a linha de custo também não tem o botão de apagar', (tester) async {
       await seedTransfer(tester);
       expect((await tester.runAsync(transferRows))!, hasLength(4));
 
-      await openDeleteDialog(tester, alfa, () => tileOfType('Expense'), en, 'en');
-      expect(find.textContaining(costEn), findsOneWidget);
-      expect(find.textContaining('The other leg and the costs of this transfer'), findsNothing);
+      await tester.pumpWidget(localizedApp(FinancasTransactionsScreen(account: alfa), locale: 'en'));
+      await waitFor(tester, find.byKey(const Key('financas-account-balance')));
+      final costTiles = find.ancestor(of: find.textContaining('Expense'), matching: find.byType(ListTile));
+      expect(costTiles, findsNWidgets(2), reason: 'a tarifa e o IOF têm de estar na lista');
+      expect(find.descendant(of: costTiles, matching: find.byIcon(Icons.delete_outline)), findsNothing);
     });
 
     // Caracterização (passa de primeira; só a mutação `transferId == null` trocada por "é de
