@@ -187,8 +187,12 @@ pub async fn get_modules(db: &DatabaseConnection) -> Result<Vec<ModuleState>, Ap
     Ok(states_from(&read_stored(db).await?))
 }
 
-/// Onboarding: grava a escolha inteira de uma vez (as dependências entram sozinhas).
+/// Onboarding: grava a escolha inteira de uma vez (as dependências entram sozinhas). Só vale numa
+/// instalação nova: rodar de novo (duplo clique, re-render do gate) não pode apagar a escolha feita.
 pub async fn onboard(db: &DatabaseConnection, selection: &[Module]) -> Result<Vec<ModuleState>, AppError> {
+    if !needs_onboarding(db).await? {
+        return Err(AppError::InvalidInput("modules were already chosen; change them in Settings".to_string()));
+    }
     let mut wanted = Vec::new();
     for module in selection {
         let chosen = info(*module);
@@ -236,8 +240,12 @@ pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool)
 /// tinha na tabela antiga (`wallet_viewer_settings`; sem linha, desligado). Chamado só por
 /// `db::migrate`, no run em que a tabela `app_modules` nasce num banco que já tinha dados.
 /// Lê a tabela antiga só se ela ainda existir: uma migration futura que a renomeie ou apague não
-/// pode impedir o app de abrir (ausente = wallet viewer desligado).
-pub async fn seed_existing_install(db: &DatabaseConnection) -> Result<(), AppError> {
+/// pode impedir o app de abrir (ausente = wallet viewer desligado). Se já houver linha, não faz nada:
+/// a carga nunca sobrescreve uma escolha.
+pub(crate) async fn seed_existing_install(db: &DatabaseConnection) -> Result<(), AppError> {
+    if !needs_onboarding(db).await? {
+        return Ok(());
+    }
     let wallet_was_on = if crate::db::has_table(db, "wallet_viewer_settings").await? {
         let row = db
             .query_one_raw(Statement::from_string(
@@ -295,31 +303,96 @@ mod tests {
 
     // ------------------------------------------------------------------ instalação nova e catálogo
 
+    /// Os ids que têm linha em `app_modules`, em ordem alfabética.
+    async fn stored_ids(db: &DatabaseConnection) -> Vec<String> {
+        let mut ids: Vec<String> =
+            app_modules::Entity::find().all(db).await.unwrap().into_iter().map(|row| row.module).collect();
+        ids.sort();
+        ids
+    }
+
     #[tokio::test]
-    async fn a_fresh_install_needs_onboarding_and_refuses_nothing() {
+    async fn a_fresh_install_needs_onboarding_and_starts_with_the_default_modules() {
         let db = memory_db().await;
         assert!(needs_onboarding(&db).await.unwrap(), "sem nenhuma linha, a instalação é nova");
-        let mut wrong = Vec::new();
+        let mut enabled = Vec::new();
         for info in CATALOG.iter() {
-            let expected = info.core || (info.available && info.on_by_default);
-            if is_enabled(&db, info.module).await.unwrap() != expected {
-                wrong.push(format!("{}: esperado {expected}", info.id));
+            if is_enabled(&db, info.module).await.unwrap() {
+                enabled.push(info.id);
             }
         }
-        assert!(wrong.is_empty(), "{wrong:#?}");
+        // Lista escrita à mão, não derivada do catálogo: é o contrato do ADR 0009.
+        assert_eq!(enabled, ["teses", "carteira", "financas", "importacao", "alertas"]);
     }
 
     #[tokio::test]
     async fn the_catalog_lists_the_core_the_unavailable_and_the_dependencies() {
         let db = memory_db().await;
         let states = get_modules(&db).await.unwrap();
-        let ids: Vec<&str> = states.iter().map(|state| state.id).collect();
-        assert_eq!(ids, ["teses", "carteira", "financas", "importacao", "alertas", "wallet_viewer", "sync"]);
-        let find = |id: &str| states.iter().find(|state| state.id == id).expect("módulo do catálogo");
-        assert!(find("teses").core && find("carteira").core);
-        assert!(!find("alertas").core);
-        assert!(!find("sync").available && !find("sync").enabled);
-        assert_eq!(find("importacao").requires, ["carteira", "financas"]);
+        let table: Vec<(&str, bool, bool, Vec<&str>)> =
+            states.iter().map(|state| (state.id, state.core, state.available, state.requires.clone())).collect();
+        assert_eq!(
+            table,
+            [
+                ("teses", true, true, vec![]),
+                ("carteira", true, true, vec!["teses"]),
+                ("financas", false, true, vec!["carteira"]),
+                ("importacao", false, true, vec!["carteira", "financas"]),
+                ("alertas", false, true, vec!["teses"]),
+                ("wallet_viewer", false, true, vec![]),
+                ("sync", false, false, vec![]),
+            ]
+        );
+        assert!(!states.iter().any(|state| state.id == "sync" && state.enabled));
+    }
+
+    #[test]
+    fn the_catalog_is_closed_under_requirements() {
+        let on_by_default = |module: &ModuleInfo| module.core || (module.available && module.on_by_default);
+        let mut broken = Vec::new();
+        for module in CATALOG.iter() {
+            for required in module.requires {
+                let required = super::info(*required);
+                if module.core && !required.core {
+                    broken.push(format!("{} (núcleo) exige {} (opcional)", module.id, required.id));
+                }
+                if module.available && !required.available {
+                    broken.push(format!("{} exige {}, que está indisponível", module.id, required.id));
+                }
+                if on_by_default(module) && !on_by_default(required) {
+                    broken.push(format!("o padrão liga {} sem o requisito {}", module.id, required.id));
+                }
+                for deeper in required.requires {
+                    if !module.requires.contains(deeper) {
+                        broken.push(format!("{} exige {} mas não lista {}", module.id, required.id, super::info(*deeper).id));
+                    }
+                }
+            }
+        }
+        assert!(broken.is_empty(), "{broken:#?}");
+    }
+
+    #[tokio::test]
+    async fn forged_rows_cannot_turn_off_the_core_or_turn_on_an_unavailable_module() {
+        let db = memory_db().await;
+        db.execute_unprepared("INSERT INTO app_modules (module, enabled, updated_at) VALUES ('teses', 0, 'x'), ('sync', 1, 'x')")
+            .await
+            .unwrap();
+        assert!(is_enabled(&db, Module::Teses).await.unwrap(), "o núcleo não desliga por linha");
+        assert!(!is_enabled(&db, Module::Sync).await.unwrap(), "o indisponível não liga por linha");
+    }
+
+    #[tokio::test]
+    async fn the_choice_is_always_stored_as_the_same_four_rows() {
+        let expected = ["alertas", "financas", "importacao", "wallet_viewer"];
+        let db = memory_db().await;
+        onboard(&db, &[Module::Importacao]).await.unwrap();
+        assert_eq!(stored_ids(&db).await, expected, "depois do onboarding");
+        set_enabled(&db, Module::Alertas, false).await.unwrap();
+        assert_eq!(stored_ids(&db).await, expected, "depois de ligar ou desligar um módulo");
+        let fresh = memory_db().await;
+        set_enabled(&fresh, Module::Alertas, false).await.unwrap();
+        assert_eq!(stored_ids(&fresh).await, expected, "primeira mudança numa instalação nova");
     }
 
     // ------------------------------------------------------------------ atualização de quem já usava o app
@@ -348,6 +421,18 @@ mod tests {
     async fn updating_leaves_the_wallet_viewer_off_when_it_was_never_turned_on() {
         let db = db_before_the_modules_migration().await;
         workspace(&db, "Pessoal").await;
+        crate::db::migrate(&db).await.unwrap();
+        let states = get_modules(&db).await.unwrap();
+        assert_eq!(enabled_ids(&states), ["teses", "carteira", "financas", "importacao", "alertas"]);
+    }
+
+    #[tokio::test]
+    async fn updating_keeps_the_wallet_viewer_off_when_it_was_turned_on_and_then_off() {
+        let db = db_before_the_modules_migration().await;
+        workspace(&db, "Pessoal").await;
+        db.execute_unprepared("INSERT INTO wallet_viewer_settings (enabled, updated_at) VALUES (0, '2026-12-01T00:00:00Z')")
+            .await
+            .unwrap();
         crate::db::migrate(&db).await.unwrap();
         let states = get_modules(&db).await.unwrap();
         assert_eq!(enabled_ids(&states), ["teses", "carteira", "financas", "importacao", "alertas"]);
@@ -412,11 +497,32 @@ mod tests {
     async fn the_core_cannot_be_turned_off() {
         let db = memory_db().await;
         onboard(&db, &[]).await.unwrap();
+        for (module, id) in [(Module::Teses, "teses"), (Module::Carteira, "carteira")] {
+            assert_eq!(
+                refusal(set_enabled(&db, module, false).await),
+                Some(format!("module '{id}' is part of the core and cannot be turned off"))
+            );
+            assert!(is_enabled(&db, module).await.unwrap(), "{id} continua ligado");
+        }
+    }
+
+    #[tokio::test]
+    async fn onboarding_cannot_run_twice() {
+        let db = memory_db().await;
+        onboard(&db, &[Module::Alertas]).await.unwrap();
         assert_eq!(
-            refusal(set_enabled(&db, Module::Teses, false).await),
-            Some("module 'teses' is part of the core and cannot be turned off".to_string())
+            refusal(onboard(&db, &[]).await),
+            Some("modules were already chosen; change them in Settings".to_string())
         );
-        assert!(is_enabled(&db, Module::Teses).await.unwrap());
+        assert!(is_enabled(&db, Module::Alertas).await.unwrap(), "a escolha anterior ficou");
+    }
+
+    #[tokio::test]
+    async fn the_initial_load_never_overwrites_a_choice() {
+        let db = memory_db().await;
+        onboard(&db, &[]).await.unwrap();
+        seed_existing_install(&db).await.unwrap();
+        assert!(!is_enabled(&db, Module::Alertas).await.unwrap(), "a carga não refez o padrão");
     }
 
     #[tokio::test]
