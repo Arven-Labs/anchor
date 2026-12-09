@@ -2382,7 +2382,6 @@ void main() {
     const legPt = 'A outra perna e os custos desta transferência também serão apagados.';
     const legEn = 'The other leg and the costs of this transfer will also be deleted.';
     const costPt = 'Apagar um custo apaga a transferência inteira: as duas pernas e todos os custos.';
-    const costEn = 'Deleting a cost deletes the whole transfer: both legs and all costs.';
 
     late BankAccount alfa;
     late BankAccount beta;
