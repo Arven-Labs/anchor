@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../domain/finance_error.dart';
 import '../domain/general_finance.dart';
 import '../domain/generated_tx_info.dart';
 import '../domain/money_format.dart';
@@ -245,6 +246,19 @@ class _FinancasTransactionsScreenState
       for (final t in _transactions)
         if (t.transferId == out.id && t.type == GeneralTransactionType.despesa) t,
     ]..sort((a, b) => a.id!.compareTo(b.id!));
+    // A recusa do repositório (`updateTransferCosts`) só vem no salvar; aqui ela vem antes de abrir,
+    // com a mesma frase. O repositório continua a autoridade (a lista desta tela pode estar velha).
+    final unrecognized = current.any(
+      (t) =>
+          _categoryName(t.categoryId) != GeneralFinanceRepository.taxesCategoryName &&
+          _categoryName(t.categoryId) != GeneralFinanceRepository.feesCategoryName,
+    );
+    if (unrecognized) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(financeErrorText(l, FinanceStateError(FinanceErrorCode.transferCostNotRecognized)))),
+      );
+      return;
+    }
     final kinds = [
       for (final t in current)
         _categoryName(t.categoryId) == GeneralFinanceRepository.feesCategoryName
