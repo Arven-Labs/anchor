@@ -7,19 +7,9 @@ pub struct Migration;
 // todos os workspaces. Uma linha por módulo opcional e disponível; sem nenhuma linha, a
 // instalação é nova e o app mostra o onboarding.
 //
-// Carga inicial: quem já usa o app (já existe algum workspace) fica com tudo ligado e não vê o
-// onboarding; o wallet viewer copia o estado da tabela antiga (`wallet_viewer_settings`, sem
-// linha = desligado). Instalação nova (nenhum workspace) não recebe linha nenhuma.
-pub const SEED_SQL: &str = "INSERT INTO app_modules (module, enabled, updated_at) \
-     SELECT 'financas', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE EXISTS (SELECT 1 FROM workspace) \
-     UNION ALL \
-     SELECT 'importacao', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE EXISTS (SELECT 1 FROM workspace) \
-     UNION ALL \
-     SELECT 'alertas', 1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE EXISTS (SELECT 1 FROM workspace) \
-     UNION ALL \
-     SELECT 'wallet_viewer', COALESCE((SELECT enabled FROM wallet_viewer_settings LIMIT 1), 0), \
-            strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE EXISTS (SELECT 1 FROM workspace)";
-
+// A migration só cria a tabela. Quem já usava o app antes dos módulos recebe a carga inicial em
+// `db::migrate` (`modules::seed_existing_install`): a migration não distingue instalação nova de
+// antiga, porque uma migration anterior insere um "Meu Workspace" em todo banco.
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
@@ -34,9 +24,7 @@ impl MigrationTrait for Migration {
                     .col(string(AppModules::UpdatedAt))
                     .to_owned(),
             )
-            .await?;
-        manager.get_connection().execute_unprepared(SEED_SQL).await?;
-        Ok(())
+            .await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {

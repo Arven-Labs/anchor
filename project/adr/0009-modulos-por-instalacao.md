@@ -18,7 +18,7 @@ Fatos medidos em 2026-12-09 (leitura, `desktop/src-tauri`):
    - Núcleo, sempre ligado: `teses`, `carteira`.
    - Opcionais: `financas` (requer carteira), `importacao` (requer carteira e finanças), `alertas` (requer teses), `wallet_viewer`.
    - `sync`: no catálogo como "em breve" (indisponível), entra como serviço pago em outro plano.
-3. **Sem linha = valor padrão do catálogo** (ligado, exceto `wallet_viewer`, que continua desligado). **Nenhuma linha na tabela = instalação nova**: o app mostra o onboarding. A migration grava "tudo ligado" (e copia o estado do wallet viewer) **só quando já existe algum workspace**, para quem já usa o app não ver o onboarding nem perder nada.
+3. **Sem linha = valor padrão do catálogo** (ligado, exceto `wallet_viewer`, que continua desligado). **Nenhuma linha na tabela = instalação nova**: o app mostra o onboarding. Quem já usava o app antes dos módulos recebe "tudo ligado" (o wallet viewer mantém o estado que tinha) e não vê o onboarding. **Quem faz essa carga é o `db::migrate`, não a migration:** a migration não distingue instalação nova de antiga, porque uma migration anterior (`m20260729_090000`) insere um "Meu Workspace" em todo banco (achado pelos testes, 2026-12-09). O sinal é a tabela `workspace` já existir e a `app_modules` ainda não, no instante em que o app abre.
 4. **As linhas entram todas juntas** (onboarding e a primeira mudança em Configurações escrevem o conjunto inteiro, numa transação), nunca uma linha solta.
 5. **Ligar um módulo liga as dependências; desligar um módulo de que outro depende é recusado**, dizendo qual.
 6. A guarda no backend (erro próprio, como `store::require_enabled` do wallet viewer) é o que desliga de verdade; esconder a aba é só a cara. Isso é a etapa 2 do plano.
@@ -34,6 +34,8 @@ Fatos medidos em 2026-12-09 (leitura, `desktop/src-tauri`):
 ## Consequências
 - Quem usa escolhe o que vê; o binário e o banco continuam com tudo. "Desligado" quer dizer invisível e inerte, não ausente do disco.
 - Migration nova (§4): `app_modules`, reversível (`down` apaga a tabela). O `flow_tests.rs` não muda: banco novo não tem linha, e sem linha vale o padrão.
+- **Limite conhecido:** um banco que chegou à migration dos módulos por outro caminho (restore de backup de uma versão antiga) conta como "já usava" e recebe tudo ligado, sem onboarding. É benigno: a pessoa muda em Configurações → Módulos.
+- **E2E:** os specs abrem um banco novo por execução (`ANCHOR_DB_PATH`); com o onboarding, cada um cai na tela de escolha. A etapa 4 trata isso (o onboarding precisa de um jeito de ser completado ou pulado nos specs).
 - O wallet viewer passa a ler o estado de `app_modules` na etapa 2; a tabela antiga `wallet_viewer_settings` fica como está (sem `DROP`), só deixa de ser a fonte.
 - Serviços pagos (sync, alertas no servidor) seguem outra regra: **falha fechada**, sem prova de direito de uso o serviço fica desligado. Essa regra é do plano deles, não deste ADR.
 - O vigia (`boundary_tests.rs`) é textual e não pega `use super::*` nem re-export; a checagem de que todo comando opcional chama a guarda é rede de proteção, não fronteira de segurança.

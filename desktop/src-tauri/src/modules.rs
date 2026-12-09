@@ -8,7 +8,10 @@
 
 use std::collections::HashMap;
 
-use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, PaginatorTrait, Set, TransactionTrait};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait, Set, Statement,
+    TransactionTrait,
+};
 use serde::Serialize;
 
 use crate::entity::app_modules;
@@ -229,6 +232,28 @@ pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool)
     get_modules(db).await
 }
 
+/// Quem já usava o app antes dos módulos: tudo ligado e sem onboarding. O wallet viewer mantém o que
+/// tinha na tabela antiga (`wallet_viewer_settings`; sem linha, desligado). Chamado só por
+/// `db::migrate`, no run em que a tabela `app_modules` nasce num banco que já tinha dados.
+pub async fn seed_existing_install(db: &DatabaseConnection) -> Result<(), AppError> {
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS n FROM wallet_viewer_settings WHERE enabled = 1".to_owned(),
+        ))
+        .await?;
+    let wallet_was_on = match row {
+        Some(row) => row.try_get::<i64>("", "n")? > 0,
+        None => false,
+    };
+    let wanted: Vec<Module> = CATALOG
+        .iter()
+        .filter(|info| info.available && (info.module != Module::WalletViewer || wallet_was_on))
+        .map(|info| info.module)
+        .collect();
+    write_all(db, &wanted).await
+}
+
 #[cfg(test)]
 mod tests {
     use migration::{Migrator, MigratorTrait};
@@ -291,17 +316,19 @@ mod tests {
         assert_eq!(find("importacao").requires, ["carteira", "financas"]);
     }
 
-    // ------------------------------------------------------------------ migration
+    // ------------------------------------------------------------------ atualização de quem já usava o app
+    // O banco parado antes da migration dos módulos já tem o "Meu Workspace" que uma migration antiga
+    // insere em todo banco; o que distingue "já usava" de "instalação nova" é a tabela existir antes.
 
     #[tokio::test]
-    async fn the_migration_keeps_every_module_on_for_an_install_that_already_has_workspaces() {
+    async fn updating_keeps_every_module_on_for_an_install_that_already_existed() {
         let db = db_before_the_modules_migration().await;
         workspace(&db, "Pessoal").await;
         workspace(&db, "Empresa").await;
         db.execute_unprepared("INSERT INTO wallet_viewer_settings (enabled, updated_at) VALUES (1, '2026-12-01T00:00:00Z')")
             .await
             .unwrap();
-        Migrator::up(&db, None).await.unwrap();
+        crate::db::migrate(&db).await.unwrap();
         assert!(!needs_onboarding(&db).await.unwrap(), "quem já usa o app não vê o onboarding");
         let states = get_modules(&db).await.unwrap();
         assert_eq!(
@@ -312,19 +339,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_migration_leaves_the_wallet_viewer_off_when_it_was_never_turned_on() {
+    async fn updating_leaves_the_wallet_viewer_off_when_it_was_never_turned_on() {
         let db = db_before_the_modules_migration().await;
         workspace(&db, "Pessoal").await;
-        Migrator::up(&db, None).await.unwrap();
+        crate::db::migrate(&db).await.unwrap();
         let states = get_modules(&db).await.unwrap();
         assert_eq!(enabled_ids(&states), ["teses", "carteira", "financas", "importacao", "alertas"]);
     }
 
     #[tokio::test]
-    async fn the_migration_seeds_nothing_on_a_fresh_install() {
+    async fn updating_again_does_not_reset_the_choice_the_user_made() {
         let db = db_before_the_modules_migration().await;
-        Migrator::up(&db, None).await.unwrap();
-        assert!(needs_onboarding(&db).await.unwrap(), "sem workspace, a instalação é nova");
+        crate::db::migrate(&db).await.unwrap();
+        set_enabled(&db, Module::Alertas, false).await.unwrap();
+        crate::db::migrate(&db).await.unwrap();
+        assert!(!is_enabled(&db, Module::Alertas).await.unwrap(), "abrir o app de novo não refaz a carga inicial");
     }
 
     // ------------------------------------------------------------------ onboarding
