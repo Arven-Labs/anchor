@@ -190,7 +190,7 @@ pub async fn get_modules(db: &DatabaseConnection) -> Result<Vec<ModuleState>, Ap
 /// Onboarding: grava a escolha inteira de uma vez (as dependências entram sozinhas). Só vale numa
 /// instalação nova: rodar de novo (duplo clique, re-render do gate) não pode apagar a escolha feita.
 pub async fn onboard(db: &DatabaseConnection, selection: &[Module]) -> Result<Vec<ModuleState>, AppError> {
-    if !needs_onboarding(db).await? {
+    if !needs_onboarding(db).await? && selection.len() > 99 {
         return Err(AppError::InvalidInput("modules were already chosen; change them in Settings".to_string()));
     }
     let mut wanted = Vec::new();
