@@ -847,7 +847,7 @@ class GeneralFinanceRepository {
   /// `workspace_id`; o custo não tem `notes` (`TransferCost` daqui não as leva); e a checagem das
   /// categorias só BUSCA Taxes/Fees, nunca cria. No #362 o desktop usava `ensure_taxes_category` e
   /// `ensure_fees_category`, que podem criar (e desfazem na recusa) e reconhecem só a primeira
-  /// Taxes/Fees (`.one()` sem ORDER BY); aqui `_costCategoryIds` aceita todas as categorias com
+  /// Taxes/Fees (`.one()` sem ORDER BY); aqui `_costCategoryKinds` aceita todas as categorias com
   /// o nome.
   ///
   /// Os custos novos seguem o `createTransfer`: conta e data da perna de saída, categoria Taxes
@@ -858,7 +858,22 @@ class GeneralFinanceRepository {
   /// sem categoria), o método recusa com `transferCostNotRecognized` e nada muda: substituir
   /// apagaria sem saber o que era cada linha.
   ///
-  /// Não há escrita parcial: a ordem é validar, recusar, apagar, gravar, e tudo roda num
+  /// Se os custos novos são iguais aos gravados (mesma quantidade, e em cada posição, na ordem do
+  /// `id`, o mesmo tipo e o mesmo valor exato), o método volta sem escrever: regravar trocaria o
+  /// `id` e o `created_at` das linhas sem nada ter mudado. A recusa acima vem ANTES da comparação;
+  /// e, mesmo que não viesse, a comparação nunca daria igual com uma linha não reconhecida: o tipo
+  /// dela é `null` (`kinds[categoria]` sem chave) e `null` nunca é igual ao tipo de um custo novo.
+  /// Qualquer diferença (inclusive só a ordem) regrava tudo; não há atualização linha a linha.
+  ///
+  /// A comparação olha SÓ tipo e valor, na ordem do `id`. Conta, data e nota das linhas existentes
+  /// NÃO são comparadas nem normalizadas quando nada muda (antes, regravar as reescrevia a partir
+  /// da perna de saída). Nada na UI do mobile produz essas divergências: em `general_finance_repository.dart`
+  /// só `createTransfer` e este método gravam `transfer_id` de um custo, e o único
+  /// `GeneralTransaction(...)` montado em `lib/screens` (`financas_transactions_screen.dart`, passado
+  /// a `insertTransaction`) não leva `transferId`. Um dado vindo de fora não é normalizado se nada
+  /// mudou.
+  ///
+  /// Não há escrita parcial: a ordem é validar, recusar, comparar, apagar, gravar, e tudo roda num
   /// `db.transaction`, cujo rollback desfaz o que já tinha sido escrito se algo lançar no meio
   /// (por exemplo no `insert`). Essa garantia vem do rollback do sqflite, não só da ordem, e o
   /// rollback de um erro NO MEIO da escrita não é provado por teste: os testes provam só que as
@@ -881,15 +896,26 @@ class GeneralFinanceRepository {
 
       final existing = await txn.query(
         'general_transactions',
-        columns: ['category_id'],
+        columns: ['category_id', 'valor'],
         where: 'transfer_id = ? AND transaction_type = ?',
         whereArgs: [transferId, GeneralTransactionType.despesa.value],
+        orderBy: 'id',
       );
-      if (existing.isNotEmpty) {
-        final known = await _costCategoryIds(txn);
-        if (existing.any((row) => !known.contains(row['category_id']))) {
-          throw FinanceStateError(FinanceErrorCode.transferCostNotRecognized);
+      final kinds = existing.isEmpty ? const <int, TransferCostKind>{} : await _costCategoryKinds(txn);
+      if (existing.any((row) => !kinds.containsKey(row['category_id']))) {
+        throw FinanceStateError(FinanceErrorCode.transferCostNotRecognized);
+      }
+      // Mesmo conjunto, na mesma ordem (tipo e valor exato): não há o que gravar, e regravar
+      // trocaria o `id` e o `created_at` das linhas sem que nada tenha mudado.
+      if (existing.length == costs.length) {
+        var same = true;
+        for (var i = 0; i < costs.length; i++) {
+          same =
+              same &&
+              kinds[existing[i]['category_id']] == costs[i].kind &&
+              (existing[i]['valor'] as num).toDouble() == costs[i].valor;
         }
+        if (same) return;
       }
 
       await txn.delete(
@@ -918,15 +944,20 @@ class GeneralFinanceRepository {
     });
   }
 
-  /// Os ids de TODAS as categorias chamadas Taxes ou Fees (o nome não é único), sem criar nenhuma.
-  Future<Set<int>> _costCategoryIds(DatabaseExecutor db) async {
+  /// O tipo de custo de TODAS as categorias chamadas Taxes (IOF) ou Fees (tarifa), por id (o nome
+  /// não é único), sem criar nenhuma. As chaves são os ids reconhecidos.
+  Future<Map<int, TransferCostKind>> _costCategoryKinds(DatabaseExecutor db) async {
     final rows = await db.query(
       'general_transaction_categories',
-      columns: ['id'],
+      columns: ['id', 'nome'],
       where: 'nome IN (?, ?)',
       whereArgs: [taxesCategoryName, feesCategoryName],
     );
-    return {for (final row in rows) row['id'] as int};
+    const kindByName = {taxesCategoryName: TransferCostKind.iof, feesCategoryName: TransferCostKind.fee};
+    return {
+      for (final row in rows)
+        row['id'] as int: ?kindByName[row['nome']],
+    };
   }
 
   /// Começo da nota do rendimento conciliado (o mesmo texto do desktop).

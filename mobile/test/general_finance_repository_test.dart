@@ -657,6 +657,206 @@ void main() {
         expect(await legs(), legsBefore);
       });
 
+      // As linhas de custo de uma transferência como estão no banco (id, categoria, valor, created_at),
+      // na ordem do id.
+      Future<List<Map<String, Object?>>> costTable(int transferId) async => [
+        for (final row in await table('general_transactions'))
+          if (row['transfer_id'] == transferId && row['transaction_type'] == GeneralTransactionType.despesa.value) row,
+      ];
+
+      // Os ids das linhas, para provar que uma regravação não reaproveitou nenhuma.
+      Set<Object?> idsOf(List<Map<String, Object?>> rows) => {for (final row in rows) row['id']};
+
+      // P25 (b): salvar sem mudar nada não pode renovar o `id` nem o `created_at` das linhas. Cada
+      // edição abaixo usa um `now` diferente do da criação (que usa o relógio real), para a
+      // regravação aparecer também no `created_at`.
+      final editedAt = DateTime(2026, 8, 6, 11);
+
+      test('o mesmo conjunto de custos não regrava: ids, created_at e o resto do banco ficam iguais', () async {
+        final id = await transferWith([
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.fee, 7),
+        ]);
+        final before = await snapshot();
+        final costsBefore = await costTable(id);
+        expect(costsBefore, hasLength(2));
+        expect([for (final row in costsBefore) row['valor']], [1.95, 7.0]);
+
+        await repository.updateTransferCosts(id, [
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.fee, 7),
+        ], now: editedAt);
+
+        expect(await costTable(id), costsBefore);
+        expect(await snapshot(), before);
+      });
+
+      test('um valor diferente regrava: ids novos, o valor novo gravado e o igual regravado também', () async {
+        final id = await transferWith([
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.fee, 7),
+        ]);
+        final costsBefore = await costTable(id);
+        expect(costsBefore, hasLength(2));
+
+        await repository.updateTransferCosts(id, [
+          const TransferCost(TransferCostKind.iof, 2.4),
+          const TransferCost(TransferCostKind.fee, 7),
+        ], now: editedAt);
+
+        final costsAfter = await costTable(id);
+        expect(await costRows(id), [(2.4, 'Taxes'), (7.0, 'Fees')]);
+        expect(costsAfter, hasLength(2));
+        expect(idsOf(costsAfter).intersection(idsOf(costsBefore)), isEmpty);
+        expect([for (final row in costsAfter) row['created_at']], everyElement(editedAt.toIso8601String()));
+      });
+
+      test('o mesmo valor com o tipo trocado regrava: a categoria muda e os ids são novos', () async {
+        final id = await transferWith([
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.fee, 7),
+        ]);
+        final costsBefore = await costTable(id);
+        expect(costsBefore, hasLength(2));
+        expect(await costRows(id), [(1.95, 'Taxes'), (7.0, 'Fees')]);
+
+        // Os dois valores continuam 1.95 e 7; só a segunda linha passa de tarifa a IOF.
+        await repository.updateTransferCosts(id, [
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.iof, 7),
+        ], now: editedAt);
+
+        final costsAfter = await costTable(id);
+        expect(await costRows(id), [(1.95, 'Taxes'), (7.0, 'Taxes')]);
+        expect(costsAfter, hasLength(2));
+        expect(idsOf(costsAfter).intersection(idsOf(costsBefore)), isEmpty);
+      });
+
+      test('lista vazia numa transferência sem custos não escreve nada e não falha', () async {
+        final id = await transferWith(const []);
+        final before = await snapshot();
+        expect(await costTable(id), isEmpty);
+        expect(before[0], hasLength(2));
+
+        await repository.updateTransferCosts(id, const [], now: editedAt);
+
+        expect(await costTable(id), isEmpty);
+        expect(await snapshot(), before);
+      });
+
+      // Os quatro testes abaixo são de caracterização (passam sobre o código da correção): fixam que
+      // a comparação é igualdade exata de valor (sem tolerância, nem de um centavo), vale em toda
+      // posição e exige a mesma quantidade.
+      test('reduzir o valor de um custo do mesmo tipo regrava: o valor menor fica gravado', () async {
+        final id = await transferWith([const TransferCost(TransferCostKind.iof, 12.5)]);
+        final costsBefore = await costTable(id);
+        expect(costsBefore, hasLength(1));
+        expect(costsBefore.single['valor'], 12.5);
+
+        await repository.updateTransferCosts(id, [const TransferCost(TransferCostKind.iof, 5)], now: editedAt);
+
+        final costsAfter = await costTable(id);
+        expect(costsAfter, hasLength(1));
+        expect(costsAfter.single['valor'], 5.0);
+        expect(idsOf(costsAfter).intersection(idsOf(costsBefore)), isEmpty);
+      });
+
+      test('mudar o valor por um centavo regrava: 1.96 fica gravado e os ids são novos', () async {
+        final id = await transferWith([const TransferCost(TransferCostKind.iof, 1.95)]);
+        final costsBefore = await costTable(id);
+        expect(costsBefore, hasLength(1));
+        expect(costsBefore.single['valor'], 1.95);
+
+        await repository.updateTransferCosts(id, [const TransferCost(TransferCostKind.iof, 1.96)], now: editedAt);
+
+        final costsAfter = await costTable(id);
+        expect(costsAfter, hasLength(1));
+        expect(costsAfter.single['valor'], 1.96);
+        expect(idsOf(costsAfter).intersection(idsOf(costsBefore)), isEmpty);
+      });
+
+      test('mudar só o valor da 2ª linha regrava: o valor novo fica gravado', () async {
+        final id = await transferWith([
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.fee, 7),
+        ]);
+        final costsBefore = await costTable(id);
+        expect(costsBefore, hasLength(2));
+        expect([for (final row in costsBefore) row['valor']], [1.95, 7.0]);
+
+        await repository.updateTransferCosts(id, [
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.fee, 8),
+        ], now: editedAt);
+
+        final costsAfter = await costTable(id);
+        expect(costsAfter, hasLength(2));
+        expect([for (final row in costsAfter) row['valor']], [1.95, 8.0]);
+        expect(idsOf(costsAfter).intersection(idsOf(costsBefore)), isEmpty);
+      });
+
+      test('remover a última linha com o prefixo igual regrava: fica 1 linha e os ids são novos', () async {
+        final id = await transferWith([
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.fee, 7),
+        ]);
+        final costsBefore = await costTable(id);
+        expect(costsBefore, hasLength(2));
+        expect([for (final row in costsBefore) row['valor']], [1.95, 7.0]);
+
+        await repository.updateTransferCosts(id, [const TransferCost(TransferCostKind.iof, 1.95)], now: editedAt);
+
+        final costsAfter = await costTable(id);
+        expect(costsAfter, hasLength(1));
+        expect(costsAfter.single['valor'], 1.95);
+        expect(idsOf(costsAfter).intersection(idsOf(costsBefore)), isEmpty);
+      });
+
+      // A comparação é por ordem de `id`: o diálogo devolve os custos na ordem em que foram gravados,
+      // então a mesma lista em outra ordem conta como mudança e regrava.
+      test('o mesmo conjunto em outra ordem regrava: os ids são novos e a ordem nova fica gravada', () async {
+        final id = await transferWith([
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.fee, 7),
+        ]);
+        final costsBefore = await costTable(id);
+        expect(costsBefore, hasLength(2));
+        expect([for (final row in costsBefore) row['valor']], [1.95, 7.0]);
+
+        await repository.updateTransferCosts(id, [
+          const TransferCost(TransferCostKind.fee, 7),
+          const TransferCost(TransferCostKind.iof, 1.95),
+        ], now: editedAt);
+
+        final costsAfter = await costTable(id);
+        expect(costsAfter, hasLength(2));
+        expect([for (final row in costsAfter) row['valor']], [7.0, 1.95]);
+        expect(idsOf(costsAfter).intersection(idsOf(costsBefore)), isEmpty);
+      });
+
+      test('o mesmo conjunto com a categoria renomeada continua recusado: nada muda', () async {
+        final id = await transferWith([
+          const TransferCost(TransferCostKind.iof, 1.95),
+          const TransferCost(TransferCostKind.fee, 7),
+        ]);
+        final fees = (await repository.listCategories()).singleWhere((c) => c.nome == 'Fees');
+        await repository.updateCategory(
+          GeneralTransactionCategory(id: fees.id, nome: 'Tarifas', createdAt: fees.createdAt),
+        );
+        expect(await costRows(id), [(1.95, 'Taxes'), (7.0, 'Tarifas')]);
+        final before = await snapshot();
+
+        await expectLater(
+          repository.updateTransferCosts(id, [
+            const TransferCost(TransferCostKind.iof, 1.95),
+            const TransferCost(TransferCostKind.fee, 7),
+          ], now: editedAt),
+          stateError(FinanceErrorCode.transferCostNotRecognized),
+        );
+
+        expect(await snapshot(), before);
+      });
+
       test('dois IOF na mesma transferência: cada edição troca o conjunto inteiro', () async {
         final id = await transferWith([
           const TransferCost(TransferCostKind.iof, 1.1),
