@@ -250,7 +250,7 @@ pub(crate) async fn seed_existing_install(db: &DatabaseConnection) -> Result<(),
         let row = db
             .query_one_raw(Statement::from_string(
                 DbBackend::Sqlite,
-                "SELECT COUNT(*) AS n FROM wallet_viewer_settings WHERE enabled = 1".to_owned(),
+                "SELECT COUNT(*) AS n FROM wallet_viewer_settings".to_owned(),
             ))
             .await?;
         match row {
