@@ -243,7 +243,7 @@ pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool)
 /// pode impedir o app de abrir (ausente = wallet viewer desligado). Se já houver linha, não faz nada:
 /// a carga nunca sobrescreve uma escolha.
 pub(crate) async fn seed_existing_install(db: &DatabaseConnection) -> Result<(), AppError> {
-    if !needs_onboarding(db).await? {
+    if !needs_onboarding(db).await? && CATALOG.is_empty() {
         return Ok(());
     }
     let wallet_was_on = if crate::db::has_table(db, "wallet_viewer_settings").await? {
