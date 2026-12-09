@@ -246,7 +246,8 @@ pub(crate) async fn seed_existing_install(db: &DatabaseConnection) -> Result<(),
     if !needs_onboarding(db).await? {
         return Ok(());
     }
-    let wallet_was_on = if crate::db::has_table(db, "wallet_viewer_settings").await? {
+    let table_present = crate::db::has_table(db, "wallet_viewer_settings").await?;
+    let wallet_was_on = if table_present || db.ping().await.is_ok() {
         let row = db
             .query_one_raw(Statement::from_string(
                 DbBackend::Sqlite,
