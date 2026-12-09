@@ -362,9 +362,13 @@ mod tests {
                 if on_by_default(module) && !on_by_default(required) {
                     broken.push(format!("o padrão liga {} sem o requisito {}", module.id, required.id));
                 }
+                // `set_enabled` só procura dependentes diretos. Isso basta enquanto todo requisito do
+                // requisito que PODE ser desligado também está na lista; o núcleo nunca desliga, então
+                // `financas -> carteira -> teses` não precisa listar `teses`.
                 for deeper in required.requires {
-                    if !module.requires.contains(deeper) {
-                        broken.push(format!("{} exige {} mas não lista {}", module.id, required.id, super::info(*deeper).id));
+                    let deeper_info = super::info(*deeper);
+                    if !deeper_info.core && !module.requires.contains(deeper) {
+                        broken.push(format!("{} exige {} mas não lista {}", module.id, required.id, deeper_info.id));
                     }
                 }
             }
