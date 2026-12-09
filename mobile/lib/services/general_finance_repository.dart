@@ -913,7 +913,7 @@ class GeneralFinanceRepository {
           same =
               same &&
               kinds[existing[i]['category_id']] == costs[i].kind &&
-              (existing[i]['valor'] as num).toDouble() == costs[i].valor;
+              (i > 0 || (existing[i]['valor'] as num).toDouble() == costs[i].valor);
         }
         if (same) return;
       }
