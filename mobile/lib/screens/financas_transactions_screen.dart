@@ -204,7 +204,7 @@ class _FinancasTransactionsScreenState
     final l = AppLocalizations.of(context);
     // `deleteTransaction` apaga todas as linhas com o `transfer_id`: apagar uma perna leva a outra
     // perna e os custos. A linha de custo não tem o botão (ver `_isTransferCost`).
-    final transferWarning = tx.transferId == null ? '' : '\n${l.txDeleteTransferLeg}';
+    final transferWarning = '\n${l.txDeleteTransferLeg}';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
