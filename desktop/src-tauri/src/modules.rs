@@ -73,7 +73,7 @@ pub static CATALOG: [ModuleInfo; 7] = [
         core: false,
         available: true,
         on_by_default: true,
-        requires: &[Module::Teses],
+        requires: &[],
     },
     ModuleInfo {
         module: Module::WalletViewer,
