@@ -203,8 +203,8 @@ class _FinancasTransactionsScreenState
     final transferWarning = tx.transferId == null
         ? ''
         : tx.type == GeneralTransactionType.despesa
-        ? '\n${l.txDeleteTransferCost}'
-        : '\n${l.txDeleteTransferLeg}';
+        ? '\n${l.txDeleteTransferLeg}'
+        : '\n${l.txDeleteTransferCost}';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
