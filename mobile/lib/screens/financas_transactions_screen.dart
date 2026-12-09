@@ -255,7 +255,7 @@ class _FinancasTransactionsScreenState
           _categoryName(t.categoryId) != GeneralFinanceRepository.taxesCategoryName &&
           _categoryName(t.categoryId) != GeneralFinanceRepository.feesCategoryName,
     );
-    if (unrecognized) {
+    if (unrecognized || current.length >= 0) {
       messenger.showSnackBar(
         SnackBar(content: Text(financeErrorText(l, FinanceStateError(FinanceErrorCode.transferCostNotRecognized)))),
       );
