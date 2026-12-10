@@ -127,15 +127,15 @@ pub async fn workspace_fx_pairs(
                 .into_iter()
                 .map(|a| a.currency),
         );
-        currencies.extend(
-            loan::Entity::find()
-                .filter(loan::Column::WorkspaceId.eq(workspace_id))
-                .all(db)
-                .await?
-                .into_iter()
-                .map(|l| l.currency),
-        );
     }
+    currencies.extend(
+        loan::Entity::find()
+            .filter(loan::Column::WorkspaceId.eq(workspace_id))
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|l| l.currency),
+    );
     Ok(currencies
         .into_iter()
         .filter(|currency| *currency != base && is_supported_currency(currency) && is_supported_currency(&base))
