@@ -161,6 +161,14 @@ fn add_with_requirements(module: Module, into: &mut Vec<Module>) {
     }
 }
 
+/// Um escritor por vez: `set_enabled` e `onboard` leem o estado, calculam o conjunto inteiro e o
+/// gravam; sem isto, dois toggles ao mesmo tempo leem o mesmo estado e o último a gravar apaga o
+/// outro. Vale por processo, e o app é um processo só (uma transação não bastaria: o SQLite abre
+/// a transação sem travar a escrita de outra conexão). `seed_existing_install` roda na subida, antes
+/// de qualquer comando, e fica de fora.
+static WRITER: std::sync::LazyLock<futures::lock::Mutex<()>> =
+    std::sync::LazyLock::new(|| futures::lock::Mutex::new(()));
+
 /// Substitui todas as linhas de uma vez: nunca fica uma linha solta.
 async fn write_all(db: &DatabaseConnection, enabled: &[Module]) -> Result<(), AppError> {
     let txn = db.begin().await?;
@@ -207,6 +215,7 @@ pub async fn get_modules(db: &DatabaseConnection) -> Result<Vec<ModuleState>, Ap
 /// Onboarding: grava a escolha inteira de uma vez (as dependências entram sozinhas). Só vale numa
 /// instalação nova: rodar de novo (duplo clique, re-render do gate) não pode apagar a escolha feita.
 pub async fn onboard(db: &DatabaseConnection, selection: &[Module]) -> Result<Vec<ModuleState>, AppError> {
+    let _one_writer = WRITER.lock().await;
     if !needs_onboarding(db).await? {
         return Err(AppError::InvalidInput("modules were already chosen; change them in Settings".to_string()));
     }
@@ -234,6 +243,7 @@ pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool)
             target.id
         )));
     }
+    let _one_writer = WRITER.lock().await;
     let stored = read_stored(db).await?;
     let mut wanted: Vec<Module> =
         CATALOG.iter().filter(|info| effective(info, &stored)).map(|info| info.module).collect();
