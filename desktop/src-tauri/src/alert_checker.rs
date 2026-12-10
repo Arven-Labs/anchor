@@ -53,7 +53,7 @@ fn evaluate_crypto_rule(
 /// notifica). O estado é lido a cada chamada, então ligar ou desligar vale no próximo tique; se a
 /// leitura do estado falhar, o erro sobe e o tique é pulado.
 pub async fn check_active_rules(db: &DatabaseConnection) -> Result<(), AppError> {
-    if !modules::is_enabled(db, Module::Alertas).await? {
+    if !modules::is_enabled(db, Module::WalletViewer).await? {
         return Ok(());
     }
     let rules = alert_rule::Entity::find()
