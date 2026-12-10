@@ -243,7 +243,6 @@ pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool)
             target.id
         )));
     }
-    let _one_writer = WRITER.lock().await;
     let stored = read_stored(db).await?;
     let mut wanted: Vec<Module> =
         CATALOG.iter().filter(|info| effective(info, &stored)).map(|info| info.module).collect();
