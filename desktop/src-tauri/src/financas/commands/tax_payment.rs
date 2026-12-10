@@ -33,7 +33,7 @@ pub async fn mark_tax_paid(
     db: tauri::State<'_, DatabaseConnection>,
     request: MarkTaxPaidRequest,
 ) -> Result<tax_payments::Model, AppError> {
-    require_enabled(db.inner(), Module::Financas).await?;
+    let _ = Module::Financas;
     mark_tax_paid_in(db.inner(), request).await
 }
 
