@@ -213,6 +213,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_check_fails_closed_when_the_module_state_cannot_be_read() {
+        let db = db_with_a_rule_that_stopped_triggering().await;
+        db.execute_unprepared("DROP TABLE app_modules").await.unwrap();
+        assert!(
+            matches!(check_active_rules(&db).await, Err(AppError::Database(_))),
+            "sem conseguir ler o estado, o tique falha (e é pulado), em vez de checar como se estivesse ligado"
+        );
+        assert_eq!(event_count(&db).await, 1, "nada foi gravado");
+    }
+
+    #[tokio::test]
     async fn the_check_does_nothing_while_alerts_are_off_and_resumes_when_they_come_back() {
         let db = db_with_a_rule_that_stopped_triggering().await;
         modules::set_enabled(&db, Module::Alertas, false).await.unwrap();

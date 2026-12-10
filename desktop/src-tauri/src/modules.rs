@@ -609,6 +609,14 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_guard_fails_closed_when_the_state_cannot_be_read() {
+        let db = memory_db().await;
+        db.execute_unprepared("DROP TABLE app_modules").await.unwrap();
+        assert!(matches!(require_enabled(&db, Module::Alertas).await, Err(AppError::Database(_))));
+        assert!(matches!(require_enabled(&db, Module::WalletViewer).await, Err(AppError::Database(_))));
+    }
+
+    #[tokio::test]
     async fn the_guard_names_the_module_that_was_asked_about() {
         let db = memory_db().await;
         match require_enabled(&db, Module::WalletViewer).await {
