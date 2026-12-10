@@ -58,7 +58,6 @@ const ALLOWED_OUT: &[(Leaf, Prefix)] = &[
     // cliente HTTP compartilhado do domínio de mercado
     (Leaf::WalletViewer, &["finance_core", "http"]),
     // ADR 0009: a guarda do módulo lê `app_modules` (raiz, neutra, como `error` e `db`)
-    (Leaf::WalletViewer, &["modules"]),
     (Leaf::Alertas, &["modules"]),
     // o que os alertas avaliam: teses e cotações
     (Leaf::Alertas, &["entity", "valuation"]),
