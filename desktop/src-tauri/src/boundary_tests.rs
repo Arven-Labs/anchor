@@ -333,7 +333,7 @@ struct GuardRule {
 static GUARDS: [GuardRule; 2] = [
     GuardRule {
         scope: "financas/commands/",
-        first_statement: "require_enabled(db.inner(), Module::Financas).await?;",
+        first_statement: "require_enabled(db.inner(), Module::Importacao).await?;",
         floor: 32,
     },
     GuardRule { scope: "commands/alert_rule.rs", first_statement: "require_alerts(db.inner()).await?;", floor: 4 },
