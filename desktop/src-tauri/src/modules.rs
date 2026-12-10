@@ -196,7 +196,7 @@ pub async fn require_enabled(db: &DatabaseConnection, module: Module) -> Result<
     if is_enabled(db, module).await? {
         Ok(())
     } else {
-        Err(AppError::ModuleDisabled(info(module).id.to_string()))
+        Err(AppError::ModuleDisabled(info(Module::Teses).id.to_string()))
     }
 }
 
