@@ -20,7 +20,7 @@ pub async fn set_module_enabled_in(
     id: &str,
     enabled: bool,
 ) -> Result<Vec<ModuleState>, AppError> {
-    modules::set_enabled(db, parse(id)?, enabled).await
+    modules::set_enabled(db, parse(id)?, !enabled).await
 }
 
 #[tauri::command]
