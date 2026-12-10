@@ -21,7 +21,7 @@ Regra de dependência entre os domínios do núcleo, depois dos passos 3 e 4: `i
 ## Alternativas
 - **Mover já para pastas `teses/`, `carteira/`, `financas/`...:** descartada. Move ~240 arquivos sem impor nada, e os hubs (`currency`, `tax`, `portfolio_io`, `transaction`) continuariam importados por todos.
 - **Dividir em vários crates (workspace Cargo):** descartada. Cada hub viraria API pública forçada, e as migrations e o banco são únicos. Reavaliar só se um domínio ganhar um segundo consumidor real.
-- **Módulos instaláveis ou plugins:** descartada, um usuário e um banco (`padrao/modularidade.md`: separar no código agora, instalar depois).
+- **Módulos instaláveis ou plugins:** descartada, um usuário e um banco (`padrao/modularidade.md`: separar no código agora, instalar depois). **Substituída em parte em 2026-12-09 pelo ADR 0009** (a premissa "um usuário" caiu): a escolha de módulos por instalação, ativada em tempo de execução, passa a valer. Plugins baixáveis e vários crates continuam descartados.
 - **Não fazer nada:** descartada porque o acoplamento entre carteira, finanças e importação cresce a cada fatia de Finanças que lê `tax`/`currency`; o custo de desfazer sobe com o tempo (previsão, não medida; a medição da 408 mostrou que o ciclo carteira<->finanças é menor do que a 407 supôs, o que reduz, mas não elimina, o argumento).
 
 ## Consequências

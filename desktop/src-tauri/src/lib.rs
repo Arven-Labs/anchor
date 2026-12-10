@@ -27,6 +27,10 @@ mod finance_api;
 mod finance_core;
 mod ipns_key;
 mod lan_sweep;
+// ADR 0009: sem uso fora dos testes e do `db::migrate` até os comandos e as guardas da etapa 2
+// entrarem (remover o `allow` nesse PR).
+#[allow(dead_code)]
+mod modules;
 mod pin_content_cipher;
 mod storage;
 mod sync_registry;

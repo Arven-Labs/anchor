@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use migration::{Migrator, MigratorTrait};
-use sea_orm::{Database, DatabaseConnection, DbErr};
+use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, DbErr, Statement};
 use tauri::Manager;
 
 // Dev-only path: caminho fixo via bind mount declarado em docker-compose.yml
@@ -48,8 +48,28 @@ pub(crate) fn resolve_database_path(app: &tauri::AppHandle) -> PathBuf {
 /// `seaql_migrations`, a mesma tabela que o `sea-orm-cli migrate up` usa, então
 /// rodar de novo num banco já migrado não faz nada). Antes o schema só existia
 /// se alguém rodasse a CLI à mão, e um banco novo de release abria vazio.
+///
+/// ADR 0009: uma instalação que já existia antes dos módulos (a tabela `workspace` existe e
+/// `app_modules` ainda não) recebe, depois das migrations, a escolha "tudo ligado" e não vê o
+/// onboarding. Banco novo e banco já atualizado não recebem nada.
 pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
-    Migrator::up(db, None).await
+    let existing_install = has_table(db, "workspace").await? && !has_table(db, "app_modules").await?;
+    Migrator::up(db, None).await?;
+    if existing_install {
+        crate::modules::seed_existing_install(db).await.map_err(|error| DbErr::Custom(error.to_string()))?;
+    }
+    Ok(())
+}
+
+/// `name` é sempre uma constante do código (entra no SQL por `format!`, sem parâmetro vinculado).
+pub(crate) async fn has_table(db: &DatabaseConnection, name: &'static str) -> Result<bool, DbErr> {
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            format!("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = '{name}'"),
+        ))
+        .await?;
+    Ok(row.is_some())
 }
 
 pub async fn connect(app: &tauri::AppHandle) -> Result<DatabaseConnection, DbErr> {

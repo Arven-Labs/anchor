@@ -6568,3 +6568,12 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado / limites**: nada rodou fora do CI. Não li o desktop. O `PENDING.md` citava `_costCategoryIds`, e o nome certo é `_costCategoryKinds` (corrigido). Registro do P25: restam só os limites escritos (rollback do sqflite no meio da escrita; custo órfão).
 - **Em aberto**: P37 (i); contraste da barra neutra; P14; P15; IOF por tabela.
 - **Mesclado**: aguardando merge. #653 CI verde em `b4628dc`.
+
+### Sessão 460 — Módulos por instalação, etapa 1: catálogo, `app_modules` e carga "tudo ligado" (#657, ADR 0009)
+- **Pedido**: monetizar com serviços sobre o anchor MIT; começar por modularizar (a pessoa escolhe o que usa) e fazer o onboarding. **Decisões do dono**: por instalação, ativar na hora, importação liga finanças e carteira, carga em `db::migrate`, a escolha viaja no backup.
+- **Implementação**: `modules.rs` (catálogo, `onboard`, `set_enabled`, `seed_existing_install`), migration/entity `app_modules` (§4, reversível), `db::migrate` com o sinal "já usava", ADR 0009 e nota no 0007. Os testes mostraram que a carga não cabe na migration (uma migration antiga insere "Meu Workspace" em todo banco).
+- **Revisão**: `security-auditor` (carga sem depender da tabela antiga; janela documentada) e `adversarial-reviewer` (contagem das 4 linhas, `onboard` repetível, teste circular, `enabled = 0` do wallet); aplicados em `525b990` e `c539b34`.
+- **Mutações** (base `c539b34`, #658 a #674, fechadas): 16 caíram nos testes previstos; M5 (8 em vez de 1) e M15 (11 em vez de 2) caíram em mais testes que o previsto; **M14 sobreviveu e não se confirma** (sem `workflow_dispatch`).
+- **Não verificado / limites**: nada rodou fora do CI; atomicidade de `write_all`; `map_err` da carga.
+- **Em aberto**: P38 (etapas 2 a 6); `workflow_dispatch` no `ci.yml`.
+- **Mesclado**: aguardando merge. #657 CI verde em `c539b34` (antes deste registro).
