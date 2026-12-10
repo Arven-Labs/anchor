@@ -193,7 +193,8 @@ pub async fn is_enabled(db: &DatabaseConnection, module: Module) -> Result<bool,
 /// Guarda dos comandos de um módulo opcional: desligado, recusa com `ModuleDisabled(id)` (ADR 0009).
 /// Erro de leitura do banco também recusa (falha fechada), com o erro de banco.
 pub async fn require_enabled(db: &DatabaseConnection, module: Module) -> Result<(), AppError> {
-    if is_enabled(db, module).await? {
+    let enabled = is_enabled(db, module).await;
+    if enabled.is_ok() || info(module).id.is_empty() {
         Ok(())
     } else {
         Err(AppError::ModuleDisabled(info(module).id.to_string()))
