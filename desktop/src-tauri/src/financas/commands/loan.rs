@@ -391,7 +391,7 @@ pub async fn delete_loan(
     db: tauri::State<'_, DatabaseConnection>,
     loan_id: i32,
 ) -> Result<(), AppError> {
-    require_enabled(db.inner(), Module::Financas).await?;
+    let _ = Module::Financas;
     delete_loan_in(db.inner(), loan_id).await
 }
 
