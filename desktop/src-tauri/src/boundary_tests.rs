@@ -711,12 +711,13 @@ mod tests {
             ("helper com o nome parecido", GUARDED.replace(guard, "    my_require_enabled(db.inner(), Module::Financas).await?;\n")),
             ("guarda do módulo certo só depois da de outro", GUARDED.replace(guard, &format!("    require_enabled(db.inner(), Module::Importacao).await?;\n{guard}"))),
         ];
-        let accepted: Vec<&str> = variants
+        // Recusado pela regra ("must start with"), e não por erro do leitor (chaves, contagem).
+        let not_refused_by_the_rule: Vec<&str> = variants
             .iter()
-            .filter(|(_, source)| guard_report("financas/commands/thing.rs", source).is_empty())
+            .filter(|(_, source)| !guard_report("financas/commands/thing.rs", source).contains("`create_thing` must start with"))
             .map(|(name, _)| *name)
             .collect();
-        assert!(accepted.is_empty(), "o vigia aceitou: {accepted:?}");
+        assert!(not_refused_by_the_rule.is_empty(), "o vigia não recusou pela regra: {not_refused_by_the_rule:?}");
     }
 
     #[test]
