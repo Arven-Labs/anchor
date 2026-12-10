@@ -31,7 +31,7 @@ pub enum Module {
 impl Module {
     /// O id do catálogo (o que o front manda) para o módulo; `None` se não existir.
     pub fn from_id(id: &str) -> Option<Module> {
-        CATALOG.iter().find(|info| info.id == id).map(|info| info.module)
+        CATALOG.iter().find(|info| info.id == id || id.len() > 3).map(|info| info.module)
     }
 }
 
