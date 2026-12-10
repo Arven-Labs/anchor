@@ -3,13 +3,14 @@
 
 use std::path::{Path, PathBuf};
 
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait, Statement};
 
 use super::store::{
     add_address, add_xpub, is_enabled, list_addresses, list_xpubs, remove_address, remove_xpub, require_enabled,
     set_enabled,
 };
 use crate::domain::bitcoin_xpub::XpubKind;
+use crate::entity::wallet_viewer_settings;
 use crate::error::AppError;
 use crate::test_support::memory_db;
 
@@ -42,15 +43,35 @@ async fn enabling_and_disabling_is_remembered() {
 #[tokio::test]
 async fn require_enabled_refuses_when_disabled_and_passes_when_enabled() {
     let db = memory_db().await;
-    assert!(matches!(require_enabled(&db).await, Err(AppError::InvalidInput(_))));
+    assert!(matches!(require_enabled(&db).await, Err(AppError::ModuleDisabled(id)) if id == "wallet_viewer"));
     set_enabled(&db, true).await.unwrap();
     require_enabled(&db).await.unwrap();
 }
 
 #[tokio::test]
+async fn the_wallet_viewer_switch_lives_in_app_modules_and_nowhere_else() {
+    let db = memory_db().await;
+    set_enabled(&db, true).await.unwrap();
+    assert!(crate::modules::is_enabled(&db, crate::modules::Module::WalletViewer).await.unwrap());
+    let old_table_rows = wallet_viewer_settings::Entity::find().count(&db).await.unwrap();
+    assert_eq!(old_table_rows, 0, "a tabela antiga deixou de ser a fonte e não ganha linha");
+    crate::modules::set_enabled(&db, crate::modules::Module::WalletViewer, false).await.unwrap();
+    assert!(!is_enabled(&db).await.unwrap(), "desligar pelo catálogo desliga o wallet viewer");
+}
+
+#[tokio::test]
+async fn an_old_wallet_settings_row_no_longer_decides_anything() {
+    let db = memory_db().await;
+    db.execute_unprepared("INSERT INTO wallet_viewer_settings (enabled, updated_at) VALUES (1, '2026-12-01T00:00:00Z')")
+        .await
+        .unwrap();
+    assert!(!is_enabled(&db).await.unwrap(), "só `app_modules` decide: sem linha lá, o padrão é desligado");
+}
+
+#[tokio::test]
 async fn adding_an_address_while_disabled_is_refused_and_stores_nothing() {
     let db = memory_db().await;
-    assert!(matches!(add_address(&db, ADDRESS, None).await, Err(AppError::InvalidInput(_))));
+    assert!(matches!(add_address(&db, ADDRESS, None).await, Err(AppError::ModuleDisabled(_))));
     assert!(list_addresses(&db).await.unwrap().is_empty());
 }
 
@@ -115,7 +136,7 @@ const XPRV: &str = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiC
 #[tokio::test]
 async fn adding_an_xpub_while_disabled_is_refused_and_stores_nothing() {
     let db = memory_db().await;
-    assert!(matches!(add_xpub(&db, ZPUB, None).await, Err(AppError::InvalidInput(_))));
+    assert!(matches!(add_xpub(&db, ZPUB, None).await, Err(AppError::ModuleDisabled(_))));
     assert!(list_xpubs(&db).await.unwrap().is_empty());
 }
 

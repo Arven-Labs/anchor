@@ -604,7 +604,7 @@ mod tests {
             Ok(G_ADDRESS.to_string())
         })
         .await;
-        assert!(matches!(result, Err(AppError::InvalidInput(_))));
+        assert!(matches!(result, Err(AppError::ModuleDisabled(_))));
         assert!(!touched.load(Ordering::SeqCst));
     }
 

@@ -12,6 +12,7 @@ pub mod fii;
 pub mod gordon;
 pub mod graham;
 pub mod home_layout;
+pub mod modules;
 pub mod spreadsheet;
 pub mod workspace_file;
 pub mod backtest;

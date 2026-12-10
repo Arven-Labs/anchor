@@ -9,6 +9,7 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Qu
 use crate::domain::alert_check;
 use crate::entity::{alert_event, alert_rule, crypto_indicators, stock_quotes, valuation};
 use crate::error::AppError;
+use crate::modules::{self, Module};
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(300);
 const STOCK_PRICE: &str = "stock_price";
@@ -47,7 +48,14 @@ fn evaluate_crypto_rule(
 /// the DB (never triggers the Python collector itself — Fase 5.2 is purely
 /// "check what's there"), appending a new `alert_event` row only when a
 /// rule's triggered state flips, in either direction.
+///
+/// ADR 0009: com o módulo Alertas desligado não faz nada (nem lê regra, nem grava evento, nem
+/// notifica). O estado é lido a cada chamada, então ligar ou desligar vale no próximo tique; se a
+/// leitura do estado falhar, o erro sobe e o tique é pulado.
 pub async fn check_active_rules(db: &DatabaseConnection) -> Result<(), AppError> {
+    if !modules::is_enabled(db, Module::Alertas).await? {
+        return Ok(());
+    }
     let rules = alert_rule::Entity::find()
         .filter(alert_rule::Column::IsActive.eq(true))
         .all(db)
@@ -164,4 +172,66 @@ pub fn spawn_periodic_check(db: DatabaseConnection) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::{ConnectionTrait, PaginatorTrait};
+
+    use super::*;
+    use crate::modules::{self, Module};
+    use crate::test_support::memory_db;
+
+    /// Uma regra ativa "abaixo do preço justo" cujo último evento foi "disparada" e que agora NÃO dispara
+    /// (preço 150 acima do justo 100): a checagem, se rodar, grava o evento de "deixou de disparar" e
+    /// não mostra notificação nenhuma.
+    async fn db_with_a_rule_that_stopped_triggering() -> DatabaseConnection {
+        let db = memory_db().await;
+        for sql in [
+            "INSERT INTO valuation (id, ticker, reference_year, current_price, model, fair_price, updated_at) \
+             VALUES (1, 'PETR4', 2026, 150.0, 'bazin', 100.0, '2026-12-01T00:00:00Z')",
+            "INSERT INTO stock_quotes (ticker, price, source, fetched_at) VALUES ('PETR4', 150.0, 'test', '2026-12-01T00:00:00Z')",
+            "INSERT INTO alert_rule (id, target_type, valuation_id, condition, is_active, created_at) \
+             VALUES (1, 'stock_price', 1, 'BELOW_FAIR_PRICE', 1, '2026-11-01T00:00:00Z')",
+            "INSERT INTO alert_event (alert_rule_id, is_triggered, message, created_at) \
+             VALUES (1, 1, 'PETR4 price 50.00 now crosses fair price 100.00', '2026-11-02T00:00:00Z')",
+        ] {
+            db.execute_unprepared(sql).await.unwrap();
+        }
+        db
+    }
+
+    async fn event_count(db: &DatabaseConnection) -> u64 {
+        alert_event::Entity::find().count(db).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_check_records_the_change_while_alerts_are_on() {
+        let db = db_with_a_rule_that_stopped_triggering().await;
+        check_active_rules(&db).await.unwrap();
+        assert_eq!(event_count(&db).await, 2, "o evento de 'deixou de disparar' foi gravado");
+    }
+
+    #[tokio::test]
+    async fn the_check_fails_closed_when_the_module_state_cannot_be_read() {
+        let db = db_with_a_rule_that_stopped_triggering().await;
+        db.execute_unprepared("DROP TABLE app_modules").await.unwrap();
+        assert!(
+            matches!(check_active_rules(&db).await, Err(AppError::Database(_))),
+            "sem conseguir ler o estado, o tique falha (e é pulado), em vez de checar como se estivesse ligado"
+        );
+        assert_eq!(event_count(&db).await, 1, "nada foi gravado");
+    }
+
+    #[tokio::test]
+    async fn the_check_does_nothing_while_alerts_are_off_and_resumes_when_they_come_back() {
+        let db = db_with_a_rule_that_stopped_triggering().await;
+        modules::set_enabled(&db, Module::Alertas, false).await.unwrap();
+        check_active_rules(&db).await.unwrap();
+        assert_eq!(event_count(&db).await, 1, "com Alertas desligado a checagem não grava nada");
+        assert_eq!(alert_rule::Entity::find().count(&db).await.unwrap(), 1, "desligar não apaga a regra");
+        modules::set_enabled(&db, Module::Alertas, true).await.unwrap();
+        check_active_rules(&db).await.unwrap();
+        assert_eq!(event_count(&db).await, 2, "ligando de novo, a mesma regra volta a ser checada");
+    }
 }

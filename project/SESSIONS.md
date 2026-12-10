@@ -6576,4 +6576,12 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Mutações** (base `c539b34`, #658 a #674, fechadas): 16 caíram nos testes previstos; M5 (8 em vez de 1) e M15 (11 em vez de 2) caíram em mais testes que o previsto; **M14 sobreviveu e não se confirma** (sem `workflow_dispatch`).
 - **Não verificado / limites**: nada rodou fora do CI; atomicidade de `write_all`; `map_err` da carga.
 - **Em aberto**: P38 (etapas 2 a 6); `workflow_dispatch` no `ci.yml`.
-- **Mesclado**: aguardando merge. #657 CI verde em `c539b34` (antes deste registro).
+- **Mesclado**: #657 mesclado em 2026-12-10.
+
+### Sessão 461 — Módulos por instalação, etapa 2a: guarda de módulo (alertas, wallet viewer) e comandos de módulos (#675, ADR 0009)
+- **Pedido**: "sim" ao plano da etapa 2. **Decisões do dono**: dividir em 2a (infra, alertas, wallet) e 2b (finanças, importação, vigia); casos mistos guardam só o que é do módulo; variante `ModuleDisabled` com código `MODULE_DISABLED`.
+- **Medição (etapa 0, 2 subagentes Explore)**: 261 comandos, opcionais 65 (finanças 32, importação 17, wallet 12, alertas 4); corrigi o plano: 5 testes do wallet esperavam `InvalidInput` e passaram a esperar `ModuleDisabled`.
+- **Teste primeiro**: esqueleto `03253e6`, 16 testes caíram por asserção no passo Tests (lint passou); `the_check_records_the_change_while_alerts_are_on` e os `_in` de comandos que só repassam recusas já feitas passaram de primeira (caracterização, à parte).
+- **Revisão**: `security-auditor` (nenhum alto/crítico) e `adversarial-reviewer`; aplicados: testes de falha fechada com `DROP TABLE app_modules`, ADR 0009 (limites, política do wallet) e este registro.
+- **Não verificado / limites**: fiação dos 4 comandos de alertas sem teste; notificação não observável; janela "ligou o wallet entre as etapas 1 e 2a"; atualização perdida entre toggles de módulos diferentes.
+- **Em aberto**: P38 (2b e etapas 3 a 6).

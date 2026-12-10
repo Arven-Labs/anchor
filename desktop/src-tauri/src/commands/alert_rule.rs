@@ -14,6 +14,12 @@ const CRYPTO_INDICATOR: &str = "crypto_indicator";
 const STOCK_CONDITIONS: [&str; 2] = ["BELOW_FAIR_PRICE", "ABOVE_FAIR_PRICE"];
 const CRYPTO_CONDITIONS: [&str; 2] = ["SIGNAL_GREEN", "SIGNAL_RED"];
 
+/// ADR 0009: com o módulo Alertas desligado, nenhum dos 4 comandos abaixo faz nada. A guarda fica
+/// no comando (a borda), e não numa função de serviço que outro módulo reaproveitaria.
+async fn require_alerts(db: &DatabaseConnection) -> Result<(), AppError> {
+    crate::modules::require_enabled(db, crate::modules::Module::Alertas).await
+}
+
 #[derive(Deserialize)]
 pub struct CreateAlertRuleRequest {
     pub target_type: String,
@@ -34,6 +40,7 @@ pub async fn create_alert_rule(
     db: tauri::State<'_, DatabaseConnection>,
     request: CreateAlertRuleRequest,
 ) -> Result<alert_rule::Model, AppError> {
+    require_alerts(db.inner()).await?;
     let (valuation_id, coin, indicator) = match request.target_type.as_str() {
         STOCK_PRICE => {
             if !STOCK_CONDITIONS.contains(&request.condition.as_str()) {
@@ -141,6 +148,7 @@ pub struct AlertRuleView {
 pub async fn list_alert_rules(
     db: tauri::State<'_, DatabaseConnection>,
 ) -> Result<Vec<AlertRuleView>, AppError> {
+    require_alerts(db.inner()).await?;
     let rules = alert_rule::Entity::find()
         .order_by_desc(alert_rule::Column::CreatedAt)
         .all(db.inner())
@@ -210,6 +218,7 @@ pub async fn set_alert_rule_active(
     db: tauri::State<'_, DatabaseConnection>,
     request: SetAlertRuleActiveRequest,
 ) -> Result<alert_rule::Model, AppError> {
+    require_alerts(db.inner()).await?;
     let existing = alert_rule::Entity::find_by_id(request.alert_rule_id)
         .one(db.inner())
         .await?
@@ -231,6 +240,7 @@ pub async fn delete_alert_rule(
     db: tauri::State<'_, DatabaseConnection>,
     alert_rule_id: i32,
 ) -> Result<(), AppError> {
+    require_alerts(db.inner()).await?;
     alert_rule::Entity::delete_by_id(alert_rule_id)
         .exec(db.inner())
         .await?;
