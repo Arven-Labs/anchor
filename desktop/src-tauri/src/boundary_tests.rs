@@ -346,9 +346,45 @@ struct FoundCommand {
     body: String,
 }
 
+/// Posição logo depois do par que fecha o `open` que está em `text[from]` (conta aninhamento).
+/// Não entende literais de texto: um `{` ou `)` dentro de string desequilibra a conta (limite conhecido).
+fn after_matching(text: &str, from: usize, open: char, close: char) -> Option<usize> {
+    let mut depth = 0usize;
+    for (offset, c) in text[from..].char_indices() {
+        if c == open {
+            depth += 1;
+        } else if c == close {
+            depth = depth.checked_sub(1)?;
+            if depth == 0 {
+                return Some(from + offset + c.len_utf8());
+            }
+        }
+    }
+    None
+}
+
 /// Os `#[tauri::command]` do código de produção, ou o motivo de não conseguir ler algum.
-fn tauri_commands(_source: &str) -> Result<Vec<FoundCommand>, String> {
-    Ok(Vec::new())
+fn tauri_commands(source: &str) -> Result<Vec<FoundCommand>, String> {
+    const ATTRIBUTE: &str = "#[tauri::command";
+    let code = production_code(source);
+    let mut commands = Vec::new();
+    for (at, _) in code.match_indices(ATTRIBUTE) {
+        let line = code[..at].matches('\n').count() + 1;
+        let unreadable = |why: &str| format!("line {line}: {why}");
+        let after = &code[at + ATTRIBUTE.len()..];
+        if !after.starts_with(']') {
+            return Err(unreadable("`#[tauri::command(...)]` with arguments is not read by the scanner"));
+        }
+        let fn_at = at + ATTRIBUTE.len() + after.find("fn ").ok_or_else(|| unreadable("no `fn` after the attribute"))?;
+        let name: String = code[fn_at + 3..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        let params_at = fn_at + code[fn_at..].find('(').ok_or_else(|| unreadable("no parameter list"))?;
+        let params_end =
+            after_matching(&code, params_at, '(', ')').ok_or_else(|| unreadable("unbalanced parameter list"))?;
+        let body_at = params_end + code[params_end..].find('{').ok_or_else(|| unreadable("no body"))?;
+        let body_end = after_matching(&code, body_at, '{', '}').ok_or_else(|| unreadable("unbalanced body"))?;
+        commands.push(FoundCommand { name, body: code[body_at..body_end].to_string() });
+    }
+    Ok(commands)
 }
 
 /// Os comandos que cada regra cobre, com o arquivo de origem.

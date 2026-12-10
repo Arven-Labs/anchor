@@ -11,6 +11,7 @@ use crate::workspace_currency::{base_currency, load_fx_history, DEFAULT_BASE_CUR
 use crate::carteira::domain::currency_conversion::FxHistory;
 use crate::entity::{bank_account, general_transaction, general_transaction_category};
 use crate::error::AppError;
+use crate::modules::{require_enabled, Module};
 
 const TAXES_CATEGORY: &str = "Taxes";
 const YIELD_CATEGORY: &str = "Yield";
@@ -152,6 +153,7 @@ pub async fn create_general_transaction_category(
     db: tauri::State<'_, DatabaseConnection>,
     request: CreateGeneralTransactionCategoryRequest,
 ) -> Result<general_transaction_category::Model, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     create_category_in(db.inner(), request).await
 }
 
@@ -201,6 +203,7 @@ pub async fn update_general_transaction_category(
     db: tauri::State<'_, DatabaseConnection>,
     request: UpdateGeneralTransactionCategoryRequest,
 ) -> Result<general_transaction_category::Model, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     update_category_in(db.inner(), request).await
 }
 
@@ -249,6 +252,7 @@ pub async fn delete_general_transaction_category(
     db: tauri::State<'_, DatabaseConnection>,
     general_transaction_category_id: i32,
 ) -> Result<(), AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     delete_category_in(db.inner(), general_transaction_category_id).await
 }
 
@@ -329,6 +333,7 @@ pub async fn list_general_transaction_categories(
     db: tauri::State<'_, DatabaseConnection>,
     workspace_id: i32,
 ) -> Result<Vec<GeneralTransactionCategoryView>, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     list_categories_view(db.inner(), workspace_id).await
 }
 

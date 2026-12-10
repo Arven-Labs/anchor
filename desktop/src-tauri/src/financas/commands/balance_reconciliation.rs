@@ -14,6 +14,7 @@ use crate::financas::commands::general_transaction::{create_general_transaction_
 use crate::financas::commands::general_transaction_category::ensure_yield_category;
 use crate::entity::{bank_account, general_transaction};
 use crate::error::AppError;
+use crate::modules::{require_enabled, Module};
 
 /// Começo da nota da receita da conciliação: a estimativa por resgate a reconhece para não tratar o dia dela como "já tem rendimento".
 pub const RECONCILIATION_NOTE_PREFIX: &str = "Yield by balance reconciliation";
@@ -139,6 +140,7 @@ pub async fn preview_balance_reconciliation(
     db: tauri::State<'_, DatabaseConnection>,
     request: ReconcileRequest,
 ) -> Result<ReconcilePreview, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     preview_balance_reconciliation_in(db.inner(), request).await
 }
 
@@ -147,5 +149,6 @@ pub async fn confirm_balance_reconciliation(
     db: tauri::State<'_, DatabaseConnection>,
     request: ReconcileRequest,
 ) -> Result<general_transaction::Model, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     confirm_balance_reconciliation_in(db.inner(), request).await
 }

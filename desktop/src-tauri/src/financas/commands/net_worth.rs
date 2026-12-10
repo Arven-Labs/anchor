@@ -17,6 +17,7 @@ use crate::carteira::commands::option_position::list_option_positions_view;
 use crate::financas::domain::net_worth::{compute_leverage, sum_options_in_net_worth, sum_receivable_in_net_worth};
 use crate::entity::portfolio;
 use crate::error::AppError;
+use crate::modules::{require_enabled, Module};
 
 /// Classe dos papéis de renda fixa que a importação da Movimentação cria como posição.
 const FIXED_INCOME_CLASS: &str = "renda_fixa";
@@ -50,6 +51,7 @@ pub async fn get_net_worth_summary(
     db: tauri::State<'_, DatabaseConnection>,
     workspace_id: i32,
 ) -> Result<NetWorthSummary, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     compute_net_worth(db.inner(), workspace_id).await
 }
 
