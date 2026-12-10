@@ -336,7 +336,7 @@ static GUARDS: [GuardRule; 2] = [
         first_statement: "require_enabled(db.inner(), Module::Financas).await?;",
         floor: 32,
     },
-    GuardRule { scope: "commands/alert_rule.rs", first_statement: "require_alerts(db.inner()).await?;", floor: 4 },
+    GuardRule { scope: "commands/alert_rule.rs", first_statement: "require_alerts(db).await?;", floor: 4 },
 ];
 
 /// Um comando achado por texto: nome e corpo (entre as chaves).
