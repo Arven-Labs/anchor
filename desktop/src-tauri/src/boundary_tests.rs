@@ -313,31 +313,30 @@ fn violations(files: &[SourceFile]) -> Vec<String> {
 }
 
 /// Vigia das guardas de módulo (ADR 0009, etapa 2b): todo `#[tauri::command]` de uma pasta cujo
-/// módulo pode ser desligado chama a guarda dele na primeira linha.
+/// módulo pode ser desligado começa o corpo pela guarda dele, escrita por extenso.
 ///
-/// Pega o erro **acidental**: comando novo sem guarda, ou com a guarda de outro módulo. Não pega o
-/// contorno deliberado (guarda dentro de macro, em helper com outro nome, `#[tauri::command(...)]`
-/// com argumentos, que o teste recusa em vez de ignorar). É rede de proteção, não fronteira de segurança.
+/// Pega o erro **acidental**: comando novo sem guarda, com a guarda de outro módulo, ou com a guarda
+/// depois do efeito. Limites conhecidos (contorno deliberado ou raro, fora do que o vigia quer pegar):
+/// guarda dentro de macro; `{` ou `)` dentro de literal de texto desequilibra a contagem (o vigia
+/// falha alto); `#[tauri::command(...)]` com argumentos é recusado; `#[tauri :: command]` ou
+/// `#[command]` (com `use tauri::command`) não são lidos; comando fora das pastas listadas. É rede de proteção, não fronteira de segurança. Não cobre os caminhos que gravam as
+/// mesmas tabelas sem passar pelo comando (importação, arquivo portátil, restore: ADR 0009).
 struct GuardRule {
     /// Pasta ou arquivo (relativo a `src/`) cujos comandos a regra cobre.
     scope: &'static str,
-    /// Texto que o corpo do comando tem de conter.
-    call: &'static str,
-    /// Nome do módulo (`Module::X`) que a guarda tem de citar; nenhum outro `Module::` pode aparecer.
-    module: Option<&'static str>,
-    /// Comandos que ficam sem guarda de propósito (o motivo está no ADR 0009).
-    exempt: &'static [&'static str],
+    /// Primeira instrução do corpo, por extenso (inclui o módulo certo).
+    first_statement: &'static str,
+    /// Mínimo de comandos que a regra tem de achar: se o leitor perder comandos, o teste cai.
+    floor: usize,
 }
 
 static GUARDS: [GuardRule; 2] = [
     GuardRule {
         scope: "financas/commands/",
-        call: "require_enabled(",
-        module: Some("Financas"),
-        // DARF da carteira: pertence ao módulo Carteira, que não desliga.
-        exempt: &["mark_tax_paid", "unmark_tax_paid"],
+        first_statement: "require_enabled(db.inner(), Module::Financas).await?;",
+        floor: 32,
     },
-    GuardRule { scope: "commands/alert_rule.rs", call: "require_alerts(", module: None, exempt: &[] },
+    GuardRule { scope: "commands/alert_rule.rs", first_statement: "require_alerts(db.inner()).await?;", floor: 4 },
 ];
 
 /// Um comando achado por texto: nome e corpo (entre as chaves).
@@ -391,7 +390,14 @@ fn tauri_commands(source: &str) -> Result<Vec<FoundCommand>, String> {
 fn commands_in_scope<'a>(files: &'a [SourceFile], rule: &GuardRule) -> Result<Vec<(&'a str, FoundCommand)>, String> {
     let mut found = Vec::new();
     for file in files.iter().filter(|f| f.rel.starts_with(rule.scope) && !is_skipped(&f.rel)) {
-        for command in tauri_commands(&file.source).map_err(|why| format!("{}: {why}", file.rel))? {
+        let commands = tauri_commands(&file.source).map_err(|why| format!("{}: {why}", file.rel))?;
+        // O leitor só vê o código antes do primeiro `#[cfg(test)]`: um `#[cfg(test)]` solto no topo
+        // esconderia os comandos seguintes sem erro. A contagem no arquivo inteiro acusa a perda.
+        let declared = file.source.matches("#[tauri::command").count();
+        if declared != commands.len() {
+            return Err(format!("{}: the file declares {declared} commands but the scanner read {}", file.rel, commands.len()));
+        }
+        for command in commands {
             found.push((file.rel.as_str(), command));
         }
     }
@@ -408,16 +414,10 @@ fn guard_violations(files: &[SourceFile]) -> Vec<String> {
                 continue;
             }
         };
-        for (rel, command) in commands.iter().filter(|(_, c)| !rule.exempt.contains(&c.name.as_str())) {
-            if !command.body.contains(rule.call) {
-                report.push(format!("{rel}: `{}` does not call `{}`", command.name, rule.call));
-            }
-            if let Some(module) = rule.module {
-                let wanted = format!("Module::{module}");
-                let others = command.body.match_indices("Module::").filter(|(at, _)| !command.body[*at..].starts_with(&wanted));
-                if !command.body.contains(&wanted) || others.count() > 0 {
-                    report.push(format!("{rel}: `{}` must guard exactly `{wanted}`", command.name));
-                }
+        for (rel, command) in &commands {
+            // `body` começa na `{`: o que vem depois dela, sem espaço, é a primeira instrução.
+            if !command.body[1..].trim_start().starts_with(rule.first_statement) {
+                report.push(format!("{rel}: `{}` must start with `{}`", command.name, rule.first_statement));
             }
         }
     }
@@ -683,7 +683,7 @@ mod tests {
         let source = format!("{GUARDED}\n#[tauri::command]\npub fn other() -> String {{\n    String::new()\n}}\n");
         let commands = tauri_commands(&source).unwrap();
         assert_eq!(commands.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["create_thing", "other"]);
-        assert!(commands[0].body.contains("require_enabled("));
+        assert!(commands[0].body[1..].trim_start().starts_with("require_enabled("));
         assert!(!commands[1].body.contains("require_enabled("), "o corpo de um comando vazou para o outro");
     }
 
@@ -696,14 +696,41 @@ mod tests {
     fn a_finance_command_without_the_guard_is_named() {
         let source = GUARDED.replace("    require_enabled(db.inner(), Module::Financas).await?;\n", "");
         let report = guard_report("financas/commands/thing.rs", &source);
-        assert!(report.contains("`create_thing` does not call `require_enabled(`"), "{report}");
+        assert!(report.contains("`create_thing` must start with `require_enabled(db.inner(), Module::Financas)"), "{report}");
+    }
+
+    /// Cada variante acidental que o vigia antigo (que só procurava o texto em qualquer lugar do corpo) deixava passar.
+    #[test]
+    fn a_guard_that_is_late_discarded_commented_or_borrowed_does_not_count() {
+        let guard = "    require_enabled(db.inner(), Module::Financas).await?;\n";
+        let effect = "    create_thing_in(db.inner(), request).await\n";
+        let variants = [
+            ("guarda depois do efeito", GUARDED.replace(guard, "").replace(effect, &format!("    create_thing_in(db.inner(), request).await?;\n{guard}    Ok(())\n"))),
+            ("erro da guarda descartado", GUARDED.replace(guard, "    let _ = require_enabled(db.inner(), Module::Financas).await;\n")),
+            ("guarda dentro de bloco de comentário", GUARDED.replace(guard, "    /* require_enabled(db.inner(), Module::Financas).await?; */\n")),
+            ("helper com o nome parecido", GUARDED.replace(guard, "    my_require_enabled(db.inner(), Module::Financas).await?;\n")),
+            ("guarda do módulo certo só depois da de outro", GUARDED.replace(guard, &format!("    require_enabled(db.inner(), Module::Importacao).await?;\n{guard}"))),
+        ];
+        let accepted: Vec<&str> = variants
+            .iter()
+            .filter(|(_, source)| guard_report("financas/commands/thing.rs", source).is_empty())
+            .map(|(name, _)| *name)
+            .collect();
+        assert!(accepted.is_empty(), "o vigia aceitou: {accepted:?}");
+    }
+
+    #[test]
+    fn a_stray_cfg_test_before_a_command_is_not_silently_ignored() {
+        let source = format!("#[cfg(test)]\nuse std::fmt;\n\n{GUARDED}");
+        let report = guard_report("financas/commands/thing.rs", &source);
+        assert!(report.contains("declares 1 commands but the scanner read 0"), "{report}");
     }
 
     #[test]
     fn the_guard_of_another_command_does_not_count() {
         let source = format!("{GUARDED}\n#[tauri::command]\npub async fn second() -> Result<(), AppError> {{\n    Ok(())\n}}\n");
         let report = guard_report("financas/commands/thing.rs", &source);
-        assert!(report.contains("`second` does not call"), "{report}");
+        assert!(report.contains("`second` must start with"), "{report}");
         assert!(!report.contains("`create_thing`"), "{report}");
     }
 
@@ -711,28 +738,28 @@ mod tests {
     fn a_finance_command_guarding_another_module_is_flagged() {
         let source = GUARDED.replace("Module::Financas", "Module::Importacao");
         let report = guard_report("financas/commands/thing.rs", &source);
-        assert!(report.contains("`create_thing` must guard exactly `Module::Financas`"), "{report}");
+        assert!(report.contains("`create_thing` must start with `require_enabled(db.inner(), Module::Financas)"), "{report}");
     }
 
     #[test]
-    fn the_exempt_tax_commands_need_no_guard() {
+    fn no_command_in_the_finance_folder_is_exempt() {
         let source = "#[tauri::command]\npub async fn mark_tax_paid() -> Result<(), AppError> {\n    Ok(())\n}\n";
-        assert_eq!(tauri_commands(source).unwrap().len(), 1, "o comando isento tem de ser achado, só não cobrado");
-        assert_eq!(guard_report("financas/commands/tax_payment.rs", source), "");
+        let report = guard_report("financas/commands/tax_payment.rs", source);
+        assert!(report.contains("`mark_tax_paid` must start with"), "{report}");
     }
 
     #[test]
     fn a_command_attribute_with_arguments_is_refused_not_ignored() {
         let source = "#[tauri::command(rename_all = \"snake_case\")]\npub async fn odd() -> Result<(), AppError> {\n    Ok(())\n}\n";
         let report = guard_report("financas/commands/thing.rs", source);
-        assert!(report.contains("financas/commands/thing.rs:"), "{report}");
+        assert!(report.contains("financas/commands/thing.rs: line 1: `#[tauri::command(...)]` with arguments"), "{report}");
     }
 
     #[test]
     fn alert_commands_are_checked_for_their_own_helper() {
         let source = "#[tauri::command]\npub async fn list_alert_rules(db: State<'_, DatabaseConnection>) -> Result<(), AppError> {\n    Ok(())\n}\n";
         let report = guard_report("commands/alert_rule.rs", source);
-        assert!(report.contains("`list_alert_rules` does not call `require_alerts(`"), "{report}");
+        assert!(report.contains("`list_alert_rules` must start with `require_alerts(db.inner()).await?;`"), "{report}");
     }
 
     #[test]
@@ -744,9 +771,10 @@ mod tests {
     #[test]
     fn every_optional_command_calls_its_guard() {
         let files = read_crate_sources();
-        for (rule, floor) in GUARDS.iter().zip([30, 4]) {
+        assert!(files.len() > 150, "expected the whole crate, found {} files", files.len());
+        for rule in &GUARDS {
             let count = commands_in_scope(&files, rule).unwrap().len();
-            assert!(count >= floor, "`{}` has only {count} commands (expected at least {floor}): the scanner lost some", rule.scope);
+            assert!(count >= rule.floor, "`{}` has only {count} commands (expected at least {}): the scanner lost some", rule.scope, rule.floor);
         }
         let report = guard_violations(&files).join("\n");
         assert_eq!(report, "", "command without its module guard:\n{report}");

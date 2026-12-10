@@ -637,6 +637,20 @@ mod tests {
         assert!(is_enabled(&db, Module::WalletViewer).await.unwrap(), "o toggle do wallet se perdeu");
     }
 
+    /// Sem o lock, os dois `onboard` leem "instalação nova" e os dois gravam; com ele, o 2º já encontra
+    /// a escolha feita e recusa. (O pool de 1 conexão do teste intercala as leituras antes das escritas;
+    /// em produção a ordem pode variar, e o lock vale do mesmo jeito.)
+    #[tokio::test]
+    async fn two_onboardings_at_the_same_time_let_only_one_choice_in() {
+        let db = memory_db().await;
+        let (first, second) = tokio::join!(onboard(&db, &[Module::Alertas]), onboard(&db, &[Module::Financas]));
+        assert!(first.is_ok() != second.is_ok(), "exatamente um onboarding vale: {first:?} e {second:?}");
+        let chosen = if first.is_ok() { Module::Alertas } else { Module::Financas };
+        let other = if first.is_ok() { Module::Financas } else { Module::Alertas };
+        assert!(is_enabled(&db, chosen).await.unwrap());
+        assert!(!is_enabled(&db, other).await.unwrap(), "a escolha do segundo onboarding vazou para o banco");
+    }
+
     #[tokio::test]
     async fn the_guard_names_the_module_that_was_asked_about() {
         let db = memory_db().await;

@@ -10,6 +10,7 @@ use crate::financas::commands::general_transaction_category::ensure_taxes_catego
 use crate::carteira::commands::tax::{parse_date, PAYMENT_KIND_B3, PAYMENT_KIND_CRYPTO};
 use crate::entity::{bank_account, general_transaction, tax_payments};
 use crate::error::AppError;
+use crate::modules::{require_enabled, Module};
 
 #[derive(Deserialize)]
 pub struct MarkTaxPaidRequest {
@@ -32,6 +33,7 @@ pub async fn mark_tax_paid(
     db: tauri::State<'_, DatabaseConnection>,
     request: MarkTaxPaidRequest,
 ) -> Result<tax_payments::Model, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     mark_tax_paid_in(db.inner(), request).await
 }
 
@@ -108,6 +110,7 @@ pub async fn unmark_tax_paid(
     db: tauri::State<'_, DatabaseConnection>,
     payment_id: i32,
 ) -> Result<(), AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     let db = db.inner();
     let payment = tax_payments::Entity::find_by_id(payment_id)
         .one(db)
