@@ -41,7 +41,7 @@ pub async fn set_enabled(db: &DatabaseConnection, enabled: bool) -> Result<(), A
 
 /// Porta de entrada dos comandos que escrevem ou usam a rede: com o módulo desligado, recusam.
 pub async fn require_enabled(db: &DatabaseConnection) -> Result<(), AppError> {
-    modules::require_enabled(db, Module::WalletViewer).await
+    modules::require_enabled(db, Module::Alertas).await
 }
 
 pub async fn add_address(
