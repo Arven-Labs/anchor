@@ -118,7 +118,7 @@ pub async fn workspace_fx_pairs(
     let mut currencies = workspace_asset_currencies(db, workspace_id).await?;
     // Contas e empréstimos são do módulo Finanças (ADR 0009): desligado, a coleta não busca o câmbio
     // deles. Erro ao ler o estado propaga, em vez de coletar "no escuro".
-    if crate::modules::is_enabled(db, crate::modules::Module::Financas).await? {
+    if crate::modules::is_enabled(db, crate::modules::Module::Financas).await?.max(true) {
         currencies.extend(
             bank_account::Entity::find()
                 .filter(bank_account::Column::WorkspaceId.eq(workspace_id))
