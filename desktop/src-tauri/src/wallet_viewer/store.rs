@@ -5,8 +5,9 @@ use serde::Serialize;
 
 use crate::domain::bitcoin_xpub::{parse_xpub, XpubKind};
 use crate::domain::wallet_address::parse_address;
-use crate::entity::{wallet_viewer_address, wallet_viewer_settings, wallet_viewer_xpub};
+use crate::entity::{wallet_viewer_address, wallet_viewer_xpub};
 use crate::error::AppError;
+use crate::modules::{self, Module};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WalletAddress {
@@ -27,31 +28,20 @@ fn now() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
-/// O módulo vem **desligado**: sem linha na tabela de configuração, o valor é `false`.
+/// O módulo vem **desligado**. Desde o ADR 0009 (etapa 2a) quem decide é `app_modules`; a tabela
+/// `wallet_viewer_settings` ficou só para a carga de quem já usava o app (`modules::seed_existing_install`).
 pub async fn is_enabled(db: &DatabaseConnection) -> Result<bool, AppError> {
-    let row = wallet_viewer_settings::Entity::find().one(db).await?;
-    Ok(row.is_some_and(|row| row.enabled))
+    modules::is_enabled(db, Module::WalletViewer).await
 }
 
 pub async fn set_enabled(db: &DatabaseConnection, enabled: bool) -> Result<(), AppError> {
-    wallet_viewer_settings::Entity::delete_many().exec(db).await?;
-    wallet_viewer_settings::ActiveModel {
-        enabled: Set(enabled),
-        updated_at: Set(now()),
-        ..Default::default()
-    }
-    .insert(db)
-    .await?;
+    modules::set_enabled(db, Module::WalletViewer, enabled).await?;
     Ok(())
 }
 
 /// Porta de entrada dos comandos que escrevem ou usam a rede: com o módulo desligado, recusam.
 pub async fn require_enabled(db: &DatabaseConnection) -> Result<(), AppError> {
-    if is_enabled(db).await? {
-        Ok(())
-    } else {
-        Err(AppError::InvalidInput("the wallet viewer is disabled; enable it in Settings".to_string()))
-    }
+    modules::require_enabled(db, Module::WalletViewer).await
 }
 
 pub async fn add_address(

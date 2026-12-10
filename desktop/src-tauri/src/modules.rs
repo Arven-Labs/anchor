@@ -30,8 +30,8 @@ pub enum Module {
 
 impl Module {
     /// O id do catálogo (o que o front manda) para o módulo; `None` se não existir.
-    pub fn from_id(_id: &str) -> Option<Module> {
-        None
+    pub fn from_id(id: &str) -> Option<Module> {
+        CATALOG.iter().find(|info| info.id == id).map(|info| info.module)
     }
 }
 
@@ -193,8 +193,11 @@ pub async fn is_enabled(db: &DatabaseConnection, module: Module) -> Result<bool,
 /// Guarda dos comandos de um módulo opcional: desligado, recusa com `ModuleDisabled(id)` (ADR 0009).
 /// Erro de leitura do banco também recusa (falha fechada), com o erro de banco.
 pub async fn require_enabled(db: &DatabaseConnection, module: Module) -> Result<(), AppError> {
-    let _enabled = is_enabled(db, module).await?;
-    Ok(())
+    if is_enabled(db, module).await? {
+        Ok(())
+    } else {
+        Err(AppError::ModuleDisabled(info(module).id.to_string()))
+    }
 }
 
 pub async fn get_modules(db: &DatabaseConnection) -> Result<Vec<ModuleState>, AppError> {

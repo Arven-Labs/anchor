@@ -9,6 +9,7 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Qu
 use crate::domain::alert_check;
 use crate::entity::{alert_event, alert_rule, crypto_indicators, stock_quotes, valuation};
 use crate::error::AppError;
+use crate::modules::{self, Module};
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(300);
 const STOCK_PRICE: &str = "stock_price";
@@ -47,7 +48,14 @@ fn evaluate_crypto_rule(
 /// the DB (never triggers the Python collector itself — Fase 5.2 is purely
 /// "check what's there"), appending a new `alert_event` row only when a
 /// rule's triggered state flips, in either direction.
+///
+/// ADR 0009: com o módulo Alertas desligado não faz nada (nem lê regra, nem grava evento, nem
+/// notifica). O estado é lido a cada chamada, então ligar ou desligar vale no próximo tique; se a
+/// leitura do estado falhar, o erro sobe e o tique é pulado.
 pub async fn check_active_rules(db: &DatabaseConnection) -> Result<(), AppError> {
+    if !modules::is_enabled(db, Module::Alertas).await? {
+        return Ok(());
+    }
     let rules = alert_rule::Entity::find()
         .filter(alert_rule::Column::IsActive.eq(true))
         .all(db)

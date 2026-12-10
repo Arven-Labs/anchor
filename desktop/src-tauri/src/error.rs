@@ -86,7 +86,7 @@ impl AppError {
             AppError::ProviderUnavailable(_) => "PROVIDER_UNAVAILABLE",
             AppError::UpdateRejected(_) => "UPDATE_REJECTED",
             AppError::Device(_) => "DEVICE_ERROR",
-            AppError::ModuleDisabled(_) => "INVALID_INPUT",
+            AppError::ModuleDisabled(_) => "MODULE_DISABLED",
         }
     }
 }
