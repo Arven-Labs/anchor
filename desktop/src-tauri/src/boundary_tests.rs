@@ -416,7 +416,7 @@ fn guard_violations(files: &[SourceFile]) -> Vec<String> {
         };
         for (rel, command) in &commands {
             // `body` começa na `{`: o que vem depois dela, sem espaço, é a primeira instrução.
-            if !command.body[1..].trim_start().starts_with(rule.first_statement) {
+            if !command.body[1..].starts_with(rule.first_statement) {
                 report.push(format!("{rel}: `{}` must start with `{}`", command.name, rule.first_statement));
             }
         }
