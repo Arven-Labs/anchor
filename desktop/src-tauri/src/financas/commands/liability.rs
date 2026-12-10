@@ -16,6 +16,7 @@ use crate::financas::domain::liability::{
 use crate::carteira::domain::twr::trailing_twelve_month_pct;
 use crate::entity::{bank_account, general_transaction, liability, liability_installment, portfolio};
 use crate::error::AppError;
+use crate::modules::{require_enabled, Module};
 use crate::financas::commands::loan::ensure_account_in_workspace;
 
 const PARCELA_DIVIDA: &str = "parcela_divida";
@@ -98,6 +99,7 @@ pub async fn create_liability(
     db: tauri::State<'_, DatabaseConnection>,
     request: CreateLiabilityRequest,
 ) -> Result<LiabilityView, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     create_liability_in(db.inner(), request).await
 }
 
@@ -221,6 +223,7 @@ pub async fn list_liabilities(
     db: tauri::State<'_, DatabaseConnection>,
     workspace_id: i32,
 ) -> Result<Vec<LiabilityView>, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     list_liabilities_view(db.inner(), workspace_id).await
 }
 
@@ -336,6 +339,7 @@ pub async fn delete_liability(
     db: tauri::State<'_, DatabaseConnection>,
     liability_id: i32,
 ) -> Result<(), AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     let txn = db.inner().begin().await?;
 
     let installments = liability_installment::Entity::find()

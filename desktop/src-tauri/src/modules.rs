@@ -161,6 +161,14 @@ fn add_with_requirements(module: Module, into: &mut Vec<Module>) {
     }
 }
 
+/// Um escritor por vez: `set_enabled` e `onboard` leem o estado, calculam o conjunto inteiro e o
+/// gravam; sem isto, dois toggles ao mesmo tempo leem o mesmo estado e o último a gravar apaga o
+/// outro. Vale por processo, e o app é um processo só (uma transação não bastaria: o SQLite abre
+/// a transação sem travar a escrita de outra conexão). `seed_existing_install` roda na subida, antes
+/// de qualquer comando, e fica de fora.
+static WRITER: std::sync::LazyLock<futures::lock::Mutex<()>> =
+    std::sync::LazyLock::new(|| futures::lock::Mutex::new(()));
+
 /// Substitui todas as linhas de uma vez: nunca fica uma linha solta.
 async fn write_all(db: &DatabaseConnection, enabled: &[Module]) -> Result<(), AppError> {
     let txn = db.begin().await?;
@@ -207,6 +215,7 @@ pub async fn get_modules(db: &DatabaseConnection) -> Result<Vec<ModuleState>, Ap
 /// Onboarding: grava a escolha inteira de uma vez (as dependências entram sozinhas). Só vale numa
 /// instalação nova: rodar de novo (duplo clique, re-render do gate) não pode apagar a escolha feita.
 pub async fn onboard(db: &DatabaseConnection, selection: &[Module]) -> Result<Vec<ModuleState>, AppError> {
+    let _one_writer = WRITER.lock().await;
     if !needs_onboarding(db).await? {
         return Err(AppError::InvalidInput("modules were already chosen; change them in Settings".to_string()));
     }
@@ -234,6 +243,7 @@ pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool)
             target.id
         )));
     }
+    let _one_writer = WRITER.lock().await;
     let stored = read_stored(db).await?;
     let mut wanted: Vec<Module> =
         CATALOG.iter().filter(|info| effective(info, &stored)).map(|info| info.module).collect();
@@ -614,6 +624,31 @@ mod tests {
         db.execute_unprepared("DROP TABLE app_modules").await.unwrap();
         assert!(matches!(require_enabled(&db, Module::Alertas).await, Err(AppError::Database(_))));
         assert!(matches!(require_enabled(&db, Module::WalletViewer).await, Err(AppError::Database(_))));
+    }
+
+    #[tokio::test]
+    async fn two_toggles_at_the_same_time_both_survive() {
+        let db = memory_db().await;
+        let (alerts, wallet) =
+            tokio::join!(set_enabled(&db, Module::Alertas, false), set_enabled(&db, Module::WalletViewer, true));
+        alerts.unwrap();
+        wallet.unwrap();
+        assert!(!is_enabled(&db, Module::Alertas).await.unwrap(), "o toggle dos alertas se perdeu");
+        assert!(is_enabled(&db, Module::WalletViewer).await.unwrap(), "o toggle do wallet se perdeu");
+    }
+
+    /// Sem o lock, os dois `onboard` leem "instalação nova" e os dois gravam; com ele, o 2º já encontra
+    /// a escolha feita e recusa. (O pool de 1 conexão do teste intercala as leituras antes das escritas;
+    /// em produção a ordem pode variar, e o lock vale do mesmo jeito.)
+    #[tokio::test]
+    async fn two_onboardings_at_the_same_time_let_only_one_choice_in() {
+        let db = memory_db().await;
+        let (first, second) = tokio::join!(onboard(&db, &[Module::Alertas]), onboard(&db, &[Module::Financas]));
+        assert!(first.is_ok() != second.is_ok(), "exatamente um onboarding vale: {first:?} e {second:?}");
+        let chosen = if first.is_ok() { Module::Alertas } else { Module::Financas };
+        let other = if first.is_ok() { Module::Financas } else { Module::Alertas };
+        assert!(is_enabled(&db, chosen).await.unwrap());
+        assert!(!is_enabled(&db, other).await.unwrap(), "a escolha do segundo onboarding vazou para o banco");
     }
 
     #[tokio::test]

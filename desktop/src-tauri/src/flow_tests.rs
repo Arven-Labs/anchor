@@ -4068,6 +4068,64 @@ async fn ingestion_with_nothing_owned_still_lists_no_targets() {
     assert!(targets.fx_pairs.is_empty());
 }
 
+/// Workspace com ativo em dólar (carteira), conta em euro e empréstimo em libra, base BRL.
+async fn workspace_with_fx_from_every_source(db: &sea_orm::DatabaseConnection) -> i32 {
+    let ws = workspace(db, "Fx sources").await;
+    let pf = portfolio(db, ws.id, "Main").await;
+    let aapl = asset_in(db, "AAPL", "acao_internacional", "USD").await;
+    trade(db, pf.id, aapl.id, "compra", 1.0, 100.0, "2026-01-02").await;
+    bank_account_in(db, ws.id, "Euro account", "EUR").await;
+    let borrower = borrower_of(db, ws.id).await;
+    let mut request = loan_request(ws.id, borrower, None, 100.0);
+    request.currency = Some("GBP".to_string());
+    create_loan_in(db, request).await.unwrap();
+    ws.id
+}
+
+fn fx_pair_codes(pairs: &std::collections::BTreeSet<(String, String)>) -> Vec<String> {
+    pairs.iter().map(|(from, to)| format!("{from}/{to}")).collect()
+}
+
+#[tokio::test]
+async fn fx_pairs_cover_assets_accounts_and_loans_while_finance_is_on() {
+    let db = memory_db().await;
+    let ws = workspace_with_fx_from_every_source(&db).await;
+    let pairs = crate::ingestion::workspace_fx_pairs(&db, ws).await.unwrap();
+    assert_eq!(fx_pair_codes(&pairs), vec!["EUR/BRL", "GBP/BRL", "USD/BRL"]);
+}
+
+#[tokio::test]
+async fn fx_pairs_drop_accounts_and_loans_while_finance_is_off_and_come_back_with_it() {
+    use crate::modules::{set_enabled, Module};
+    let db = memory_db().await;
+    let ws = workspace_with_fx_from_every_source(&db).await;
+    // A importação depende de finanças: sai primeiro.
+    set_enabled(&db, Module::Importacao, false).await.unwrap();
+    set_enabled(&db, Module::Financas, false).await.unwrap();
+    let pairs = crate::ingestion::workspace_fx_pairs(&db, ws).await.unwrap();
+    assert_eq!(fx_pair_codes(&pairs), vec!["USD/BRL"], "only the portfolio asset keeps its pair");
+
+    let targets = crate::ingestion::collection_targets(&db).await.unwrap();
+    assert_eq!(fx_pair_codes(&targets.fx_pairs), vec!["USD/BRL"]);
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 10, 18).unwrap();
+    let stale = crate::ingestion::fx_staleness_in(&db, ws, today).await.unwrap();
+    assert_eq!(stale.iter().map(|s| s.pair.as_str()).collect::<Vec<_>>(), vec!["USD/BRL"]);
+
+    set_enabled(&db, Module::Financas, true).await.unwrap();
+    let pairs = crate::ingestion::workspace_fx_pairs(&db, ws).await.unwrap();
+    assert_eq!(fx_pair_codes(&pairs), vec!["EUR/BRL", "GBP/BRL", "USD/BRL"]);
+}
+
+#[tokio::test]
+async fn fx_pairs_fail_instead_of_guessing_when_the_module_state_cannot_be_read() {
+    use sea_orm::ConnectionTrait;
+    let db = memory_db().await;
+    let ws = workspace_with_fx_from_every_source(&db).await;
+    db.execute_unprepared("DROP TABLE app_modules").await.unwrap();
+    let err = crate::ingestion::workspace_fx_pairs(&db, ws).await.unwrap_err();
+    assert!(matches!(err, crate::error::AppError::Database(_)), "got {err:?}");
+}
+
 #[tokio::test]
 async fn ingestion_yields_to_a_running_manual_collection() {
     use crate::entity::ingestion_runs;

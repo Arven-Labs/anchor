@@ -9,6 +9,7 @@ use crate::carteira::commands::currency::{rates_for, validate_currency};
 use crate::workspace_currency::DEFAULT_BASE_CURRENCY;
 use crate::entity::{bank_account, general_transaction, liability, loan, loan_repayment};
 use crate::error::AppError;
+use crate::modules::{require_enabled, Module};
 
 #[derive(Deserialize)]
 pub struct CreateBankAccountRequest {
@@ -25,6 +26,7 @@ pub async fn create_bank_account(
     db: tauri::State<'_, DatabaseConnection>,
     request: CreateBankAccountRequest,
 ) -> Result<bank_account::Model, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     create_bank_account_in(db.inner(), request).await
 }
 
@@ -78,6 +80,7 @@ pub async fn update_bank_account(
     db: tauri::State<'_, DatabaseConnection>,
     request: UpdateBankAccountRequest,
 ) -> Result<bank_account::Model, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     update_bank_account_in(db.inner(), request).await
 }
 
@@ -157,6 +160,7 @@ pub async fn delete_bank_account(
     db: tauri::State<'_, DatabaseConnection>,
     bank_account_id: i32,
 ) -> Result<(), AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     delete_bank_account_in(db.inner(), bank_account_id).await
 }
 
@@ -302,6 +306,7 @@ pub async fn list_bank_accounts(
     db: tauri::State<'_, DatabaseConnection>,
     workspace_id: i32,
 ) -> Result<Vec<BankAccountView>, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     list_bank_accounts_view(db.inner(), workspace_id).await
 }
 

@@ -15,6 +15,7 @@ use crate::financas::commands::general_transaction_category::{
 use crate::carteira::domain::currency_conversion::FxHistory;
 use crate::entity::{bank_account, general_transaction};
 use crate::error::AppError;
+use crate::modules::{require_enabled, Module};
 
 const RECEITA: &str = "receita";
 pub(crate) const DESPESA: &str = "despesa";
@@ -45,6 +46,7 @@ pub async fn create_general_transaction(
     db: tauri::State<'_, DatabaseConnection>,
     request: CreateGeneralTransactionRequest,
 ) -> Result<general_transaction::Model, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     create_general_transaction_in(db.inner(), request).await
 }
 
@@ -90,6 +92,7 @@ pub async fn update_general_transaction(
     db: tauri::State<'_, DatabaseConnection>,
     request: UpdateGeneralTransactionRequest,
 ) -> Result<general_transaction::Model, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     update_general_transaction_in(db.inner(), request).await
 }
 
@@ -164,6 +167,7 @@ pub async fn delete_general_transaction(
     db: tauri::State<'_, DatabaseConnection>,
     general_transaction_id: i32,
 ) -> Result<(), AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     delete_general_transaction_in(db.inner(), general_transaction_id).await
 }
 
@@ -249,6 +253,7 @@ pub async fn create_transfer(
     db: tauri::State<'_, DatabaseConnection>,
     request: CreateTransferRequest,
 ) -> Result<TransferResult, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     create_transfer_in(db.inner(), request).await
 }
 
@@ -336,6 +341,7 @@ pub async fn update_transfer_costs(
     db: tauri::State<'_, DatabaseConnection>,
     request: UpdateTransferCostsRequest,
 ) -> Result<(), AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     update_transfer_costs_in(db.inner(), request).await
 }
 
@@ -449,6 +455,7 @@ pub async fn suggest_fx_reference(
     to_currency: String,
     date: String,
 ) -> Result<Option<f64>, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     suggest_fx_reference_in(db.inner(), &from_currency, &to_currency, &date).await
 }
 
@@ -488,6 +495,7 @@ pub async fn list_general_transactions(
     db: tauri::State<'_, DatabaseConnection>,
     workspace_id: i32,
 ) -> Result<Vec<GeneralTransactionView>, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     list_transactions_view(db.inner(), workspace_id).await
 }
 

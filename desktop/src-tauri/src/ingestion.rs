@@ -116,22 +116,26 @@ pub async fn workspace_fx_pairs(
 ) -> Result<BTreeSet<(String, String)>, AppError> {
     let base = base_currency(db, workspace_id).await?;
     let mut currencies = workspace_asset_currencies(db, workspace_id).await?;
-    currencies.extend(
-        bank_account::Entity::find()
-            .filter(bank_account::Column::WorkspaceId.eq(workspace_id))
-            .all(db)
-            .await?
-            .into_iter()
-            .map(|a| a.currency),
-    );
-    currencies.extend(
-        loan::Entity::find()
-            .filter(loan::Column::WorkspaceId.eq(workspace_id))
-            .all(db)
-            .await?
-            .into_iter()
-            .map(|l| l.currency),
-    );
+    // Contas e empréstimos são do módulo Finanças (ADR 0009): desligado, a coleta não busca o câmbio
+    // deles. Erro ao ler o estado propaga, em vez de coletar "no escuro".
+    if crate::modules::is_enabled(db, crate::modules::Module::Financas).await? {
+        currencies.extend(
+            bank_account::Entity::find()
+                .filter(bank_account::Column::WorkspaceId.eq(workspace_id))
+                .all(db)
+                .await?
+                .into_iter()
+                .map(|a| a.currency),
+        );
+        currencies.extend(
+            loan::Entity::find()
+                .filter(loan::Column::WorkspaceId.eq(workspace_id))
+                .all(db)
+                .await?
+                .into_iter()
+                .map(|l| l.currency),
+        );
+    }
     Ok(currencies
         .into_iter()
         .filter(|currency| *currency != base && is_supported_currency(currency) && is_supported_currency(&base))

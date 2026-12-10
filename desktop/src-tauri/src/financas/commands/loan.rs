@@ -20,6 +20,7 @@ use crate::financas::domain::loan::{
 };
 use crate::entity::{bank_account, borrower, general_transaction, loan, loan_repayment};
 use crate::error::AppError;
+use crate::modules::{require_enabled, Module};
 
 pub const EMPRESTIMO_CONCEDIDO: &str = "emprestimo_concedido";
 pub const RECEBIMENTO_EMPRESTIMO: &str = "recebimento_emprestimo";
@@ -71,6 +72,7 @@ pub async fn create_borrower(
     db: tauri::State<'_, DatabaseConnection>,
     request: CreateBorrowerRequest,
 ) -> Result<borrower::Model, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     create_borrower_in(db.inner(), request).await
 }
 
@@ -101,6 +103,7 @@ pub async fn list_borrowers(
     db: tauri::State<'_, DatabaseConnection>,
     workspace_id: i32,
 ) -> Result<Vec<borrower::Model>, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     Ok(borrower::Entity::find()
         .filter(borrower::Column::WorkspaceId.eq(workspace_id))
         .order_by_asc(borrower::Column::Nome)
@@ -113,6 +116,7 @@ pub async fn delete_borrower(
     db: tauri::State<'_, DatabaseConnection>,
     borrower_id: i32,
 ) -> Result<(), AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     let db = db.inner();
     let has_loans = loan::Entity::find()
         .filter(loan::Column::BorrowerId.eq(borrower_id))
@@ -199,6 +203,7 @@ pub async fn create_loan(
     db: tauri::State<'_, DatabaseConnection>,
     request: CreateLoanRequest,
 ) -> Result<loan::Model, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     create_loan_in(db.inner(), request).await
 }
 
@@ -275,6 +280,7 @@ pub async fn update_loan(
     db: tauri::State<'_, DatabaseConnection>,
     request: UpdateLoanRequest,
 ) -> Result<loan::Model, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     update_loan_in(db.inner(), request).await
 }
 
@@ -304,6 +310,7 @@ pub async fn list_loans(
     db: tauri::State<'_, DatabaseConnection>,
     workspace_id: i32,
 ) -> Result<Vec<LoanView>, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     list_loans_view(db.inner(), workspace_id).await
 }
 
@@ -384,6 +391,7 @@ pub async fn delete_loan(
     db: tauri::State<'_, DatabaseConnection>,
     loan_id: i32,
 ) -> Result<(), AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     delete_loan_in(db.inner(), loan_id).await
 }
 
@@ -431,6 +439,7 @@ pub async fn register_loan_repayment(
     db: tauri::State<'_, DatabaseConnection>,
     request: RegisterLoanRepaymentRequest,
 ) -> Result<loan_repayment::Model, AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     register_loan_repayment_in(db.inner(), request).await
 }
 
@@ -507,6 +516,7 @@ pub async fn delete_loan_repayment(
     db: tauri::State<'_, DatabaseConnection>,
     repayment_id: i32,
 ) -> Result<(), AppError> {
+    require_enabled(db.inner(), Module::Financas).await?;
     delete_loan_repayment_in(db.inner(), repayment_id).await
 }
 
