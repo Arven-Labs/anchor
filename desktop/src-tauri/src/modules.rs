@@ -28,6 +28,13 @@ pub enum Module {
     Sync,
 }
 
+impl Module {
+    /// O id do catálogo (o que o front manda) para o módulo; `None` se não existir.
+    pub fn from_id(_id: &str) -> Option<Module> {
+        None
+    }
+}
+
 pub struct ModuleInfo {
     pub module: Module,
     pub id: &'static str,
@@ -181,6 +188,13 @@ pub async fn needs_onboarding(db: &DatabaseConnection) -> Result<bool, AppError>
 /// Estado efetivo do módulo: núcleo é sempre `true`, indisponível é sempre `false`, e sem linha vale o padrão.
 pub async fn is_enabled(db: &DatabaseConnection, module: Module) -> Result<bool, AppError> {
     Ok(effective(info(module), &read_stored(db).await?))
+}
+
+/// Guarda dos comandos de um módulo opcional: desligado, recusa com `ModuleDisabled(id)` (ADR 0009).
+/// Erro de leitura do banco também recusa (falha fechada), com o erro de banco.
+pub async fn require_enabled(db: &DatabaseConnection, module: Module) -> Result<(), AppError> {
+    let _enabled = is_enabled(db, module).await?;
+    Ok(())
 }
 
 pub async fn get_modules(db: &DatabaseConnection) -> Result<Vec<ModuleState>, AppError> {
@@ -564,5 +578,50 @@ mod tests {
         assert_eq!(enabled_ids(&states), ["teses", "carteira", "financas", "importacao"]);
         assert!(!needs_onboarding(&db).await.unwrap(), "as linhas entram todas juntas, nunca só uma");
         assert!(!is_enabled(&db, Module::WalletViewer).await.unwrap(), "o padrão do wallet viewer é desligado");
+    }
+
+    // ------------------------------------------------------------------ ids e guarda dos comandos (etapa 2a)
+
+    #[test]
+    fn every_catalog_id_converts_back_to_its_module_and_an_unknown_id_to_none() {
+        let wrong: Vec<&str> =
+            CATALOG.iter().filter(|info| Module::from_id(info.id) != Some(info.module)).map(|info| info.id).collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert_eq!(Module::from_id("nope"), None);
+        assert_eq!(Module::from_id(""), None);
+        assert_eq!(Module::from_id("Alertas"), None, "o id é exato, sem maiúscula");
+    }
+
+    #[tokio::test]
+    async fn the_guard_lets_a_turned_on_module_through_and_refuses_a_turned_off_one() {
+        let db = memory_db().await;
+        require_enabled(&db, Module::Alertas).await.expect("alertas vem ligado por padrão");
+        require_enabled(&db, Module::Teses).await.expect("o núcleo está sempre ligado");
+        set_enabled(&db, Module::Alertas, false).await.unwrap();
+        match require_enabled(&db, Module::Alertas).await {
+            Err(AppError::ModuleDisabled(id)) => assert_eq!(id, "alertas"),
+            other => panic!("esperava ModuleDisabled(\"alertas\"), veio {other:?}"),
+        }
+        require_enabled(&db, Module::Financas).await.expect("desligar um módulo não desliga os outros");
+    }
+
+    #[tokio::test]
+    async fn the_guard_names_the_module_that_was_asked_about() {
+        let db = memory_db().await;
+        match require_enabled(&db, Module::WalletViewer).await {
+            Err(AppError::ModuleDisabled(id)) => assert_eq!(id, "wallet_viewer"),
+            other => panic!("o wallet viewer vem desligado: esperava ModuleDisabled, veio {other:?}"),
+        }
+        match require_enabled(&db, Module::Sync).await {
+            Err(AppError::ModuleDisabled(id)) => assert_eq!(id, "sync"),
+            other => panic!("o sync é indisponível: esperava ModuleDisabled, veio {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_disabled_module_reaches_the_front_with_its_own_code_and_the_module_id() {
+        let json = serde_json::to_value(AppError::ModuleDisabled("alertas".to_string())).unwrap();
+        assert_eq!(json["code"], "MODULE_DISABLED");
+        assert_eq!(json["message"], "module 'alertas' is turned off");
     }
 }

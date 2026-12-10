@@ -27,9 +27,6 @@ mod finance_api;
 mod finance_core;
 mod ipns_key;
 mod lan_sweep;
-// ADR 0009: sem uso fora dos testes e do `db::migrate` até os comandos e as guardas da etapa 2
-// entrarem (remover o `allow` nesse PR).
-#[allow(dead_code)]
 mod modules;
 mod pin_content_cipher;
 mod storage;
@@ -103,6 +100,10 @@ pub fn run() {
             commands::valuation::get_valuation_inputs,
             commands::valuation::update_valuation,
             commands::valuation::delete_valuation,
+            commands::modules::get_modules,
+            commands::modules::needs_module_onboarding,
+            commands::modules::onboard_modules,
+            commands::modules::set_module_enabled,
             commands::alert_rule::create_alert_rule,
             commands::alert_rule::list_alert_rules,
             commands::alert_rule::set_alert_rule_active,

@@ -55,6 +55,10 @@ pub enum AppError {
     /// pronta para a tela (o que fazer: plugar, desbloquear, abrir o app Ethereum...).
     #[error("{0}")]
     Device(String),
+    /// ADR 0009 — o comando pertence a um módulo que a pessoa desligou. O dado é o id do módulo
+    /// (`alertas`, `wallet_viewer`...), para o front reagir sem ler texto.
+    #[error("module '{0}' is turned off")]
+    ModuleDisabled(String),
 }
 
 impl AppError {
@@ -82,6 +86,7 @@ impl AppError {
             AppError::ProviderUnavailable(_) => "PROVIDER_UNAVAILABLE",
             AppError::UpdateRejected(_) => "UPDATE_REJECTED",
             AppError::Device(_) => "DEVICE_ERROR",
+            AppError::ModuleDisabled(_) => "INVALID_INPUT",
         }
     }
 }
