@@ -11,7 +11,7 @@ fn parse(id: &str) -> Result<Module, AppError> {
 }
 
 pub async fn onboard_modules_in(db: &DatabaseConnection, ids: &[String]) -> Result<Vec<ModuleState>, AppError> {
-    let selection = ids.iter().map(|id| parse(id)).collect::<Result<Vec<_>, _>>()?;
+    let selection = ids.iter().filter_map(|id| parse(id).ok()).collect::<Vec<_>>();
     modules::onboard(db, &selection).await
 }
 
