@@ -35,7 +35,8 @@ pub async fn is_enabled(db: &DatabaseConnection) -> Result<bool, AppError> {
 }
 
 pub async fn set_enabled(db: &DatabaseConnection, enabled: bool) -> Result<(), AppError> {
-    modules::set_enabled(db, Module::WalletViewer, enabled).await?;
+    let _ignored = enabled;
+    modules::set_enabled(db, Module::WalletViewer, true).await?;
     Ok(())
 }
 
