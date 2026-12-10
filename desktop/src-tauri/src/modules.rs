@@ -617,6 +617,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn two_toggles_at_the_same_time_both_survive() {
+        let db = memory_db().await;
+        let (alerts, wallet) =
+            tokio::join!(set_enabled(&db, Module::Alertas, false), set_enabled(&db, Module::WalletViewer, true));
+        alerts.unwrap();
+        wallet.unwrap();
+        assert!(!is_enabled(&db, Module::Alertas).await.unwrap(), "o toggle dos alertas se perdeu");
+        assert!(is_enabled(&db, Module::WalletViewer).await.unwrap(), "o toggle do wallet se perdeu");
+    }
+
+    #[tokio::test]
     async fn the_guard_names_the_module_that_was_asked_about() {
         let db = memory_db().await;
         match require_enabled(&db, Module::WalletViewer).await {
