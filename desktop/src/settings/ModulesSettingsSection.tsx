@@ -73,7 +73,7 @@ function ModulesSettingsSection() {
                 {state.id === "wallet_viewer" && (
                   <span className="text-muted-foreground">Turn it on or off in the Wallet viewer section.</span>
                 )}
-                {toggleable && state.enabled && dependent && (
+                {toggleable && state.enabled && dependent && state.id === "teses" && (
                   <span className="text-muted-foreground" data-testid={`module-hint-${state.id}`}>
                     Turn off {COPY[dependent.id].title} first.
                   </span>
