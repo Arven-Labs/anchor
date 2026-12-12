@@ -6,7 +6,7 @@ import type { AppError } from "../types";
 // mora no backend. Espelha `ModuleState` de `src-tauri/src/modules.rs`.
 export type ModuleId = "teses" | "carteira" | "financas" | "importacao" | "alertas" | "wallet_viewer" | "sync";
 
-interface ModuleState {
+export interface ModuleState {
   id: ModuleId;
   core: boolean;
   available: boolean;
