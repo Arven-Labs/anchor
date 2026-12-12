@@ -146,7 +146,7 @@ function OnboardingGate() {
                         {!state.available && <span className="ml-2 text-muted-foreground">coming soon</span>}
                       </span>
                       <span className="text-muted-foreground">{copy.description}</span>
-                      {state.id === "wallet_viewer" && (
+                      {state.id === "wallet_viewer" && state.core && (
                         <span className="text-muted-foreground" data-testid="onboarding-wallet-notice">
                           When on, balance checks go to public RPC providers, which see the address you ask about.
                           Bitcoin extended keys are derived here and only their addresses go to a public Esplora
