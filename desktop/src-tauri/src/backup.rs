@@ -222,6 +222,10 @@ pub async fn export_snapshot(
 // de toda constraint de FK pro momento do commit — dá pra apagar+inserir todas as tabelas em
 // qualquer ordem sem violar constraint no meio do caminho, e o `commit()` falha sozinho (com
 // rollback automático) se alguma referência ficar quebrada no fim.
+//
+// O arquivo não é confiável. A garantia é só que cada chave de `tables` é uma tabela que o banco
+// já tem (P39); o conteúdo das linhas, os anexos e o estado de `seaql_migrations`/`app_modules`
+// não são validados aqui.
 pub async fn import_snapshot(
     db: &DatabaseConnection,
     provider: &dyn StorageProvider,
@@ -522,11 +526,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn import_validates_every_key_before_deleting_any_table() {
+    async fn import_refuses_the_whole_file_when_one_key_is_unknown_even_after_a_valid_one() {
         let db = db_with_one_row_in_t().await;
         let (provider, dir) = temp_provider();
-        // `BTreeMap` ordena: "t" vem antes de "zz_unknown", então sem a validação prévia o
-        // `DELETE FROM "t"` já teria rodado quando a chave inválida fosse alcançada.
+        // Prova que a recusa vem da validação (`InvalidInput`), e não do SQLite (`no such
+        // table`), mesmo com uma chave válida antes dela (`BTreeMap` ordena "t" < "zz_unknown").
+        // NÃO prova a ORDEM (validar antes do 1º `DELETE`): a transação desfaz o `DELETE`
+        // de qualquer jeito, então a contagem de `t` não distingue as duas formas.
         let snapshot = snapshot_with_tables(&["t", "zz_unknown"]);
 
         let err = import_snapshot(&db, &provider, snapshot).await.unwrap_err();
