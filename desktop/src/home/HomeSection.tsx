@@ -24,6 +24,7 @@ import FxStalenessNotice from "../finances/FxStalenessNotice";
 import type { NetWorthSummary } from "../finances/types";
 import KeyRatesTable from "../rates/KeyRatesTable";
 import { formatDate as formatRateDate, formatRate, useInterestRates } from "../rates/useInterestRates";
+import { useModules } from "../modules/useModules";
 import { Button } from "@/components/ui/button";
 import { formatMoney } from "@/lib/utils";
 import {
@@ -385,7 +386,11 @@ function HomeSection({
   const lossBalances = lossesQuery.data?.assessment.loss_balances ?? [];
 
   // Mesma chave de cache da aba Liabilities de Finanças; só roda com o widget visível.
-  const netWorthVisible = (draftLayout ?? savedLayout).find((w) => w.widget_key === "net_worth")?.visible ?? true;
+  // ADR 0009 — o widget é do módulo Finanças: desligado, ele some da grade e do editor (o que a pessoa
+  // escolheu no layout fica guardado) e a consulta nem roda (o backend a recusaria com MODULE_DISABLED).
+  const financesEnabled = useModules().isEnabled("financas");
+  const netWorthVisible =
+    financesEnabled && ((draftLayout ?? savedLayout).find((w) => w.widget_key === "net_worth")?.visible ?? true);
   const netWorthQuery = useQuery<NetWorthSummary, AppError>({
     queryKey: ["net-worth", workspaceId],
     queryFn: () => invoke("get_net_worth_summary", { workspaceId }),
@@ -711,7 +716,9 @@ function HomeSection({
     return <p className="text-muted-foreground">Loading...</p>;
   }
 
-  const effectiveLayout = editing ? (draftLayout ?? savedLayout) : savedLayout;
+  const effectiveLayout = (editing ? (draftLayout ?? savedLayout) : savedLayout).filter(
+    (w) => w.widget_key !== "net_worth" || financesEnabled,
+  );
   const visibleWidgets = effectiveLayout.filter((w) => w.visible).sort((a, b) => a.position - b.position);
   const hiddenWidgets = editing ? effectiveLayout.filter((w) => !w.visible) : [];
 

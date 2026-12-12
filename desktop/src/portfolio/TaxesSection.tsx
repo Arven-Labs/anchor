@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppError } from "../types";
 import type { BankAccountView } from "../finances/types";
 import Field from "../components/Field";
+import { useModules } from "../modules/useModules";
 import ForeignHoldingsCard, { useForeignHoldings } from "./ForeignHoldingsCard";
 import ComeCotasCard from "./ComeCotasCard";
 import OffshoreCard, {
@@ -309,9 +310,13 @@ export default function TaxesSection({ workspaceId }: { workspaceId: number }) {
     queryFn: () => invoke("get_tax_assessment", { workspaceId }),
   });
 
+  // ADR 0009 — marcar o DARF como pago grava uma despesa em Finanças: sem o módulo, o texto do DARF
+  // continua e as ações que dependem de Finanças (contas, marcar e desfazer) somem. O backend as recusa.
+  const financesEnabled = useModules().isEnabled("financas");
   const bankAccountsQuery = useQuery<BankAccountView[], AppError>({
     queryKey: ["bank-accounts", workspaceId],
     queryFn: () => invoke("list_bank_accounts", { workspaceId }),
+    enabled: financesEnabled,
   });
 
   // O DARF é em reais: só contas BRL servem (o backend também recusa as outras).
@@ -565,7 +570,7 @@ export default function TaxesSection({ workspaceId }: { workspaceId: number }) {
                               DARF
                             </Button>
                           )}
-                          {payment && (
+                          {payment && financesEnabled && (
                             <Button
                               variant="outline"
                               size="sm"
@@ -659,7 +664,7 @@ export default function TaxesSection({ workspaceId }: { workspaceId: number }) {
                             DARF
                           </Button>
                         )}
-                        {payment && (
+                        {payment && financesEnabled && (
                           <Button
                             variant="outline"
                             size="sm"
@@ -808,63 +813,69 @@ export default function TaxesSection({ workspaceId }: { workspaceId: number }) {
                 </Button>
               </div>
 
-              <form onSubmit={handleMarkPaid} className="flex flex-col gap-3 border-t pt-4">
-                <p className="text-sm font-medium">Already paid? Record it</p>
-                <p className="text-xs text-muted-foreground">
-                  Creates an expense in General Finances (category "Taxes") and deducts it from
-                  your portfolio's profitability.
-                </p>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <Field label="Bank account">
-                    <Select value={bankAccountId} onValueChange={setBankAccountId}>
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder="Choose…" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {brlAccounts.map((a) => (
-                          <SelectItem key={a.id} value={String(a.id)}>
-                            {a.nome}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  <Field label="Paid on">
-                    <Input
-                      type="date"
-                      required
-                      value={paidDate}
-                      onChange={(e) => setPaidDate(e.currentTarget.value)}
-                    />
-                  </Field>
-                  <Field label="Amount paid">
-                    <Input
-                      type="number"
-                      step="0.01"
-                      required
-                      value={paidAmount}
-                      onChange={(e) => setPaidAmount(e.currentTarget.value)}
-                    />
-                  </Field>
-                </div>
-                {brlAccounts.length === 0 && (
-                  <p className="text-xs text-muted-foreground">
-                    Create a BRL bank account in General Finances first — the tax is paid in reais.
-                  </p>
-                )}
-                {markPaidMutation.isError && (
-                  <p className="text-sm text-red-600">{markPaidMutation.error.message}</p>
-                )}
-                <Button
-                  type="submit"
-                  className="w-fit"
-                  disabled={
-                    bankAccountId === "" || Number(paidAmount) <= 0 || markPaidMutation.isPending
-                  }
+              {financesEnabled && (
+                <form
+                  onSubmit={handleMarkPaid}
+                  className="flex flex-col gap-3 border-t pt-4"
+                  data-testid="darf-mark-paid-form"
                 >
-                  {markPaidMutation.isPending ? "Saving…" : "Mark as paid"}
-                </Button>
-              </form>
+                  <p className="text-sm font-medium">Already paid? Record it</p>
+                  <p className="text-xs text-muted-foreground">
+                    Creates an expense in General Finances (category "Taxes") and deducts it from
+                    your portfolio's profitability.
+                  </p>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <Field label="Bank account">
+                      <Select value={bankAccountId} onValueChange={setBankAccountId}>
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Choose…" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {brlAccounts.map((a) => (
+                            <SelectItem key={a.id} value={String(a.id)}>
+                              {a.nome}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field label="Paid on">
+                      <Input
+                        type="date"
+                        required
+                        value={paidDate}
+                        onChange={(e) => setPaidDate(e.currentTarget.value)}
+                      />
+                    </Field>
+                    <Field label="Amount paid">
+                      <Input
+                        type="number"
+                        step="0.01"
+                        required
+                        value={paidAmount}
+                        onChange={(e) => setPaidAmount(e.currentTarget.value)}
+                      />
+                    </Field>
+                  </div>
+                  {brlAccounts.length === 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      Create a BRL bank account in General Finances first — the tax is paid in reais.
+                    </p>
+                  )}
+                  {markPaidMutation.isError && (
+                    <p className="text-sm text-red-600">{markPaidMutation.error.message}</p>
+                  )}
+                  <Button
+                    type="submit"
+                    className="w-fit"
+                    disabled={
+                      bankAccountId === "" || Number(paidAmount) <= 0 || markPaidMutation.isPending
+                    }
+                  >
+                    {markPaidMutation.isPending ? "Saving…" : "Mark as paid"}
+                  </Button>
+                </form>
+              )}
             </div>
           )}
         </DialogContent>

@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import Field from "../components/Field";
+import { useModules } from "../modules/useModules";
 import { CURRENCIES } from "../stock-lookup/FxLookupSection";
 import { formatMoney } from "@/lib/utils";
 import ConvertedHint from "./ConvertedHint";
@@ -68,6 +69,8 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
   const [editCurrency, setEditCurrency] = useState("BRL");
   const [reconcilingAccount, setReconcilingAccount] = useState<BankAccountView | null>(null);
   const [estimatingAccount, setEstimatingAccount] = useState<BankAccountView | null>(null);
+  // ADR 0009 — a estimativa de rendimento manda itens para a revisão do módulo Importação.
+  const importEnabled = useModules().isEnabled("importacao");
 
   const queryClient = useQueryClient();
   const baseCurrency = useBaseCurrency(workspaceId);
@@ -296,7 +299,7 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
                               In Portfolio
                             </Badge>
                           )}
-                          {(account.auto_yield_pct_of_cdi ?? 0) > 0 && (
+                          {importEnabled && (account.auto_yield_pct_of_cdi ?? 0) > 0 && (
                             <Badge
                               variant="outline"
                               className="ml-2"
@@ -325,15 +328,17 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
                           >
                             Reconcile balance
                           </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            data-testid="account-estimate"
-                            title="Estimate the yield of each redemption from the account's flows and the Selic rate"
-                            onClick={() => setEstimatingAccount(account)}
-                          >
-                            Estimate yield
-                          </Button>
+                          {importEnabled && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              data-testid="account-estimate"
+                              title="Estimate the yield of each redemption from the account's flows and the Selic rate"
+                              onClick={() => setEstimatingAccount(account)}
+                            >
+                              Estimate yield
+                            </Button>
+                          )}
                           <Button
                             size="sm"
                             variant="outline"

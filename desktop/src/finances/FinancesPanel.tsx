@@ -9,6 +9,7 @@ import StatementImportPanel from "./StatementImportPanel";
 import { STATEMENT_PENDING_KEY, type StatementPendingItem } from "./StatementReviewDialog";
 import PendingNotice from "../pending/PendingNotice";
 import { useOpenPending } from "../pending/PendingNav";
+import { useModules } from "../modules/useModules";
 import type { AppError } from "../types";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -34,9 +35,12 @@ const FINANCES_SECTIONS: Record<FinancesSection, string> = {
 function FinancesPanel({ workspaceId }: { workspaceId: number }) {
   const [section, setSection] = useState<FinancesSection>("accounts");
   const openPending = useOpenPending();
+  // ADR 0009 — importar extrato e a fila de revisão são do módulo Importação; o resto de Finanças não.
+  const importEnabled = useModules().isEnabled("importacao");
   const pendingQuery = useQuery<StatementPendingItem[], AppError>({
     queryKey: [STATEMENT_PENDING_KEY, workspaceId],
     queryFn: () => invoke("list_statement_pending", { workspaceId }),
+    enabled: importEnabled,
   });
 
   return (
@@ -60,8 +64,12 @@ function FinancesPanel({ workspaceId }: { workspaceId: number }) {
       </TabsContent>
       <TabsContent value="transactions">
         <div className="flex flex-col gap-6">
-          <StatementImportPanel workspaceId={workspaceId} onStaged={() => openPending({ kind: "statement" })} />
-          <PendingNotice count={pendingQuery.data?.length ?? 0} testId="pending-notice-statement" />
+          {importEnabled && (
+            <>
+              <StatementImportPanel workspaceId={workspaceId} onStaged={() => openPending({ kind: "statement" })} />
+              <PendingNotice count={pendingQuery.data?.length ?? 0} testId="pending-notice-statement" />
+            </>
+          )}
           <GeneralTransactionSection workspaceId={workspaceId} />
         </div>
       </TabsContent>

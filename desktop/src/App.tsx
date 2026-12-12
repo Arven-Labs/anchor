@@ -20,6 +20,7 @@ import { PendingNavContext, type PendingFocus } from "./pending/PendingNav";
 import type { AssetClass } from "./portfolio/types";
 import WalletViewerPanel from "./wallet-viewer/WalletViewerPanel";
 import { WALLET_VIEWER_SETTINGS_KEY, type WalletViewerSettings } from "./wallet-viewer/types";
+import { useModules } from "./modules/useModules";
 import { Button } from "@/components/ui/button";
 import {
   HomeIcon,
@@ -99,10 +100,22 @@ function App() {
     queryFn: () => invoke("wallet_viewer_get_settings"),
   });
   const walletViewerEnabled = walletViewerQuery.data?.enabled === true;
-  const visibleSections = Object.entries(SECTIONS).filter(
-    ([key]) => key !== "wallets" || walletViewerEnabled,
-  );
-  const shownSection: SectionKey = section === "wallets" && !walletViewerEnabled ? "home" : section;
+  // ADR 0009 — módulos por instalação: a aba de um módulo desligado some. Ligado por padrão enquanto a
+  // leitura carrega (ver `useModules`); o wallet viewer segue por `wallet_viewer_get_settings`.
+  const { isEnabled } = useModules();
+  const financesEnabled = isEnabled("financas");
+  const alertsEnabled = isEnabled("alertas");
+  const sectionVisible: Record<SectionKey, boolean> = {
+    home: true,
+    lookup: true,
+    portfolio: true,
+    finances: financesEnabled,
+    pending: true,
+    alerts: alertsEnabled,
+    wallets: walletViewerEnabled,
+  };
+  const visibleSections = Object.entries(SECTIONS).filter(([key]) => sectionVisible[key as SectionKey]);
+  const shownSection: SectionKey = sectionVisible[section] ? section : "home";
 
   // Fase 6.5 — checagem silenciosa de versão nova ao abrir o app; falha de rede é ignorada
   // (sem retry). Compartilha a query com Settings → About, onde há o botão manual.

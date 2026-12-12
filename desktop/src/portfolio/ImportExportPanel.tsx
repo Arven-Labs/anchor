@@ -28,9 +28,12 @@ const FORMAT_LABEL: Record<ImportFormat, string> = {
 
 function ImportExportPanel({
   portfolioId,
+  importEnabled,
   onStaged,
 }: {
   portfolioId: number;
+  // ADR 0009 — sem o módulo Importação só sobra exportar (o backend também recusa `stage_import`).
+  importEnabled: boolean;
   onStaged: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -83,7 +86,7 @@ function ImportExportPanel({
           >
             Export CSV
           </Button>
-          {(Object.keys(FORMAT_LABEL) as ImportFormat[]).map((f) => (
+          {importEnabled && (Object.keys(FORMAT_LABEL) as ImportFormat[]).map((f) => (
             <Button
               key={f}
               type="button"

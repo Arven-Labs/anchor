@@ -28,6 +28,7 @@ import ImportExportPanel from "./ImportExportPanel";
 import { PENDING_QUERY_KEY, type PendingItem } from "./ImportReviewDialog";
 import PendingNotice from "../pending/PendingNotice";
 import { useOpenPending } from "../pending/PendingNav";
+import { useModules } from "../modules/useModules";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -161,9 +162,12 @@ function LedgerSection({
   const [assetClassFilter, setAssetClassFilter] = useState<string>("all");
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const openPending = useOpenPending();
+  // ADR 0009 — importar e a fila de revisão são do módulo Importação; exportar CSV segue sem ele.
+  const importEnabled = useModules().isEnabled("importacao");
   const pendingQuery = useQuery<PendingItem[], AppError>({
     queryKey: [PENDING_QUERY_KEY, portfolioId],
     queryFn: () => invoke("list_import_pending", { portfolioId }),
+    enabled: importEnabled,
   });
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<number | null>(null);
 
@@ -278,9 +282,12 @@ function LedgerSection({
     <div className="flex flex-col gap-6">
       <ImportExportPanel
         portfolioId={portfolioId}
+        importEnabled={importEnabled}
         onStaged={() => openPending({ kind: "portfolio", portfolioId })}
       />
-      <PendingNotice count={pendingQuery.data?.length ?? 0} testId="pending-notice-portfolio" />
+      {importEnabled && (
+        <PendingNotice count={pendingQuery.data?.length ?? 0} testId="pending-notice-portfolio" />
+      )}
       <Card>
         <CardHeader>
           <CardTitle>Monthly contributions</CardTitle>
