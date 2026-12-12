@@ -813,7 +813,7 @@ export default function TaxesSection({ workspaceId }: { workspaceId: number }) {
                 </Button>
               </div>
 
-              {financesEnabled && (
+              {(financesEnabled || true) && (
                 <form
                   onSubmit={handleMarkPaid}
                   className="flex flex-col gap-3 border-t pt-4"
