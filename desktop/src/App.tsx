@@ -305,21 +305,17 @@ function App() {
             <PortfolioPanel workspaceId={workspaceId} />
           </TabsContent>
 
-          {financesEnabled && (
-            <TabsContent value="finances">
-              <FinancesPanel workspaceId={workspaceId} />
-            </TabsContent>
-          )}
+          <TabsContent value="finances">
+            <FinancesPanel workspaceId={workspaceId} />
+          </TabsContent>
 
           <TabsContent value="pending">
             <PendingPanel workspaceId={workspaceId} initialFocus={pendingFocus} />
           </TabsContent>
 
-          {alertsEnabled && (
-            <TabsContent value="alerts">
-              <AlertsPanel />
-            </TabsContent>
-          )}
+          <TabsContent value="alerts">
+            <AlertsPanel />
+          </TabsContent>
 
           {walletViewerEnabled && (
             <TabsContent value="wallets">

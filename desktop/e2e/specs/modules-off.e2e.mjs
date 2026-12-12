@@ -44,6 +44,24 @@ async function openDarf() {
   await byId("darf-text").waitForDisplayed({ timeout: 10_000 });
 }
 
+// Finances → Accounts: espera a linha da conta semeada (premissa) e devolve o que só o módulo Importação mostra.
+async function openAccounts() {
+  await byId("nav-finances").click();
+  await byId("finances-tab-accounts").click();
+  await byId("account-reconcile").waitForDisplayed({ timeout: 30_000 });
+}
+
+async function openStatementImport() {
+  await byId("nav-finances").click();
+  await byId("finances-tab-transactions").click();
+}
+
+async function openLedger() {
+  await byId("nav-portfolio").click();
+  await byId("portfolio-tab-transactions").click();
+  await byId("export-csv").waitForDisplayed({ timeout: 30_000 });
+}
+
 async function closeDarf() {
   await browser.keys("Escape");
   await byId("darf-text").waitForDisplayed({ reverse: true, timeout: 10_000 });
@@ -61,6 +79,11 @@ describe("Anchor — módulos desligados escondem o que o backend recusa", () =>
       "INSERT INTO transactions (portfolio_id, asset_id, transaction_type, quantity, unit_price, total_value, fee, transaction_date, created_at) " +
         `VALUES (${portfolio}, ${ivvb}, 'venda', 10, 450, 4500, 0, '2026-01-25', '2026-01-25T00:00:00Z')`,
     );
+    // Uma conta com estimativa automática de rendimento: o botão "Estimate yield" e o selo são da Importação.
+    sql(
+      "INSERT INTO bank_accounts (workspace_id, nome, titular, currency, auto_yield_pct_of_cdi, created_at) " +
+        `VALUES ((SELECT id FROM workspace WHERE name = '${WORKSPACE}'), 'Cdb Porquinho', 'Test holder', 'BRL', 1.0, '2026-01-01T00:00:00Z')`,
+    );
     expect(sql("SELECT count(*) FROM app_modules")).toBe("0");
     await reopen();
 
@@ -76,13 +99,24 @@ describe("Anchor — módulos desligados escondem o que o backend recusa", () =>
     await openDarf();
     await byId("darf-mark-paid-form").waitForDisplayed({ timeout: 10_000 });
     await closeDarf();
+
+    await openAccounts();
+    await byId("account-estimate").waitForDisplayed({ timeout: 10_000 });
+    await byId("account-auto-yield-badge").waitForDisplayed({ timeout: 10_000 });
+    await openStatementImport();
+    await byId("statement-import-panel").waitForDisplayed({ timeout: 10_000 });
+
+    await openLedger();
+    await byId("import-anchor_csv").waitForDisplayed({ timeout: 10_000 });
   });
 
   it("com Alertas desligado, a aba Alerts some e as outras ficam", async () => {
     setModules({ alertas: false, financas: true, importacao: true });
     await reopen();
 
-    await byId("nav-finances").waitForDisplayed({ timeout: 10_000 });
+    for (const tab of ["nav-home", "nav-lookup", "nav-portfolio", "nav-finances", "nav-pending"]) {
+      await byId(tab).waitForDisplayed({ timeout: 10_000 });
+    }
     await gone("nav-alerts");
   });
 
@@ -95,6 +129,17 @@ describe("Anchor — módulos desligados escondem o que o backend recusa", () =>
     await gone("statement-pending");
     await gone("pending-items");
     await byId("nav-alerts").waitForDisplayed({ timeout: 10_000 });
+
+    // Finanças segue ligada: a conta aparece, mas a estimativa de rendimento (Importação) some.
+    await openAccounts();
+    await gone("account-estimate");
+    await gone("account-auto-yield-badge");
+    await openStatementImport();
+    await gone("statement-import-panel");
+
+    // No Ledger, exportar continua (o backend isenta) e importar some.
+    await openLedger();
+    await gone("import-anchor_csv");
   });
 
   it("com Finanças desligada, somem a aba, o widget de patrimônio e o formulário de DARF pago", async () => {
@@ -102,6 +147,9 @@ describe("Anchor — módulos desligados escondem o que o backend recusa", () =>
     await reopen();
 
     await byId("nav-home").waitForDisplayed({ timeout: 10_000 });
+    // Premissa: a grade da Home já carregou (outro widget visível por padrão existe); sem isso o
+    // `gone` passaria antes de o widget de patrimônio ter a chance de nascer.
+    await byId("losses-widget").waitForExist({ timeout: 30_000 });
     await gone("nav-finances");
     await gone("net-worth-widget");
 
