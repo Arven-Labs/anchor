@@ -136,7 +136,7 @@ function OnboardingGate() {
                       className="mt-1"
                       data-testid={`onboarding-module-${state.id}`}
                       checked={state.core || selected.has(state.id)}
-                      disabled={fixed || confirm.isPending}
+                      disabled={(fixed && !state.core) || confirm.isPending}
                       onChange={() => toggle(state.id)}
                     />
                     <span className="flex flex-col">
