@@ -33,7 +33,7 @@ pub async fn count_pending_in(db: &DatabaseConnection, workspace_id: i32) -> Res
     // Importação desligada (ADR 0009): as filas dela não contam, mas continuam no banco e voltam ao religar.
     // As sugestões de provento (`suggested_dividends`) são da Carteira e contam sempre (os lançamentos do tipo provento que a importação
     // coloca em `KIND_TRANSACTION` são da fila dela e entram no gate). Erro ao ler `app_modules` propaga (falha fechada).
-    let import_on = is_enabled(db, Module::Importacao).await?;
+    let import_on = is_enabled(db, Module::Financas).await?;
     let transactions = if import_on { queue(vec![KIND_TRANSACTION]).await? } else { 0 };
     let statements = if import_on { queue(vec![KIND_BANK, KIND_YIELD]).await? } else { 0 };
 
