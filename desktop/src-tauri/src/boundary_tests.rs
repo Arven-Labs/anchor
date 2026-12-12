@@ -329,6 +329,7 @@ struct GuardRule {
     /// Primeira instrução do corpo, por extenso (inclui o módulo certo).
     first_statement: &'static str,
     /// Mínimo de comandos GUARDADOS (os que não estão em `exempt`) que a regra tem de achar: se o leitor perder comandos, o teste cai.
+    /// Para `importacao/` o piso é EXATO (`the_import_floor_is_the_exact_number_of_guarded_commands`): comando novo ali pede atualizá-lo de propósito.
     floor: usize,
     /// Comandos que ficam sem a guarda de propósito, por par (arquivo relativo a `src/`, nome), cada um com o motivo ao lado. Um par que não
     /// existe mais é lista velha e derruba o teste; um comando de mesmo nome em OUTRO arquivo não herda a isenção.
@@ -849,10 +850,15 @@ mod tests {
         assert!(report.contains("`stage_thing` must start with"), "{report}");
     }
 
+    /// A regra de `importacao/`, achada pelo escopo (e não pelo índice em `GUARDS`, que mudaria se uma regra entrasse antes).
+    fn import_rule() -> &'static GuardRule {
+        GUARDS.iter().find(|rule| rule.scope == "importacao/").expect("the importacao/ rule is gone")
+    }
+
     /// Um arquivo sintético por par isento da regra de importação, cada um com o comando sem guarda.
     fn files_of_the_import_exemptions() -> Vec<SourceFile> {
         let mut by_file: Vec<(&str, String)> = Vec::new();
-        for (rel, name) in GUARDS[2].exempt {
+        for (rel, name) in import_rule().exempt {
             match by_file.iter_mut().find(|(file_rel, _)| file_rel == rel) {
                 Some((_, source)) => source.push_str(&import_command(name, "let _x = 1;")),
                 None => by_file.push((*rel, import_command(name, "let _x = 1;"))),
@@ -863,7 +869,7 @@ mod tests {
 
     #[test]
     fn the_three_named_exemptions_may_skip_the_guard_and_nothing_else_may() {
-        assert_eq!(GUARDS[2].exempt.len(), 3);
+        assert_eq!(import_rule().exempt.len(), 3);
         assert_eq!(guard_violations(&files_of_the_import_exemptions()).join("\n"), "");
         // Um nome que só PARECE com a exceção não a herda.
         let lookalike = import_command("count_pending_all", "let _x = 1;");
@@ -887,6 +893,18 @@ mod tests {
     }
 
     #[test]
+    fn a_renamed_command_in_a_file_that_still_exists_leaves_its_exemption_stale() {
+        // `portfolio_io.rs` continua com `export_transactions_csv`, mas `class_tax_hint` foi renomeado: só o par dele é velho.
+        let mut files = files_of_the_import_exemptions();
+        for f in files.iter_mut().filter(|f| f.rel == "importacao/portfolio_io.rs") {
+            f.source = f.source.replace("class_tax_hint", "class_tax_hint_renamed");
+        }
+        let stale = stale_exemptions(&files);
+        assert!(stale.iter().any(|line| line.contains("importacao/portfolio_io.rs::class_tax_hint")), "{stale:?}");
+        assert!(!stale.iter().any(|line| line.contains("export_transactions_csv") || line.contains("count_pending")), "{stale:?}");
+    }
+
+    #[test]
     fn the_same_name_in_another_file_does_not_keep_an_exemption_alive() {
         // `count_pending` existe, mas em outro arquivo: o par (pending.rs, count_pending) continua velho.
         let mut files = files_of_the_import_exemptions();
@@ -900,13 +918,14 @@ mod tests {
     fn the_guarded_count_leaves_out_the_exempt_commands() {
         let mut files = files_of_the_import_exemptions();
         files.push(file("importacao/thing.rs", &import_command("stage_thing", IMPORT_GUARD)));
-        assert_eq!(guarded_count(&files, &GUARDS[2]), 1);
+        assert_eq!(guarded_count(&files, import_rule()), 1);
     }
 
     #[test]
     fn the_import_floor_is_the_exact_number_of_guarded_commands() {
         let files = read_crate_sources();
-        assert_eq!(guarded_count(&files, &GUARDS[2]), GUARDS[2].floor, "a command was added or lost in importacao/: update the floor on purpose");
+        assert_eq!(import_rule().floor, 14);
+        assert_eq!(guarded_count(&files, import_rule()), import_rule().floor, "a command was added or lost in importacao/: update the floor on purpose");
     }
 
     #[test]
