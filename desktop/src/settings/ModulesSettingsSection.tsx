@@ -33,7 +33,10 @@ function ModulesSettingsSection() {
       queryClient.invalidateQueries({ queryKey: ["pending-counts"] });
     },
     // A recusa pode vir de um estado que mudou fora desta tela (outra janela): relê para a lista não ficar velha.
-    onError: () => queryClient.invalidateQueries({ queryKey: MODULES_KEY }),
+    // Sem devolver a promise: esperar a releitura seguraria os botões e esconderia o erro até ela voltar.
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: MODULES_KEY });
+    },
   });
 
   const states = modulesQuery.data ?? [];
@@ -44,8 +47,8 @@ function ModulesSettingsSection() {
     <div className="flex flex-col gap-4">
       <h3 className="text-sm font-semibold text-muted-foreground">Modules</h3>
       <p className="text-sm text-muted-foreground">
-        Choose the parts of Anchor you use. A part you turn off is hidden and your data is kept; the checks and
-        data collection of that part stay paused while it is off.
+        Choose the parts of Anchor you use. A part you turn off is hidden and your data is kept; turning it on
+        again shows it again.
       </p>
       {modulesQuery.isError && (
         <div className="flex flex-col gap-2">
