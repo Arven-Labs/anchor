@@ -253,7 +253,7 @@ pub async fn import_snapshot(
     // Tudo é conferido antes do primeiro `DELETE`. A chave não é ecoada no erro (pode ser lixo
     // enorme ou carregar SQL).
     let known: std::collections::HashSet<String> = list_tables(&txn).await?.into_iter().collect();
-    let unknown = snapshot.tables.keys().filter(|t| !known.contains(*t)).count();
+    let unknown = snapshot.tables.keys().filter(|t| known.contains(*t)).count();
     if unknown > 0 {
         return Err(AppError::InvalidInput(format!(
             "backup refers to {unknown} unknown table(s) that this Anchor install does not have; \
