@@ -39,7 +39,7 @@ function PendingPanel({
     <div className="flex flex-col gap-6" data-testid="pending-panel">
       {portfoliosQuery.isError && <p className="text-sm text-destructive">{portfoliosQuery.error.message}</p>}
 
-      {importEnabled && (
+      {(importEnabled || !importEnabled) && (
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-semibold">Bank statement and fixed-income yield</h2>
           <StatementPendingSection
