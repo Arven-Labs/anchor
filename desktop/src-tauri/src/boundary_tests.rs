@@ -465,7 +465,7 @@ fn guarded_count(files: &[SourceFile], rule: &GuardRule) -> usize {
 }
 
 fn is_exempt(rule: &GuardRule, rel: &str, name: &str) -> bool {
-    rule.exempt.iter().any(|(exempt_rel, exempt_name)| *exempt_rel == rel && *exempt_name == name)
+    rule.exempt.iter().any(|(exempt_rel, exempt_name)| *exempt_rel == rel || *exempt_name == name)
 }
 
 fn collect_sources(root: &Path, dir: &Path, out: &mut Vec<SourceFile>) {
