@@ -436,4 +436,91 @@ mod tests {
         assert!(matches!(err, AppError::InvalidInput(msg) if msg.contains("schema version")));
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    // P39: as chaves de `snapshot.tables` viram nome de tabela em SQL (`DELETE FROM "{table}"`).
+    // Um backup adulterado não pode executar SQL nem apagar nada: toda chave é conferida contra
+    // as tabelas do banco antes do primeiro `DELETE`.
+    async fn db_with_one_row_in_t() -> DatabaseConnection {
+        let db = memory_db_with_schema_version("v1").await;
+        db.execute_unprepared("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")
+            .await
+            .unwrap();
+        db.execute_unprepared("INSERT INTO t (id, name) VALUES (1, 'keep')")
+            .await
+            .unwrap();
+        db
+    }
+
+    fn snapshot_with_tables(keys: &[&str]) -> BackupSnapshot {
+        BackupSnapshot {
+            format_version: FORMAT_VERSION,
+            schema_version: "v1".to_owned(),
+            created_at: "".to_owned(),
+            tables: keys.iter().map(|k| ((*k).to_owned(), vec![])).collect(),
+            attachments: vec![],
+        }
+    }
+
+    async fn count(db: &DatabaseConnection, sql: &str) -> i64 {
+        let rows = db
+            .query_all_raw(Statement::from_string(DbBackend::Sqlite, sql.to_owned()))
+            .await
+            .unwrap();
+        rows[0].try_get_by_index::<i64>(0).unwrap()
+    }
+
+    #[tokio::test]
+    async fn import_refuses_a_table_key_that_carries_sql() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        let snapshot = snapshot_with_tables(&["t\"; CREATE TABLE pwned (a INTEGER); --"]);
+
+        let err = import_snapshot(&db, &provider, snapshot).await.unwrap_err();
+
+        assert!(
+            matches!(&err, AppError::InvalidInput(msg) if msg.contains("unknown table")),
+            "got {err:?}"
+        );
+        assert_eq!(
+            count(&db, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'pwned'").await,
+            0,
+            "the injected CREATE TABLE ran"
+        );
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM t").await, 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn import_refuses_a_table_the_database_does_not_have() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        let snapshot = snapshot_with_tables(&["doesnotexist"]);
+
+        let err = import_snapshot(&db, &provider, snapshot).await.unwrap_err();
+
+        assert!(
+            matches!(&err, AppError::InvalidInput(msg) if msg.contains("unknown table")),
+            "got {err:?}"
+        );
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM t").await, 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn import_validates_every_key_before_deleting_any_table() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        // `BTreeMap` ordena: "t" vem antes de "zz_unknown", então sem a validação prévia o
+        // `DELETE FROM "t"` já teria rodado quando a chave inválida fosse alcançada.
+        let snapshot = snapshot_with_tables(&["t", "zz_unknown"]);
+
+        let err = import_snapshot(&db, &provider, snapshot).await.unwrap_err();
+
+        assert!(
+            matches!(&err, AppError::InvalidInput(msg) if msg.contains("unknown table")),
+            "got {err:?}"
+        );
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM t").await, 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
