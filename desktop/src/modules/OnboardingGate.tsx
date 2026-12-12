@@ -5,27 +5,10 @@ import type { AppError } from "../types";
 import { WALLET_VIEWER_SETTINGS_KEY } from "../wallet-viewer/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { COPY } from "./copy";
 import { MODULES_KEY, type ModuleId, type ModuleState } from "./useModules";
 
 export const NEEDS_ONBOARDING_KEY = ["needs-onboarding"] as const;
-
-// Texto fixo por id do catálogo (o backend só manda ids). Espelha os módulos de `src-tauri/src/modules.rs`.
-const COPY: Record<ModuleId, { title: string; description: string }> = {
-  teses: { title: "Theses", description: "Write and keep the reasoning behind each asset." },
-  carteira: { title: "Portfolio", description: "Track your holdings, trades, income and taxes." },
-  financas: { title: "General Finances", description: "Accounts, transfers, loans and your net worth." },
-  importacao: { title: "Import", description: "Bring in statements, broker files and yield estimates for review." },
-  alertas: {
-    title: "Alerts",
-    description: "Rules that watch stock prices and crypto indicators and warn you when one triggers.",
-  },
-  wallet_viewer: {
-    title: "Wallet viewer",
-    description:
-      "A read-only view of public wallet addresses (Ethereum and Base) and Bitcoin extended keys. Never signs anything.",
-  },
-  sync: { title: "Sync", description: "Keep your data in step across your devices." },
-};
 
 // Marcar um módulo marca o de que ele depende (o backend também faz isso, ao gravar).
 function withRequirements(states: ModuleState[], selected: Set<ModuleId>, id: ModuleId): Set<ModuleId> {
@@ -102,8 +85,8 @@ function OnboardingGate() {
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p className="text-sm text-muted-foreground">
-            Pick the parts of Anchor you need. A part you leave out stays hidden and nothing is deleted. There is
-            no screen to change this later yet.
+            Pick the parts of Anchor you need. A part you leave out stays hidden and nothing is deleted. You can
+            change this later in Settings → Modules.
           </p>
           {modulesQuery.isError && (
             <div className="flex flex-col gap-2">

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppError } from "../types";
 import { Button } from "@/components/ui/button";
+import { MODULES_KEY } from "../modules/useModules";
 import { WALLET_VIEWER_SETTINGS_KEY, type WalletViewerSettings } from "../wallet-viewer/types";
 
 // ADR 0002 — liga e desliga o visualizador de wallets. Desligado (o padrão), a aba "Wallets" não
@@ -16,7 +17,11 @@ function WalletViewerSettingsSection() {
 
   const toggleMutation = useMutation<void, AppError, boolean>({
     mutationFn: (enabled) => invoke("wallet_viewer_set_enabled", { enabled }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: WALLET_VIEWER_SETTINGS_KEY }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: WALLET_VIEWER_SETTINGS_KEY });
+      // O wallet viewer grava `app_modules` por baixo: a lista de Settings → Modules lê a mesma linha.
+      queryClient.invalidateQueries({ queryKey: MODULES_KEY });
+    },
   });
 
   const enabled = settingsQuery.data?.enabled === true;

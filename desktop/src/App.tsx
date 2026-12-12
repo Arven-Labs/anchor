@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import HomeSection from "./home/HomeSection";
@@ -128,6 +128,12 @@ function App() {
   };
   const visibleSections = Object.entries(SECTIONS).filter(([key]) => sectionVisible[key as SectionKey]);
   const shownSection: SectionKey = sectionVisible[section] ? section : "home";
+  // A aba atual pode ter ficado escondida (módulo desligado em Settings): o estado vai para a Home de fato,
+  // senão religar o módulo faria a tela saltar de volta para ela sem ninguém pedir.
+  const currentSectionVisible = sectionVisible[section];
+  useEffect(() => {
+    if (!currentSectionVisible) setSection("home");
+  }, [currentSectionVisible]);
 
   // Fase 6.5 — checagem silenciosa de versão nova ao abrir o app; falha de rede é ignorada
   // (sem retry). Compartilha a query com Settings → About, onde há o botão manual.
