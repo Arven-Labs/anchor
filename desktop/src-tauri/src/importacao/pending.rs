@@ -35,7 +35,7 @@ pub async fn count_pending_in(db: &DatabaseConnection, workspace_id: i32) -> Res
     // coloca em `KIND_TRANSACTION` são da fila dela e entram no gate). Erro ao ler `app_modules` propaga (falha fechada).
     let import_on = is_enabled(db, Module::Importacao).await?;
     let transactions = if import_on { queue(vec![KIND_TRANSACTION]).await? } else { 0 };
-    let statements = if import_on { queue(vec![KIND_BANK, KIND_YIELD]).await? } else { 0 };
+    let statements = queue(vec![KIND_BANK, KIND_YIELD]).await?;
 
     let portfolio_ids = portfolio::Entity::find()
         .select_only()
