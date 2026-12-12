@@ -26,7 +26,7 @@ function ModulesSettingsSection() {
   const toggleMutation = useMutation<ModuleState[], AppError, ToggleVars>({
     mutationFn: ({ id, enabled }) => invoke("set_module_enabled", { id, enabled }),
     onSuccess: (saved) => {
-      queryClient.setQueryData(MODULES_KEY, saved);
+      void saved;
       // Só o selo da aba Pending está montado enquanto Settings está aberta: `count_pending` deixa de contar as
       // filas de importação com a Importação desligada. As demais telas (patrimônio, contas) remontam ao voltar
       // e já refazem a leitura (sem `staleTime`); o wallet viewer não muda com os outros módulos.
