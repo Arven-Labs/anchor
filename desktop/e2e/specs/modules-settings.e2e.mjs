@@ -55,6 +55,9 @@ async function waitStatus(id, expected) {
   await waitForText(status(id), (text) => text === expected, `${id} deveria ficar "${expected}"`);
 }
 
+// `data-state` da aba não serve (o `TooltipTrigger` do App o sobrescreve com "closed"); `aria-selected` fica.
+const isActiveTab = async (id) => (await byId(id).getAttribute("aria-selected")) === "true";
+
 const gone = async (id) => {
   await byId(id).waitForExist({ reverse: true, timeout: 15_000 });
 };
@@ -71,8 +74,12 @@ describe("Anchor — Settings → Modules", () => {
     }
     for (const id of ["financas", "importacao", "alertas"]) {
       expect(await textOf(status(id))).toBe("On");
-      expect(await toggle(id).isEnabled()).toBe(true);
     }
+    expect(await toggle("importacao").isEnabled()).toBe(true);
+    expect(await toggle("alertas").isEnabled()).toBe(true);
+    // Finanças tem toggle, mas fica travada enquanto a Importação está ligada (caso 3).
+    expect(await toggle("financas").isExisting()).toBe(true);
+    expect(await toggle("financas").isEnabled()).toBe(false);
     expect(await textOf(status("wallet_viewer"))).toBe("Off");
     expect(await toggle("wallet_viewer").isExisting()).toBe(false);
     expect(await textOf(status("sync"))).toBe("coming soon");
@@ -81,6 +88,8 @@ describe("Anchor — Settings → Modules", () => {
 
   it("desligar os Alertas esconde a aba na mesma sessão e religar a traz de volta", async () => {
     await reopen({ alertas: true, financas: true, importacao: true });
+    // Premissa: a aba Alerts existe antes de desligar.
+    await byId("nav-alerts").waitForDisplayed({ timeout: 15_000 });
     await openModules();
 
     await clickCentered(toggle("alertas"));
@@ -100,6 +109,8 @@ describe("Anchor — Settings → Modules", () => {
 
   it("com a Importação ligada o toggle de Finanças fica desabilitado com a dica; desligada a Importação, Finanças desliga", async () => {
     await reopen({ alertas: true, financas: true, importacao: true });
+    // Premissa: a aba Finanças existe antes de desligar.
+    await byId("nav-finances").waitForDisplayed({ timeout: 15_000 });
     await openModules();
 
     // Premissa: a Importação está ligada e tem toggle; só Finanças fica travada.
@@ -123,6 +134,9 @@ describe("Anchor — Settings → Modules", () => {
 
   it("ligar a Importação com Finanças desligada liga Finanças junto", async () => {
     await reopen({ alertas: true, financas: false, importacao: false });
+    // Premissa: com Finanças desligada a aba não existe (a de Alertas, ligada, aparece).
+    await byId("nav-alerts").waitForDisplayed({ timeout: 15_000 });
+    await gone("nav-finances");
     await openModules();
     expect(await textOf(status("financas"))).toBe("Off");
 
@@ -138,7 +152,7 @@ describe("Anchor — Settings → Modules", () => {
     await reopen({ alertas: true, financas: true, importacao: true });
     await byId("nav-alerts").click();
     // Premissa: a aba Alerts é a ativa antes de abrir Settings.
-    await browser.waitUntil(async () => (await byId("nav-alerts").getAttribute("data-state")) === "active", {
+    await browser.waitUntil(() => isActiveTab("nav-alerts"), {
       timeout: 10_000,
       timeoutMsg: "a aba Alerts deveria estar ativa",
     });
@@ -151,8 +165,8 @@ describe("Anchor — Settings → Modules", () => {
     await closeSettings();
 
     await byId("nav-alerts").waitForDisplayed({ timeout: 15_000 });
-    expect(await byId("nav-home").getAttribute("data-state")).toBe("active");
-    expect(await byId("nav-alerts").getAttribute("data-state")).toBe("inactive");
+    expect(await isActiveTab("nav-home")).toBe(true);
+    expect(await isActiveTab("nav-alerts")).toBe(false);
   });
 
   it("ligar o wallet viewer na seção Wallet viewer muda a linha informativa para On", async () => {

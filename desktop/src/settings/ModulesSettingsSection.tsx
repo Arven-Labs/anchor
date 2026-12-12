@@ -4,7 +4,6 @@ import type { AppError } from "../types";
 import { Button } from "@/components/ui/button";
 import { COPY } from "../modules/copy";
 import { MODULES_KEY, type ModuleState } from "../modules/useModules";
-import { WALLET_VIEWER_SETTINGS_KEY } from "../wallet-viewer/types";
 
 // ADR 0009 — liga e desliga os módulos depois do onboarding. A regra mora no backend (`modules::set_enabled`):
 // ele recusa núcleo, indisponível e desligar um módulo de que outro ainda depende; a tela só evita pedir o
@@ -20,18 +19,21 @@ function ModulesSettingsSection() {
   const modulesQuery = useQuery<ModuleState[], AppError>({
     queryKey: MODULES_KEY,
     queryFn: () => invoke("get_modules"),
+    // Sem retry: o erro e o "Try again" aparecem na hora (como no onboarding), em vez de ~7 s de lista em branco.
+    retry: false,
   });
 
   const toggleMutation = useMutation<ModuleState[], AppError, ToggleVars>({
     mutationFn: ({ id, enabled }) => invoke("set_module_enabled", { id, enabled }),
     onSuccess: (saved) => {
       queryClient.setQueryData(MODULES_KEY, saved);
-      // O que um módulo desligado esconde fica em cache: relê o que muda com ele (o wallet viewer grava
-      // `app_modules` por baixo e só invalida a query dele).
-      for (const key of [WALLET_VIEWER_SETTINGS_KEY, ["net-worth"], ["pending-counts"], ["bank-accounts"]]) {
-        queryClient.invalidateQueries({ queryKey: key });
-      }
+      // Só o selo da aba Pending está montado enquanto Settings está aberta: `count_pending` deixa de contar as
+      // filas de importação com a Importação desligada. As demais telas (patrimônio, contas) remontam ao voltar
+      // e já refazem a leitura (sem `staleTime`); o wallet viewer não muda com os outros módulos.
+      queryClient.invalidateQueries({ queryKey: ["pending-counts"] });
     },
+    // A recusa pode vir de um estado que mudou fora desta tela (outra janela): relê para a lista não ficar velha.
+    onError: () => queryClient.invalidateQueries({ queryKey: MODULES_KEY }),
   });
 
   const states = modulesQuery.data ?? [];
@@ -42,8 +44,8 @@ function ModulesSettingsSection() {
     <div className="flex flex-col gap-4">
       <h3 className="text-sm font-semibold text-muted-foreground">Modules</h3>
       <p className="text-sm text-muted-foreground">
-        Choose the parts of Anchor you use. A part you turn off is hidden and nothing is deleted; turning it on
-        again brings everything back.
+        Choose the parts of Anchor you use. A part you turn off is hidden and your data is kept; the checks and
+        data collection of that part stay paused while it is off.
       </p>
       {modulesQuery.isError && (
         <div className="flex flex-col gap-2">
