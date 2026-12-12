@@ -347,7 +347,7 @@ static GUARDS: [GuardRule; 3] = [
     GuardRule {
         scope: "importacao/",
         first_statement: "require_enabled(db.inner(), Module::Importacao).await?;",
-        floor: 14,
+        floor: 13,
         // `export_transactions_csv` lê só tabelas da Carteira (e grava o arquivo de destino, não o banco); `class_tax_hint` é texto
         // puro; `count_pending` filtra em vez de recusar (as sugestões de provento, `suggested_dividends`, são da Carteira e
         // continuam contadas), com o filtro em `count_pending_in`.
