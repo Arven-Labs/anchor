@@ -61,9 +61,19 @@ export async function pickOption(trigger, label) {
   await option.click();
 }
 
-/** Cria um Workspace pela tela inicial e entra nele. */
+/**
+ * Cria um Workspace pela tela inicial e entra nele. Um banco novo abre antes no onboarding dos módulos
+ * (ADR 0009, P38 etapa 4): se ele aparecer, confirma o padrão e segue. Os specs que não são do onboarding
+ * não dependem da escolha.
+ */
 export async function enterWorkspace(name) {
   const input = await byId("workspace-name");
+  const onboarding = await byId("onboarding-continue");
+  await browser.waitUntil(async () => (await onboarding.isExisting()) || (await input.isExisting()), {
+    timeout: 60_000,
+    timeoutMsg: "nem o onboarding nem a escolha de Workspace apareceram",
+  });
+  if (await onboarding.isExisting()) await onboarding.click();
   await input.waitForDisplayed({ timeout: 60_000 });
   await input.setValue(name);
   await byId("workspace-create").click();
