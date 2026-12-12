@@ -7,6 +7,7 @@ import PendingItemsSection from "../portfolio/PendingItemsSection";
 import StatementPendingSection from "../finances/StatementPendingSection";
 import DividendPendingSection from "./DividendPendingSection";
 import type { PendingFocus } from "./PendingNav";
+import { useModules } from "../modules/useModules";
 
 // Fase 35, entrega 6 — tela única de pendentes. Reúne as filas de revisão que antes
 // moravam em quatro lugares: lançamentos de carteira (por carteira), linhas de extrato
@@ -31,28 +32,34 @@ function PendingPanel({
     queryFn: () => invoke("list_portfolios", { workspaceId }),
   });
   const portfolios = portfoliosQuery.data ?? [];
+  // ADR 0009 — as filas de revisão de importação são do módulo Importação; as sugestões de provento não.
+  const importEnabled = useModules().isEnabled("importacao");
 
   return (
     <div className="flex flex-col gap-6" data-testid="pending-panel">
       {portfoliosQuery.isError && <p className="text-sm text-destructive">{portfoliosQuery.error.message}</p>}
 
-      <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-semibold">Bank statement and fixed-income yield</h2>
-        <StatementPendingSection
-          workspaceId={workspaceId}
-          reviewOpen={statementReviewOpen}
-          onReviewOpenChange={setStatementReviewOpen}
-        />
-      </section>
+      {importEnabled && (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-lg font-semibold">Bank statement and fixed-income yield</h2>
+          <StatementPendingSection
+            workspaceId={workspaceId}
+            reviewOpen={statementReviewOpen}
+            onReviewOpenChange={setStatementReviewOpen}
+          />
+        </section>
+      )}
 
       {portfolios.map((portfolio) => (
         <section key={portfolio.id} className="flex flex-col gap-3" data-testid="pending-portfolio">
           <h2 className="text-lg font-semibold">{portfolio.name}</h2>
-          <PendingItemsSection
-            portfolioId={portfolio.id}
-            reviewOpen={portfolioReviewId === portfolio.id}
-            onReviewOpenChange={(open) => setPortfolioReviewId(open ? portfolio.id : null)}
-          />
+          {importEnabled && (
+            <PendingItemsSection
+              portfolioId={portfolio.id}
+              reviewOpen={portfolioReviewId === portfolio.id}
+              onReviewOpenChange={(open) => setPortfolioReviewId(open ? portfolio.id : null)}
+            />
+          )}
           <DividendPendingSection portfolioId={portfolio.id} />
         </section>
       ))}
