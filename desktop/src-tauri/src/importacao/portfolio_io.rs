@@ -1262,7 +1262,6 @@ pub async fn commit_import(
     portfolio_id: i32,
     items: Vec<CommitItem>,
 ) -> Result<CommitResult, AppError> {
-    require_enabled(db.inner(), Module::Importacao).await?;
     commit_rows(db.inner(), portfolio_id, items).await
 }
 
