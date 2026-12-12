@@ -525,6 +525,67 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    // P40: um anexo com caminho fora da base, ou com base64 inválido, recusa o arquivo INTEIRO
+    // antes de tocar o banco (hoje o `commit` vem antes de os anexos serem lidos). A base do
+    // provider fica DENTRO de uma raiz própria (`root/base`), então um `..` cai em `root/`.
+    async fn assert_bad_attachment_leaves_database_and_disk_untouched(
+        attachment: impl FnOnce(&std::path::Path) -> (String, String),
+        file_that_must_not_appear: impl FnOnce(&std::path::Path) -> std::path::PathBuf,
+    ) {
+        let db = db_with_one_row_in_t().await;
+        let root = std::env::temp_dir().join(format!("anchor_p40_backup_{:08x}", OsRng.next_u32()));
+        std::fs::create_dir_all(&root).unwrap();
+        let provider = LocalFSProvider::new(root.join("base"));
+        let mut snapshot = snapshot_with_tables(&["t"]);
+        snapshot.attachments = vec![attachment(&root)];
+        let forbidden = file_that_must_not_appear(&root);
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        // Os efeitos vêm primeiro: o banco foi trocado? o arquivo foi gravado fora da base?
+        let rows_in_t = count(&db, "SELECT COUNT(*) FROM t").await;
+        let written = forbidden.exists();
+        std::fs::remove_dir_all(&root).ok();
+        let mut errors = Vec::new();
+        if rows_in_t != 1 {
+            errors.push(format!("the database was replaced before the refusal (rows in t: {rows_in_t})"));
+        }
+        if written {
+            errors.push("a file was written outside the base".to_owned());
+        }
+        if !matches!(&result, Err(AppError::InvalidInput(_))) {
+            errors.push(format!("import returned {result:?}"));
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    #[tokio::test]
+    async fn import_refuses_an_attachment_that_climbs_out_before_touching_the_database() {
+        assert_bad_attachment_leaves_database_and_disk_untouched(
+            |_| ("../escape.txt".to_owned(), B64.encode(b"x")),
+            |root| root.join("escape.txt"),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn import_refuses_an_absolute_attachment_path_before_touching_the_database() {
+        assert_bad_attachment_leaves_database_and_disk_untouched(
+            |root| (root.join("absolute.txt").to_string_lossy().into_owned(), B64.encode(b"x")),
+            |root| root.join("absolute.txt"),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn import_refuses_invalid_base64_before_touching_the_database() {
+        assert_bad_attachment_leaves_database_and_disk_untouched(
+            |_| ("asset_attachments/1/a.pdf".to_owned(), "!!! not base64 !!!".to_owned()),
+            |root| root.join("base/asset_attachments/1/a.pdf"),
+        )
+        .await;
+    }
+
     #[tokio::test]
     async fn import_refuses_the_whole_file_when_one_key_is_unknown_even_after_a_valid_one() {
         let db = db_with_one_row_in_t().await;

@@ -159,4 +159,74 @@ mod tests {
         let path = provider.local_path("asset_attachments/1/a.pdf").unwrap();
         assert_eq!(path, dir.join("asset_attachments/1/a.pdf"));
     }
+
+    // P40: um caminho relativo vindo de um backup (ou de uma linha restaurada) é texto não
+    // confiável. Estes testes usam uma raiz própria com a base DENTRO dela (`root/base`), então
+    // um `..` cai em `root/` e nunca em arquivo de verdade do dono.
+    fn nested_provider() -> (LocalFSProvider, PathBuf) {
+        let root = std::env::temp_dir().join(format!("anchor_p40_test_{:08x}", OsRng.next_u32()));
+        std::fs::create_dir_all(&root).unwrap();
+        (LocalFSProvider::new(root.join("base")), root)
+    }
+
+    #[test]
+    fn write_refuses_a_path_that_climbs_out_of_the_base() {
+        let (provider, root) = nested_provider();
+
+        let result = provider.write("../escape.txt", b"x");
+
+        // O efeito vem primeiro: mede se o arquivo chegou a ser gravado fora da base.
+        let escaped = root.join("escape.txt").exists();
+        std::fs::remove_dir_all(&root).ok();
+        assert!(!escaped, "the file was written outside the base (result: {result:?})");
+        assert!(
+            matches!(&result, Err(AppError::InvalidInput(_))),
+            "got {result:?}"
+        );
+    }
+
+    #[test]
+    fn write_refuses_an_absolute_path() {
+        let (provider, root) = nested_provider();
+        let target = root.join("absolute_target.txt");
+
+        let result = provider.write(target.to_str().unwrap(), b"x");
+
+        let escaped = target.exists();
+        std::fs::remove_dir_all(&root).ok();
+        assert!(!escaped, "the file was written at the absolute path (result: {result:?})");
+        assert!(
+            matches!(&result, Err(AppError::InvalidInput(_))),
+            "got {result:?}"
+        );
+    }
+
+    #[test]
+    fn read_delete_and_local_path_refuse_a_path_that_climbs_out_of_the_base() {
+        let (provider, root) = nested_provider();
+        // A base precisa existir: no Linux, `base/../x` só resolve se `base` for um diretório.
+        std::fs::create_dir_all(root.join("base")).unwrap();
+        std::fs::write(root.join("bait.txt"), b"bait").unwrap();
+
+        let delete_result = provider.delete("../bait.txt");
+        let bait_survived = root.join("bait.txt").exists();
+        let read_result = provider.read("../bait.txt");
+        let local_path = provider.local_path("../bait.txt");
+        std::fs::remove_dir_all(&root).ok();
+
+        let mut errors = Vec::new();
+        if !bait_survived {
+            errors.push(format!("delete removed a file outside the base ({delete_result:?})"));
+        }
+        if !matches!(&delete_result, Err(AppError::InvalidInput(_))) {
+            errors.push(format!("delete returned {delete_result:?}"));
+        }
+        if !matches!(&read_result, Err(AppError::InvalidInput(_))) {
+            errors.push(format!("read returned {read_result:?}"));
+        }
+        if local_path.is_some() {
+            errors.push(format!("local_path returned {local_path:?}"));
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
 }
