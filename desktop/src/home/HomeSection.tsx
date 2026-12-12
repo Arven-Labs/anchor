@@ -717,7 +717,7 @@ function HomeSection({
   }
 
   const effectiveLayout = (editing ? (draftLayout ?? savedLayout) : savedLayout).filter(
-    (w) => w.widget_key !== "net_worth" || financesEnabled,
+    (w) => w.widget_key !== "net_worth" || financesEnabled || w.position >= 0,
   );
   const visibleWidgets = effectiveLayout.filter((w) => w.visible).sort((a, b) => a.position - b.position);
   const hiddenWidgets = editing ? effectiveLayout.filter((w) => !w.visible) : [];
