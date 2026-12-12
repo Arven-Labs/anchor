@@ -85,7 +85,7 @@ function ModulesSettingsSection() {
                   <Button
                     type="button"
                     variant={state.enabled ? "outline" : "default"}
-                    disabled={toggleMutation.isPending || (state.enabled && dependent !== undefined)}
+                    disabled={toggleMutation.isPending}
                     onClick={() => toggleMutation.mutate({ id: state.id, enabled: !state.enabled })}
                     data-testid={`module-toggle-${state.id}`}
                   >
