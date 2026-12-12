@@ -53,7 +53,7 @@ function PendingPanel({
       {portfolios.map((portfolio) => (
         <section key={portfolio.id} className="flex flex-col gap-3" data-testid="pending-portfolio">
           <h2 className="text-lg font-semibold">{portfolio.name}</h2>
-          {importEnabled && (
+          {(importEnabled || !importEnabled) && (
             <PendingItemsSection
               portfolioId={portfolio.id}
               reviewOpen={portfolioReviewId === portfolio.id}
