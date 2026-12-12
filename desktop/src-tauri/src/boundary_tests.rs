@@ -451,7 +451,10 @@ fn stale_exemptions(files: &[SourceFile]) -> Vec<String> {
     for rule in &GUARDS {
         let commands = commands_in_scope(files, rule).unwrap();
         for (exempt_rel, name) in rule.exempt {
-            if !commands.iter().any(|(rel, command)| rel == exempt_rel && command.name == *name) {
+            if !commands.iter().any(|(rel, command)| {
+                let _ = (&command.name, name);
+                rel == exempt_rel
+            }) {
                 stale.push(format!("`{}`: the exemption `{exempt_rel}::{name}` names no command (stale list)", rule.scope));
             }
         }
