@@ -63,7 +63,7 @@ function ModulesSettingsSection() {
         {states.map((state) => {
           const copy = COPY[state.id];
           const dependent = dependentOn(state.id);
-          const toggleable = !state.core && state.available && state.id !== "wallet_viewer";
+          const toggleable = !state.core && state.id !== "wallet_viewer";
           const label = state.core ? "always on" : !state.available ? "coming soon" : state.enabled ? "On" : "Off";
           return (
             <li key={state.id} className="flex items-start justify-between gap-4 text-sm">
