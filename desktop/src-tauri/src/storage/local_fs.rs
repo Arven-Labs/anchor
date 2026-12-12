@@ -204,6 +204,72 @@ mod tests {
         );
     }
 
+    // Em release o banco vivo (`anchor.db`, `-wal`, `-shm`) mora na MESMA pasta base dos
+    // anexos. Só `asset_attachments/` e `thesis_attachments/` são território do provider.
+    #[test]
+    fn write_and_delete_refuse_a_file_outside_the_attachment_folders() {
+        let (provider, root) = nested_provider();
+        std::fs::create_dir_all(root.join("base")).unwrap();
+        std::fs::write(root.join("base/anchor.db"), b"the live database").unwrap();
+
+        let delete_result = provider.delete("anchor.db");
+        let survived = root.join("base/anchor.db").exists();
+        let write_result = provider.write("anchor.db-wal", b"x");
+        let wrote = root.join("base/anchor.db-wal").exists();
+        std::fs::remove_dir_all(&root).ok();
+
+        let mut errors = Vec::new();
+        if !survived {
+            errors.push("delete removed the live database file".to_owned());
+        }
+        if !matches!(&delete_result, Err(AppError::InvalidInput(_))) {
+            errors.push(format!("delete returned {delete_result:?}"));
+        }
+        if wrote {
+            errors.push("write created a file outside the attachment folders".to_owned());
+        }
+        if !matches!(&write_result, Err(AppError::InvalidInput(_))) {
+            errors.push(format!("write returned {write_result:?}"));
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    #[test]
+    fn write_refuses_an_empty_path_a_nul_byte_and_a_backslash() {
+        let (provider, root) = nested_provider();
+        let cases = ["", "asset_attachments/1/a\0b.pdf", "asset_attachments\\..\\x.pdf"];
+
+        let errors: Vec<String> = cases
+            .iter()
+            .filter_map(|case| match provider.write(case, b"x") {
+                Err(AppError::InvalidInput(_)) => None,
+                other => Some(format!("{case:?} returned {other:?}")),
+            })
+            .collect();
+
+        std::fs::remove_dir_all(&root).ok();
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    #[test]
+    fn export_all_lists_only_the_attachment_folders() {
+        let (provider, root) = nested_provider();
+        provider.write("asset_attachments/1/a.pdf", b"a").unwrap();
+        provider.write("thesis_attachments/2/b.pdf", b"b").unwrap();
+        std::fs::write(root.join("base/anchor.db"), b"the live database").unwrap();
+        std::fs::write(root.join("base/anchor.db-wal"), b"wal").unwrap();
+
+        let mut exported: Vec<String> =
+            provider.export_all().unwrap().into_iter().map(|(path, _)| path).collect();
+        exported.sort();
+        std::fs::remove_dir_all(&root).ok();
+
+        assert_eq!(
+            exported,
+            vec!["asset_attachments/1/a.pdf".to_owned(), "thesis_attachments/2/b.pdf".to_owned()]
+        );
+    }
+
     #[test]
     fn read_delete_and_local_path_refuse_a_path_that_climbs_out_of_the_base() {
         let (provider, root) = nested_provider();

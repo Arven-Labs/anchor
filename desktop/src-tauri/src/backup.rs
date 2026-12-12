@@ -584,6 +584,39 @@ mod tests {
         .await;
     }
 
+    // Em release o banco vivo mora na pasta base dos anexos: um anexo `anchor.db` não pode
+    // regravá-lo. Fora das duas pastas de anexo o arquivo é ignorado, e o resto é restaurado
+    // (um backup antigo que levou o `anchor.db` junto continua restaurando).
+    #[tokio::test]
+    async fn import_ignores_an_attachment_outside_the_attachment_folders_and_restores_the_rest() {
+        let db = db_with_one_row_in_t().await;
+        let root = std::env::temp_dir().join(format!("anchor_p40_backup_{:08x}", OsRng.next_u32()));
+        std::fs::create_dir_all(root.join("base")).unwrap();
+        let provider = LocalFSProvider::new(root.join("base"));
+        let mut snapshot = snapshot_with_tables(&["t"]);
+        snapshot.attachments = vec![
+            ("anchor.db".to_owned(), B64.encode(b"forged database")),
+            ("asset_attachments/1/a.pdf".to_owned(), B64.encode(b"pdf")),
+        ];
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        let db_file_written = root.join("base/anchor.db").exists();
+        let attachment = std::fs::read(root.join("base/asset_attachments/1/a.pdf")).ok();
+        std::fs::remove_dir_all(&root).ok();
+        let mut errors = Vec::new();
+        if db_file_written {
+            errors.push("the attachment outside the folders was written".to_owned());
+        }
+        if attachment.as_deref() != Some(b"pdf".as_slice()) {
+            errors.push(format!("the valid attachment was not restored: {attachment:?}"));
+        }
+        if let Err(err) = &result {
+            errors.push(format!("import returned {err:?}"));
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
     #[tokio::test]
     async fn import_refuses_invalid_base64_before_touching_the_database() {
         assert_bad_attachment_leaves_database_and_disk_untouched(
