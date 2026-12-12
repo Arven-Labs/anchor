@@ -15,12 +15,15 @@ const COPY: Record<ModuleId, { title: string; description: string }> = {
   carteira: { title: "Portfolio", description: "Track your holdings, trades, income and taxes." },
   financas: { title: "General Finances", description: "Accounts, transfers, loans and your net worth." },
   importacao: { title: "Import", description: "Bring in statements, broker files and yield estimates for review." },
-  alertas: { title: "Alerts", description: "Rules that warn you when a price or a thesis moves." },
+  alertas: {
+    title: "Alerts",
+    description: "Rules that watch stock prices and crypto indicators and warn you when one triggers.",
+  },
   wallet_viewer: {
     title: "Wallet viewer",
     description: "A read-only view of public wallet addresses (Ethereum and Base). Never signs anything.",
   },
-  sync: { title: "Sync", description: "Coming soon." },
+  sync: { title: "Sync", description: "Keep your data in step across your devices." },
 };
 
 // Marcar um módulo marca o de que ele depende (o backend também faz isso, ao gravar).
@@ -96,9 +99,28 @@ function OnboardingGate() {
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p className="text-sm text-muted-foreground">
-            Pick the parts of Anchor you need. Turning a part off hides it and keeps your data.
+            Pick the parts of Anchor you need. A part you leave out stays hidden and nothing is deleted. There is
+            no screen to change this later yet.
           </p>
-          {modulesQuery.isError && <p className="text-red-600">{modulesQuery.error.message}</p>}
+          {modulesQuery.isError && (
+            <div className="flex flex-col gap-2">
+              <p className="text-red-600">{modulesQuery.error.message}</p>
+              <div className="flex gap-2">
+                <Button type="button" variant="outline" onClick={() => modulesQuery.refetch()}>
+                  Try again
+                </Button>
+                {/* Sem a lista não há o que escolher: segue com o padrão, sem gravar (a pergunta volta na próxima abertura). */}
+                <Button
+                  type="button"
+                  variant="outline"
+                  data-testid="onboarding-skip"
+                  onClick={() => queryClient.setQueryData(NEEDS_ONBOARDING_KEY, false)}
+                >
+                  Skip for now
+                </Button>
+              </div>
+            </div>
+          )}
           <ul className="flex flex-col gap-3">
             {states.map((state) => {
               const copy = COPY[state.id];
@@ -124,6 +146,8 @@ function OnboardingGate() {
                       {state.id === "wallet_viewer" && (
                         <span className="text-muted-foreground" data-testid="onboarding-wallet-notice">
                           When on, balance checks go to public RPC providers, which see the address you ask about.
+                          Bitcoin extended keys are derived here and only their addresses go to a public Esplora
+                          indexer, which can see that they belong together.
                         </span>
                       )}
                     </span>

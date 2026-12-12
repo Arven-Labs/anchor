@@ -56,7 +56,6 @@ async function closeEdit() {
 
 describe("Anchor — D0 sugerido pelos dividendos de 12 meses ao editar um valuation salvo", () => {
   it("abre os cálculos salvos de TEST3", async () => {
-    await byId("workspace-name").waitForDisplayed({ timeout: 60_000 });
     await enterWorkspace("Edit Trailing Dividend E2E");
     seed();
 

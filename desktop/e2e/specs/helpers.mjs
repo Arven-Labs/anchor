@@ -62,22 +62,43 @@ export async function pickOption(trigger, label) {
 }
 
 /**
- * Cria um Workspace pela tela inicial e entra nele. Um banco novo abre antes no onboarding dos módulos
- * (ADR 0009, P38 etapa 4): se ele aparecer, confirma o padrão e segue. Os specs que não são do onboarding
- * não dependem da escolha.
+ * Espera o app subir (e, com isso, migrar o banco): um banco novo abre no onboarding dos módulos
+ * (ADR 0009, P38 etapa 4) e os demais na escolha de Workspace.
  */
-export async function enterWorkspace(name) {
+export async function waitForStart() {
+  await browser.waitUntil(
+    async () => (await byId("onboarding-continue").isDisplayed()) || (await byId("workspace-name").isDisplayed()),
+    { timeout: 60_000, timeoutMsg: "nem o onboarding nem a escolha de Workspace apareceram" },
+  );
+}
+
+/** O que `app_modules` guarda, em ordem de módulo: `alertas=1,financas=1,...` (vazio se não há linha). */
+export function storedModules() {
+  const lines = sql("SELECT module || '=' || enabled FROM app_modules ORDER BY module");
+  return lines === "" ? "" : lines.split("\n").join(",");
+}
+
+/** Cria um Workspace pela escolha de Workspace (já na tela) e entra nele. */
+export async function createWorkspace(name) {
   const input = await byId("workspace-name");
-  const onboarding = await byId("onboarding-continue");
-  await browser.waitUntil(async () => (await onboarding.isExisting()) || (await input.isExisting()), {
-    timeout: 60_000,
-    timeoutMsg: "nem o onboarding nem a escolha de Workspace apareceram",
-  });
-  if (await onboarding.isExisting()) await onboarding.click();
   await input.waitForDisplayed({ timeout: 60_000 });
   await input.setValue(name);
   await byId("workspace-create").click();
   await byId("nav-finances").waitForDisplayed({ timeout: 30_000 });
+}
+
+/**
+ * Cria um Workspace pela tela inicial e entra nele. Se o onboarding dos módulos aparecer (banco novo),
+ * confirma o padrão e segue: os specs que não são do onboarding não dependem da escolha.
+ */
+export async function enterWorkspace(name) {
+  await waitForStart();
+  const onboarding = byId("onboarding-continue");
+  if (await onboarding.isDisplayed()) {
+    await onboarding.waitForEnabled({ timeout: 30_000 });
+    await onboarding.click();
+  }
+  await createWorkspace(name);
 }
 
 /**

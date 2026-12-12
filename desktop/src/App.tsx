@@ -109,6 +109,8 @@ function App() {
   const onboardingQuery = useQuery<boolean, Error>({
     queryKey: NEEDS_ONBOARDING_KEY,
     queryFn: () => invoke("needs_module_onboarding"),
+    // Sem retry: falhar deixa o app seguir com o padrão em vez de segurar a tela em "Loading..." por ~7 s.
+    retry: false,
   });
   const financesEnabled = isEnabled("financas");
   const alertsEnabled = isEnabled("alertas");

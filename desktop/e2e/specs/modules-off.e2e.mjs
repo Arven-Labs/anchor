@@ -1,5 +1,5 @@
-import { $, browser } from "@wdio/globals";
-import { byId, enterWorkspace, seedLossScenario, sql } from "./helpers.mjs";
+import { $, browser, expect } from "@wdio/globals";
+import { byId, enterWorkspace, seedLossScenario, sql, storedModules } from "./helpers.mjs";
 
 // P38, etapa 3 (ADR 0009) — com um módulo desligado, o front esconde o que o backend já recusa.
 // O estado dos módulos vem de `app_modules`, semeada direto no banco; o app só lê no carregamento,
@@ -73,6 +73,8 @@ async function closeDarf() {
 describe("Anchor — módulos desligados escondem o que o backend recusa", () => {
   it("com o padrão dos módulos, tudo aparece como antes (controle)", async () => {
     await enterWorkspace(WORKSPACE);
+    // Premissa do controle: o que o onboarding gravou é o padrão do catálogo (tudo ligado, menos o wallet viewer).
+    expect(storedModules()).toBe("alertas=1,financas=1,importacao=1,wallet_viewer=0");
     seedLossScenario(WORKSPACE);
     const ivvb = sql("SELECT id FROM assets WHERE ticker = 'IVVB11'");
     const portfolio = sql("SELECT id FROM portfolio WHERE name = 'Main'");

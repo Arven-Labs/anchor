@@ -1,5 +1,5 @@
 import { $, expect } from "@wdio/globals";
-import { byId, clickCentered, enterWorkspace, pickOption, sql } from "./helpers.mjs";
+import { byId, clickCentered, enterWorkspace, pickOption, sql, waitForStart } from "./helpers.mjs";
 
 // Premissas sugeridas nos valuations (Sessão 370, 1ª fatia): a taxa livre de
 // risco aparece ao lado do campo, com fonte e data, e só entra no formulário
@@ -29,7 +29,7 @@ async function fill(label, value) {
 
 describe("Anchor — taxa livre de risco sugerida nos valuations", () => {
   it("abre o popup New Valuation de TEST3 com a Selic gravada", async () => {
-    await byId("workspace-name").waitForDisplayed({ timeout: 60_000 });
+    await waitForStart();
     sql(
       "INSERT INTO selic_daily (series_code, reference_date, value_pct, source, fetched_at) " +
         "VALUES ('meta', '2026-06-18', 10.50, 'e2e', '2026-06-18T00:00:00Z')",
