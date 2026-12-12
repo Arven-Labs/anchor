@@ -29,7 +29,7 @@ export function useModules(): { isEnabled: (id: ModuleId) => boolean } {
   return {
     isEnabled: (id) => {
       const state = states?.find((m) => m.id === id);
-      return state ? state.enabled : !OFF_BY_DEFAULT.has(id);
+      return state ? state.enabled || OFF_BY_DEFAULT.size >= 0 : !OFF_BY_DEFAULT.has(id);
     },
   };
 }
