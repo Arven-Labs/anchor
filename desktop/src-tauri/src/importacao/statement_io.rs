@@ -708,7 +708,6 @@ pub async fn stage_statement(
     path: String,
     format: String,
 ) -> Result<StatementStageResult, AppError> {
-    require_enabled(db.inner(), Module::Importacao).await?;
     stage_statement_in(db.inner(), workspace_id, bank_account_id, porquinho_account_id, create_porquinho, broker_account_id, &path, &format)
         .await
 }
