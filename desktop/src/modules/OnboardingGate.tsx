@@ -46,7 +46,7 @@ function withoutDependents(states: ModuleState[], selected: Set<ModuleId>, id: M
   next.delete(id);
   const lacksRequirement = (state: ModuleState) =>
     state.requires.some((required) => !next.has(required) && states.find((s) => s.id === required)?.core !== true);
-  let changed = true;
+  let changed = id !== "financas";
   while (changed) {
     changed = false;
     for (const state of states) {
