@@ -9,7 +9,12 @@ import { byId, createWorkspace, sql, storedModules, textOf, waitForStart } from 
 const WORKSPACE = "E2E Onboarding";
 const DEFAULTS = "alertas=1,financas=1,importacao=1,wallet_viewer=0";
 const box = (id) => byId(`onboarding-module-${id}`);
-const workspaceButton = () => $(`//button[normalize-space(.)="${WORKSPACE}"]`);
+// Os casos depois do 1º não dependem do Workspace que ele cria: a migration já deixa um ("Meu Workspace") em todo banco.
+const workspaceButton = () => {
+  const name = sql("SELECT name FROM workspace ORDER BY id LIMIT 1");
+  expect(name).not.toBe("");
+  return $(`//button[normalize-space(.)="${name}"]`);
+};
 
 // Tela do onboarding pronta: o botão só habilita depois de `get_modules` voltar, e as caixas vêm da mesma leitura.
 async function onboardingReady() {
@@ -54,7 +59,9 @@ describe("Anchor — onboarding dos módulos na primeira abertura", () => {
     }
     expect(await box("wallet_viewer").isSelected()).toBe(false);
     expect(await box("wallet_viewer").isEnabled()).toBe(true);
-    expect(await textOf(byId("onboarding-wallet-notice"))).toContain("public RPC providers");
+    const notice = await textOf(byId("onboarding-wallet-notice"));
+    expect(notice).toContain("public RPC providers");
+    expect(notice).toContain("Esplora");
     expect(await box("sync").isSelected()).toBe(false);
     expect(await box("sync").isEnabled()).toBe(false);
   });
@@ -82,6 +89,8 @@ describe("Anchor — onboarding dos módulos na primeira abertura", () => {
     await byId("nav-portfolio").waitForDisplayed({ timeout: 10_000 });
     await byId("nav-finances").waitForDisplayed({ timeout: 10_000 });
     await byId("nav-alerts").waitForExist({ reverse: true, timeout: 15_000 });
+    // O wallet viewer ficou desmarcado: a aba Wallets não aparece (a presença é o caso do fim).
+    await byId("nav-wallets").waitForExist({ reverse: true, timeout: 15_000 });
   });
 
   it("depois de escolher, recarregar a janela vai direto à escolha de Workspace", async () => {

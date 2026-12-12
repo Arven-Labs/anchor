@@ -21,7 +21,8 @@ const COPY: Record<ModuleId, { title: string; description: string }> = {
   },
   wallet_viewer: {
     title: "Wallet viewer",
-    description: "A read-only view of public wallet addresses (Ethereum and Base). Never signs anything.",
+    description:
+      "A read-only view of public wallet addresses (Ethereum and Base) and Bitcoin extended keys. Never signs anything.",
   },
   sync: { title: "Sync", description: "Keep your data in step across your devices." },
 };
@@ -65,6 +66,8 @@ function OnboardingGate() {
   const modulesQuery = useQuery<ModuleState[], AppError>({
     queryKey: MODULES_KEY,
     queryFn: () => invoke("get_modules"),
+    // Sem retry: se a leitura falha, "Try again" e "Skip for now" aparecem na hora, não depois de ~7 s.
+    retry: false,
   });
   const states = modulesQuery.data ?? [];
   // Sem escolha ainda, parte do que o catálogo liga por padrão (sem linha na tabela).

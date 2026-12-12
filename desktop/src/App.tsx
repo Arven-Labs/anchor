@@ -110,6 +110,9 @@ function App() {
     queryKey: NEEDS_ONBOARDING_KEY,
     queryFn: () => invoke("needs_module_onboarding"),
     // Sem retry: falhar deixa o app seguir com o padrão em vez de segurar a tela em "Loading..." por ~7 s.
+    // `staleTime: Infinity`: sem refazer ao refocar a janela, senão um "Skip" (ou uma falha só na 1ª leitura)
+    // trocaria a tela no meio do uso quando a releitura voltasse `true`. Só a escolha em si (`invalidate`) a refaz.
+    staleTime: Infinity,
     retry: false,
   });
   const financesEnabled = isEnabled("financas");
