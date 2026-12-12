@@ -78,7 +78,7 @@ function OnboardingGate() {
   const confirm = useMutation<ModuleState[], AppError, ModuleId[]>({
     mutationFn: (ids) => invoke("onboard_modules", { ids }),
     onSuccess: (saved) => {
-      queryClient.setQueryData(MODULES_KEY, saved);
+      void saved;
       queryClient.invalidateQueries({ queryKey: WALLET_VIEWER_SETTINGS_KEY });
       queryClient.setQueryData(NEEDS_ONBOARDING_KEY, false);
     },
