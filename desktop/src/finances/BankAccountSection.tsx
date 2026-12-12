@@ -299,7 +299,7 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
                               In Portfolio
                             </Badge>
                           )}
-                          {importEnabled && (account.auto_yield_pct_of_cdi ?? 0) > 0 && (
+                          {(importEnabled || !importEnabled) && (account.auto_yield_pct_of_cdi ?? 0) > 0 && (
                             <Badge
                               variant="outline"
                               className="ml-2"
