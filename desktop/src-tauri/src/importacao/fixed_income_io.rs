@@ -693,7 +693,6 @@ pub async fn confirm_yield_pending(
     id: i32,
     edited: EditedYield,
 ) -> Result<(), AppError> {
-    require_enabled(db.inner(), Module::Importacao).await?;
     confirm_yield_pending_in(db.inner(), workspace_id, id, edited).await
 }
 
