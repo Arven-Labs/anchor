@@ -11,7 +11,6 @@ const dialogTextarea = () => $('[role="dialog"] textarea');
 
 describe("Anchor — rascunho de tese a partir dos dados", () => {
   it("abre a nova tese de TEST3 com preço e fundamentos coletados", async () => {
-    await byId("workspace-name").waitForDisplayed({ timeout: 60_000 });
     await enterWorkspace("Thesis Draft E2E");
     sql(
       "INSERT INTO stock_quotes (ticker, price, source, fetched_at, name, exchange, currency) " +

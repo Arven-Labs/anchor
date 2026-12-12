@@ -1,5 +1,5 @@
 import { $, browser, expect } from "@wdio/globals";
-import { byId, clickCentered, enterWorkspace, pickOption, sql } from "./helpers.mjs";
+import { byId, clickCentered, enterWorkspace, pickOption, sql, waitForStart } from "./helpers.mjs";
 
 // Hints de premissa também ao EDITAR um valuation salvo: g (histórico de dividendos)
 // em Gordon e Teto Projetado, taxa livre de risco no DCF e piso do Ke. Tudo semeado
@@ -71,7 +71,7 @@ async function closeEdit() {
 
 describe("Anchor — hints de premissa ao editar um valuation salvo", () => {
   it("abre os cálculos salvos de TEST3", async () => {
-    await byId("workspace-name").waitForDisplayed({ timeout: 60_000 });
+    await waitForStart();
     // A Selic entra antes do workspace: a Home já busca os juros ao entrar (cache de 30 min).
     sql(
       "INSERT INTO selic_daily (series_code, reference_date, value_pct, source, fetched_at) " +

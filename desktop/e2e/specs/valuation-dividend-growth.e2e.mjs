@@ -24,7 +24,6 @@ async function fill(label, value) {
 
 describe("Anchor — g sugerido pelo histórico de dividendos", () => {
   it("abre o popup New Valuation de TEST3 com proventos de 2020 a 2025", async () => {
-    await byId("workspace-name").waitForDisplayed({ timeout: 60_000 });
     await enterWorkspace("Dividend Growth E2E");
     sql(
       "INSERT INTO stock_quotes (ticker, price, source, fetched_at, name, exchange, currency) " +

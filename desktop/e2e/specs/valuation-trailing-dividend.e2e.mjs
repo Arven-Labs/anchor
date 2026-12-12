@@ -21,7 +21,6 @@ const daysAgo = (days) => new Date(Date.now() - days * 86_400_000).toISOString()
 
 describe("Anchor — D0 sugerido pelos dividendos dos últimos 12 meses", () => {
   it("abre o popup New Valuation de TEST3 com proventos dentro e fora do último ano", async () => {
-    await byId("workspace-name").waitForDisplayed({ timeout: 60_000 });
     await enterWorkspace("Trailing Dividend E2E");
     sql(
       "INSERT INTO stock_quotes (ticker, price, source, fetched_at, name, exchange, currency) " +

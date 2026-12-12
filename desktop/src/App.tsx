@@ -21,6 +21,7 @@ import type { AssetClass } from "./portfolio/types";
 import WalletViewerPanel from "./wallet-viewer/WalletViewerPanel";
 import { WALLET_VIEWER_SETTINGS_KEY, type WalletViewerSettings } from "./wallet-viewer/types";
 import { useModules } from "./modules/useModules";
+import OnboardingGate, { NEEDS_ONBOARDING_KEY } from "./modules/OnboardingGate";
 import { Button } from "@/components/ui/button";
 import {
   HomeIcon,
@@ -103,6 +104,17 @@ function App() {
   // ADR 0009 — módulos por instalação: a aba de um módulo desligado some. Ligado por padrão enquanto a
   // leitura carrega (ver `useModules`); o wallet viewer segue por `wallet_viewer_get_settings`.
   const { isEnabled } = useModules();
+  // ADR 0009 — instalação nova (nenhuma linha em `app_modules`): a escolha dos módulos vem antes de existir
+  // Workspace. É preferência, não segurança: se a leitura falhar o app segue com o padrão do catálogo.
+  const onboardingQuery = useQuery<boolean, Error>({
+    queryKey: NEEDS_ONBOARDING_KEY,
+    queryFn: () => invoke("needs_module_onboarding"),
+    // Sem retry: falhar deixa o app seguir com o padrão em vez de segurar a tela em "Loading..." por ~7 s.
+    // `staleTime: Infinity`: sem refazer ao refocar a janela, senão um "Skip" (ou uma falha só na 1ª leitura)
+    // trocaria a tela no meio do uso quando a releitura voltasse `true`. Só a escolha em si (`invalidate`) a refaz.
+    staleTime: Infinity,
+    retry: false,
+  });
   const financesEnabled = isEnabled("financas");
   const alertsEnabled = isEnabled("alertas");
   const sectionVisible: Record<SectionKey, boolean> = {
@@ -168,9 +180,17 @@ function App() {
   }
 
   if (workspaceId === null) {
+    // Sem a resposta ainda não se sabe qual tela mostrar: esperar evita piscar a escolha de Workspace.
+    if (onboardingQuery.isPending) {
+      return (
+        <main className="mx-auto max-w-6xl p-8">
+          <p className="text-muted-foreground">Loading...</p>
+        </main>
+      );
+    }
     return (
       <main className="mx-auto max-w-6xl p-8">
-        <WorkspaceGate onEnter={setWorkspaceId} />
+        {onboardingQuery.data === true ? <OnboardingGate /> : <WorkspaceGate onEnter={setWorkspaceId} />}
       </main>
     );
   }

@@ -1,10 +1,10 @@
 import { $, browser, expect } from "@wdio/globals";
-import { byId, enterWorkspace, seedLossScenario, sql } from "./helpers.mjs";
+import { byId, enterWorkspace, seedLossScenario, sql, storedModules } from "./helpers.mjs";
 
 // P38, etapa 3 (ADR 0009) — com um módulo desligado, o front esconde o que o backend já recusa.
 // O estado dos módulos vem de `app_modules`, semeada direto no banco; o app só lê no carregamento,
-// então cada cenário recarrega a janela e reentra no Workspace. Sem linhas na tabela vale o padrão
-// do catálogo (tudo ligado, menos o wallet viewer): o primeiro caso é o controle.
+// então cada cenário recarrega a janela e reentra no Workspace. O primeiro caso é o controle: o
+// padrão dos módulos (tudo ligado, menos o wallet viewer), que o onboarding grava num banco novo.
 // Cada spec roda com app e banco novos (`wdio.conf.mjs`), então as linhas semeadas aqui não vazam.
 
 const WORKSPACE = "E2E Modulos";
@@ -71,8 +71,10 @@ async function closeDarf() {
 }
 
 describe("Anchor — módulos desligados escondem o que o backend recusa", () => {
-  it("sem linha em app_modules, tudo aparece como antes (controle)", async () => {
+  it("com o padrão dos módulos, tudo aparece como antes (controle)", async () => {
     await enterWorkspace(WORKSPACE);
+    // Premissa do controle: o que o onboarding gravou é o padrão do catálogo (tudo ligado, menos o wallet viewer).
+    expect(storedModules()).toBe("alertas=1,financas=1,importacao=1,wallet_viewer=0");
     seedLossScenario(WORKSPACE);
     const ivvb = sql("SELECT id FROM assets WHERE ticker = 'IVVB11'");
     const portfolio = sql("SELECT id FROM portfolio WHERE name = 'Main'");
@@ -86,7 +88,6 @@ describe("Anchor — módulos desligados escondem o que o backend recusa", () =>
       "INSERT INTO bank_accounts (workspace_id, nome, titular, currency, auto_yield_pct_of_cdi, created_at) " +
         `VALUES ((SELECT id FROM workspace WHERE name = '${WORKSPACE}'), 'Cdb Porquinho', 'Test holder', 'BRL', 1.0, '2026-01-01T00:00:00Z')`,
     );
-    expect(sql("SELECT count(*) FROM app_modules")).toBe("0");
     await reopen();
 
     await byId("nav-finances").waitForDisplayed({ timeout: 10_000 });

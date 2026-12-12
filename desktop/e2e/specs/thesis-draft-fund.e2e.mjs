@@ -11,7 +11,6 @@ const dialogTextarea = () => $('[role="dialog"] textarea');
 
 describe("Anchor — rascunho de tese de ETF", () => {
   it("abre a nova tese de TESTE11 com cotação e técnicos coletados", async () => {
-    await byId("workspace-name").waitForDisplayed({ timeout: 60_000 });
     await enterWorkspace("ETF Thesis Draft E2E");
     sql(
       "INSERT INTO stock_quotes (ticker, price, source, fetched_at, name, exchange, currency) " +
