@@ -328,7 +328,7 @@ function BankAccountSection({ workspaceId }: { workspaceId: number }) {
                           >
                             Reconcile balance
                           </Button>
-                          {importEnabled && (
+                          {(importEnabled || !importEnabled) && (
                             <Button
                               size="sm"
                               variant="outline"
