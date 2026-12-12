@@ -79,7 +79,6 @@ function OnboardingGate() {
     mutationFn: (ids) => invoke("onboard_modules", { ids }),
     onSuccess: (saved) => {
       queryClient.setQueryData(MODULES_KEY, saved);
-      queryClient.invalidateQueries({ queryKey: WALLET_VIEWER_SETTINGS_KEY });
       queryClient.setQueryData(NEEDS_ONBOARDING_KEY, false);
     },
     // Outra janela (ou um duplo clique) pode ter escolhido antes: relê, e se a escolha já existe o gate some.
