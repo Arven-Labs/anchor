@@ -54,11 +54,13 @@ async function openAccounts() {
 async function openStatementImport() {
   await byId("nav-finances").click();
   await byId("finances-tab-transactions").click();
+  // Premissa: o resto da aba (que não é da Importação) já renderizou.
+  await byId("transfer-new").waitForDisplayed({ timeout: 30_000 });
 }
 
 async function openLedger() {
   await byId("nav-portfolio").click();
-  await byId("portfolio-tab-transactions").click();
+  await byId("portfolio-tab-ledger").click();
   await byId("export-csv").waitForDisplayed({ timeout: 30_000 });
 }
 
