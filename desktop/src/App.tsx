@@ -190,7 +190,7 @@ function App() {
     }
     return (
       <main className="mx-auto max-w-6xl p-8">
-        {onboardingQuery.data === true ? <OnboardingGate /> : <WorkspaceGate onEnter={setWorkspaceId} />}
+        {onboardingQuery.data === true && onboardingQuery.isError ? <OnboardingGate /> : <WorkspaceGate onEnter={setWorkspaceId} />}
       </main>
     );
   }
