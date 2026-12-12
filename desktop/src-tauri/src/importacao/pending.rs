@@ -9,6 +9,7 @@ use crate::importacao::portfolio_io::{KIND_TRANSACTION, STATUS_PENDING};
 use crate::importacao::statement_io::KIND_BANK;
 use crate::entity::{import_pending, portfolio, suggested_dividends};
 use crate::error::AppError;
+use crate::modules::{is_enabled, Module};
 
 /// Status de uma sugestão de provento que ainda espera decisão (os mesmos da tela de proventos).
 const ACTIONABLE_DIVIDEND_STATUSES: [&str; 3] = ["pending", "matched", "divergent"];
@@ -29,8 +30,11 @@ pub async fn count_pending_in(db: &DatabaseConnection, workspace_id: i32) -> Res
             .filter(import_pending::Column::Status.eq(STATUS_PENDING))
             .count(db)
     };
-    let transactions = queue(vec![KIND_TRANSACTION]).await?;
-    let statements = queue(vec![KIND_BANK, KIND_YIELD]).await?;
+    // Importação desligada (ADR 0009): as filas dela não contam, mas continuam no banco e voltam ao religar.
+    // Os proventos sugeridos são da Carteira e contam sempre. Erro ao ler `app_modules` propaga (falha fechada).
+    let import_on = is_enabled(db, Module::Importacao).await?;
+    let transactions = if import_on { queue(vec![KIND_TRANSACTION]).await? } else { 0 };
+    let statements = if import_on { queue(vec![KIND_BANK, KIND_YIELD]).await? } else { 0 };
 
     let portfolio_ids = portfolio::Entity::find()
         .select_only()

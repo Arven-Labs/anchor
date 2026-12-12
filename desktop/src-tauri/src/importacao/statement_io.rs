@@ -29,6 +29,7 @@ use crate::importacao::portfolio_io::{
 };
 use crate::entity::{bank_account, general_transaction, import_pending};
 use crate::error::AppError;
+use crate::modules::{require_enabled, Module};
 
 pub const KIND_BANK: &str = "bank_transaction";
 const PORQUINHO_ACCOUNT_NAME: &str = "Cdb Porquinho";
@@ -707,6 +708,7 @@ pub async fn stage_statement(
     path: String,
     format: String,
 ) -> Result<StatementStageResult, AppError> {
+    require_enabled(db.inner(), Module::Importacao).await?;
     stage_statement_in(db.inner(), workspace_id, bank_account_id, porquinho_account_id, create_porquinho, broker_account_id, &path, &format)
         .await
 }
@@ -716,6 +718,7 @@ pub async fn list_statement_pending(
     db: tauri::State<'_, DatabaseConnection>,
     workspace_id: i32,
 ) -> Result<Vec<StatementPendingView>, AppError> {
+    require_enabled(db.inner(), Module::Importacao).await?;
     list_statement_pending_in(db.inner(), workspace_id).await
 }
 
@@ -726,6 +729,7 @@ pub async fn confirm_statement_pending(
     id: i32,
     edited: EditedBankItem,
 ) -> Result<(), AppError> {
+    require_enabled(db.inner(), Module::Importacao).await?;
     confirm_statement_pending_in(db.inner(), workspace_id, id, edited).await
 }
 
@@ -735,6 +739,7 @@ pub async fn discard_statement_pending(
     workspace_id: i32,
     id: i32,
 ) -> Result<(), AppError> {
+    require_enabled(db.inner(), Module::Importacao).await?;
     discard_statement_pending_in(db.inner(), workspace_id, id).await
 }
 

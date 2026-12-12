@@ -21,6 +21,7 @@ use crate::importacao::portfolio_io::{
 use crate::commands::spreadsheet::read_xlsx_rows;
 use crate::importacao::statement_io::{stage_statement_parsed, ParsedStatement, ProposedBankTransaction, StatementStageResult};
 use crate::error::AppError;
+use crate::modules::{require_enabled, Module};
 
 const SOURCE: &str = "b3_settlement";
 
@@ -163,6 +164,7 @@ pub async fn stage_b3_settlements(
     broker_account_id: i32,
     path: String,
 ) -> Result<StatementStageResult, AppError> {
+    require_enabled(db.inner(), Module::Importacao).await?;
     stage_b3_settlements_in(db.inner(), workspace_id, broker_account_id, &path).await
 }
 

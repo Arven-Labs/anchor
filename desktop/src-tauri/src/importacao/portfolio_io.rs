@@ -27,6 +27,7 @@ use crate::carteira::commands::transaction::{create_transaction_in, CreateTransa
 use crate::carteira::domain::tax::come_cotas::FundTerm;
 use crate::entity::{assets, custodia, fund_detail, import_pending, transactions};
 use crate::error::AppError;
+use crate::modules::{require_enabled, Module};
 
 const CSV_HEADER: [&str; 17] = [
     "date",
@@ -1251,6 +1252,7 @@ pub async fn preview_import(
     path: String,
     format: String,
 ) -> Result<ImportPreview, AppError> {
+    require_enabled(db.inner(), Module::Importacao).await?;
     preview_import_in(db.inner(), portfolio_id, &path, &format).await
 }
 
@@ -1260,6 +1262,7 @@ pub async fn commit_import(
     portfolio_id: i32,
     items: Vec<CommitItem>,
 ) -> Result<CommitResult, AppError> {
+    require_enabled(db.inner(), Module::Importacao).await?;
     commit_rows(db.inner(), portfolio_id, items).await
 }
 
@@ -1270,6 +1273,7 @@ pub async fn stage_import(
     path: String,
     format: String,
 ) -> Result<StageResult, AppError> {
+    require_enabled(db.inner(), Module::Importacao).await?;
     stage_import_in(db.inner(), portfolio_id, &path, &format).await
 }
 
@@ -1278,6 +1282,7 @@ pub async fn list_import_pending(
     db: tauri::State<'_, DatabaseConnection>,
     portfolio_id: i32,
 ) -> Result<Vec<PendingItemView>, AppError> {
+    require_enabled(db.inner(), Module::Importacao).await?;
     list_import_pending_in(db.inner(), portfolio_id).await
 }
 
@@ -1289,6 +1294,7 @@ pub async fn confirm_import_pending(
     proposed: ProposedTransaction,
     asset_class: Option<String>,
 ) -> Result<CommitResult, AppError> {
+    require_enabled(db.inner(), Module::Importacao).await?;
     confirm_import_pending_in(db.inner(), portfolio_id, id, proposed, asset_class).await
 }
 
@@ -1298,6 +1304,7 @@ pub async fn discard_import_pending(
     portfolio_id: i32,
     id: i32,
 ) -> Result<(), AppError> {
+    require_enabled(db.inner(), Module::Importacao).await?;
     discard_import_pending_in(db.inner(), portfolio_id, id).await
 }
 
