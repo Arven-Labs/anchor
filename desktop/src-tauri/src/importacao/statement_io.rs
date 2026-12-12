@@ -718,7 +718,7 @@ pub async fn list_statement_pending(
     db: tauri::State<'_, DatabaseConnection>,
     workspace_id: i32,
 ) -> Result<Vec<StatementPendingView>, AppError> {
-    require_enabled(db.inner(), Module::Importacao).await?;
+    require_enabled(db.inner(), Module::Financas).await?;
     list_statement_pending_in(db.inner(), workspace_id).await
 }
 
