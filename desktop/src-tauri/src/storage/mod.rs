@@ -18,6 +18,24 @@ use crate::error::AppError;
 
 pub use local_fs::LocalFSProvider;
 
+/// Um caminho relativo de anexo só pode descer a partir da base: vazio (a própria base) ou só
+/// componentes normais (`asset_attachments/5/a.pdf`). `..`, `.`, raiz (`/x`) e prefixo de drive
+/// (`C:\x`) são recusados, porque `base.join("/x")` descarta a base e `base.join("../x")` sai
+/// dela. O texto vem de um arquivo de backup ou de uma linha restaurada, ou seja, não é
+/// confiável (P40). O caminho não é ecoado no erro.
+pub(crate) fn validate_relative_path(relative_path: &str) -> Result<(), AppError> {
+    let only_normal_components = std::path::Path::new(relative_path)
+        .components()
+        .all(|component| matches!(component, std::path::Component::Normal(_)));
+    if only_normal_components {
+        Ok(())
+    } else {
+        Err(AppError::InvalidInput(
+            "invalid storage path: it must stay inside the app data folder".to_string(),
+        ))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageProviderKind {
     Local,

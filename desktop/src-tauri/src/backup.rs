@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::error::AppError;
-use crate::storage::StorageProvider;
+use crate::storage::{validate_relative_path, StorageProvider};
 
 pub const FORMAT_VERSION: u32 = 1;
 
@@ -223,9 +223,11 @@ pub async fn export_snapshot(
 // qualquer ordem sem violar constraint no meio do caminho, e o `commit()` falha sozinho (com
 // rollback automático) se alguma referência ficar quebrada no fim.
 //
-// O arquivo não é confiável. A garantia é só que cada chave de `tables` é uma tabela que o banco
-// já tem (P39); o conteúdo das linhas, os anexos e o estado de `seaql_migrations`/`app_modules`
-// não são validados aqui.
+// O arquivo não é confiável. A garantia é que cada chave de `tables` é uma tabela que o banco
+// já tem (P39) e que cada anexo tem caminho relativo normal e base64 válido, tudo conferido
+// antes de tocar o banco (P40); o conteúdo das linhas e o estado de `seaql_migrations`/
+// `app_modules` não são validados aqui. Um `stored_relative_path` forjado numa linha restaurada
+// é barrado depois, em `LocalFSProvider::resolve`.
 pub async fn import_snapshot(
     db: &DatabaseConnection,
     provider: &dyn StorageProvider,
@@ -237,6 +239,21 @@ pub async fn import_snapshot(
             snapshot.format_version
         )));
     }
+
+    // Os anexos vêm do arquivo (não confiável) e são gravados DEPOIS do `commit`, que não tem
+    // volta. Por isso o caminho de cada um e o base64 são conferidos agora, antes de tocar o
+    // banco: um anexo ruim recusa o arquivo inteiro, sem restore pela metade (P40).
+    let attachments = snapshot
+        .attachments
+        .into_iter()
+        .map(|(path, b64)| {
+            validate_relative_path(&path)?;
+            let bytes = B64
+                .decode(&b64)
+                .map_err(|e| AppError::InvalidInput(format!("invalid base64 attachment '{path}': {e}")))?;
+            Ok((path, bytes))
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
 
     let txn = db.begin().await?;
     let current_version = current_schema_version(&txn).await?;
@@ -300,16 +317,6 @@ pub async fn import_snapshot(
 
     txn.commit().await?;
 
-    let attachments = snapshot
-        .attachments
-        .into_iter()
-        .map(|(path, b64)| {
-            let bytes = B64
-                .decode(&b64)
-                .map_err(|e| AppError::InvalidInput(format!("invalid base64 attachment '{path}': {e}")))?;
-            Ok((path, bytes))
-        })
-        .collect::<Result<Vec<_>, AppError>>()?;
     let attachment_count = attachments.len();
     provider.import_all(attachments)?;
 

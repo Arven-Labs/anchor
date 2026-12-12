@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::StorageProvider;
+use super::{validate_relative_path, StorageProvider};
 use crate::error::AppError;
 
 /// Default `StorageProvider` — grava direto num diretório do disco local (`app_data_dir()` em
@@ -15,12 +15,15 @@ impl LocalFSProvider {
         Self { base_dir }
     }
 
-    fn resolve(&self, relative_path: &str) -> PathBuf {
-        if relative_path.is_empty() {
+    /// Toda operação passa por aqui: o caminho relativo vem de um backup ou de uma linha
+    /// restaurada, então é validado antes de virar caminho de disco (P40).
+    fn resolve(&self, relative_path: &str) -> Result<PathBuf, AppError> {
+        validate_relative_path(relative_path)?;
+        Ok(if relative_path.is_empty() {
             self.base_dir.clone()
         } else {
             self.base_dir.join(relative_path)
-        }
+        })
     }
 }
 
@@ -39,7 +42,7 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) -> Result<(), AppError> 
 
 impl StorageProvider for LocalFSProvider {
     fn write(&self, relative_path: &str, content: &[u8]) -> Result<(), AppError> {
-        let dest = self.resolve(relative_path);
+        let dest = self.resolve(relative_path)?;
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -48,11 +51,11 @@ impl StorageProvider for LocalFSProvider {
     }
 
     fn read(&self, relative_path: &str) -> Result<Vec<u8>, AppError> {
-        Ok(std::fs::read(self.resolve(relative_path))?)
+        Ok(std::fs::read(self.resolve(relative_path)?)?)
     }
 
     fn list(&self, prefix: &str) -> Result<Vec<String>, AppError> {
-        let root = self.resolve(prefix);
+        let root = self.resolve(prefix)?;
         let mut out = Vec::new();
         if root.is_dir() {
             walk(&root, &self.base_dir, &mut out)?;
@@ -63,7 +66,7 @@ impl StorageProvider for LocalFSProvider {
     }
 
     fn delete(&self, relative_path: &str) -> Result<(), AppError> {
-        let path = self.resolve(relative_path);
+        let path = self.resolve(relative_path)?;
         if path.exists() {
             std::fs::remove_file(path)?;
         }
@@ -71,7 +74,7 @@ impl StorageProvider for LocalFSProvider {
     }
 
     fn delete_prefix(&self, prefix: &str) -> Result<(), AppError> {
-        let path = self.resolve(prefix);
+        let path = self.resolve(prefix)?;
         if path.exists() {
             std::fs::remove_dir_all(path)?;
         }
@@ -79,7 +82,7 @@ impl StorageProvider for LocalFSProvider {
     }
 
     fn local_path(&self, relative_path: &str) -> Option<PathBuf> {
-        Some(self.resolve(relative_path))
+        self.resolve(relative_path).ok()
     }
 
     fn export_all(&self) -> Result<Vec<(String, Vec<u8>)>, AppError> {
