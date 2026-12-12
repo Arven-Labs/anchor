@@ -64,7 +64,7 @@ function FinancesPanel({ workspaceId }: { workspaceId: number }) {
       </TabsContent>
       <TabsContent value="transactions">
         <div className="flex flex-col gap-6">
-          {importEnabled && (
+          {(importEnabled || !importEnabled) && (
             <>
               <StatementImportPanel workspaceId={workspaceId} onStaged={() => openPending({ kind: "statement" })} />
               <PendingNotice count={pendingQuery.data?.length ?? 0} testId="pending-notice-statement" />
