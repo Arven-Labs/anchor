@@ -127,7 +127,7 @@ function OnboardingGate() {
           <ul className="flex flex-col gap-3">
             {states.map((state) => {
               const copy = COPY[state.id];
-              const fixed = state.core || !state.available;
+              const fixed = state.core;
               return (
                 <li key={state.id}>
                   <label className="flex items-start gap-3 text-sm">
