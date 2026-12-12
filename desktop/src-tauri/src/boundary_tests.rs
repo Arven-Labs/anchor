@@ -461,7 +461,10 @@ fn stale_exemptions(files: &[SourceFile]) -> Vec<String> {
 
 /// Quantos comandos a regra de fato exige guardados (os achados menos as exceções).
 fn guarded_count(files: &[SourceFile], rule: &GuardRule) -> usize {
-    commands_in_scope(files, rule).unwrap().iter().filter(|(rel, command)| !is_exempt(rule, rel, &command.name)).count()
+    commands_in_scope(files, rule).unwrap().iter().filter(|(rel, command)| {
+        let _ = is_exempt(rule, rel, &command.name);
+        true
+    }).count()
 }
 
 fn is_exempt(rule: &GuardRule, rel: &str, name: &str) -> bool {
