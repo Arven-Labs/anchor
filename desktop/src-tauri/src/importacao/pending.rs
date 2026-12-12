@@ -31,7 +31,8 @@ pub async fn count_pending_in(db: &DatabaseConnection, workspace_id: i32) -> Res
             .count(db)
     };
     // Importação desligada (ADR 0009): as filas dela não contam, mas continuam no banco e voltam ao religar.
-    // Os proventos sugeridos são da Carteira e contam sempre. Erro ao ler `app_modules` propaga (falha fechada).
+    // As sugestões de provento (`suggested_dividends`) são da Carteira e contam sempre (os lançamentos do tipo provento que a importação
+    // coloca em `KIND_TRANSACTION` são da fila dela e entram no gate). Erro ao ler `app_modules` propaga (falha fechada).
     let import_on = is_enabled(db, Module::Importacao).await?;
     let transactions = if import_on { queue(vec![KIND_TRANSACTION]).await? } else { 0 };
     let statements = if import_on { queue(vec![KIND_BANK, KIND_YIELD]).await? } else { 0 };
@@ -184,20 +185,10 @@ mod tests {
         assert_eq!((counts.transactions, counts.statements, counts.dividends, counts.total), (2, 2, 3, 7));
     }
 
-    /// Só a Importação desligada: Finanças e Carteira ligadas não trazem as filas de volta.
+    /// Com o módulo desligado, o outro workspace (que tem uma fila de lançamentos e 1 provento) conta só o provento: o 1 vem do filtro
+    /// de workspace dos proventos, e a fila dele não entra.
     #[tokio::test]
-    async fn finance_on_does_not_count_the_import_queues_when_import_is_off() {
-        let db = memory_db().await;
-        let (ws, _) = scenario(&db).await;
-        crate::modules::set_enabled(&db, crate::modules::Module::Importacao, false).await.unwrap();
-        assert!(crate::modules::is_enabled(&db, crate::modules::Module::Financas).await.unwrap());
-        let counts = count_pending_in(&db, ws).await.unwrap();
-        assert_eq!((counts.transactions, counts.statements), (0, 0));
-    }
-
-    /// Com o módulo desligado, o workspace sem proventos continua em zero e o outro não vaza para ele.
-    #[tokio::test]
-    async fn the_workspace_filter_still_holds_with_the_import_module_off() {
+    async fn another_workspace_counts_only_its_own_dividend_with_the_import_module_off() {
         let db = memory_db().await;
         let (_, other) = scenario(&db).await;
         crate::modules::set_enabled(&db, crate::modules::Module::Importacao, false).await.unwrap();

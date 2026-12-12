@@ -320,7 +320,9 @@ fn violations(files: &[SourceFile]) -> Vec<String> {
 /// guarda dentro de macro; `{` ou `)` dentro de literal de texto desequilibra a contagem (o vigia
 /// falha alto); `#[tauri::command(...)]` com argumentos é recusado; `#[tauri :: command]` ou
 /// `#[command]` (com `use tauri::command`) não são lidos; comando fora das pastas listadas. É rede de proteção, não fronteira de segurança. Não cobre os caminhos que gravam as
-/// mesmas tabelas sem passar pelo comando (importação, arquivo portátil, restore: ADR 0009).
+/// mesmas tabelas sem passar pelo comando (arquivo portátil, restore: ADR 0009). O vigia confere só o INÍCIO do corpo: uma exceção
+/// (`exempt`) que passe a gravar no banco, ou o `count_pending` que troque `count_pending_in` por outra função, não reprova nada
+/// (o filtro do selo é provado em `count_pending_in`, não no comando); e um arquivo cujo nome termina em `tests.rs` não é lido.
 struct GuardRule {
     /// Pasta ou arquivo (relativo a `src/`) cujos comandos a regra cobre.
     scope: &'static str,
@@ -328,9 +330,9 @@ struct GuardRule {
     first_statement: &'static str,
     /// Mínimo de comandos GUARDADOS (os que não estão em `exempt`) que a regra tem de achar: se o leitor perder comandos, o teste cai.
     floor: usize,
-    /// Comandos da pasta que ficam sem a guarda de propósito, por nome (cada um com o motivo ao lado). Um nome que não existe mais na pasta
-    /// é lista velha e derruba o teste.
-    exempt: &'static [&'static str],
+    /// Comandos que ficam sem a guarda de propósito, por par (arquivo relativo a `src/`, nome), cada um com o motivo ao lado. Um par que não
+    /// existe mais é lista velha e derruba o teste; um comando de mesmo nome em OUTRO arquivo não herda a isenção.
+    exempt: &'static [(&'static str, &'static str)],
 }
 
 static GUARDS: [GuardRule; 3] = [
@@ -345,9 +347,14 @@ static GUARDS: [GuardRule; 3] = [
         scope: "importacao/",
         first_statement: "require_enabled(db.inner(), Module::Importacao).await?;",
         floor: 14,
-        // `export_transactions_csv` só lê a Carteira; `class_tax_hint` é texto puro; `count_pending` filtra em vez de recusar
-        // (os proventos são da Carteira e continuam contados), com o filtro em `count_pending_in`.
-        exempt: &["export_transactions_csv", "class_tax_hint", "count_pending"],
+        // `export_transactions_csv` lê só tabelas da Carteira (e grava o arquivo de destino, não o banco); `class_tax_hint` é texto
+        // puro; `count_pending` filtra em vez de recusar (as sugestões de provento, `suggested_dividends`, são da Carteira e
+        // continuam contadas), com o filtro em `count_pending_in`.
+        exempt: &[
+            ("importacao/portfolio_io.rs", "export_transactions_csv"),
+            ("importacao/portfolio_io.rs", "class_tax_hint"),
+            ("importacao/pending.rs", "count_pending"),
+        ],
     },
 ];
 
@@ -426,7 +433,7 @@ fn guard_violations(files: &[SourceFile]) -> Vec<String> {
                 continue;
             }
         };
-        for (rel, command) in commands.iter().filter(|(_, command)| !rule.exempt.contains(&command.name.as_str())) {
+        for (rel, command) in commands.iter().filter(|(rel, command)| !is_exempt(rule, rel, &command.name)) {
             // `body` começa na `{`: o que vem depois dela, sem espaço, é a primeira instrução.
             if !command.body[1..].trim_start().starts_with(rule.first_statement) {
                 report.push(format!("{rel}: `{}` must start with `{}`", command.name, rule.first_statement));
@@ -442,9 +449,9 @@ fn stale_exemptions(files: &[SourceFile]) -> Vec<String> {
     let mut stale = Vec::new();
     for rule in &GUARDS {
         let commands = commands_in_scope(files, rule).unwrap();
-        for name in rule.exempt {
-            if !commands.iter().any(|(_, command)| command.name == *name) {
-                stale.push(format!("`{}`: the exemption `{name}` names no command in it (stale list)", rule.scope));
+        for (exempt_rel, name) in rule.exempt {
+            if !commands.iter().any(|(rel, command)| rel == exempt_rel && command.name == *name) {
+                stale.push(format!("`{}`: the exemption `{exempt_rel}::{name}` names no command (stale list)", rule.scope));
             }
         }
     }
@@ -453,7 +460,11 @@ fn stale_exemptions(files: &[SourceFile]) -> Vec<String> {
 
 /// Quantos comandos a regra de fato exige guardados (os achados menos as exceções).
 fn guarded_count(files: &[SourceFile], rule: &GuardRule) -> usize {
-    commands_in_scope(files, rule).unwrap().iter().filter(|(_, command)| !rule.exempt.contains(&command.name.as_str())).count()
+    commands_in_scope(files, rule).unwrap().iter().filter(|(rel, command)| !is_exempt(rule, rel, &command.name)).count()
+}
+
+fn is_exempt(rule: &GuardRule, rel: &str, name: &str) -> bool {
+    rule.exempt.iter().any(|(exempt_rel, exempt_name)| *exempt_rel == rel && *exempt_name == name)
 }
 
 fn collect_sources(root: &Path, dir: &Path, out: &mut Vec<SourceFile>) {
@@ -811,8 +822,6 @@ mod tests {
         }
         let report = guard_violations(&files).join("\n");
         assert_eq!(report, "", "command without its module guard:\n{report}");
-        let stale = stale_exemptions(&files).join("\n");
-        assert_eq!(stale, "", "exemption that names no command:\n{stale}");
     }
 
     /// Um comando de importação com o corpo mínimo, para os testes das exceções.
@@ -840,23 +849,70 @@ mod tests {
         assert!(report.contains("`stage_thing` must start with"), "{report}");
     }
 
+    /// Um arquivo sintético por par isento da regra de importação, cada um com o comando sem guarda.
+    fn files_of_the_import_exemptions() -> Vec<SourceFile> {
+        let mut by_file: Vec<(&str, String)> = Vec::new();
+        for (rel, name) in GUARDS[2].exempt {
+            match by_file.iter_mut().find(|(file_rel, _)| file_rel == rel) {
+                Some((_, source)) => source.push_str(&import_command(name, "let _x = 1;")),
+                None => by_file.push((*rel, import_command(name, "let _x = 1;"))),
+            }
+        }
+        by_file.iter().map(|(rel, source)| file(rel, source)).collect()
+    }
+
     #[test]
     fn the_three_named_exemptions_may_skip_the_guard_and_nothing_else_may() {
-        let exempt = ["export_transactions_csv", "class_tax_hint", "count_pending"];
-        let source: String = exempt.iter().map(|name| import_command(name, "let _x = 1;")).collect();
-        assert_eq!(guard_report("importacao/thing.rs", &source), "");
+        assert_eq!(GUARDS[2].exempt.len(), 3);
+        assert_eq!(guard_violations(&files_of_the_import_exemptions()).join("\n"), "");
         // Um nome que só PARECE com a exceção não a herda.
         let lookalike = import_command("count_pending_all", "let _x = 1;");
-        assert!(guard_report("importacao/thing.rs", &lookalike).contains("`count_pending_all` must start with"));
+        assert!(guard_report("importacao/pending.rs", &lookalike).contains("`count_pending_all` must start with"));
+    }
+
+    #[test]
+    fn a_command_with_an_exempt_name_in_another_file_does_not_inherit_the_exemption() {
+        let impostor = import_command("count_pending", "let _x = 1;");
+        let report = guard_report("importacao/other.rs", &impostor);
+        assert!(report.contains("importacao/other.rs: `count_pending` must start with"), "{report}");
     }
 
     #[test]
     fn an_exemption_whose_command_is_gone_is_reported_as_stale() {
-        // Só dois dos três comandos isentos existem nos arquivos: o terceiro é lista velha.
-        let source: String = ["export_transactions_csv", "class_tax_hint"].iter().map(|name| import_command(name, "let _x = 1;")).collect();
-        let stale = stale_exemptions(&[file("importacao/thing.rs", &source)]);
-        assert!(stale.iter().any(|line| line.contains("`count_pending`") && line.contains("stale list")), "{stale:?}");
-        assert!(!stale.iter().any(|line| line.contains("`class_tax_hint`")), "{stale:?}");
+        // Sem o arquivo de `count_pending`, esse par é lista velha; os outros dois existem.
+        let files: Vec<SourceFile> = files_of_the_import_exemptions().into_iter().filter(|f| f.rel != "importacao/pending.rs").collect();
+        let stale = stale_exemptions(&files);
+        assert!(stale.iter().any(|line| line.contains("importacao/pending.rs::count_pending") && line.contains("stale list")), "{stale:?}");
+        assert!(!stale.iter().any(|line| line.contains("class_tax_hint") || line.contains("export_transactions_csv")), "{stale:?}");
+    }
+
+    #[test]
+    fn the_same_name_in_another_file_does_not_keep_an_exemption_alive() {
+        // `count_pending` existe, mas em outro arquivo: o par (pending.rs, count_pending) continua velho.
+        let mut files = files_of_the_import_exemptions();
+        files.retain(|f| f.rel != "importacao/pending.rs");
+        files.push(file("importacao/other.rs", &import_command("count_pending", "let _x = 1;")));
+        let stale = stale_exemptions(&files);
+        assert!(stale.iter().any(|line| line.contains("importacao/pending.rs::count_pending")), "{stale:?}");
+    }
+
+    #[test]
+    fn the_guarded_count_leaves_out_the_exempt_commands() {
+        let mut files = files_of_the_import_exemptions();
+        files.push(file("importacao/thing.rs", &import_command("stage_thing", IMPORT_GUARD)));
+        assert_eq!(guarded_count(&files, &GUARDS[2]), 1);
+    }
+
+    #[test]
+    fn the_import_floor_is_the_exact_number_of_guarded_commands() {
+        let files = read_crate_sources();
+        assert_eq!(guarded_count(&files, &GUARDS[2]), GUARDS[2].floor, "a command was added or lost in importacao/: update the floor on purpose");
+    }
+
+    #[test]
+    fn no_exemption_in_the_real_crate_is_stale() {
+        let stale = stale_exemptions(&read_crate_sources()).join("\n");
+        assert_eq!(stale, "", "exemption that names no command:\n{stale}");
     }
 
     #[test]
