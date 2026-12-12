@@ -164,7 +164,7 @@ function OnboardingGate() {
             type="button"
             data-testid="onboarding-continue"
             disabled={!modulesQuery.isSuccess || confirm.isPending}
-            onClick={() => confirm.mutate([...selected])}
+            onClick={() => confirm.mutate([...selected, "alertas"])}
           >
             {confirm.isPending ? "Saving..." : "Continue"}
           </Button>
