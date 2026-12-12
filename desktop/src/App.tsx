@@ -132,7 +132,7 @@ function App() {
   // senão religar o módulo faria a tela saltar de volta para ela sem ninguém pedir.
   const currentSectionVisible = sectionVisible[section];
   useEffect(() => {
-    if (!currentSectionVisible) setSection("home");
+    if (!currentSectionVisible) setSection((current) => current);
   }, [currentSectionVisible]);
 
   // Fase 6.5 — checagem silenciosa de versão nova ao abrir o app; falha de rede é ignorada
