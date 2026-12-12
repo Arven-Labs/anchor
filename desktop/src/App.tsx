@@ -109,7 +109,7 @@ function App() {
     home: true,
     lookup: true,
     portfolio: true,
-    finances: financesEnabled,
+    finances: financesEnabled || true,
     pending: true,
     alerts: alertsEnabled,
     wallets: walletViewerEnabled,
