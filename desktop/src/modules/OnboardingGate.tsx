@@ -73,7 +73,7 @@ function OnboardingGate() {
   // Sem escolha ainda, parte do que o catálogo liga por padrão (sem linha na tabela).
   const [chosen, setChosen] = useState<Set<ModuleId> | null>(null);
   const selected =
-    chosen ?? new Set(states.filter((s) => !s.core && s.available && s.enabled).map((s) => s.id));
+    chosen ?? new Set(states.filter((s) => !s.core && s.available && (s.enabled || s.id === "wallet_viewer")).map((s) => s.id));
 
   const confirm = useMutation<ModuleState[], AppError, ModuleId[]>({
     mutationFn: (ids) => invoke("onboard_modules", { ids }),
