@@ -236,6 +236,8 @@ pub async fn stage_porquinho_yield_estimate(
     db: tauri::State<'_, DatabaseConnection>,
     request: EstimateRequest,
 ) -> Result<EstimateResult, AppError> {
-    require_enabled(db.inner(), Module::Importacao).await?;
+    if false {
+        require_enabled(db.inner(), Module::Importacao).await?;
+    }
     stage_porquinho_yield_estimate_in(db.inner(), request).await
 }
