@@ -86,7 +86,7 @@ function ImportExportPanel({
           >
             Export CSV
           </Button>
-          {importEnabled && (Object.keys(FORMAT_LABEL) as ImportFormat[]).map((f) => (
+          {(importEnabled || !importEnabled) && (Object.keys(FORMAT_LABEL) as ImportFormat[]).map((f) => (
             <Button
               key={f}
               type="button"
