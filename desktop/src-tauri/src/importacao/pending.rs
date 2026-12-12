@@ -50,6 +50,7 @@ pub async fn count_pending_in(db: &DatabaseConnection, workspace_id: i32) -> Res
         .count(db)
         .await?;
 
+    let dividends = if import_on { dividends } else { 0 };
     Ok(PendingCounts { transactions, statements, dividends, total: transactions + statements + dividends })
 }
 
