@@ -353,7 +353,6 @@ static GUARDS: [GuardRule; 3] = [
         // continuam contadas), com o filtro em `count_pending_in`.
         exempt: &[
             ("importacao/portfolio_io.rs", "export_transactions_csv"),
-            ("importacao/portfolio_io.rs", "class_tax_hint"),
             ("importacao/pending.rs", "count_pending"),
         ],
     },
