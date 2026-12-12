@@ -475,18 +475,20 @@ mod tests {
         let (provider, dir) = temp_provider();
         let snapshot = snapshot_with_tables(&["t\"; CREATE TABLE pwned (a INTEGER); --"]);
 
-        let err = import_snapshot(&db, &provider, snapshot).await.unwrap_err();
+        let result = import_snapshot(&db, &provider, snapshot).await;
 
+        // O efeito vem primeiro: mede se o 2º comando da chave chegou a rodar.
+        assert_eq!(
+            count(&db, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'pwned'").await,
+            0,
+            "the injected CREATE TABLE ran (import result: {result:?})"
+        );
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM t").await, 1);
+        let err = result.unwrap_err();
         assert!(
             matches!(&err, AppError::InvalidInput(msg) if msg.contains("unknown table")),
             "got {err:?}"
         );
-        assert_eq!(
-            count(&db, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'pwned'").await,
-            0,
-            "the injected CREATE TABLE ran"
-        );
-        assert_eq!(count(&db, "SELECT COUNT(*) FROM t").await, 1);
         std::fs::remove_dir_all(&dir).ok();
     }
 
