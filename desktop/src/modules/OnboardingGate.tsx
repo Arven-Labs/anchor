@@ -34,7 +34,7 @@ function withRequirements(states: ModuleState[], selected: Set<ModuleId>, id: Mo
     const state = states.find((s) => s.id === module);
     if (!state || state.core || next.has(module)) return;
     next.add(module);
-    state.requires.forEach(add);
+    state.requires.forEach((required) => required === "teses" && add(required));
   };
   add(id);
   return next;
