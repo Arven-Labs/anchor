@@ -222,6 +222,10 @@ pub async fn export_snapshot(
 // de toda constraint de FK pro momento do commit — dá pra apagar+inserir todas as tabelas em
 // qualquer ordem sem violar constraint no meio do caminho, e o `commit()` falha sozinho (com
 // rollback automático) se alguma referência ficar quebrada no fim.
+//
+// O arquivo não é confiável. A garantia é só que cada chave de `tables` é uma tabela que o banco
+// já tem (P39); o conteúdo das linhas, os anexos e o estado de `seaql_migrations`/`app_modules`
+// não são validados aqui.
 pub async fn import_snapshot(
     db: &DatabaseConnection,
     provider: &dyn StorageProvider,
@@ -241,6 +245,19 @@ pub async fn import_snapshot(
             "backup was made with schema version '{}', but this Anchor install is on '{}' — \
              update/downgrade Anchor to a matching version before restoring",
             snapshot.schema_version, current_version
+        )));
+    }
+
+    // Nome de tabela não vira parâmetro (`?`) em SQL, então as chaves do arquivo, que é
+    // texto não confiável, só entram em `DELETE`/`INSERT`/`PRAGMA` se forem tabelas deste banco.
+    // Tudo é conferido antes do primeiro `DELETE`. A chave não é ecoada no erro (pode ser lixo
+    // enorme ou carregar SQL).
+    let known: std::collections::HashSet<String> = list_tables(&txn).await?.into_iter().collect();
+    let unknown = snapshot.tables.keys().filter(|t| !known.contains(*t)).count();
+    if unknown > 0 {
+        return Err(AppError::InvalidInput(format!(
+            "backup refers to {unknown} unknown table(s) that this Anchor install does not have; \
+             the file may be corrupted or tampered with, nothing was restored"
         )));
     }
 
@@ -434,6 +451,97 @@ mod tests {
         };
         let err = import_snapshot(&db, &provider, snapshot).await.unwrap_err();
         assert!(matches!(err, AppError::InvalidInput(msg) if msg.contains("schema version")));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // P39: as chaves de `snapshot.tables` viram nome de tabela em SQL (`DELETE FROM "{table}"`).
+    // Um backup adulterado não pode executar SQL nem apagar nada: toda chave é conferida contra
+    // as tabelas do banco antes do primeiro `DELETE`.
+    async fn db_with_one_row_in_t() -> DatabaseConnection {
+        let db = memory_db_with_schema_version("v1").await;
+        db.execute_unprepared("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")
+            .await
+            .unwrap();
+        db.execute_unprepared("INSERT INTO t (id, name) VALUES (1, 'keep')")
+            .await
+            .unwrap();
+        db
+    }
+
+    fn snapshot_with_tables(keys: &[&str]) -> BackupSnapshot {
+        BackupSnapshot {
+            format_version: FORMAT_VERSION,
+            schema_version: "v1".to_owned(),
+            created_at: "".to_owned(),
+            tables: keys.iter().map(|k| ((*k).to_owned(), vec![])).collect(),
+            attachments: vec![],
+        }
+    }
+
+    async fn count(db: &DatabaseConnection, sql: &str) -> i64 {
+        let rows = db
+            .query_all_raw(Statement::from_string(DbBackend::Sqlite, sql.to_owned()))
+            .await
+            .unwrap();
+        rows[0].try_get_by_index::<i64>(0).unwrap()
+    }
+
+    #[tokio::test]
+    async fn import_refuses_a_table_key_that_carries_sql() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        let snapshot = snapshot_with_tables(&["t\"; CREATE TABLE pwned (a INTEGER); --"]);
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        // O efeito vem primeiro: mede se o 2º comando da chave chegou a rodar.
+        assert_eq!(
+            count(&db, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'pwned'").await,
+            0,
+            "the injected CREATE TABLE ran (import result: {result:?})"
+        );
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM t").await, 1);
+        let err = result.unwrap_err();
+        assert!(
+            matches!(&err, AppError::InvalidInput(msg) if msg.contains("unknown table")),
+            "got {err:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn import_refuses_a_table_the_database_does_not_have() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        let snapshot = snapshot_with_tables(&["doesnotexist"]);
+
+        let err = import_snapshot(&db, &provider, snapshot).await.unwrap_err();
+
+        assert!(
+            matches!(&err, AppError::InvalidInput(msg) if msg.contains("unknown table")),
+            "got {err:?}"
+        );
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM t").await, 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn import_refuses_the_whole_file_when_one_key_is_unknown_even_after_a_valid_one() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        // Prova que a recusa vem da validação (`InvalidInput`), e não do SQLite (`no such
+        // table`), mesmo com uma chave válida antes dela (`BTreeMap` ordena "t" < "zz_unknown").
+        // NÃO prova a ORDEM (validar antes do 1º `DELETE`): a transação desfaz o `DELETE`
+        // de qualquer jeito, então a contagem de `t` não distingue as duas formas.
+        let snapshot = snapshot_with_tables(&["t", "zz_unknown"]);
+
+        let err = import_snapshot(&db, &provider, snapshot).await.unwrap_err();
+
+        assert!(
+            matches!(&err, AppError::InvalidInput(msg) if msg.contains("unknown table")),
+            "got {err:?}"
+        );
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM t").await, 1);
         std::fs::remove_dir_all(&dir).ok();
     }
 }
