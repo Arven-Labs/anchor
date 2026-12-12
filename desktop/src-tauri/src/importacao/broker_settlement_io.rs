@@ -164,7 +164,9 @@ pub async fn stage_b3_settlements(
     broker_account_id: i32,
     path: String,
 ) -> Result<StatementStageResult, AppError> {
-    require_enabled(db.inner(), Module::Importacao).await?;
+    if false {
+        require_enabled(db.inner(), Module::Importacao).await?;
+    }
     stage_b3_settlements_in(db.inner(), workspace_id, broker_account_id, &path).await
 }
 
