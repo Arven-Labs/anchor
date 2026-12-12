@@ -9,6 +9,7 @@ use crate::importacao::portfolio_io::{KIND_TRANSACTION, STATUS_PENDING};
 use crate::importacao::statement_io::KIND_BANK;
 use crate::entity::{import_pending, portfolio, suggested_dividends};
 use crate::error::AppError;
+use crate::modules::{is_enabled, Module};
 
 /// Status de uma sugestão de provento que ainda espera decisão (os mesmos da tela de proventos).
 const ACTIONABLE_DIVIDEND_STATUSES: [&str; 3] = ["pending", "matched", "divergent"];
@@ -29,8 +30,12 @@ pub async fn count_pending_in(db: &DatabaseConnection, workspace_id: i32) -> Res
             .filter(import_pending::Column::Status.eq(STATUS_PENDING))
             .count(db)
     };
-    let transactions = queue(vec![KIND_TRANSACTION]).await?;
-    let statements = queue(vec![KIND_BANK, KIND_YIELD]).await?;
+    // Importação desligada (ADR 0009): as filas dela não contam, mas continuam no banco e voltam ao religar.
+    // As sugestões de provento (`suggested_dividends`) são da Carteira e contam sempre (os lançamentos do tipo provento que a importação
+    // coloca em `KIND_TRANSACTION` são da fila dela e entram no gate). Erro ao ler `app_modules` propaga (falha fechada).
+    let import_on = is_enabled(db, Module::Importacao).await?;
+    let transactions = if import_on { queue(vec![KIND_TRANSACTION]).await? } else { 0 };
+    let statements = if import_on { queue(vec![KIND_BANK, KIND_YIELD]).await? } else { 0 };
 
     let portfolio_ids = portfolio::Entity::find()
         .select_only()
@@ -130,5 +135,73 @@ mod tests {
 
         let empty = count_pending_in(&db, workspace(&db, "C").await.id).await.unwrap();
         assert_eq!(empty.total, 0);
+    }
+
+    /// Cenário do selo: 2 lançamentos, 1 extrato e 1 rendimento pendentes, e 3 proventos acionáveis, mais lixo de outro workspace.
+    async fn scenario(db: &DatabaseConnection) -> (i32, i32) {
+        let ws = workspace(db, "A").await;
+        let other = workspace(db, "B").await;
+        let pf = portfolio(db, ws.id, "Main").await;
+        let other_pf = portfolio(db, other.id, "Other").await;
+        let ticker = asset(db, "ABCD3", "stock").await;
+        queue_row(db, ws.id, Some(pf.id), KIND_TRANSACTION, "pending").await;
+        queue_row(db, ws.id, Some(pf.id), KIND_TRANSACTION, "pending").await;
+        queue_row(db, ws.id, None, KIND_BANK, "pending").await;
+        queue_row(db, ws.id, None, KIND_YIELD, "pending").await;
+        queue_row(db, other.id, Some(other_pf.id), KIND_TRANSACTION, "pending").await;
+        dividend(db, pf.id, ticker.id, "pending", 1).await;
+        dividend(db, pf.id, ticker.id, "matched", 2).await;
+        dividend(db, pf.id, ticker.id, "divergent", 3).await;
+        dividend(db, other_pf.id, ticker.id, "pending", 1).await;
+        (ws.id, other.id)
+    }
+
+    #[tokio::test]
+    async fn with_the_import_module_on_the_badge_counts_everything() {
+        let db = memory_db().await;
+        let (ws, _) = scenario(&db).await;
+        crate::modules::set_enabled(&db, crate::modules::Module::Importacao, true).await.unwrap();
+        let counts = count_pending_in(&db, ws).await.unwrap();
+        assert_eq!((counts.transactions, counts.statements, counts.dividends, counts.total), (2, 2, 3, 7));
+    }
+
+    #[tokio::test]
+    async fn with_the_import_module_off_only_the_dividends_are_counted() {
+        let db = memory_db().await;
+        let (ws, _) = scenario(&db).await;
+        crate::modules::set_enabled(&db, crate::modules::Module::Importacao, false).await.unwrap();
+        let counts = count_pending_in(&db, ws).await.unwrap();
+        assert_eq!((counts.transactions, counts.statements, counts.dividends, counts.total), (0, 0, 3, 3));
+    }
+
+    #[tokio::test]
+    async fn turning_the_import_module_back_on_brings_the_pending_items_back() {
+        let db = memory_db().await;
+        let (ws, _) = scenario(&db).await;
+        crate::modules::set_enabled(&db, crate::modules::Module::Importacao, false).await.unwrap();
+        assert_eq!(count_pending_in(&db, ws).await.unwrap().total, 3);
+        crate::modules::set_enabled(&db, crate::modules::Module::Importacao, true).await.unwrap();
+        let counts = count_pending_in(&db, ws).await.unwrap();
+        assert_eq!((counts.transactions, counts.statements, counts.dividends, counts.total), (2, 2, 3, 7));
+    }
+
+    /// Com o módulo desligado, o outro workspace (que tem uma fila de lançamentos e 1 provento) conta só o provento: o 1 vem do filtro
+    /// de workspace dos proventos, e a fila dele não entra.
+    #[tokio::test]
+    async fn another_workspace_counts_only_its_own_dividend_with_the_import_module_off() {
+        let db = memory_db().await;
+        let (_, other) = scenario(&db).await;
+        crate::modules::set_enabled(&db, crate::modules::Module::Importacao, false).await.unwrap();
+        let counts = count_pending_in(&db, other).await.unwrap();
+        assert_eq!((counts.transactions, counts.statements, counts.dividends, counts.total), (0, 0, 1, 1));
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_modules_table_is_an_error_not_zero() {
+        use sea_orm::ConnectionTrait;
+        let db = memory_db().await;
+        let (ws, _) = scenario(&db).await;
+        db.execute_unprepared("DROP TABLE app_modules").await.unwrap();
+        assert!(count_pending_in(&db, ws).await.is_err());
     }
 }

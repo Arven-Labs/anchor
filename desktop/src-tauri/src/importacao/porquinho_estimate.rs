@@ -19,6 +19,7 @@ use crate::importacao::porquinho_yield::{estimate_redemptions, Leg, LegKind};
 use crate::carteira::domain::tax::rules::fixed_income_ir_key;
 use crate::entity::{bank_account, general_transaction, import_pending};
 use crate::error::AppError;
+use crate::modules::{require_enabled, Module};
 use crate::finance_api::selic_store;
 
 const SOURCE: &str = ESTIMATE_SOURCE;
@@ -235,5 +236,6 @@ pub async fn stage_porquinho_yield_estimate(
     db: tauri::State<'_, DatabaseConnection>,
     request: EstimateRequest,
 ) -> Result<EstimateResult, AppError> {
+    require_enabled(db.inner(), Module::Importacao).await?;
     stage_porquinho_yield_estimate_in(db.inner(), request).await
 }

@@ -30,6 +30,7 @@ use crate::carteira::domain::tax::iof::iof_rate_for_days;
 use crate::carteira::domain::tax::rules::{fixed_income_ir_key, RuleSet};
 use crate::entity::{general_transaction, import_pending};
 use crate::error::AppError;
+use crate::modules::{require_enabled, Module};
 
 pub const KIND_YIELD: &str = "fixed_income_yield";
 const INSTRUMENTS: [&str; 5] = ["cdb", "lci", "lca", "cri", "cra"];
@@ -681,6 +682,7 @@ pub async fn stage_fixed_income_yield(
     pocket_account_id: i32,
     path: String,
 ) -> Result<YieldStageResult, AppError> {
+    require_enabled(db.inner(), Module::Importacao).await?;
     stage_fixed_income_yield_in(db.inner(), workspace_id, pocket_account_id, &path).await
 }
 
@@ -691,6 +693,7 @@ pub async fn confirm_yield_pending(
     id: i32,
     edited: EditedYield,
 ) -> Result<(), AppError> {
+    require_enabled(db.inner(), Module::Importacao).await?;
     confirm_yield_pending_in(db.inner(), workspace_id, id, edited).await
 }
 
