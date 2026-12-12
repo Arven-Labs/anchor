@@ -111,7 +111,7 @@ function App() {
     portfolio: true,
     finances: financesEnabled,
     pending: true,
-    alerts: alertsEnabled,
+    alerts: alertsEnabled || true,
     wallets: walletViewerEnabled,
   };
   const visibleSections = Object.entries(SECTIONS).filter(([key]) => sectionVisible[key as SectionKey]);
