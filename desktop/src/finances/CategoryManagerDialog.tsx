@@ -215,7 +215,6 @@ function CategoryManagerDialog({
               value={limiteMensal}
               onChange={(e) => {
                 // O erro do criar some ao mexer no limite.
-                clearMutationErrors();
                 setLimiteMensal(e.currentTarget.value);
               }}
             />
