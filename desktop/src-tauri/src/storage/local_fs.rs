@@ -413,6 +413,26 @@ mod tests {
         assert_eq!(in_staging.as_deref(), Some(b"a".as_slice()));
     }
 
+    // Caminho repetido no backup: o último conteúdo vence e a publicação não falha (um caminho
+    // contado duas vezes teria o 2º `rename` sem origem).
+    #[test]
+    fn a_repeated_path_publishes_the_last_content_and_does_not_fail() {
+        let (provider, dir) = temp_provider();
+        let staged = provider
+            .stage_import(vec![
+                ("asset_attachments/1/a.pdf".to_owned(), b"first".to_vec()),
+                ("asset_attachments/1/a.pdf".to_owned(), b"last".to_vec()),
+            ])
+            .unwrap();
+
+        let result = provider.publish_import(staged);
+
+        let content = provider.read("asset_attachments/1/a.pdf").ok();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(content.as_deref(), Some(b"last".as_slice()));
+    }
+
     // `first` cita o caminho do PRIMEIRO arquivo que falhou (não o último).
     #[test]
     fn publish_import_reports_the_first_failure_with_its_path() {
