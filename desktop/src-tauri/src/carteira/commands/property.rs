@@ -127,10 +127,11 @@ pub async fn add_asset_attachment(
     let content = std::fs::read(&request.source_path)?;
     let file_size_bytes = content.len() as i64;
 
-    let stored_name = crate::storage::stored_file_name(
-        &original_file_name,
+    let stored_name = format!(
+        "{}_{:08x}_{}",
         chrono::Utc::now().timestamp_millis(),
         OsRng.next_u32(),
+        original_file_name.replace(['/', '\\'], "_")
     );
     let stored_relative_path = format!("asset_attachments/{}/{}", request.asset_id, stored_name);
     provider.write(&stored_relative_path, &content)?;
