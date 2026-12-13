@@ -18,8 +18,17 @@ async function errorIsGone(testid, message) {
   await browser.waitUntil(async () => !(await byId(testid).isExisting()), { timeoutMsg: message });
 }
 
+// Apaga por teclado e digita: o `setValue` do WebDriver limpa o campo SEM disparar `input`, o estado do React
+// continua com o valor antigo, e o re-render do bloqueio reescreve o campo (medido: "-5" virava "105").
+async function retype(field, value) {
+  await field.click();
+  await browser.keys(["Control", "a"]);
+  await browser.keys("Backspace");
+  await field.addValue(value);
+}
+
 async function typeLimit(field, value) {
-  await field.setValue(value);
+  await retype(field, value);
   // O campo é controlado pelo React: confere o que ficou digitado antes de seguir.
   let seen;
   try {
@@ -81,8 +90,8 @@ describe("Anchor — limite mensal de categoria, de ponta a ponta", () => {
     await browser.waitUntil(async () => await byId("category-edit-save").isEnabled(), {
       timeoutMsg: "o Salvar deveria estar habilitado com um limite válido",
     });
-    // `1e400` vira "" com `badInput` no WebKitGTK (medido no #810); o `setValue` por WebDriver não o deixa no campo.
-    await editLimit().then((field) => field.setValue("1e400"));
+    // `1e400` vira "" com `badInput` no WebKitGTK (medido no #810); o campo fica vazio para o `getValue`.
+    await retype(await editLimit(), "1e400");
     await browser.waitUntil(async () => !(await byId("category-edit-save").isEnabled()), {
       timeoutMsg: "o Salvar deveria ficar desabilitado com um texto que não é número",
     });
@@ -104,7 +113,7 @@ describe("Anchor — limite mensal de categoria, de ponta a ponta", () => {
 
   it("cancelar a edição inválida e editar de novo começa com o Salvar habilitado", async () => {
     await byId("category-row-edit-Lazer").click();
-    await editLimit().then((field) => field.setValue("1e400"));
+    await retype(await editLimit(), "1e400");
     await browser.waitUntil(async () => !(await byId("category-edit-save").isEnabled()), {
       timeoutMsg: "premissa: o Salvar deveria ficar desabilitado com um texto que não é número",
     });
@@ -117,7 +126,7 @@ describe("Anchor — limite mensal de categoria, de ponta a ponta", () => {
   });
 
   it("fechar o diálogo com Escape no meio de uma edição inválida e reabrir começa com o Salvar habilitado", async () => {
-    await editLimit().then((field) => field.setValue("1e400"));
+    await retype(await editLimit(), "1e400");
     await browser.waitUntil(async () => !(await byId("category-edit-save").isEnabled()), {
       timeoutMsg: "premissa: o Salvar deveria ficar desabilitado com um texto que não é número",
     });
