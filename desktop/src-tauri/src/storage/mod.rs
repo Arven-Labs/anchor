@@ -55,7 +55,7 @@ pub(crate) fn validate_relative_path(relative_path: &str) -> Result<(), AppError
     let components: Vec<_> = std::path::Path::new(relative_path).components().collect();
     let well_formed = !relative_path.is_empty()
         && !relative_path.contains(['\0', '\\'])
-        && relative_path.split('/').count() == components.len()
+        && relative_path.split('/').count() >= components.len()
         && components
             .iter()
             .all(|component| matches!(component, std::path::Component::Normal(_)));
