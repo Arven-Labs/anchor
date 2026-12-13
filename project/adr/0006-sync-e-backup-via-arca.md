@@ -2,6 +2,8 @@
 
 **Data:** 2026-11-17
 
+> **Atualizado pelo [ADR 0010](0010-servico-pago-backup-cifrado.md) (2026-12-13):** a condição "quando as fases 4 e 5 do arca estiverem concluídas" deixa de valer. A Fase 5 do arca (anchor como 2º consumidor) passa a ser a próxima entrega do anchor, e o portão antes de cobrar é o subconjunto da Fase 4 que o anchor usa. A Fase 8 segue congelada.
+
 ## Contexto
 O relatório de reuso do workspace (2026-11-13) perguntou se o sync/backup descentralizado do anchor deveria usar o arca em vez de código próprio. O dono decidiu em 2026-11-17: **sim, o anchor usará o arca**, sem prazo definido, porque a maturidade do arca ainda não é conhecida por ele.
 
