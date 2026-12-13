@@ -255,7 +255,7 @@ fn prepare_attachments(
             continue;
         }
         if windows_rules && has_component_invalid_on_windows(&path) {
-            prepared.skipped_names += 1;
+            prepared.skipped += 1;
             continue;
         }
         if has_component_too_long_for_this_platform(&path) {
