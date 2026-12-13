@@ -9,10 +9,15 @@ type BackupSummary = {
   table_count: number;
   row_count: number;
   attachment_count: number;
+  attachments_skipped: number;
 };
 
 function summaryText(summary: BackupSummary) {
-  return `${summary.table_count} tables, ${summary.row_count} rows, ${summary.attachment_count} attachments`;
+  const skipped =
+    summary.attachments_skipped > 0
+      ? ` (${summary.attachments_skipped} other files in the backup were ignored)`
+      : "";
+  return `${summary.table_count} tables, ${summary.row_count} rows, ${summary.attachment_count} attachments${skipped}`;
 }
 
 // Fase 16 — export/import estruturado (JSON) do Workspace inteiro (banco + anexos via

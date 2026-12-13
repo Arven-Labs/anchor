@@ -18,6 +18,101 @@ use crate::error::AppError;
 
 pub use local_fs::LocalFSProvider;
 
+/// As únicas pastas que o provider gerencia. Em release o banco vivo (`anchor.db`, `-wal`,
+/// `-shm`) mora na MESMA pasta base: tudo fora destas duas fica fora do alcance de toda
+/// operação do provider local (`write`, `read`, `list`, `delete`, `delete_prefix`,
+/// `local_path`, `export_all`) (P40).
+pub(crate) const ATTACHMENT_FOLDERS: [&str; 2] = ["asset_attachments", "thesis_attachments"];
+
+/// Maior nome de arquivo (um componente) que o sistema de arquivos aceita: 255 bytes no Linux,
+/// 255 unidades UTF-16 no Windows. Medido na unidade da plataforma, porque um nome acentuado ou
+/// CJK passa de 255 bytes UTF-8 e ainda cabe no NTFS. No macOS usa bytes, como no Linux: o
+/// limite real do APFS/HFS+ NÃO foi verificado (limite aberto, P40). O ramo do Windows não é
+/// exercido pelo CI (só roda em Ubuntu).
+const MAX_COMPONENT_UNITS: usize = 255;
+
+/// Algum componente do caminho passa do limite de nome desta plataforma? Só o restore usa
+/// (para recusar antes do `commit` o que o disco recusaria depois); `read`, `delete`,
+/// `local_path` e `export_all` não: um anexo já gravado com um nome longo para o Windows e
+/// legítimo ali não pode deixar de abrir nem travar o export (P40).
+pub(crate) fn has_component_too_long_for_this_platform(relative_path: &str) -> bool {
+    std::path::Path::new(relative_path).components().any(|component| {
+        let name = component.as_os_str().to_string_lossy();
+        let units = if cfg!(windows) { name.encode_utf16().count() } else { name.len() };
+        units > MAX_COMPONENT_UNITS
+    })
+}
+
+/// Um caminho relativo de anexo só pode descer a partir da base: não vazio, só componentes
+/// normais (`asset_attachments/5/a.pdf`), sem NUL nem `\` (que no Linux é nome de arquivo, mas
+/// vira separador no Windows) e sem barra no fim, `//` ou `/./` (o `Path` os normaliza e o
+/// arquivo acabaria sendo outro). `..`, `.`, raiz (`/x`) e prefixo de drive (`C:\x`) são
+/// recusados, porque `base.join("/x")` descarta a base e `base.join("../x")` sai dela. O texto
+/// vem de um arquivo de backup ou de uma linha restaurada, ou seja, não é confiável (P40). O
+/// caminho não é ecoado no erro. NÃO confere a pasta (veja `validate_attachment_path`) nem o
+/// comprimento do nome (veja `has_component_too_long_for_this_platform`).
+pub(crate) fn validate_relative_path(relative_path: &str) -> Result<(), AppError> {
+    let components: Vec<_> = std::path::Path::new(relative_path).components().collect();
+    let well_formed = !relative_path.is_empty()
+        && !relative_path.contains(['\0', '\\'])
+        && relative_path.split('/').count() == components.len()
+        && components
+            .iter()
+            .all(|component| matches!(component, std::path::Component::Normal(_)));
+    if well_formed {
+        Ok(())
+    } else {
+        Err(AppError::InvalidInput(
+            "invalid storage path: it must stay inside the app data folder".to_string(),
+        ))
+    }
+}
+
+fn in_attachment_folders(relative_path: &str) -> bool {
+    matches!(
+        std::path::Path::new(relative_path).components().next(),
+        Some(std::path::Component::Normal(first))
+            if ATTACHMENT_FOLDERS.iter().any(|folder| first == *folder)
+    )
+}
+
+/// Um ARQUIVO de anexo, exatamente `pasta/id/nome` (`asset_attachments/5/a.pdf`): é a única
+/// forma que o app grava (`property.rs`, `thesis.rs`). O restore ignora o que não for (P40:
+/// `anchor.db`, `thesis_attachments/5` que viraria um arquivo no lugar da pasta da tese). Com
+/// exatamente 3 componentes, `a` e `a/b` também não coexistem no mesmo backup.
+pub(crate) fn is_attachment_file_path(relative_path: &str) -> bool {
+    in_attachment_folders(relative_path)
+        && std::path::Path::new(relative_path).components().count() == 3
+}
+
+/// O que o provider local exige de TODA operação: caminho bem formado e dentro de uma das
+/// pastas de anexo.
+pub(crate) fn validate_attachment_path(relative_path: &str) -> Result<(), AppError> {
+    validate_relative_path(relative_path)?;
+    if in_attachment_folders(relative_path) {
+        Ok(())
+    } else {
+        Err(AppError::InvalidInput(
+            "invalid storage path: only the attachment folders are managed here".to_string(),
+        ))
+    }
+}
+
+/// Apaga o arquivo de um anexo. Um caminho que não é `pasta/id/nome` (de uma linha restaurada
+/// de um backup forjado: `../x`, `anchor.db`, uma pasta) conta como "não há arquivo": o app
+/// nunca gravou esse caminho, e o chamador ainda precisa apagar a linha do banco, senão ela
+/// fica presa (P40). A decisão é pelo caminho, não pela variante do erro do provider: um erro
+/// real de I/O sobe, e um provider futuro não consegue apagar a linha por engano.
+pub(crate) fn delete_stored_file(
+    provider: &dyn StorageProvider,
+    relative_path: &str,
+) -> Result<(), AppError> {
+    if validate_relative_path(relative_path).is_err() || !is_attachment_file_path(relative_path) {
+        return Ok(());
+    }
+    provider.delete(relative_path)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageProviderKind {
     Local,
@@ -132,5 +227,144 @@ mod tests {
         ] {
             assert_eq!(StorageProviderKind::parse(kind.as_str()).unwrap(), kind);
         }
+    }
+
+    // P40: o que o provider local aceita (`validate_attachment_path`). `ok` são caminhos que o
+    // app grava de verdade (inclusive nomes com acento, espaço e `..` DENTRO do nome); `deny`
+    // são fugas da base, o banco vivo e caminhos que o `Path` normalizaria para outro arquivo.
+    #[test]
+    fn validate_attachment_path_accepts_what_the_app_writes_and_refuses_the_rest() {
+        // O comprimento do nome NÃO é assunto deste validador (veja o teste logo abaixo): um
+        // nome de 300 bytes acentuados ainda cabe no NTFS e não pode deixar de abrir.
+        let longest_ok = format!("asset_attachments/1/{}", "x".repeat(255));
+        let long_for_linux = format!("asset_attachments/1/{}", "ã".repeat(150));
+        let ok = [
+            long_for_linux.as_str(),
+            "asset_attachments/1/a.pdf",
+            "thesis_attachments/-5/relatório final.pdf",
+            "asset_attachments/1/a..b.pdf",
+            "asset_attachments", // a própria pasta: `list` e `export_all`
+            longest_ok.as_str(),
+        ];
+        let deny = [
+            "",
+            "anchor.db",
+            "anchor.db-wal",
+            "asset_attachments2/x",
+            "asset_attachments.bak/x",
+            "../escape.txt",
+            "asset_attachments/../../escape.txt",
+            "asset_attachments/../anchor.db",
+            "/etc/passwd",
+            "asset_attachments/1/",
+            "asset_attachments//1/a.pdf",
+            "asset_attachments/./1/a.pdf",
+            "asset_attachments/1\\..\\..\\anchor.db",
+            "asset_attachments/1/a\0b.pdf",
+        ];
+
+        let mut errors: Vec<String> = ok
+            .iter()
+            .filter(|path| validate_attachment_path(path).is_err())
+            .map(|path| format!("refused a valid path: {path:?}"))
+            .collect();
+        errors.extend(
+            deny.iter()
+                .filter(|path| validate_attachment_path(path).is_ok())
+                .map(|path| format!("accepted an invalid path: {path:?}")),
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // O limite de nome é da plataforma: 255 bytes no Linux, 255 unidades UTF-16 no Windows.
+    #[test]
+    fn a_component_is_too_long_only_past_the_platform_limit() {
+        let at_limit = format!("asset_attachments/1/{}", "x".repeat(255));
+        let past_limit = format!("asset_attachments/1/{}", "x".repeat(256));
+        // 150 `ã` = 150 unidades UTF-16 (cabe no Windows) e 300 bytes UTF-8 (não cabe no Linux).
+        let accented = format!("asset_attachments/1/{}", "ã".repeat(150));
+
+        assert!(!has_component_too_long_for_this_platform(&at_limit));
+        assert!(has_component_too_long_for_this_platform(&past_limit));
+        assert_eq!(has_component_too_long_for_this_platform(&accented), !cfg!(windows));
+    }
+
+    #[test]
+    fn is_attachment_file_path_is_exactly_folder_id_name() {
+        let yes = ["asset_attachments/1/a.pdf", "thesis_attachments/5/b.pdf"];
+        let no = [
+            "asset_attachments",
+            "asset_attachments/1",
+            "thesis_attachments/5",
+            "asset_attachments/1/a.pdf/x",
+            "anchor.db",
+            "asset_attachments2/1/a.pdf",
+        ];
+
+        let mut errors: Vec<String> = yes
+            .iter()
+            .filter(|path| !is_attachment_file_path(path))
+            .map(|path| format!("rejected {path:?}"))
+            .collect();
+        errors.extend(
+            no.iter()
+                .filter(|path| is_attachment_file_path(path))
+                .map(|path| format!("accepted {path:?}")),
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // Provider falso cujo `delete` sempre falha com erro de I/O e anota as chamadas.
+    struct FailingDelete {
+        calls: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl StorageProvider for FailingDelete {
+        fn write(&self, _: &str, _: &[u8]) -> Result<(), AppError> {
+            unreachable!()
+        }
+        fn read(&self, _: &str) -> Result<Vec<u8>, AppError> {
+            unreachable!()
+        }
+        fn list(&self, _: &str) -> Result<Vec<String>, AppError> {
+            unreachable!()
+        }
+        fn delete(&self, relative_path: &str) -> Result<(), AppError> {
+            self.calls.lock().unwrap().push(relative_path.to_owned());
+            Err(std::io::Error::other("disk on fire").into())
+        }
+        fn delete_prefix(&self, _: &str) -> Result<(), AppError> {
+            unreachable!()
+        }
+        fn export_all(&self) -> Result<Vec<(String, Vec<u8>)>, AppError> {
+            unreachable!()
+        }
+        fn import_all(&self, _: Vec<(String, Vec<u8>)>) -> Result<(), AppError> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn delete_stored_file_lets_a_real_io_error_through_and_skips_paths_the_app_never_wrote() {
+        let provider = FailingDelete { calls: std::sync::Mutex::new(Vec::new()) };
+
+        let real = delete_stored_file(&provider, "asset_attachments/1/a.pdf");
+        let never_written = ["../x", "anchor.db", "asset_attachments/1", "thesis_attachments", ""]
+            .map(|path| (path, delete_stored_file(&provider, path)));
+
+        let calls = provider.calls.lock().unwrap().clone();
+        let mut errors = Vec::new();
+        if !matches!(&real, Err(AppError::Io(_))) {
+            errors.push(format!("a real I/O error did not come through: {real:?}"));
+        }
+        for (path, result) in &never_written {
+            if result.is_err() {
+                errors.push(format!("{path:?} should count as nothing to delete: {result:?}"));
+            }
+        }
+        if calls != vec!["asset_attachments/1/a.pdf".to_owned()] {
+            errors.push(format!("the provider was asked to delete: {calls:?}"));
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
     }
 }

@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::error::AppError;
-use crate::storage::StorageProvider;
+use crate::storage::{
+    has_component_too_long_for_this_platform, is_attachment_file_path, validate_relative_path,
+    StorageProvider,
+};
 
 pub const FORMAT_VERSION: u32 = 1;
 
@@ -30,6 +33,8 @@ pub struct BackupSummary {
     pub table_count: usize,
     pub row_count: usize,
     pub attachment_count: usize,
+    /// Só no restore: anexos bem formados, mas fora das pastas de anexo, que foram ignorados.
+    pub attachments_skipped: usize,
 }
 
 pub fn summarize(snapshot: &BackupSnapshot) -> BackupSummary {
@@ -37,6 +42,7 @@ pub fn summarize(snapshot: &BackupSnapshot) -> BackupSummary {
         table_count: snapshot.tables.len(),
         row_count: snapshot.tables.values().map(Vec::len).sum(),
         attachment_count: snapshot.attachments.len(),
+        attachments_skipped: 0,
     }
 }
 
@@ -223,9 +229,12 @@ pub async fn export_snapshot(
 // qualquer ordem sem violar constraint no meio do caminho, e o `commit()` falha sozinho (com
 // rollback automático) se alguma referência ficar quebrada no fim.
 //
-// O arquivo não é confiável. A garantia é só que cada chave de `tables` é uma tabela que o banco
-// já tem (P39); o conteúdo das linhas, os anexos e o estado de `seaql_migrations`/`app_modules`
-// não são validados aqui.
+// O arquivo não é confiável. A garantia é que cada chave de `tables` é uma tabela que o banco
+// já tem (P39) e que cada anexo tem caminho relativo bem formado, e os que serão gravados
+// (`pasta/id/nome`) têm base64 válido (o dos ignorados não é decodificado), tudo conferido antes
+// de tocar o banco (P40); o conteúdo das linhas e o estado de `seaql_migrations`/
+// `app_modules` não são validados aqui. Um `stored_relative_path` forjado numa linha restaurada
+// é barrado depois, em `LocalFSProvider::resolve`.
 pub async fn import_snapshot(
     db: &DatabaseConnection,
     provider: &dyn StorageProvider,
@@ -236,6 +245,36 @@ pub async fn import_snapshot(
             "unsupported backup format_version {} (expected {FORMAT_VERSION})",
             snapshot.format_version
         )));
+    }
+
+    // Os anexos vêm do arquivo (não confiável) e são gravados DEPOIS do `commit`, que não tem
+    // volta. Por isso o caminho de cada um e o base64 são conferidos agora, antes de tocar o
+    // banco: caminho mal formado (sai da base, vazio, barra no fim), base64 inválido ou, nos
+    // que serão gravados, nome acima do limite da plataforma recusa o arquivo inteiro (P40). O
+    // que é bem formado mas não é `pasta/id/nome` nas duas pastas de anexo (o `anchor.db` vivo
+    // mora na mesma base, e backups antigos o levaram junto) é ignorado e contado, não
+    // recusado. A gravação ainda pode falhar depois do commit: disco cheio, colisão com o que
+    // já existe no disco (o arquivo `1` onde há a pasta `1`), ou um limite de nome diferente do
+    // que a checagem supõe (bytes no Linux e macOS, UTF-16 no Windows; eCryptfs, por exemplo,
+    // aceita bem menos). Limite aberto.
+    let mut attachments = Vec::new();
+    let mut attachments_skipped = 0;
+    for (path, b64) in snapshot.attachments {
+        validate_relative_path(&path)?;
+        if !is_attachment_file_path(&path) {
+            attachments_skipped += 1;
+            continue;
+        }
+        if has_component_too_long_for_this_platform(&path) {
+            return Err(AppError::InvalidInput(
+                "an attachment in this backup has a name too long for this system; nothing was restored"
+                    .to_owned(),
+            ));
+        }
+        let bytes = B64
+            .decode(&b64)
+            .map_err(|e| AppError::InvalidInput(format!("invalid base64 in an attachment: {e}")))?;
+        attachments.push((path, bytes));
     }
 
     let txn = db.begin().await?;
@@ -300,16 +339,6 @@ pub async fn import_snapshot(
 
     txn.commit().await?;
 
-    let attachments = snapshot
-        .attachments
-        .into_iter()
-        .map(|(path, b64)| {
-            let bytes = B64
-                .decode(&b64)
-                .map_err(|e| AppError::InvalidInput(format!("invalid base64 attachment '{path}': {e}")))?;
-            Ok((path, bytes))
-        })
-        .collect::<Result<Vec<_>, AppError>>()?;
     let attachment_count = attachments.len();
     provider.import_all(attachments)?;
 
@@ -317,6 +346,7 @@ pub async fn import_snapshot(
         table_count: snapshot.tables.len(),
         row_count: snapshot.tables.values().map(Vec::len).sum(),
         attachment_count,
+        attachments_skipped,
     })
 }
 
@@ -523,6 +553,128 @@ mod tests {
         );
         assert_eq!(count(&db, "SELECT COUNT(*) FROM t").await, 1);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // P40: um anexo com caminho fora da base, ou com base64 inválido, recusa o arquivo INTEIRO
+    // antes de tocar o banco (hoje o `commit` vem antes de os anexos serem lidos). A base do
+    // provider fica DENTRO de uma raiz própria (`root/base`), então um `..` cai em `root/`.
+    async fn assert_bad_attachment_leaves_database_and_disk_untouched(
+        attachment: impl FnOnce(&std::path::Path) -> (String, String),
+        file_that_must_not_appear: impl FnOnce(&std::path::Path) -> std::path::PathBuf,
+    ) {
+        let db = db_with_one_row_in_t().await;
+        let root = std::env::temp_dir().join(format!("anchor_p40_backup_{:08x}", OsRng.next_u32()));
+        std::fs::create_dir_all(&root).unwrap();
+        let provider = LocalFSProvider::new(root.join("base"));
+        let mut snapshot = snapshot_with_tables(&["t"]);
+        snapshot.attachments = vec![attachment(&root)];
+        let forbidden = file_that_must_not_appear(&root);
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        // Os efeitos vêm primeiro: o banco foi trocado? o arquivo foi gravado fora da base?
+        let rows_in_t = count(&db, "SELECT COUNT(*) FROM t").await;
+        let written = forbidden.exists();
+        std::fs::remove_dir_all(&root).ok();
+        let mut errors = Vec::new();
+        if rows_in_t != 1 {
+            errors.push(format!("the database was replaced before the refusal (rows in t: {rows_in_t})"));
+        }
+        if written {
+            errors.push("a file was written outside the base".to_owned());
+        }
+        if !matches!(&result, Err(AppError::InvalidInput(_))) {
+            errors.push(format!("import returned {result:?}"));
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    #[tokio::test]
+    async fn import_refuses_an_attachment_that_climbs_out_before_touching_the_database() {
+        assert_bad_attachment_leaves_database_and_disk_untouched(
+            |_| ("../escape.txt".to_owned(), B64.encode(b"x")),
+            |root| root.join("escape.txt"),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn import_refuses_an_absolute_attachment_path_before_touching_the_database() {
+        assert_bad_attachment_leaves_database_and_disk_untouched(
+            |root| (root.join("absolute.txt").to_string_lossy().into_owned(), B64.encode(b"x")),
+            |root| root.join("absolute.txt"),
+        )
+        .await;
+    }
+
+    // Em release o banco vivo mora na pasta base dos anexos: um anexo `anchor.db` não pode
+    // regravá-lo. Fora das duas pastas de anexo o arquivo é ignorado, e o resto é restaurado
+    // (um backup antigo que levou o `anchor.db` junto continua restaurando).
+    #[tokio::test]
+    async fn import_ignores_an_attachment_outside_the_attachment_folders_and_restores_the_rest() {
+        let db = db_with_one_row_in_t().await;
+        let root = std::env::temp_dir().join(format!("anchor_p40_backup_{:08x}", OsRng.next_u32()));
+        std::fs::create_dir_all(root.join("base")).unwrap();
+        let provider = LocalFSProvider::new(root.join("base"));
+        let mut snapshot = snapshot_with_tables(&["t"]);
+        snapshot.attachments = vec![
+            ("anchor.db".to_owned(), B64.encode(b"forged database")),
+            // Viraria um ARQUIVO no lugar da pasta da tese, e `a` e `a/b` não coexistem.
+            ("thesis_attachments/5".to_owned(), B64.encode(b"not a folder")),
+            ("asset_attachments/1/a.pdf/x".to_owned(), B64.encode(b"nested")),
+            // Nome longo fora das pastas de anexo: só ignorado, o comprimento não o recusa.
+            (format!("{}/a.pdf", "x".repeat(256)), B64.encode(b"long but skipped")),
+            ("asset_attachments/1/a.pdf".to_owned(), B64.encode(b"pdf")),
+        ];
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        let db_file_written = root.join("base/anchor.db").exists();
+        let attachment = std::fs::read(root.join("base/asset_attachments/1/a.pdf")).ok();
+        std::fs::remove_dir_all(&root).ok();
+        let mut errors = Vec::new();
+        if db_file_written {
+            errors.push("the attachment outside the folders was written".to_owned());
+        }
+        if attachment.as_deref() != Some(b"pdf".as_slice()) {
+            errors.push(format!("the valid attachment was not restored: {attachment:?}"));
+        }
+        match &result {
+            Ok(summary) if summary.attachments_skipped == 4 && summary.attachment_count == 1 => {}
+            other => errors.push(format!("expected 1 written and 4 skipped, got {other:?}")),
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // Caminhos que o `Path` normalizaria para outro arquivo, ou que o disco recusaria só na
+    // gravação (depois do commit): recusados antes de tocar o banco.
+    #[tokio::test]
+    async fn import_refuses_paths_the_disk_would_only_reject_after_the_commit() {
+        for bad in [
+            String::new(),
+            "asset_attachments/1/c.pdf/".to_owned(),
+            "asset_attachments/1/.".to_owned(),
+            format!("asset_attachments/1/{}", "x".repeat(256)),
+            // O id também conta, e o limite no Linux é em bytes (128 `ã` = 256 bytes).
+            format!("asset_attachments/{}/a.pdf", "x".repeat(256)),
+            format!("asset_attachments/1/{}", "ã".repeat(128)),
+            "asset_attachments/1\\..\\..\\anchor.db".to_owned(),
+        ] {
+            assert_bad_attachment_leaves_database_and_disk_untouched(
+                |_| (bad.clone(), B64.encode(b"x")),
+                |root| root.join("never_written"),
+            )
+            .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn import_refuses_invalid_base64_before_touching_the_database() {
+        assert_bad_attachment_leaves_database_and_disk_untouched(
+            |_| ("asset_attachments/1/a.pdf".to_owned(), "!!! not base64 !!!".to_owned()),
+            |root| root.join("base/asset_attachments/1/a.pdf"),
+        )
+        .await;
     }
 
     #[tokio::test]
