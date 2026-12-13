@@ -205,7 +205,35 @@ pub trait StorageProvider: Send + Sync {
     }
 
     fn export_all(&self) -> Result<Vec<(String, Vec<u8>)>, AppError>;
-    fn import_all(&self, files: Vec<(String, Vec<u8>)>) -> Result<(), AppError>;
+
+    /// Primeira fase do restore: leva os anexos para um lugar de preparo, SEM tocar os arquivos
+    /// que já existem. Toda falha de gravação (disco cheio, nome, colisão) acontece aqui, antes
+    /// de o restore mexer no banco. (Esqueleto: ainda não prepara nada, só guarda os arquivos.)
+    fn stage_import(&self, files: Vec<(String, Vec<u8>)>) -> Result<StagedImport, AppError>;
+
+    /// Segunda fase, depois do `commit` do banco: coloca cada arquivo preparado no lugar,
+    /// tentando todos antes de devolver o erro.
+    fn publish_import(&self, staged: StagedImport) -> Result<(), PublishError>;
+}
+
+/// Anexos já preparados, esperando o `commit` do banco. Tem a forma do provedor local (hoje o
+/// único; um provedor remoto redefine). Campos privados: só `storage` o constrói.
+#[must_use]
+pub struct StagedImport {
+    files: Vec<(String, Vec<u8>)>,
+}
+
+// Esqueleto: o `Drop` ainda não limpa nada.
+impl Drop for StagedImport {
+    fn drop(&mut self) {}
+}
+
+/// Quantos arquivos preparados não puderam ser colocados no lugar e o primeiro erro. Dados, sem
+/// texto de banco: quem monta a frase para a pessoa é o restore.
+#[derive(Debug)]
+pub struct PublishError {
+    pub failed: usize,
+    pub first: String,
 }
 
 /// Resolve o provider configurado em `storage_settings` (default `local` se a tabela estiver
@@ -516,7 +544,10 @@ mod tests {
         fn export_all(&self) -> Result<Vec<(String, Vec<u8>)>, AppError> {
             unreachable!()
         }
-        fn import_all(&self, _: Vec<(String, Vec<u8>)>) -> Result<(), AppError> {
+        fn stage_import(&self, _: Vec<(String, Vec<u8>)>) -> Result<StagedImport, AppError> {
+            unreachable!()
+        }
+        fn publish_import(&self, _: StagedImport) -> Result<(), PublishError> {
             unreachable!()
         }
     }
