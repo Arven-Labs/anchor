@@ -177,7 +177,7 @@ impl StorageProvider for LocalFSProvider {
                 .and_then(|destination| Ok(move_file(&staged.dir.join(path), &destination)?));
             if let Err(err) = moved {
                 failed += 1;
-                if first.is_empty() {
+                if failed > 0 {
                     first = format!("{path}: {err}");
                 }
             }
