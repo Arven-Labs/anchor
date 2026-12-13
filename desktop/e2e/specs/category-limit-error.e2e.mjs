@@ -164,6 +164,9 @@ describe("Anchor — limite mensal de categoria, de ponta a ponta", () => {
     await byId("category-row-edit-Lazer").click();
     await (await editLimit()).click();
     if ((await (await editLimit()).getValue()) !== "") throw new Error("premissa: o campo deveria abrir vazio");
+    await browser.waitUntil(async () => await byId("category-edit-save").isEnabled(), {
+      timeoutMsg: "premissa: o Salvar deveria abrir habilitado antes de digitar o texto inválido",
+    });
     await browser.keys("e");
     await browser.waitUntil(async () => !(await byId("category-edit-save").isEnabled()), {
       timeoutMsg: "o Salvar deveria ficar desabilitado com `e` num campo que estava vazio",
