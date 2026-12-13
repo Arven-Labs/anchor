@@ -48,7 +48,7 @@ fn has_component_too_long(relative_path: &str, count_utf16: bool) -> bool {
     std::path::Path::new(relative_path).components().any(|component| {
         let name = component.as_os_str().to_string_lossy();
         let units = if count_utf16 { name.encode_utf16().count() } else { name.len() };
-        units > MAX_COMPONENT_UNITS
+        units >= MAX_COMPONENT_UNITS
     })
 }
 
