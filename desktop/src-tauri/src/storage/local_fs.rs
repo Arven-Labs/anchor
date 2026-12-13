@@ -218,9 +218,17 @@ mod tests {
         let survived = root.join("base/anchor.db").exists();
         let write_result = provider.write("anchor.db-wal", b"x");
         let wrote = root.join("base/anchor.db-wal").exists();
+        // Pasta cujo nome só COMEÇA como uma pasta de anexo não é pasta de anexo.
+        let sibling_result = provider.write("asset_attachments2/x.txt", b"x");
+        let sibling_wrote = root.join("base/asset_attachments2/x.txt").exists();
         std::fs::remove_dir_all(&root).ok();
 
         let mut errors = Vec::new();
+        if sibling_wrote || !matches!(&sibling_result, Err(AppError::InvalidInput(_))) {
+            errors.push(format!(
+                "asset_attachments2/ was accepted (wrote: {sibling_wrote}, result: {sibling_result:?})"
+            ));
+        }
         if !survived {
             errors.push("delete removed the live database file".to_owned());
         }
@@ -239,13 +247,51 @@ mod tests {
     #[test]
     fn write_refuses_an_empty_path_a_nul_byte_and_a_backslash() {
         let (provider, root) = nested_provider();
-        let cases = ["", "asset_attachments/1/a\0b.pdf", "asset_attachments\\..\\x.pdf"];
+        // O 3º caso tem a pasta certa: só a `\` o recusa (no Linux seria um nome de arquivo).
+        let cases = ["", "asset_attachments/1/a\0b.pdf", "asset_attachments/1\\..\\..\\anchor.db"];
 
         let errors: Vec<String> = cases
             .iter()
             .filter_map(|case| match provider.write(case, b"x") {
                 Err(AppError::InvalidInput(_)) => None,
                 other => Some(format!("{case:?} returned {other:?}")),
+            })
+            .collect();
+
+        std::fs::remove_dir_all(&root).ok();
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // O vetor de fuga que PASSA pela checagem de pasta: começa em `asset_attachments/` e sobe.
+    #[test]
+    fn write_refuses_a_path_that_starts_in_an_attachment_folder_and_climbs_out() {
+        let (provider, root) = nested_provider();
+
+        let result = provider.write("asset_attachments/../../escape.txt", b"x");
+
+        let escaped = root.join("escape.txt").exists();
+        std::fs::remove_dir_all(&root).ok();
+        assert!(!escaped, "the file was written outside the base (result: {result:?})");
+        assert!(matches!(&result, Err(AppError::InvalidInput(_))), "got {result:?}");
+    }
+
+    // Nomes legítimos (acento, espaço, id negativo, `..` dentro do nome) continuam funcionando.
+    #[test]
+    fn write_then_read_round_trips_names_the_app_really_produces() {
+        let (provider, root) = nested_provider();
+        let paths = [
+            "asset_attachments/-5/relatório final (2).pdf",
+            "thesis_attachments/7/1700000000000_00ab12cd_a..b.pdf",
+        ];
+
+        let errors: Vec<String> = paths
+            .iter()
+            .filter_map(|path| {
+                let outcome = provider.write(path, b"x").and_then(|()| provider.read(path));
+                match outcome {
+                    Ok(bytes) if bytes == b"x" => None,
+                    other => Some(format!("{path:?}: {other:?}")),
+                }
             })
             .collect();
 
@@ -264,13 +310,25 @@ mod tests {
         let invalid = crate::storage::delete_stored_file(&provider, "../bait.txt");
         let outside = crate::storage::delete_stored_file(&provider, "anchor.db");
         let missing = crate::storage::delete_stored_file(&provider, "asset_attachments/1/gone.pdf");
+        // Uma linha que aponta para uma PASTA também precisa sair: a pasta não é tocada.
+        let folder = crate::storage::delete_stored_file(&provider, "asset_attachments/1");
         let valid = crate::storage::delete_stored_file(&provider, "asset_attachments/1/a.pdf");
         let bait_survived = root.join("bait.txt").exists();
         let valid_removed = !root.join("base/asset_attachments/1/a.pdf").exists();
+        let folder_survived = root.join("base/asset_attachments/1").is_dir();
         std::fs::remove_dir_all(&root).ok();
 
         let mut errors = Vec::new();
-        for (name, result) in [("invalid", invalid), ("outside", outside), ("missing", missing), ("valid", valid)] {
+        if !folder_survived {
+            errors.push("the folder was removed".to_owned());
+        }
+        for (name, result) in [
+            ("invalid", invalid),
+            ("outside", outside),
+            ("missing", missing),
+            ("folder", folder),
+            ("valid", valid),
+        ] {
             if result.is_err() {
                 errors.push(format!("{name} returned {result:?}"));
             }

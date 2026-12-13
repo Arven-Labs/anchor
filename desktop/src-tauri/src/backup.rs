@@ -227,8 +227,9 @@ pub async fn export_snapshot(
 // rollback automático) se alguma referência ficar quebrada no fim.
 //
 // O arquivo não é confiável. A garantia é que cada chave de `tables` é uma tabela que o banco
-// já tem (P39) e que cada anexo tem caminho relativo normal e base64 válido, tudo conferido
-// antes de tocar o banco (P40); o conteúdo das linhas e o estado de `seaql_migrations`/
+// já tem (P39) e que cada anexo tem caminho relativo bem formado, e os que serão gravados
+// (`pasta/id/nome`) têm base64 válido (o dos ignorados não é decodificado), tudo conferido antes
+// de tocar o banco (P40); o conteúdo das linhas e o estado de `seaql_migrations`/
 // `app_modules` não são validados aqui. Um `stored_relative_path` forjado numa linha restaurada
 // é barrado depois, em `LocalFSProvider::resolve`.
 pub async fn import_snapshot(
@@ -245,10 +246,12 @@ pub async fn import_snapshot(
 
     // Os anexos vêm do arquivo (não confiável) e são gravados DEPOIS do `commit`, que não tem
     // volta. Por isso o caminho de cada um e o base64 são conferidos agora, antes de tocar o
-    // banco: caminho que sai da base ou base64 inválido recusa o arquivo inteiro (P40). O que
-    // é bem formado mas fica fora das pastas de anexo (o `anchor.db` vivo mora na mesma base,
-    // e backups antigos o levaram junto) é ignorado e contado, não recusado. A gravação ainda
-    // pode falhar depois do commit (disco cheio, `a` e `a/b` no mesmo arquivo): limite aberto.
+    // banco: caminho mal formado (sai da base, vazio, barra no fim, nome longo) ou base64
+    // inválido recusa o arquivo inteiro (P40). O que é bem formado mas não é `pasta/id/nome`
+    // nas duas pastas de anexo (o `anchor.db` vivo mora na mesma base, e backups antigos o
+    // levaram junto) é ignorado e contado, não recusado. A gravação ainda pode falhar depois do
+    // commit: disco cheio, ou colisão com o que já existe no disco (o arquivo `1` onde há a
+    // pasta `1`, o `real.pdf` onde se quer `real.pdf/x`). Limite aberto.
     let mut attachments = Vec::new();
     let mut attachments_skipped = 0;
     for (path, b64) in snapshot.attachments {
@@ -605,6 +608,9 @@ mod tests {
         let mut snapshot = snapshot_with_tables(&["t"]);
         snapshot.attachments = vec![
             ("anchor.db".to_owned(), B64.encode(b"forged database")),
+            // Viraria um ARQUIVO no lugar da pasta da tese, e `a` e `a/b` não coexistem.
+            ("thesis_attachments/5".to_owned(), B64.encode(b"not a folder")),
+            ("asset_attachments/1/a.pdf/x".to_owned(), B64.encode(b"nested")),
             ("asset_attachments/1/a.pdf".to_owned(), B64.encode(b"pdf")),
         ];
 
@@ -621,10 +627,29 @@ mod tests {
             errors.push(format!("the valid attachment was not restored: {attachment:?}"));
         }
         match &result {
-            Ok(summary) if summary.attachments_skipped == 1 && summary.attachment_count == 1 => {}
-            other => errors.push(format!("expected 1 written and 1 skipped, got {other:?}")),
+            Ok(summary) if summary.attachments_skipped == 3 && summary.attachment_count == 1 => {}
+            other => errors.push(format!("expected 1 written and 3 skipped, got {other:?}")),
         }
         assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // Caminhos que o `Path` normalizaria para outro arquivo, ou que o disco recusaria só na
+    // gravação (depois do commit): recusados antes de tocar o banco.
+    #[tokio::test]
+    async fn import_refuses_paths_the_disk_would_only_reject_after_the_commit() {
+        for bad in [
+            String::new(),
+            "asset_attachments/1/c.pdf/".to_owned(),
+            "asset_attachments/1/.".to_owned(),
+            format!("asset_attachments/1/{}", "x".repeat(256)),
+            "asset_attachments/1\\..\\..\\anchor.db".to_owned(),
+        ] {
+            assert_bad_attachment_leaves_database_and_disk_untouched(
+                |_| (bad.clone(), B64.encode(b"x")),
+                |root| root.join("never_written"),
+            )
+            .await;
+        }
     }
 
     #[tokio::test]
