@@ -310,7 +310,7 @@ pub async fn import_snapshot(
     // exemplo, aceita bem menos). No Windows, anexos com nome que ele não grava como está
     // (`:`, `?`, ponto no fim...) também são ignorados e contados (P42). Limite aberto.
     let PreparedAttachments { files: attachments, skipped: attachments_skipped, skipped_names } =
-        prepare_attachments(snapshot.attachments, cfg!(windows))?;
+        prepare_attachments(snapshot.attachments, true)?;
 
     let txn = db.begin().await?;
     let current_version = current_schema_version(&txn).await?;
