@@ -346,6 +346,9 @@ mod tests {
             (under("ã".repeat(128)), true, false),   // 128 unidades UTF-16
             (under("ã".repeat(255)), true, false),   // 255 unidades UTF-16 (medido no macOS)
             (under("ã".repeat(256)), true, true),    // 256 unidades UTF-16
+            // Fora do BMP, 1 caractere são 2 unidades UTF-16: contar caracteres daria 128.
+            (under("😀".repeat(127)), true, false),  // 254 unidades
+            (under("😀".repeat(128)), true, true),   // 256 unidades (128 caracteres)
             (format!("asset_attachments/{}/a.pdf", "x".repeat(256)), true, true), // o id também
         ];
 
@@ -392,6 +395,13 @@ mod tests {
             "com5.txt",
             "LPT1",
             "LPT9",
+            // Superscritos que a doc da Microsoft lista como reservados (não medidos no runner),
+            // e o espaço antes da extensão, que o Win32 corta.
+            "COM\u{b9}",
+            "LPT\u{b2}.txt",
+            "COM\u{b3}",
+            "NUL .pdf",
+            "CON .txt",
         ];
         let accepted = [
             "1700_ab_Relatório 2024.pdf",
@@ -405,9 +415,9 @@ mod tests {
             "1700_ab_CON",
             "CONSOLE.pdf",
             "NULL",
-            "COM0",
+            // `COM0` e `LPT0` ficam de fora de propósito: não foram medidos, e a doc da
+            // Microsoft pode listá-los. O teste não afirma nada sobre eles.
             "COM10",
-            "LPT0",
             "ã",
             "1",
         ];

@@ -35,6 +35,9 @@ pub struct BackupSummary {
     pub attachment_count: usize,
     /// Só no restore: anexos bem formados, mas fora das pastas de anexo, que foram ignorados.
     pub attachments_skipped: usize,
+    /// Só no restore, só no Windows: anexos de `pasta/id/nome` ignorados porque o nome (ou o
+    /// `id`) é um que o Windows não grava como está. A linha do banco deles fica sem arquivo.
+    pub attachments_skipped_names: usize,
 }
 
 pub fn summarize(snapshot: &BackupSnapshot) -> BackupSummary {
@@ -43,6 +46,7 @@ pub fn summarize(snapshot: &BackupSnapshot) -> BackupSummary {
         row_count: snapshot.tables.values().map(Vec::len).sum(),
         attachment_count: snapshot.attachments.len(),
         attachments_skipped: 0,
+        attachments_skipped_names: 0,
     }
 }
 
@@ -228,21 +232,30 @@ pub async fn export_snapshot(
 /// só `import_snapshot` escolhe o valor (`cfg!(windows)`), o resto é testável em qualquer
 /// sistema. Um anexo `pasta/id/nome` com um componente que o Windows não grava como está
 /// (`:`, `?`, ponto no fim, `NUL`...) é ignorado e contado, sem decodificar o base64; isso vem
-/// ANTES da checagem de nome longo, que continua recusando o arquivo inteiro.
+/// ANTES da checagem de nome longo, que continua recusando o arquivo inteiro. Os dois tipos de
+/// ignorado são contados à parte: o que não é anexo (o `anchor.db` de backups antigos) é
+/// inofensivo, e o anexo de nome inválido é perda de dado que a pessoa precisa saber.
+#[derive(Debug)]
+struct PreparedAttachments {
+    files: Vec<(String, Vec<u8>)>,
+    skipped: usize,
+    skipped_names: usize,
+}
+
 fn prepare_attachments(
     attachments: Vec<(String, String)>,
     windows_rules: bool,
-) -> Result<(Vec<(String, Vec<u8>)>, usize), AppError> {
-    let mut prepared = Vec::new();
-    let mut skipped = 0;
+) -> Result<PreparedAttachments, AppError> {
+    let mut prepared = PreparedAttachments { files: Vec::new(), skipped: 0, skipped_names: 0 };
     for (path, b64) in attachments {
         validate_relative_path(&path)?;
         if !is_attachment_file_path(&path) {
-            skipped += 1;
+            prepared.skipped += 1;
             continue;
         }
+        // (Esqueleto: ainda conta no contador de "não é anexo".)
         if windows_rules && has_component_invalid_on_windows(&path) {
-            skipped += 1;
+            prepared.skipped += 1;
             continue;
         }
         if has_component_too_long_for_this_platform(&path) {
@@ -254,9 +267,9 @@ fn prepare_attachments(
         let bytes = B64
             .decode(&b64)
             .map_err(|e| AppError::InvalidInput(format!("invalid base64 in an attachment: {e}")))?;
-        prepared.push((path, bytes));
+        prepared.files.push((path, bytes));
     }
-    Ok((prepared, skipped))
+    Ok(prepared)
 }
 
 // Restaura dentro de uma única transação. `PRAGMA defer_foreign_keys = ON` (diferente de
@@ -294,7 +307,7 @@ pub async fn import_snapshot(
     // que a checagem supõe (bytes no Linux, UTF-16 no Windows e no macOS; eCryptfs, por
     // exemplo, aceita bem menos). No Windows, anexos com nome que ele não grava como está
     // (`:`, `?`, ponto no fim...) também são ignorados e contados (P42). Limite aberto.
-    let (attachments, attachments_skipped) =
+    let PreparedAttachments { files: attachments, skipped: attachments_skipped, skipped_names } =
         prepare_attachments(snapshot.attachments, cfg!(windows))?;
 
     let txn = db.begin().await?;
@@ -367,6 +380,7 @@ pub async fn import_snapshot(
         row_count: snapshot.tables.values().map(Vec::len).sum(),
         attachment_count,
         attachments_skipped,
+        attachments_skipped_names: skipped_names,
     })
 }
 
@@ -660,8 +674,41 @@ mod tests {
             errors.push(format!("the valid attachment was not restored: {attachment:?}"));
         }
         match &result {
-            Ok(summary) if summary.attachments_skipped == 4 && summary.attachment_count == 1 => {}
+            Ok(summary)
+                if summary.attachments_skipped == 4
+                    && summary.attachments_skipped_names == 0
+                    && summary.attachment_count == 1 => {}
             other => errors.push(format!("expected 1 written and 4 skipped, got {other:?}")),
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // P42: fora do Windows, `import_snapshot` grava como sempre os nomes que o Windows recusa.
+    // É a prova de que o `cfg!(windows)` da chamada não está invertido nem sempre ligado (o CI
+    // só tem Ubuntu, então o lado Windows da escolha continua sem prova).
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn import_keeps_names_the_windows_would_refuse_when_not_on_windows() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        let mut snapshot = snapshot_with_tables(&["t"]);
+        snapshot.attachments = vec![
+            attachment_entry("asset_attachments/1/1700_ab_Relatório: 2024.pdf"),
+            attachment_entry("thesis_attachments/5/1700_ab_x."),
+        ];
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        let colon = std::fs::read(dir.join("asset_attachments/1/1700_ab_Relatório: 2024.pdf")).ok();
+        let dot = std::fs::read(dir.join("thesis_attachments/5/1700_ab_x.")).ok();
+        std::fs::remove_dir_all(&dir).ok();
+        let mut errors = Vec::new();
+        if colon.is_none() || dot.is_none() {
+            errors.push(format!("a name valid here was not written: {colon:?} {dot:?}"));
+        }
+        match &result {
+            Ok(s) if s.attachments_skipped == 0 && s.attachments_skipped_names == 0 => {}
+            other => errors.push(format!("expected nothing skipped, got {other:?}")),
         }
         assert!(errors.is_empty(), "{errors:#?}");
     }
@@ -684,14 +731,18 @@ mod tests {
             attachment_entry("thesis_attachments/a:b/1700_ab_ok.pdf"),
             attachment_entry("thesis_attachments/5/1700_ab_ok.pdf"),
             attachment_entry("asset_attachments/1/NUL"),
+            // Não é anexo (fora das pastas): conta no outro contador, não no dos nomes.
+            attachment_entry("anchor.db"),
         ];
 
         let result = prepare_attachments(attachments, true);
 
-        let (kept, skipped) = result.expect("a valid restore");
-        let names: Vec<&str> = kept.iter().map(|(path, _)| path.as_str()).collect();
+        let prepared = result.expect("a valid restore");
+        let names: Vec<&str> = prepared.files.iter().map(|(path, _)| path.as_str()).collect();
+        let (skipped, skipped_names) = (prepared.skipped, prepared.skipped_names);
         let errors: Vec<String> = [
-            (skipped != 4, format!("skipped {skipped}, expected 4")),
+            (skipped_names != 4, format!("skipped_names {skipped_names}, expected 4")),
+            (skipped != 1, format!("skipped {skipped}, expected 1")),
             (
                 names
                     != [
@@ -720,8 +771,18 @@ mod tests {
 
         let result = prepare_attachments(attachments, false);
 
-        let (kept, skipped) = result.expect("a valid restore");
-        assert_eq!((kept.len(), skipped), (4, 0));
+        let prepared = result.expect("a valid restore");
+        assert_eq!((prepared.files.len(), prepared.skipped, prepared.skipped_names), (4, 0, 0));
+    }
+
+    // Um caminho mal formado recusa o arquivo inteiro também com a regra do Windows ligada: a
+    // checagem do Windows vem DEPOIS de `validate_relative_path`, não antes (senão `../a:b.pdf`
+    // viraria só "ignorado").
+    #[test]
+    fn a_malformed_path_is_refused_even_when_it_is_also_invalid_on_windows() {
+        let result = prepare_attachments(vec![attachment_entry("../a:b.pdf")], true);
+
+        assert!(matches!(result, Err(AppError::InvalidInput(_))), "got {result:?}");
     }
 
     // Quem é ignorado não é decodificado: um base64 quebrado num anexo ignorado não recusa o
@@ -735,8 +796,8 @@ mod tests {
 
         let result = prepare_attachments(attachments, true);
 
-        let (kept, skipped) = result.expect("a skipped attachment is not decoded");
-        assert_eq!((kept.len(), skipped), (1, 1));
+        let prepared = result.expect("a skipped attachment is not decoded");
+        assert_eq!((prepared.files.len(), prepared.skipped, prepared.skipped_names), (1, 0, 1));
     }
 
     // O nome longo demais continua recusando o restore inteiro, e o nome inválido no Windows
@@ -756,7 +817,8 @@ mod tests {
                 format!("only too long: {long_only:?}"),
             ),
             (
-                !matches!(&both_with_windows, Ok((kept, 1)) if kept.is_empty()),
+                !matches!(&both_with_windows,
+                    Ok(p) if p.files.is_empty() && p.skipped == 0 && p.skipped_names == 1),
                 format!("both, windows rules: {both_with_windows:?}"),
             ),
             (
@@ -779,11 +841,17 @@ mod tests {
             "asset_attachments/1/c.pdf/".to_owned(),
             "asset_attachments/1/.".to_owned(),
             format!("asset_attachments/1/{}", "x".repeat(256)),
-            // O id também conta, e o limite no Linux é em bytes (128 `ã` = 256 bytes).
+            // O id também conta.
             format!("asset_attachments/{}/a.pdf", "x".repeat(256)),
-            format!("asset_attachments/1/{}", "ã".repeat(128)),
             "asset_attachments/1\\..\\..\\anchor.db".to_owned(),
-        ] {
+        ]
+        .into_iter()
+        // O limite é em bytes no Linux (128 `ã` = 256 bytes) e em UTF-16 no Windows e no macOS
+        // (128 unidades, que cabem): o caso só recusa onde a unidade é o byte.
+        .chain(
+            cfg!(not(any(windows, target_os = "macos")))
+                .then(|| format!("asset_attachments/1/{}", "ã".repeat(128))),
+        ) {
             assert_bad_attachment_leaves_database_and_disk_untouched(
                 |_| (bad.clone(), B64.encode(b"x")),
                 |root| root.join("never_written"),
