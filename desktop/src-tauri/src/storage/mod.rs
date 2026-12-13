@@ -54,7 +54,7 @@ pub(crate) fn has_component_too_long_for_this_platform(relative_path: &str) -> b
 pub(crate) fn validate_relative_path(relative_path: &str) -> Result<(), AppError> {
     let components: Vec<_> = std::path::Path::new(relative_path).components().collect();
     let well_formed = !relative_path.is_empty()
-        && !relative_path.contains(['\0', '\\'])
+        && !relative_path.contains('\0')
         && relative_path.split('/').count() == components.len()
         && components
             .iter()
