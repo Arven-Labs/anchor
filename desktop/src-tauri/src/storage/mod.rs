@@ -686,3 +686,157 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
     }
 }
+
+// MEDIÇÃO DESCARTÁVEL (PR `mut/medicao-vacuum-into`, NÃO MESCLAR): o que o SQLite embutido faz com
+// `VACUUM INTO` pelo sea-orm, com WAL e com escrita concorrente (ADR 0011, passo 1 da Fase 5).
+// Termina em `panic!` com a tabela, porque o `cargo test` captura a saída de um teste verde.
+#[cfg(test)]
+mod medicao_vacuum_into {
+    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use rand::rngs::OsRng;
+    use rand::RngCore;
+    use sea_orm::{
+        ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, Value,
+    };
+
+    async fn connect(path: &Path) -> DatabaseConnection {
+        Database::connect(format!("sqlite://{}?mode=rwc", path.display())).await.unwrap()
+    }
+
+    async fn scalar(db: &DatabaseConnection, sql: &str) -> String {
+        match db.query_one_raw(Statement::from_string(DbBackend::Sqlite, sql.to_owned())).await {
+            Ok(Some(row)) => row
+                .try_get_by_index::<String>(0)
+                .or_else(|_| row.try_get_by_index::<i64>(0).map(|n| n.to_string()))
+                .unwrap_or_else(|e| format!("<coluna: {e}>")),
+            Ok(None) => "<sem linha>".to_owned(),
+            Err(e) => format!("<erro: {e}>"),
+        }
+    }
+
+    fn size(path: &Path) -> String {
+        std::fs::metadata(path).map(|m| m.len().to_string()).unwrap_or_else(|_| "ausente".to_owned())
+    }
+
+    async fn vacuum_literal(db: &DatabaseConnection, dest: &Path) -> String {
+        match db.execute_unprepared(&format!("VACUUM INTO '{}'", dest.display())).await {
+            Ok(_) => "ok".to_owned(),
+            Err(e) => format!("ERRO: {e}"),
+        }
+    }
+
+    async fn vacuum_param(db: &DatabaseConnection, dest: &Path) -> String {
+        let stmt = Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "VACUUM INTO ?",
+            [Value::from(dest.display().to_string())],
+        );
+        match db.execute_raw(stmt).await {
+            Ok(_) => "ok".to_owned(),
+            Err(e) => format!("ERRO: {e}"),
+        }
+    }
+
+    async fn describe(path: &Path) -> String {
+        let db = connect(path).await;
+        let rows = scalar(&db, "SELECT COUNT(*) FROM t").await;
+        let max = scalar(&db, "SELECT MAX(id) FROM t").await;
+        let integrity = scalar(&db, "PRAGMA integrity_check").await;
+        let mode = scalar(&db, "PRAGMA journal_mode").await;
+        format!("linhas={rows} max_id={max} integrity={integrity} journal_mode={mode}")
+    }
+
+    #[tokio::test]
+    async fn medicao() {
+        let dir = std::env::temp_dir().join(format!("anchor_medicao_{:08x}", OsRng.next_u32()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.db");
+        let mut out: Vec<String> = Vec::new();
+
+        // (b) conexão igual à do app (`db.rs:77`): o sqlx liga WAL sozinho?
+        let db = connect(&src).await;
+        out.push(format!("b. journal_mode do sqlx sem pedir nada: {}", scalar(&db, "PRAGMA journal_mode").await));
+        out.push(format!("b. SELECT sqlite_version(): {}", scalar(&db, "SELECT sqlite_version()").await));
+        db.execute_unprepared("CREATE TABLE t (id INTEGER PRIMARY KEY, v BLOB)").await.unwrap();
+        db.execute_unprepared(
+            "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<2000) \
+             INSERT INTO t(v) SELECT randomblob(1024) FROM c",
+        )
+        .await
+        .unwrap();
+        out.push(format!(
+            "b. depois de 2000 linhas de 1 KiB: src.db={} src.db-wal={} src.db-shm={}",
+            size(&src),
+            size(&dir.join("src.db-wal")),
+            size(&dir.join("src.db-shm"))
+        ));
+        out.push(format!("a0. origem: {}", describe_with(&db).await));
+
+        // (a7) copiar só o `.db` com o app aberto: o que falta?
+        let only_db = dir.join("copia_so_db.db");
+        std::fs::copy(&src, &only_db).unwrap();
+        out.push(format!("a7. cópia só do .db: {}", describe(&only_db).await));
+
+        // (a1) VACUUM INTO literal, pool do app aberto
+        let v1 = dir.join("v1.db");
+        out.push(format!("a1. VACUUM INTO literal: {}", vacuum_literal(&db, &v1).await));
+        out.push(format!("a1. destino v1.db={} sobra -wal={}: {}", size(&v1), size(&dir.join("v1.db-wal")), describe(&v1).await));
+        // (a2) destino que já existe
+        out.push(format!("a2. VACUUM INTO no mesmo destino de novo: {}", vacuum_literal(&db, &v1).await));
+        // (a3) por parâmetro
+        let v2 = dir.join("v2.db");
+        out.push(format!("a3. VACUUM INTO ? (parâmetro): {}", vacuum_param(&db, &v2).await));
+        out.push(format!("a3. v2.db: {}", describe(&v2).await));
+        // (a4) caminho com aspa simples
+        let q1 = dir.join("it's.db");
+        let q2 = dir.join("it's2.db");
+        out.push(format!("a4. aspa simples, literal: {}", vacuum_literal(&db, &q1).await));
+        out.push(format!("a4. aspa simples, parâmetro: {}", vacuum_param(&db, &q2).await));
+        out.push(format!("a4. existem: literal={} parametro={}", size(&q1), size(&q2)));
+
+        // (a5) escrita concorrente por OUTRO pool enquanto o VACUUM INTO roda
+        let writer = connect(&src).await;
+        let progress = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicUsize::new(0));
+        let (p, s) = (progress.clone(), stop.clone());
+        let task = tokio::spawn(async move {
+            let mut errors = 0usize;
+            while s.load(Ordering::SeqCst) == 0 {
+                match writer.execute_unprepared("INSERT INTO t(v) VALUES (randomblob(1024))").await {
+                    Ok(_) => {
+                        p.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Err(_) => errors += 1,
+                }
+                tokio::task::yield_now().await;
+            }
+            errors
+        });
+        while progress.load(Ordering::SeqCst) < 50 {
+            tokio::task::yield_now().await;
+        }
+        let at_start = progress.load(Ordering::SeqCst);
+        let vc = dir.join("vc.db");
+        let result = vacuum_literal(&db, &vc).await;
+        let at_end = progress.load(Ordering::SeqCst);
+        stop.store(1, Ordering::SeqCst);
+        let write_errors = task.await.unwrap();
+        out.push(format!(
+            "a5. VACUUM INTO com escritor concorrente: {result}; inserts do escritor no início={at_start} no fim={at_end} (diferença>0 = houve sobreposição); erros do escritor={write_errors}"
+        ));
+        out.push(format!("a5. vc.db: {}", describe(&vc).await));
+        out.push(format!("a5. origem no fim: {}", describe_with(&db).await));
+
+        std::fs::remove_dir_all(&dir).ok();
+        panic!("MEDICAO (descartável, falha de propósito):\n{}", out.join("\n"));
+    }
+
+    async fn describe_with(db: &DatabaseConnection) -> String {
+        let rows = scalar(db, "SELECT COUNT(*) FROM t").await;
+        let max = scalar(db, "SELECT MAX(id) FROM t").await;
+        format!("linhas={rows} max_id={max}")
+    }
+}
