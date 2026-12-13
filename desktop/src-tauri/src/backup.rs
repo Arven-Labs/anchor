@@ -226,7 +226,9 @@ pub async fn export_snapshot(
 /// Confere os anexos do arquivo (não confiável) ANTES de tocar o banco: devolve o que será
 /// gravado e quantos foram ignorados. `windows_rules` liga a regra de nomes do Windows (P42):
 /// só `import_snapshot` escolhe o valor (`cfg!(windows)`), o resto é testável em qualquer
-/// sistema. (Esqueleto: ainda ignora `windows_rules`.)
+/// sistema. Um anexo `pasta/id/nome` com um componente que o Windows não grava como está
+/// (`:`, `?`, ponto no fim, `NUL`...) é ignorado e contado, sem decodificar o base64; isso vem
+/// ANTES da checagem de nome longo, que continua recusando o arquivo inteiro.
 fn prepare_attachments(
     attachments: Vec<(String, String)>,
     windows_rules: bool,
@@ -239,7 +241,10 @@ fn prepare_attachments(
             skipped += 1;
             continue;
         }
-        let _ = windows_rules && has_component_invalid_on_windows(&path);
+        if windows_rules && has_component_invalid_on_windows(&path) {
+            skipped += 1;
+            continue;
+        }
         if has_component_too_long_for_this_platform(&path) {
             return Err(AppError::InvalidInput(
                 "an attachment in this backup has a name too long for this system; nothing was restored"
@@ -286,8 +291,9 @@ pub async fn import_snapshot(
     // mora na mesma base, e backups antigos o levaram junto) é ignorado e contado, não
     // recusado. A gravação ainda pode falhar depois do commit: disco cheio, colisão com o que
     // já existe no disco (o arquivo `1` onde há a pasta `1`), ou um limite de nome diferente do
-    // que a checagem supõe (bytes no Linux e macOS, UTF-16 no Windows; eCryptfs, por exemplo,
-    // aceita bem menos). Limite aberto.
+    // que a checagem supõe (bytes no Linux, UTF-16 no Windows e no macOS; eCryptfs, por
+    // exemplo, aceita bem menos). No Windows, anexos com nome que ele não grava como está
+    // (`:`, `?`, ponto no fim...) também são ignorados e contados (P42). Limite aberto.
     let (attachments, attachments_skipped) =
         prepare_attachments(snapshot.attachments, cfg!(windows))?;
 

@@ -15,7 +15,7 @@ type BackupSummary = {
 function summaryText(summary: BackupSummary) {
   const skipped =
     summary.attachments_skipped > 0
-      ? ` (${summary.attachments_skipped} other files in the backup were ignored)`
+      ? ` (${summary.attachments_skipped} files in the backup were not restored: not attachments, or names this system does not accept)`
       : "";
   return `${summary.table_count} tables, ${summary.row_count} rows, ${summary.attachment_count} attachments${skipped}`;
 }

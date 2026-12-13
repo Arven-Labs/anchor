@@ -26,9 +26,10 @@ pub(crate) const ATTACHMENT_FOLDERS: [&str; 2] = ["asset_attachments", "thesis_a
 
 /// Maior nome de arquivo (um componente) que o sistema de arquivos aceita: 255 bytes no Linux,
 /// 255 unidades UTF-16 no Windows. Medido na unidade da plataforma, porque um nome acentuado ou
-/// CJK passa de 255 bytes UTF-8 e ainda cabe no NTFS. No macOS usa bytes, como no Linux: o
-/// limite real do APFS/HFS+ NÃO foi verificado (limite aberto, P40). O ramo do Windows não é
-/// exercido pelo CI (só roda em Ubuntu).
+/// CJK passa de 255 bytes UTF-8 e ainda cabe no NTFS. Medido no runner (Sessão 470): no
+/// Windows e no macOS o limite é de 255 unidades UTF-16 (255 `ã` = 510 bytes gravam), no Linux
+/// de 255 bytes (128 `ã` já falham). O `cfg!` que escolhe a unidade não é exercido pelo CI
+/// (só roda em Ubuntu); o miolo `has_component_too_long` é testado com as duas unidades.
 const MAX_COMPONENT_UNITS: usize = 255;
 
 /// Algum componente do caminho passa do limite de nome desta plataforma? Só o restore usa
@@ -40,22 +41,38 @@ pub(crate) fn has_component_too_long_for_this_platform(relative_path: &str) -> b
 }
 
 /// O miolo de `has_component_too_long_for_this_platform`: `count_utf16` escolhe a unidade
-/// (UTF-16 no Windows e no macOS, bytes no Linux). (Esqueleto: ainda ignora `count_utf16`.)
+/// (UTF-16 no Windows e no macOS, bytes no Linux).
 pub(crate) fn has_component_too_long(relative_path: &str, count_utf16: bool) -> bool {
-    let _ = count_utf16;
     std::path::Path::new(relative_path).components().any(|component| {
         let name = component.as_os_str().to_string_lossy();
-        let units = if cfg!(windows) { name.encode_utf16().count() } else { name.len() };
+        let units = if count_utf16 { name.encode_utf16().count() } else { name.len() };
         units > MAX_COMPONENT_UNITS
     })
 }
 
-/// Esqueleto (P42): ainda não recusa nada.
-pub(crate) fn is_name_invalid_on_windows(_component: &str) -> bool {
-    false
+/// O Windows grava este nome como está? Não, se tem `<>:"|?*` ou um caractere de controle
+/// (`:` vira stream alternativo do NTFS, o resto dá erro 123), se termina em ponto ou espaço
+/// (o Win32 corta, e `x.` colide com `x`) ou se o trecho antes do 1º `.` é um nome de
+/// dispositivo (`CON`, `PRN`, `AUX`, `NUL`, `COM1` a `COM9`, `LPT1` a `LPT9`, sem diferenciar
+/// caixa). Medido no runner `windows-latest` (Sessão 470): só `NUL` virou dispositivo, `CON` e
+/// `COM1` gravaram como arquivo comum; a lista fica completa por cautela, porque o app nunca
+/// grava um nome reservado (o prefixo `{ts}_{hex8}_` o impede) e a lista só protege contra um
+/// backup forjado. Sem `cfg`: quem decide se vale é o chamador (P42).
+pub(crate) fn is_name_invalid_on_windows(component: &str) -> bool {
+    if component.chars().any(|c| c < ' ' || "<>:\"|?*".contains(c)) {
+        return true;
+    }
+    if component.ends_with(['.', ' ']) {
+        return true;
+    }
+    let stem = component.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    let numbered_device = stem.len() == 4
+        && (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && matches!(stem.as_bytes()[3], b'1'..=b'9');
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered_device
 }
 
-/// Algum componente do caminho tem um nome que o Windows não grava como está (P42)? Esqueleto.
+/// Algum componente do caminho (o `id` também) tem um nome que o Windows não grava como está?
 pub(crate) fn has_component_invalid_on_windows(relative_path: &str) -> bool {
     std::path::Path::new(relative_path)
         .components()
