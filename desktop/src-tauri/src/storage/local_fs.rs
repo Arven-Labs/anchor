@@ -180,6 +180,7 @@ impl StorageProvider for LocalFSProvider {
                 if first.is_empty() {
                     first = format!("{path}: {err}");
                 }
+                break;
             }
         }
         if failed == 0 {
