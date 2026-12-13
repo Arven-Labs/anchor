@@ -249,12 +249,14 @@ pub async fn import_snapshot(
 
     // Os anexos vêm do arquivo (não confiável) e são gravados DEPOIS do `commit`, que não tem
     // volta. Por isso o caminho de cada um e o base64 são conferidos agora, antes de tocar o
-    // banco: caminho mal formado (sai da base, vazio, barra no fim, nome longo) ou base64
-    // inválido recusa o arquivo inteiro (P40). O que é bem formado mas não é `pasta/id/nome`
-    // nas duas pastas de anexo (o `anchor.db` vivo mora na mesma base, e backups antigos o
-    // levaram junto) é ignorado e contado, não recusado. A gravação ainda pode falhar depois do
-    // commit: disco cheio, ou colisão com o que já existe no disco (o arquivo `1` onde há a
-    // pasta `1`, o `real.pdf` onde se quer `real.pdf/x`). Limite aberto.
+    // banco: caminho mal formado (sai da base, vazio, barra no fim), base64 inválido ou, nos
+    // que serão gravados, nome acima do limite da plataforma recusa o arquivo inteiro (P40). O
+    // que é bem formado mas não é `pasta/id/nome` nas duas pastas de anexo (o `anchor.db` vivo
+    // mora na mesma base, e backups antigos o levaram junto) é ignorado e contado, não
+    // recusado. A gravação ainda pode falhar depois do commit: disco cheio, colisão com o que
+    // já existe no disco (o arquivo `1` onde há a pasta `1`), ou um limite de nome diferente do
+    // que a checagem supõe (bytes no Linux e macOS, UTF-16 no Windows; eCryptfs, por exemplo,
+    // aceita bem menos). Limite aberto.
     let mut attachments = Vec::new();
     let mut attachments_skipped = 0;
     for (path, b64) in snapshot.attachments {
@@ -265,7 +267,7 @@ pub async fn import_snapshot(
         }
         if has_component_too_long_for_this_platform(&path) {
             return Err(AppError::InvalidInput(
-                "an attachment name is too long for this system, so the file cannot be restored here"
+                "an attachment in this backup has a name too long for this system; nothing was restored"
                     .to_owned(),
             ));
         }
@@ -620,6 +622,8 @@ mod tests {
             // Viraria um ARQUIVO no lugar da pasta da tese, e `a` e `a/b` não coexistem.
             ("thesis_attachments/5".to_owned(), B64.encode(b"not a folder")),
             ("asset_attachments/1/a.pdf/x".to_owned(), B64.encode(b"nested")),
+            // Nome longo fora das pastas de anexo: só ignorado, o comprimento não o recusa.
+            (format!("{}/a.pdf", "x".repeat(256)), B64.encode(b"long but skipped")),
             ("asset_attachments/1/a.pdf".to_owned(), B64.encode(b"pdf")),
         ];
 
@@ -636,8 +640,8 @@ mod tests {
             errors.push(format!("the valid attachment was not restored: {attachment:?}"));
         }
         match &result {
-            Ok(summary) if summary.attachments_skipped == 3 && summary.attachment_count == 1 => {}
-            other => errors.push(format!("expected 1 written and 3 skipped, got {other:?}")),
+            Ok(summary) if summary.attachments_skipped == 4 && summary.attachment_count == 1 => {}
+            other => errors.push(format!("expected 1 written and 4 skipped, got {other:?}")),
         }
         assert!(errors.is_empty(), "{errors:#?}");
     }
@@ -651,6 +655,9 @@ mod tests {
             "asset_attachments/1/c.pdf/".to_owned(),
             "asset_attachments/1/.".to_owned(),
             format!("asset_attachments/1/{}", "x".repeat(256)),
+            // O id também conta, e o limite no Linux é em bytes (128 `ã` = 256 bytes).
+            format!("asset_attachments/{}/a.pdf", "x".repeat(256)),
+            format!("asset_attachments/1/{}", "ã".repeat(128)),
             "asset_attachments/1\\..\\..\\anchor.db".to_owned(),
         ] {
             assert_bad_attachment_leaves_database_and_disk_untouched(

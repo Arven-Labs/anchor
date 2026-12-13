@@ -26,7 +26,9 @@ pub(crate) const ATTACHMENT_FOLDERS: [&str; 2] = ["asset_attachments", "thesis_a
 
 /// Maior nome de arquivo (um componente) que o sistema de arquivos aceita: 255 bytes no Linux,
 /// 255 unidades UTF-16 no Windows. Medido na unidade da plataforma, porque um nome acentuado ou
-/// CJK passa de 255 bytes UTF-8 e ainda cabe no NTFS.
+/// CJK passa de 255 bytes UTF-8 e ainda cabe no NTFS. No macOS usa bytes, como no Linux: o
+/// limite real do APFS/HFS+ NÃO foi verificado (limite aberto, P40). O ramo do Windows não é
+/// exercido pelo CI (só roda em Ubuntu).
 const MAX_COMPONENT_UNITS: usize = 255;
 
 /// Algum componente do caminho passa do limite de nome desta plataforma? Só o restore usa
