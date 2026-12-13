@@ -234,7 +234,7 @@ pub struct StagedImport {
 /// engolido de propósito: o próximo restore apaga a sobra.
 impl Drop for StagedImport {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = &self.dir;
     }
 }
 
