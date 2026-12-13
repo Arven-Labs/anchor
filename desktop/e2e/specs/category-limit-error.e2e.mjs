@@ -1,0 +1,110 @@
+import { $, browser } from "@wdio/globals";
+import { byId, enterWorkspace, sql, waitForText } from "./helpers.mjs";
+
+// P37 (h): (1) o erro de um limite mensal recusado some quando a pessoa corrige o campo, no criar e no editar;
+// (2) na edição, um texto que o navegador não aceita como número (`1e400`, medido no #810: o campo vira "" com
+// `badInput`) não pode apagar o limite que já existia: o Salvar fica desabilitado. O diálogo fica aberto entre os
+// `it`, então depois da 1ª falha os seguintes caem em cascata: só a 1ª na ordem do log é atribuível.
+
+const CREATE_ERROR = "category-create-error";
+const UPDATE_ERROR = "category-update-error";
+const REFUSED = "greater than zero";
+
+const createLimit = () => $('form input[type="number"]');
+const editLimit = () => $('tr input[type="number"]');
+const limitOfLazer = () => sql("SELECT limite_mensal FROM general_transaction_categories WHERE nome = 'Lazer'");
+
+async function errorIsGone(testid, message) {
+  await browser.waitUntil(async () => !(await byId(testid).isExisting()), { timeoutMsg: message });
+}
+
+async function typeLimit(field, value) {
+  await field.setValue(value);
+  // O campo é controlado pelo React: confere o que ficou digitado antes de seguir.
+  await browser.waitUntil(async () => (await field.getValue()) === value, {
+    timeoutMsg: `o campo de limite deveria ficar com ${value}`,
+  });
+}
+
+describe("Anchor — limite mensal de categoria, de ponta a ponta", () => {
+  it("semeia Lazer com limite 10 e abre o gerenciador", async () => {
+    await enterWorkspace("E2E Category Limit");
+    const workspace = sql("SELECT id FROM workspace WHERE name = 'E2E Category Limit'");
+    sql(
+      "INSERT INTO general_transaction_categories (workspace_id, nome, limite_mensal, created_at) " +
+        `VALUES (${workspace}, 'Lazer', 10, '2026-01-01T00:00:00Z')`,
+    );
+    await byId("nav-finances").click();
+    await byId("finances-tab-transactions").click();
+    await byId("category-manage").click();
+    await byId("category-row-edit-Lazer").waitForDisplayed({ timeout: 20_000 });
+  });
+
+  it("o erro do criar com limite recusado some ao corrigir o limite", async () => {
+    await byId("category-name").setValue("Nova");
+    await typeLimit(await createLimit(), "-5");
+    await byId("category-add").click();
+    await byId(CREATE_ERROR).waitForDisplayed({ timeout: 20_000 });
+    await waitForText(
+      byId(CREATE_ERROR),
+      (text) => text.includes(REFUSED),
+      "o erro do limite recusado deveria aparecer ao criar com limite -5",
+    );
+    await typeLimit(await createLimit(), "10");
+    await errorIsGone(CREATE_ERROR, "o erro do criar deveria sumir ao corrigir o limite");
+  });
+
+  it("o erro do editar com limite recusado some ao corrigir o limite da edição", async () => {
+    await byId("category-row-edit-Lazer").click();
+    await typeLimit(await editLimit(), "-5");
+    await byId("category-edit-save").click();
+    await byId(UPDATE_ERROR).waitForDisplayed({ timeout: 20_000 });
+    await waitForText(
+      byId(UPDATE_ERROR),
+      (text) => text.includes(REFUSED),
+      "o erro do limite recusado deveria aparecer ao editar Lazer com limite -5",
+    );
+    await typeLimit(await editLimit(), "20");
+    await errorIsGone(UPDATE_ERROR, "o erro do editar deveria sumir ao corrigir o limite");
+  });
+
+  it("limite que o navegador não aceita como número desabilita o Salvar e não apaga o limite", async () => {
+    // Premissa: Lazer continua com 10 (as recusas acima não gravaram nada) e o Salvar está habilitado.
+    await browser.waitUntil(async () => limitOfLazer() === "10.0", { timeoutMsg: "Lazer deveria continuar com 10" });
+    await typeLimit(await editLimit(), "20");
+    await browser.waitUntil(async () => await byId("category-edit-save").isEnabled(), {
+      timeoutMsg: "o Salvar deveria estar habilitado com um limite válido",
+    });
+    // `1e400` vira "" com `badInput` no WebKitGTK (medido no #810); o `setValue` por WebDriver não o deixa no campo.
+    await editLimit().then((field) => field.setValue("1e400"));
+    await browser.waitUntil(async () => !(await byId("category-edit-save").isEnabled()), {
+      timeoutMsg: "o Salvar deveria ficar desabilitado com um texto que não é número",
+    });
+    await byId("category-edit-save").click();
+    await browser.pause(2000);
+    if (limitOfLazer() !== "10.0") throw new Error(`o limite de Lazer deveria continuar 10.0, está ${limitOfLazer()}`);
+  });
+
+  it("corrigir o texto reabilita o Salvar e grava o limite novo", async () => {
+    await typeLimit(await editLimit(), "30");
+    await browser.waitUntil(async () => await byId("category-edit-save").isEnabled(), {
+      timeoutMsg: "o Salvar deveria voltar a habilitar com um limite válido",
+    });
+    await byId("category-edit-save").click();
+    await browser.waitUntil(async () => limitOfLazer() === "30.0", { timeoutMsg: "Lazer deveria ficar com 30" });
+  });
+
+  it("cancelar a edição inválida e editar de novo começa com o Salvar habilitado", async () => {
+    await byId("category-row-edit-Lazer").click();
+    await editLimit().then((field) => field.setValue("1e400"));
+    await browser.waitUntil(async () => !(await byId("category-edit-save").isEnabled()), {
+      timeoutMsg: "premissa: o Salvar deveria ficar desabilitado com um texto que não é número",
+    });
+    await byId("category-edit-cancel").click();
+    await byId("category-row-edit-Lazer").waitForDisplayed({ timeout: 20_000 });
+    await byId("category-row-edit-Lazer").click();
+    await browser.waitUntil(async () => await byId("category-edit-save").isEnabled(), {
+      timeoutMsg: "uma edição nova não pode herdar o bloqueio da anterior",
+    });
+  });
+});
