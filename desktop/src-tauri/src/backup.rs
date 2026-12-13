@@ -254,7 +254,8 @@ fn prepare_attachments(
             prepared.skipped += 1;
             continue;
         }
-        if windows_rules && has_component_invalid_on_windows(&path) {
+        let _ = windows_rules;
+        if has_component_invalid_on_windows(&path) {
             prepared.skipped_names += 1;
             continue;
         }
