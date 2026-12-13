@@ -30,7 +30,7 @@ impl LocalFSProvider {
 /// `export_all` nunca a lista. Nome fixo: a trava do comando garante um restore por vez NESTE
 /// processo; duas instâncias do app (não há plugin de instância única) não são protegidas, e a
 /// segunda apagaria o preparo da primeira (limite escrito no PENDING).
-const STAGING_DIR: &str = ".anchor-restore";
+const STAGING_DIR: &str = "asset_attachments/.anchor-restore";
 
 /// `rename`, e, quando o destino está em outro volume (uma pasta de anexos que é link ou
 /// montagem para outro disco), copia: o `write` de antes funcionava nesse layout. A origem
