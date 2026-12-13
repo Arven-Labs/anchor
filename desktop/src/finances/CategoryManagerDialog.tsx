@@ -288,7 +288,6 @@ function CategoryManagerDialog({
                         onInput={(e) => setEditLimiteInvalido(e.currentTarget.validity.badInput)}
                         onChange={(e) => {
                           // O erro do editar some ao mexer no limite.
-                          clearMutationErrors();
                           setEditLimiteMensal(e.currentTarget.value);
                         }}
                       />
