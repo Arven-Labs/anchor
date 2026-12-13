@@ -72,7 +72,7 @@ fn is_name_invalid_on_windows(component: &str) -> bool {
     let stem = stem.to_ascii_uppercase();
     // `COM¹`, `COM²` e `COM³` (superscritos) também são reservados, pela doc da Microsoft.
     let numbered_device = (stem.starts_with("COM") || stem.starts_with("LPT"))
-        && stem.chars().count() == 4
+        && stem.chars().count() >= 4
         && stem
             .chars()
             .last()
