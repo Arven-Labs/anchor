@@ -151,9 +151,7 @@ impl StorageProvider for LocalFSProvider {
                 )));
             }
             // Cria as pastas finais já aqui: uma pasta que existe como arquivo falha agora.
-            if let Some(parent) = destination.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
+            let _ = &destination;
             let staging_path = staged.dir.join(&path);
             if let Some(parent) = staging_path.parent() {
                 std::fs::create_dir_all(parent)?;
