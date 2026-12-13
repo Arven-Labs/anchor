@@ -80,7 +80,9 @@ describe("Anchor — limite mensal de categoria, de ponta a ponta", () => {
     await browser.waitUntil(async () => !(await byId("category-edit-save").isEnabled()), {
       timeoutMsg: "o Salvar deveria ficar desabilitado com um texto que não é número",
     });
-    await byId("category-edit-save").click();
+    // Clique por JS: o do WebDriver num botão desabilitado pode lançar "not interactable", e o que se quer provar é
+    // que o clique não grava nada (o `click()` do DOM num `disabled` não dispara o `onClick`).
+    await browser.execute((el) => el.click(), await byId("category-edit-save"));
     await browser.pause(2000);
     if (limitOfLazer() !== "10.0") throw new Error(`o limite de Lazer deveria continuar 10.0, está ${limitOfLazer()}`);
   });
@@ -105,6 +107,55 @@ describe("Anchor — limite mensal de categoria, de ponta a ponta", () => {
     await byId("category-row-edit-Lazer").click();
     await browser.waitUntil(async () => await byId("category-edit-save").isEnabled(), {
       timeoutMsg: "uma edição nova não pode herdar o bloqueio da anterior",
+    });
+  });
+
+  it("fechar o diálogo com Escape no meio de uma edição inválida e reabrir começa com o Salvar habilitado", async () => {
+    await editLimit().then((field) => field.setValue("1e400"));
+    await browser.waitUntil(async () => !(await byId("category-edit-save").isEnabled()), {
+      timeoutMsg: "premissa: o Salvar deveria ficar desabilitado com um texto que não é número",
+    });
+    await browser.keys("Escape");
+    await browser.waitUntil(async () => !(await byId("category-name").isDisplayed()), {
+      timeoutMsg: "o diálogo deveria fechar com Escape",
+    });
+    await byId("category-manage").click();
+    await byId("category-row-edit-Lazer").waitForDisplayed({ timeout: 20_000 });
+    await byId("category-row-edit-Lazer").click();
+    await browser.waitUntil(async () => await byId("category-edit-save").isEnabled(), {
+      timeoutMsg: "uma edição aberta depois de fechar o diálogo não pode herdar o bloqueio",
+    });
+  });
+
+  it("limpar o campo de propósito continua removendo o limite (grava NULL)", async () => {
+    // Premissa: Lazer está com 30 (teste 5) e a edição está aberta.
+    await browser.waitUntil(async () => limitOfLazer() === "30.0", { timeoutMsg: "premissa: Lazer deveria ter 30" });
+    await (await editLimit()).click();
+    await browser.keys(["Control", "a"]);
+    await browser.keys("Backspace");
+    await browser.waitUntil(async () => (await (await editLimit()).getValue()) === "", {
+      timeoutMsg: "o campo de limite deveria ficar vazio",
+    });
+    await browser.waitUntil(async () => await byId("category-edit-save").isEnabled(), {
+      timeoutMsg: "o Salvar deveria ficar habilitado com o campo vazio (sem limite)",
+    });
+    await byId("category-edit-save").click();
+    await browser.waitUntil(async () => limitOfLazer() === "", { timeoutMsg: "Lazer deveria ficar sem limite (NULL)" });
+  });
+
+  it("texto inválido num campo que estava vazio também bloqueia o Salvar, e apagá-lo libera", async () => {
+    // Premissa: Lazer está sem limite (teste anterior). O navegador mantém `value` "" ao digitar `e`, então o
+    // `onChange` do React não dispara; só o evento `input` mostra o `badInput`.
+    await byId("category-row-edit-Lazer").click();
+    await (await editLimit()).click();
+    if ((await (await editLimit()).getValue()) !== "") throw new Error("premissa: o campo deveria abrir vazio");
+    await browser.keys("e");
+    await browser.waitUntil(async () => !(await byId("category-edit-save").isEnabled()), {
+      timeoutMsg: "o Salvar deveria ficar desabilitado com `e` num campo que estava vazio",
+    });
+    await browser.keys("Backspace");
+    await browser.waitUntil(async () => await byId("category-edit-save").isEnabled(), {
+      timeoutMsg: "o Salvar deveria voltar a habilitar ao apagar o texto inválido",
     });
   });
 });
