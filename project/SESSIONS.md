@@ -6736,3 +6736,11 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado**: anexar um arquivo de verdade no app (nenhum spec E2E anexa; `grep attachment desktop/e2e/specs` vazio); a fiação dos dois comandos (M8, M9); como o SO abre um arquivo sem extensão (anexo cuja extensão foi descartada); `cargo fmt`/clippy (o CI do anchor não roda).
 - **Em aberto (do dono)**: nada novo; o PR 1 (medição) é o próximo, e o PR 2 pede a sua aprovação da dependência.
 - **Para quem retoma**: a P44 do `PENDING.md` tem o passo 3 em andamento; a lista de limites do PR 3 está no plano aprovado e no ADR 0011.
+- **Atualização (Sessão 477)**: PR #827 mesclado (`5fdf90a`).
+
+### Sessão 477 — Fase 5, PR 1: medição de `VACUUM INTO` no CI
+- **Pedido**: seguir com o PR 1 do plano (medição sem dependência nova).
+- **Feito**: PR descartável #836 (`mut/medicao-vacuum-into`, fechado sem mesclar): um teste que termina em `panic!` com a tabela. Compilou de primeira; o job `rust / test` ficou vermelho só nele (1676 passaram, 1 falhou). Run `49179703902`, `085b50a`.
+- **Achado que muda o desenho**: o sqlx **não liga WAL** (`journal_mode=delete`); o ADR 0011 e comentários do código falavam de `-wal`/`-shm` como se existissem. `VACUUM INTO` funciona com o pool aberto e com escritor concorrente, exige destino inexistente e caminho por parâmetro. Detalhes e limites na seção "Medição" do ADR 0011.
+- **Não medido**: o que mais mora em `app_data_dir` no Tauri 2 (item (c') do plano); banco grande; banco com chaves estrangeiras sob escrita.
+- **Próximo (do dono)**: PR 2, só a dependência `arca-core` (`rev = c2f5032`, `default-features = false`). Pede a sua aprovação (§4) depois da skill `avaliar-dependencia` e de `cargo audit` na VM.
