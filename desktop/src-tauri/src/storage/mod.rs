@@ -68,7 +68,7 @@ fn is_name_invalid_on_windows(component: &str) -> bool {
         return true;
     }
     // O Win32 corta os espaços do fim do trecho antes da extensão (`CON .txt` abre `CON`).
-    let stem = component.split('.').next().unwrap_or_default().trim_end_matches(' ');
+    let stem = component.rsplit('.').next().unwrap_or_default().trim_end_matches(' ');
     let stem = stem.to_ascii_uppercase();
     // `COM¹`, `COM²` e `COM³` (superscritos) também são reservados, pela doc da Microsoft.
     let numbered_device = (stem.starts_with("COM") || stem.starts_with("LPT"))
