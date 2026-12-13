@@ -58,7 +58,7 @@ fn has_component_too_long(relative_path: &str, count_utf16: bool) -> bool {
 /// dispositivo (`CON`, `PRN`, `AUX`, `NUL`, `COM1` a `COM9`, `LPT1` a `LPT9`, sem diferenciar
 /// caixa). Medido no runner `windows-latest` (Sessão 470): só `NUL` virou dispositivo, `CON` e
 /// `COM1` gravaram como arquivo comum; a lista fica completa por cautela, porque o app nunca
-/// grava um nome reservado (o prefixo `{ts}_{hex8}_` o impede) e a lista só protege contra um
+/// grava um nome reservado (o nome `{ts}_{hex8}[.ext]` o impede; anexos antigos, `{ts}_{hex8}_{nome}`, também) e a lista só protege contra um
 /// backup forjado. Sem `cfg`: quem decide se vale é o chamador (P42).
 fn is_name_invalid_on_windows(component: &str) -> bool {
     if component.chars().any(|c| c < ' ' || "<>:\"|?*".contains(c)) {
@@ -157,11 +157,29 @@ pub(crate) fn delete_stored_file(
     provider.delete(relative_path)
 }
 
-/// Nome em disco de um anexo NOVO (esqueleto: ainda é o comportamento antigo, para os testes
-/// falharem por asserção; a implementação vem no commit seguinte).
-#[allow(dead_code)]
+/// Maior extensão (em caracteres) que o nome em disco de um anexo novo mantém.
+const MAX_STORED_EXTENSION: usize = 10;
+
+/// Nome em disco de um anexo NOVO: `{ts}_{hex8}` mais a extensão do original, só quando ela é
+/// ASCII alfanumérica de até 10 caracteres (em minúsculas). O nome original não entra: já está
+/// no banco (`original_file_name`), e um nome em disco só com `[0-9a-z_.]` não depende de NFC,
+/// de caractere proibido, de nome reservado do Windows nem do limite de 255 bytes, que o arca
+/// recusa (ADR 0011, item 5). A extensão fica para o SO abrir o arquivo com o programa certo.
+/// Também não há o que escapar da pasta: o nome não carrega separador.
 pub(crate) fn stored_file_name(original_file_name: &str, timestamp_ms: i64, random: u32) -> String {
-    format!("{timestamp_ms}_{random:08x}_{}", original_file_name.replace(['/', '\\'], "_"))
+    let extension = std::path::Path::new(original_file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| {
+            !e.is_empty()
+                && e.len() <= MAX_STORED_EXTENSION
+                && e.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+        .map(str::to_ascii_lowercase);
+    match extension {
+        Some(e) => format!("{timestamp_ms}_{random:08x}.{e}"),
+        None => format!("{timestamp_ms}_{random:08x}"),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
