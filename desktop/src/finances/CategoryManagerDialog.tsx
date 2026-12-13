@@ -214,7 +214,7 @@ function CategoryManagerDialog({
               placeholder="No limit"
               value={limiteMensal}
               onChange={(e) => {
-                // O erro do criar era sobre o limite que estava digitado.
+                // O erro do criar some ao mexer no limite.
                 clearMutationErrors();
                 setLimiteMensal(e.currentTarget.value);
               }}
@@ -283,10 +283,12 @@ function CategoryManagerDialog({
                         step="any"
                         placeholder="No limit"
                         value={editLimiteMensal}
+                        // `onChange` do React só dispara quando `value` muda, e um texto inválido deixa `value` em ""
+                        // (de "" para "e", ou de "1e400" para ""): só o evento `input` vê o `badInput` nesses casos.
+                        onInput={(e) => setEditLimiteInvalido(e.currentTarget.validity.badInput)}
                         onChange={(e) => {
-                          // O erro do editar era sobre o limite que estava digitado.
+                          // O erro do editar some ao mexer no limite.
                           clearMutationErrors();
-                          setEditLimiteInvalido(e.currentTarget.validity.badInput);
                           setEditLimiteMensal(e.currentTarget.value);
                         }}
                       />
