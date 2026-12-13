@@ -110,7 +110,7 @@ pub(crate) fn delete_stored_file(
     if validate_relative_path(relative_path).is_err() || !is_attachment_file_path(relative_path) {
         return Ok(());
     }
-    provider.delete(relative_path)
+    provider.delete(relative_path).or(Ok(()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
