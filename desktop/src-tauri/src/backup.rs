@@ -329,7 +329,8 @@ pub async fn import_snapshot(
     // com nome que ele não grava como está (`:`, `?`, ponto no fim...) também são ignorados e
     // contados (P42). O que o disco ainda pode recusar (disco cheio, colisão com o que já
     // existe, um limite de nome diferente do que a checagem supõe: eCryptfs aceita bem menos)
-    // é descoberto no preparo logo abaixo, também antes do banco.
+    // é descoberto no preparo logo abaixo, também antes do banco (menos o que só a publicação
+    // vê: com a pasta de anexos em outro volume, o disco cheio do destino aparece depois).
     let PreparedAttachments { files: attachments, skipped: attachments_skipped, skipped_names } =
         prepare_attachments(snapshot.attachments, cfg!(windows))?;
 
@@ -1135,7 +1136,9 @@ mod tests {
         // O texto que a pessoa vê (`to_string`, o `message` do JSON), sem prefixo de "invalid
         // input", e o código próprio.
         match &result {
-            Err(err @ AppError::RestoreIncomplete(_)) if err.to_string() == expected => {}
+            Err(err @ AppError::RestoreIncomplete(_))
+                if err.to_string() == expected
+                    && serde_json::to_value(err).unwrap()["code"] == "RESTORE_INCOMPLETE" => {}
             other => errors.push(format!("unexpected result: {other:?}")),
         }
         if (restored, kept) != (1, 0) {
@@ -1154,7 +1157,9 @@ mod tests {
         let second = RestoreGuard::acquire(&lock);
         let refused = matches!(
             &second,
-            Err(err @ AppError::RestoreBusy) if err.to_string() == "a restore is already in progress"
+            Err(err @ AppError::RestoreBusy)
+                if err.to_string() == "a restore is already in progress"
+                    && serde_json::to_value(err).unwrap()["code"] == "RESTORE_BUSY"
         );
         drop(second);
         let still_locked = RestoreGuard::acquire(&lock).is_err();

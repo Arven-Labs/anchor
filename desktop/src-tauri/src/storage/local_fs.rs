@@ -33,14 +33,15 @@ impl LocalFSProvider {
 const STAGING_DIR: &str = ".anchor-restore";
 
 /// `rename`, e, quando o destino está em outro volume (uma pasta de anexos que é link ou
-/// montagem para outro disco), copia e apaga a origem: o `write` de antes funcionava nesse
-/// layout. A cópia sobrescreve o destino, como o `rename`. O ramo de outro volume não é
-/// exercido pelo CI (um volume só).
+/// montagem para outro disco), copia: o `write` de antes funcionava nesse layout. A origem
+/// não é apagada aqui, o `Drop` do `StagedImport` apaga a pasta de preparo inteira. Limites do
+/// ramo de outro volume, que o CI não exerce (um volume só): a cópia trunca o destino e deixa
+/// um arquivo parcial se falhar no meio (o `rename` é atômico), e escreve através de um link
+/// simbólico no destino (o `rename` o substitui).
 fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::rename(from, to) {
         Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
-            std::fs::copy(from, to)?;
-            std::fs::remove_file(from)
+            std::fs::copy(from, to).map(|_| ())
         }
         other => other,
     }
@@ -385,6 +386,23 @@ mod tests {
         let (provider, dir) = temp_provider();
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(".anchor-restore"), b"junk").unwrap();
+
+        let staged = provider
+            .stage_import(vec![("asset_attachments/1/a.pdf".to_owned(), b"a".to_vec())]);
+
+        let in_staging = std::fs::read(dir.join(".anchor-restore/asset_attachments/1/a.pdf")).ok();
+        drop(staged);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(in_staging.as_deref(), Some(b"a".as_slice()));
+    }
+
+    // A sobra realista é uma PASTA (o processo morreu entre o commit e a publicação), e ela tem
+    // uma PASTA no caminho que o backup novo prepara: sem a limpeza, o `write` do preparo
+    // falha; e o braço de pasta do `remove_leftover` não pode virar `remove_file`.
+    #[test]
+    fn stage_import_removes_a_leftover_folder_that_is_in_the_way() {
+        let (provider, dir) = temp_provider();
+        std::fs::create_dir_all(dir.join(".anchor-restore/asset_attachments/1/a.pdf")).unwrap();
 
         let staged = provider
             .stage_import(vec![("asset_attachments/1/a.pdf".to_owned(), b"a".to_vec())]);
