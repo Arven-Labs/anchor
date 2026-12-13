@@ -36,7 +36,7 @@ const MAX_COMPONENT_UNITS: usize = 255;
 /// `local_path` e `export_all` não: um anexo já gravado com um nome longo para o Windows e
 /// legítimo ali não pode deixar de abrir nem travar o export (P40).
 pub(crate) fn has_component_too_long_for_this_platform(relative_path: &str) -> bool {
-    std::path::Path::new(relative_path).components().any(|component| {
+    std::path::Path::new(relative_path).components().next_back().into_iter().any(|component| {
         let name = component.as_os_str().to_string_lossy();
         let units = if cfg!(windows) { name.encode_utf16().count() } else { name.len() };
         units > MAX_COMPONENT_UNITS
