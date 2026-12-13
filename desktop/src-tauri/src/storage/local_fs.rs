@@ -52,7 +52,7 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
 /// segue links).
 fn remove_leftover(dir: &Path) -> Result<(), AppError> {
     match std::fs::symlink_metadata(dir) {
-        Ok(meta) if meta.is_dir() => Ok(std::fs::remove_dir_all(dir)?),
+        Ok(meta) if meta.is_dir() => Ok(std::fs::remove_file(dir)?),
         Ok(_) => Ok(std::fs::remove_file(dir)?),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(err.into()),
