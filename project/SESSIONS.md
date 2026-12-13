@@ -6663,3 +6663,9 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Sem rodada vermelha**: os testes escritos depois da correção (`== 3`, nome longo, `delete_stored_file` pelo caminho, `asset_attachments2`, id longo): só as mutações os provam.
 - **Não verificado**: o ramo do Windows (`encode_utf16`) não roda no CI (só Ubuntu); o limite de nome do macOS; links simbólicos dentro da base; o texto novo da tela; o app com um backup real; eCryptfs e colisão com o que já existe no disco (falham depois do `commit`).
 - **Em aberto**: P41 (o `anchor.db` no backup de release, medido só no provider); P42 (nomes especiais do Windows); atomicidade banco e anexos do restore; M14 de `db::migrate`.
+
+### Sessão 469 — P41 fechado por leitura (só registro)
+- **Pedido**: o dono apontou o P41; recomendei fechar sem medir um build de release e ele aprovou ("sim"). Só registro: nenhum código mudou.
+- **Lido**: `db.rs:35-45` (banco em `app_data_dir()/anchor.db` em release), `storage/mod.rs:181-184` (a mesma pasta é a base dos anexos) e o `local_fs.rs` de antes do P40 (`export_all` = `list("")` + `read`; `import_all` = `fs::write`). Conclusão: todo backup de release levava `anchor.db` e `-wal`, e o restore regravava o banco aberto. Mitigado pelo P40 (#759).
+- **Não medido**: build de release, o que mais mora em `app_data_dir`, tamanho dos backups antigos, o estado de quem já restaurou um. Nenhum decide algo agora.
+- **Em aberto**: P42 (nomes especiais do Windows); atomicidade banco e anexos do restore; M14 de `db::migrate`.
