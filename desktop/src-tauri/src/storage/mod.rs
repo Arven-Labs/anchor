@@ -58,7 +58,7 @@ fn has_component_too_long(relative_path: &str, count_utf16: bool) -> bool {
 /// dispositivo (`CON`, `PRN`, `AUX`, `NUL`, `COM1` a `COM9`, `LPT1` a `LPT9`, sem diferenciar
 /// caixa). Medido no runner `windows-latest` (Sessão 470): só `NUL` virou dispositivo, `CON` e
 /// `COM1` gravaram como arquivo comum; a lista fica completa por cautela, porque o app nunca
-/// grava um nome reservado (o prefixo `{ts}_{hex8}_` o impede) e a lista só protege contra um
+/// grava um nome reservado (o nome `{ts}_{hex8}[.ext]` o impede; anexos antigos, `{ts}_{hex8}_{nome}`, também) e a lista só protege contra um
 /// backup forjado. Sem `cfg`: quem decide se vale é o chamador (P42).
 fn is_name_invalid_on_windows(component: &str) -> bool {
     if component.chars().any(|c| c < ' ' || "<>:\"|?*".contains(c)) {
@@ -155,6 +155,31 @@ pub(crate) fn delete_stored_file(
         return Ok(());
     }
     provider.delete(relative_path)
+}
+
+/// Maior extensão (em caracteres) que o nome em disco de um anexo novo mantém.
+const MAX_STORED_EXTENSION: usize = 10;
+
+/// Nome em disco de um anexo NOVO: `{ts}_{hex8}` mais a extensão do original, só quando ela é
+/// ASCII alfanumérica de até 10 caracteres (em minúsculas). O nome original não entra: já está
+/// no banco (`original_file_name`), e um nome em disco só com `[0-9a-z_.]` não depende de NFC,
+/// de caractere proibido, de nome reservado do Windows nem do limite de 255 bytes, que o arca
+/// recusa (ADR 0011, item 5). A extensão fica para o SO abrir o arquivo com o programa certo.
+/// Também não há o que escapar da pasta: o nome não carrega separador.
+pub(crate) fn stored_file_name(original_file_name: &str, timestamp_ms: i64, random: u32) -> String {
+    let extension = std::path::Path::new(original_file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| {
+            !e.is_empty()
+                && e.len() <= MAX_STORED_EXTENSION
+                && e.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+        .map(str::to_ascii_lowercase);
+    match extension {
+        Some(e) => format!("{timestamp_ms}_{random:08x}.{e}"),
+        None => format!("{timestamp_ms}_{random:08x}"),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -275,6 +300,81 @@ pub async fn resolve_active_provider(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TS: i64 = 1_700_000_000_000;
+
+    // O nome em disco de um anexo novo não carrega o nome original (que já está no banco, em
+    // `original_file_name`): `{ts}_{hex8}` mais a extensão do original, só quando ela é ASCII
+    // alfanumérica de até 10 caracteres, em minúsculas (ADR 0011, item 5: o arca recusa nome fora
+    // de NFC, com `: ? * " < > |`, caractere de formato ou acima de 255 bytes).
+    #[test]
+    fn stored_name_is_timestamp_hex_and_the_lowercased_extension() {
+        assert_eq!(stored_file_name("relatorio.pdf", TS, 0xabc), "1700000000000_00000abc.pdf");
+        assert_eq!(stored_file_name("ESCRITURA.PDF", TS, 0xabc), "1700000000000_00000abc.pdf");
+        assert_eq!(stored_file_name("a.tar.gz", TS, 1), "1700000000000_00000001.gz");
+    }
+
+    #[test]
+    fn stored_name_has_no_extension_when_the_original_has_none_or_a_bad_one() {
+        let sem_extensao = "1700000000000_00000abc";
+        let casos = [
+            "LEIAME",
+            ".pdf",
+            "x.",
+            "..",
+            "foto.ção",
+            "x.p\\df",
+            "x.abcdefghijk",
+            "x.pd f",
+        ];
+        let errados: Vec<String> = casos
+            .iter()
+            .filter(|c| stored_file_name(c, TS, 0xabc) != sem_extensao)
+            .map(|c| format!("{c:?} -> {:?}", stored_file_name(c, TS, 0xabc)))
+            .collect();
+        assert!(errados.is_empty(), "{errados:#?}");
+        // limite exato: 10 caracteres entram, 11 não
+        assert_eq!(stored_file_name("x.abcdefghij", TS, 0xabc), "1700000000000_00000abc.abcdefghij");
+    }
+
+    #[test]
+    fn stored_name_never_carries_the_original_name_whatever_it_is() {
+        let enorme = format!("{}.pdf", "ã".repeat(300));
+        let nfd = "acao\u{0303}.pdf".to_string(); // `o` + til combinante: não está em NFC
+        let casos = [
+            "a:b?c*d\"e<f>g|h.pdf".to_string(),
+            "doc\u{202e}fdp.exe".to_string(),
+            "../../etc/passwd".to_string(),
+            r"a\b\c.pdf".to_string(),
+            "NUL.txt".to_string(),
+            "com1.pdf".to_string(),
+            enorme,
+            nfd,
+        ];
+        let errados: Vec<String> = casos
+            .iter()
+            .filter_map(|c| {
+                let nome = stored_file_name(c, TS, 0xabc);
+                let so_ascii_seguro = nome
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '.');
+                let caminho = format!("asset_attachments/1/{nome}");
+                let aceito = so_ascii_seguro
+                    && validate_attachment_path(&caminho).is_ok()
+                    && !has_component_invalid_on_windows(&caminho)
+                    && !has_component_too_long_for_this_platform(&caminho)
+                    && nome.starts_with("1700000000000_00000abc");
+                (!aceito).then(|| format!("{c:?} -> {nome:?}"))
+            })
+            .collect();
+        assert!(errados.is_empty(), "{errados:#?}");
+    }
+
+    #[test]
+    fn two_attachments_with_the_same_original_name_get_different_stored_names() {
+        assert_ne!(stored_file_name("a.pdf", TS, 1), stored_file_name("a.pdf", TS, 2));
+        assert_ne!(stored_file_name("a.pdf", TS, 1), stored_file_name("a.pdf", TS + 1, 1));
+    }
 
     #[test]
     fn parse_accepts_all_known_providers() {

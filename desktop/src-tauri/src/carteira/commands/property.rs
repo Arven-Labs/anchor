@@ -19,10 +19,6 @@ use crate::error::AppError;
 // reajuste automático por % (rascunho da Sessão 30) ainda não foi decidido,
 // ver PHASE.md item 8.
 
-fn sanitize_file_name(name: &str) -> String {
-    name.replace(['/', '\\'], "_")
-}
-
 fn guess_content_type(file_name: &str) -> Option<&'static str> {
     let extension = Path::new(file_name)
         .extension()?
@@ -131,11 +127,10 @@ pub async fn add_asset_attachment(
     let content = std::fs::read(&request.source_path)?;
     let file_size_bytes = content.len() as i64;
 
-    let stored_name = format!(
-        "{}_{:08x}_{}",
+    let stored_name = crate::storage::stored_file_name(
+        &original_file_name,
         chrono::Utc::now().timestamp_millis(),
         OsRng.next_u32(),
-        sanitize_file_name(&original_file_name)
     );
     let stored_relative_path = format!("asset_attachments/{}/{}", request.asset_id, stored_name);
     provider.write(&stored_relative_path, &content)?;
@@ -219,12 +214,6 @@ pub async fn read_asset_attachment_spreadsheet(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sanitize_file_name_strips_path_separators() {
-        assert_eq!(sanitize_file_name("../../etc/passwd"), ".._.._etc_passwd");
-        assert_eq!(sanitize_file_name(r"a\b\c.pdf"), "a_b_c.pdf");
-    }
 
     #[test]
     fn guess_content_type_matches_known_extensions() {
