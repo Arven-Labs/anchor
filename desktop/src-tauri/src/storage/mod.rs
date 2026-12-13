@@ -84,7 +84,8 @@ fn is_name_invalid_on_windows(component: &str) -> bool {
 pub(crate) fn has_component_invalid_on_windows(relative_path: &str) -> bool {
     std::path::Path::new(relative_path)
         .components()
-        .any(|component| is_name_invalid_on_windows(&component.as_os_str().to_string_lossy()))
+        .next_back()
+        .is_some_and(|component| is_name_invalid_on_windows(&component.as_os_str().to_string_lossy()))
 }
 
 /// Um caminho relativo de anexo só pode descer a partir da base: não vazio, só componentes
