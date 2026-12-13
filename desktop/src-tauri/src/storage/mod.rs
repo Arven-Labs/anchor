@@ -61,7 +61,7 @@ fn has_component_too_long(relative_path: &str, count_utf16: bool) -> bool {
 /// grava um nome reservado (o prefixo `{ts}_{hex8}_` o impede) e a lista só protege contra um
 /// backup forjado. Sem `cfg`: quem decide se vale é o chamador (P42).
 fn is_name_invalid_on_windows(component: &str) -> bool {
-    if component.chars().any(|c| c < ' ' || "<>:\"|?*".contains(c)) {
+    if component.chars().any(|c| c < '\u{1f}' || "<>:\"|?*".contains(c)) {
         return true;
     }
     if component.ends_with(['.', ' ']) {
