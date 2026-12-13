@@ -134,7 +134,9 @@ impl StorageProvider for LocalFSProvider {
 
     fn stage_import(&self, files: Vec<(String, Vec<u8>)>) -> Result<StagedImport, AppError> {
         let dir = self.base_dir.join(STAGING_DIR);
-        remove_leftover(&dir)?;
+        if dir.as_os_str().is_empty() {
+            remove_leftover(&dir)?;
+        }
 
         // Criado antes do primeiro arquivo: qualquer `?` abaixo devolve o `StagedImport` ao
         // `Drop`, que apaga o preparo, e o banco nem foi tocado.
