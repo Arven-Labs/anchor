@@ -21,9 +21,15 @@ async function errorIsGone(testid, message) {
 async function typeLimit(field, value) {
   await field.setValue(value);
   // O campo é controlado pelo React: confere o que ficou digitado antes de seguir.
-  await browser.waitUntil(async () => (await field.getValue()) === value, {
-    timeoutMsg: `o campo de limite deveria ficar com ${value}`,
-  });
+  let seen;
+  try {
+    await browser.waitUntil(async () => (seen = await field.getValue()) === value, { timeout: 5000 });
+  } catch {
+    const state = await browser.execute((el) => [el.value, el.validity.badInput], field);
+    throw new Error(
+      `o campo de limite deveria ficar com ${value}; getValue=${JSON.stringify(seen)} value/badInput=${JSON.stringify(state)}`,
+    );
+  }
 }
 
 describe("Anchor — limite mensal de categoria, de ponta a ponta", () => {
