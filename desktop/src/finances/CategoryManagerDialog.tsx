@@ -62,6 +62,9 @@ function CategoryManagerDialog({
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editNome, setEditNome] = useState("");
   const [editLimiteMensal, setEditLimiteMensal] = useState("");
+  // O navegador devolve "" para um texto que não é número (`1e400`, `1e`): sem esta marca o Salvar leria "" como
+  // "sem limite" e apagaria o limite que a categoria já tinha.
+  const [editLimiteInvalido, setEditLimiteInvalido] = useState(false);
 
   const queryClient = useQueryClient();
 
@@ -155,6 +158,7 @@ function CategoryManagerDialog({
     setEditingId(category.id);
     setEditNome(category.nome);
     setEditLimiteMensal(category.limite_mensal !== null ? String(category.limite_mensal) : "");
+    setEditLimiteInvalido(false);
   }
 
   function handleSaveEdit() {
@@ -209,7 +213,11 @@ function CategoryManagerDialog({
               step="any"
               placeholder="No limit"
               value={limiteMensal}
-              onChange={(e) => setLimiteMensal(e.currentTarget.value)}
+              onChange={(e) => {
+                // O erro do criar some ao mexer no limite.
+                clearMutationErrors();
+                setLimiteMensal(e.currentTarget.value);
+              }}
             />
           </Field>
           <Button
@@ -275,7 +283,14 @@ function CategoryManagerDialog({
                         step="any"
                         placeholder="No limit"
                         value={editLimiteMensal}
-                        onChange={(e) => setEditLimiteMensal(e.currentTarget.value)}
+                        // `onChange` do React só dispara quando `value` muda, e um texto inválido deixa `value` em ""
+                        // (de "" para "e", ou de "1e400" para ""): só o evento `input` vê o `badInput` nesses casos.
+                        onInput={(e) => setEditLimiteInvalido(e.currentTarget.validity.badInput)}
+                        onChange={(e) => {
+                          // O erro do editar some ao mexer no limite.
+                          clearMutationErrors();
+                          setEditLimiteMensal(e.currentTarget.value);
+                        }}
                       />
                     </TableCell>
                     <TableCell>{category.spent_this_month.toFixed(2)}</TableCell>
@@ -284,7 +299,7 @@ function CategoryManagerDialog({
                         size="sm"
                         data-testid="category-edit-save"
                         onClick={handleSaveEdit}
-                        disabled={updateMutation.isPending}
+                        disabled={updateMutation.isPending || editLimiteInvalido}
                       >
                         Save
                       </Button>
