@@ -14,6 +14,14 @@ pub enum AppError {
     CollectorBusy,
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    /// Uma restauração de backup já está rodando neste processo.
+    #[error("a restore is already in progress")]
+    RestoreBusy,
+    /// O backup foi restaurado no banco, mas alguns anexos não entraram no lugar. A mensagem já
+    /// vem pronta para a tela (o que aconteceu e o que fazer); sem prefixo, porque a entrada
+    /// era válida.
+    #[error("{0}")]
+    RestoreIncomplete(String),
     #[error("database error: {0}")]
     Database(#[from] sea_orm::DbErr),
     #[error("keyring error: {0}")]
@@ -70,6 +78,8 @@ impl AppError {
             AppError::NotFound(_) => "NOT_FOUND",
             AppError::CollectorBusy => "COLLECTOR_BUSY",
             AppError::InvalidInput(_) => "INVALID_INPUT",
+            AppError::RestoreBusy => "RESTORE_BUSY",
+            AppError::RestoreIncomplete(_) => "RESTORE_INCOMPLETE",
             AppError::Database(_) => "DATABASE_ERROR",
             AppError::Keyring(_) => "KEYRING_ERROR",
             AppError::Http(_) => "HTTP_ERROR",

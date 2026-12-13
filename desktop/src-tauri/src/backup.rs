@@ -237,7 +237,7 @@ pub struct RestoreGuard<'a>(&'a std::sync::atomic::AtomicBool);
 impl<'a> RestoreGuard<'a> {
     pub fn acquire(lock: &'a std::sync::atomic::AtomicBool) -> Result<Self, AppError> {
         if lock.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            return Err(AppError::InvalidInput("a restore is already in progress".to_owned()));
+            return Err(AppError::RestoreBusy);
         }
         Ok(RestoreGuard(lock))
     }
@@ -401,14 +401,17 @@ pub async fn import_snapshot(
 
     txn.commit().await?;
 
-    // O banco já foi trocado: o que sobra é o `rename` falhar (raro: o preparo já provou que o
-    // disco aceita os arquivos). O erro diz isso, porque repetir o restore com o mesmo arquivo
-    // conserta (os anexos que entraram são sobrescritos com o mesmo conteúdo).
+    // O banco já foi trocado: o que sobra é a publicação falhar. O preparo provou só que a
+    // pasta de preparo aceita os arquivos, não que cada pasta de destino aceita (permissão da
+    // pasta, arquivo aberto em outro programa no Windows, outra instância do app, pasta de
+    // anexo apagada no meio). O erro diz que o banco foi restaurado, e repetir o restore com
+    // o mesmo arquivo conserta quando a causa some (os anexos que entraram são sobrescritos
+    // com o mesmo conteúdo).
     provider.publish_import(staged).map_err(|err| {
-        AppError::InvalidInput(format!(
+        AppError::RestoreIncomplete(format!(
             "the database was restored, but {} attachment(s) could not be moved into place \
-             (first error: {}); fix the cause (free disk space, permissions) and restore the \
-             same backup again",
+             (first error: {}); fix what the error says (for example an attachment open in \
+             another program, or folder permissions) and restore the same backup again",
             err.failed, err.first
         ))
     })?;
@@ -992,6 +995,9 @@ mod tests {
 
         let rows = count(&db, "SELECT COUNT(*) FROM t").await;
         let first = provider.read("asset_attachments/1/a.pdf").ok();
+        // O 1º anexo já tinha sido preparado quando o 2º foi recusado: a pasta de preparo só
+        // some se o `StagedImport` já existia nesse momento (e não só depois do laço).
+        let staging_left = dir.join(".anchor-restore").exists();
         std::fs::remove_dir_all(&dir).ok();
         let mut errors = Vec::new();
         if result.is_ok() {
@@ -1002,6 +1008,9 @@ mod tests {
         }
         if first.as_deref() != Some(b"old".as_slice()) {
             errors.push(format!("the first attachment was overwritten: {first:?}"));
+        }
+        if staging_left {
+            errors.push("the staging folder was left behind".to_owned());
         }
         assert!(errors.is_empty(), "{errors:#?}");
     }
@@ -1064,8 +1073,11 @@ mod tests {
         let staging_left = dir.join(".anchor-restore").exists();
         std::fs::remove_dir_all(&dir).ok();
         let mut errors = Vec::new();
-        if result.is_ok() {
-            errors.push("the commit should have failed on the dangling foreign key".to_owned());
+        // O erro é o da FK no commit, não uma recusa de antes: só assim o teste prova que a
+        // publicação não aconteceu ANTES do commit.
+        match &result {
+            Err(err) if err.to_string().contains("FOREIGN KEY") => {}
+            other => errors.push(format!("expected the foreign key error at commit: {other:?}")),
         }
         if published {
             errors.push("an attachment was published although the commit failed".to_owned());
@@ -1077,19 +1089,26 @@ mod tests {
     }
 
     // Sobra de um processo que morreu entre o commit e a publicação: o próximo restore a apaga.
+    // A sobra é um ARQUIVO no lugar da pasta de preparo: sem a limpeza, o preparo falha ao criar
+    // a pasta, então o restore só dá certo se `remove_leftover` rodou. (Com uma pasta de sobra,
+    // o `Drop` do fim a apagaria de qualquer jeito e o teste não provaria a limpeza.)
     #[tokio::test]
-    async fn a_restore_removes_a_staging_folder_left_by_a_dead_process() {
+    async fn a_restore_removes_a_staging_leftover_that_is_in_the_way() {
         let db = db_with_one_row_in_t().await;
         let (provider, dir) = temp_provider();
-        std::fs::create_dir_all(dir.join(".anchor-restore/asset_attachments/9")).unwrap();
-        std::fs::write(dir.join(".anchor-restore/asset_attachments/9/junk.pdf"), b"junk").unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".anchor-restore"), b"junk").unwrap();
+        let snapshot =
+            snapshot_replacing_t(vec![attachment_entry("asset_attachments/1/a.pdf")]);
 
-        let result = import_snapshot(&db, &provider, snapshot_replacing_t(vec![])).await;
+        let result = import_snapshot(&db, &provider, snapshot).await;
 
-        let junk_left = dir.join(".anchor-restore/asset_attachments/9/junk.pdf").exists();
+        let published = provider.read("asset_attachments/1/a.pdf").ok();
+        let leftover = dir.join(".anchor-restore").exists();
         std::fs::remove_dir_all(&dir).ok();
         assert!(result.is_ok(), "{result:?}");
-        assert!(!junk_left, "the leftover staging folder was not removed");
+        assert_eq!(published.as_deref(), Some(b"conteudo".as_slice()));
+        assert!(!leftover, "the leftover was not removed");
     }
 
     // O `rename` falhou depois do commit: o banco FOI restaurado, e o erro diz isso, quantos
@@ -1109,11 +1128,14 @@ mod tests {
         let kept = count(&db, "SELECT COUNT(*) FROM t WHERE name = 'keep'").await;
         std::fs::remove_dir_all(&dir).ok();
         let expected = "the database was restored, but 2 attachment(s) could not be moved into \
-                        place (first error: boom); fix the cause (free disk space, permissions) \
-                        and restore the same backup again";
+                        place (first error: boom); fix what the error says (for example an \
+                        attachment open in another program, or folder permissions) and restore \
+                        the same backup again";
         let mut errors = Vec::new();
+        // O texto que a pessoa vê (`to_string`, o `message` do JSON), sem prefixo de "invalid
+        // input", e o código próprio.
         match &result {
-            Err(AppError::InvalidInput(message)) if message == expected => {}
+            Err(err @ AppError::RestoreIncomplete(_)) if err.to_string() == expected => {}
             other => errors.push(format!("unexpected result: {other:?}")),
         }
         if (restored, kept) != (1, 0) {
@@ -1132,7 +1154,7 @@ mod tests {
         let second = RestoreGuard::acquire(&lock);
         let refused = matches!(
             &second,
-            Err(AppError::InvalidInput(message)) if message == "a restore is already in progress"
+            Err(err @ AppError::RestoreBusy) if err.to_string() == "a restore is already in progress"
         );
         drop(second);
         let still_locked = RestoreGuard::acquire(&lock).is_err();

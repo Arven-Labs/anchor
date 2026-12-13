@@ -207,8 +207,10 @@ pub trait StorageProvider: Send + Sync {
     fn export_all(&self) -> Result<Vec<(String, Vec<u8>)>, AppError>;
 
     /// Primeira fase do restore: leva os anexos para um lugar de preparo, SEM tocar os arquivos
-    /// que já existem. Toda falha de gravação (disco cheio, nome, colisão) acontece aqui, antes
-    /// de o restore mexer no banco. (Esqueleto: ainda não prepara nada, só guarda os arquivos.)
+    /// que já existem. As falhas de gravação do preparo (disco cheio, nome acima do limite, um
+    /// destino que é pasta, uma pasta no lugar de outra) acontecem aqui, antes de o restore
+    /// mexer no banco. O que só a publicação descobre (permissão da pasta de destino, arquivo
+    /// aberto em outro programa) volta como `PublishError`, depois do `commit`.
     fn stage_import(&self, files: Vec<(String, Vec<u8>)>) -> Result<StagedImport, AppError>;
 
     /// Segunda fase, depois do `commit` do banco: coloca cada arquivo preparado no lugar,

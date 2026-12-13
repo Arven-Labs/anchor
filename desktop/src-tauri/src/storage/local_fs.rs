@@ -27,8 +27,24 @@ impl LocalFSProvider {
 }
 
 /// A pasta de preparo do restore: dentro da base, fora das pastas de anexo, então o
-/// `export_all` nunca a lista. Nome fixo: a trava do comando garante um restore por vez.
+/// `export_all` nunca a lista. Nome fixo: a trava do comando garante um restore por vez NESTE
+/// processo; duas instâncias do app (não há plugin de instância única) não são protegidas, e a
+/// segunda apagaria o preparo da primeira (limite escrito no PENDING).
 const STAGING_DIR: &str = ".anchor-restore";
+
+/// `rename`, e, quando o destino está em outro volume (uma pasta de anexos que é link ou
+/// montagem para outro disco), copia e apaga a origem: o `write` de antes funcionava nesse
+/// layout. A cópia sobrescreve o destino, como o `rename`. O ramo de outro volume não é
+/// exercido pelo CI (um volume só).
+fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::rename(from, to) {
+        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
+            std::fs::copy(from, to)?;
+            std::fs::remove_file(from)
+        }
+        other => other,
+    }
+}
 
 /// Apaga a sobra de um restore que morreu entre o `commit` e a publicação. Um link simbólico
 /// com esse nome é removido como link, sem seguir o destino (o `remove_dir_all` do `std` não
@@ -129,7 +145,8 @@ impl StorageProvider for LocalFSProvider {
             // `write` de antes falhava depois do `commit`.
             if std::fs::symlink_metadata(&destination).is_ok_and(|meta| meta.is_dir()) {
                 return Err(AppError::InvalidInput(format!(
-                    "cannot restore {path}: a folder with that name is in the way"
+                    "cannot restore {path}: a folder with that name is in the way (nothing \
+                     was restored)"
                 )));
             }
             // Cria as pastas finais já aqui: uma pasta que existe como arquivo falha agora.
@@ -156,7 +173,7 @@ impl StorageProvider for LocalFSProvider {
         for path in &staged.files {
             let moved = self
                 .resolve(path)
-                .and_then(|destination| Ok(std::fs::rename(staged.dir.join(path), destination)?));
+                .and_then(|destination| Ok(move_file(&staged.dir.join(path), &destination)?));
             if let Err(err) = moved {
                 failed += 1;
                 if first.is_empty() {
@@ -328,19 +345,78 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
     }
 
-    // Um destino que já é pasta é recusado no preparo, sem escrever nada.
+    // Um destino que já é pasta é recusado no preparo. O 1º arquivo é aceito e fica preparado
+    // antes da recusa do 2º: a pasta de preparo só some se o `StagedImport` já existia (e não
+    // foi montado só depois do laço), e o texto diz que nada foi restaurado.
     #[test]
     fn stage_import_refuses_a_destination_that_is_a_folder_and_leaves_no_staging_folder() {
         let (provider, dir) = temp_provider();
-        std::fs::create_dir_all(dir.join("asset_attachments/1/a.pdf")).unwrap();
+        std::fs::create_dir_all(dir.join("asset_attachments/2/b.pdf")).unwrap();
 
-        let result = provider
-            .stage_import(vec![("asset_attachments/1/a.pdf".to_owned(), b"x".to_vec())]);
+        let result = provider.stage_import(vec![
+            ("asset_attachments/1/a.pdf".to_owned(), b"a".to_vec()),
+            ("asset_attachments/2/b.pdf".to_owned(), b"b".to_vec()),
+        ]);
 
         let staging_left = dir.join(".anchor-restore").exists();
+        let still_a_folder = dir.join("asset_attachments/2/b.pdf").is_dir();
         std::fs::remove_dir_all(&dir).ok();
-        assert!(result.is_err(), "a folder at the destination was accepted");
-        assert!(!staging_left, "the staging folder was left behind after the refusal");
+        let mut errors = Vec::new();
+        match &result {
+            Err(AppError::InvalidInput(message))
+                if message.contains("asset_attachments/2/b.pdf")
+                    && message.contains("nothing was restored") => {}
+            Err(other) => errors.push(format!("unexpected error: {other:?}")),
+            Ok(_) => errors.push("a folder at the destination was accepted".to_owned()),
+        }
+        if staging_left {
+            errors.push("the staging folder was left behind after the refusal".to_owned());
+        }
+        if !still_a_folder {
+            errors.push("the folder at the destination is gone".to_owned());
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // Uma sobra que atrapalha o preparo (um ARQUIVO com o nome da pasta de preparo): só a
+    // limpeza da sobra deixa o preparo funcionar.
+    #[test]
+    fn stage_import_removes_a_leftover_that_is_in_the_way() {
+        let (provider, dir) = temp_provider();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".anchor-restore"), b"junk").unwrap();
+
+        let staged = provider
+            .stage_import(vec![("asset_attachments/1/a.pdf".to_owned(), b"a".to_vec())]);
+
+        let in_staging = std::fs::read(dir.join(".anchor-restore/asset_attachments/1/a.pdf")).ok();
+        drop(staged);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(in_staging.as_deref(), Some(b"a".as_slice()));
+    }
+
+    // `first` cita o caminho do PRIMEIRO arquivo que falhou (não o último).
+    #[test]
+    fn publish_import_reports_the_first_failure_with_its_path() {
+        let (provider, dir) = temp_provider();
+        let staged = provider
+            .stage_import(vec![
+                ("asset_attachments/1/a.pdf".to_owned(), b"a".to_vec()),
+                ("asset_attachments/2/b.pdf".to_owned(), b"b".to_vec()),
+            ])
+            .unwrap();
+        std::fs::create_dir_all(dir.join("asset_attachments/1/a.pdf/inside")).unwrap();
+        std::fs::create_dir_all(dir.join("asset_attachments/2/b.pdf/inside")).unwrap();
+
+        let result = provider.publish_import(staged);
+
+        std::fs::remove_dir_all(&dir).ok();
+        match result {
+            Err(PublishError { failed: 2, first }) => {
+                assert!(first.starts_with("asset_attachments/1/a.pdf: "), "{first}");
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
     }
 
     #[test]
