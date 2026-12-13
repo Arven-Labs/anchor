@@ -72,7 +72,7 @@ fn in_attachment_folders(relative_path: &str) -> bool {
     matches!(
         std::path::Path::new(relative_path).components().next(),
         Some(std::path::Component::Normal(first))
-            if ATTACHMENT_FOLDERS.iter().any(|folder| first == *folder)
+            if ATTACHMENT_FOLDERS.iter().any(|folder| first.to_string_lossy().starts_with(folder))
     )
 }
 
