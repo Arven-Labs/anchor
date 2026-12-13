@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::error::AppError;
-use crate::storage::{is_attachment_file_path, validate_relative_path, StorageProvider};
+use crate::storage::{
+    has_component_too_long_for_this_platform, is_attachment_file_path, validate_relative_path,
+    StorageProvider,
+};
 
 pub const FORMAT_VERSION: u32 = 1;
 
@@ -259,6 +262,12 @@ pub async fn import_snapshot(
         if !is_attachment_file_path(&path) {
             attachments_skipped += 1;
             continue;
+        }
+        if has_component_too_long_for_this_platform(&path) {
+            return Err(AppError::InvalidInput(
+                "an attachment name is too long for this system, so the file cannot be restored here"
+                    .to_owned(),
+            ));
         }
         let bytes = B64
             .decode(&b64)

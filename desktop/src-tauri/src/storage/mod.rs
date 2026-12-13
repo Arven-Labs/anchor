@@ -24,25 +24,39 @@ pub use local_fs::LocalFSProvider;
 /// `local_path`, `export_all`) (P40).
 pub(crate) const ATTACHMENT_FOLDERS: [&str; 2] = ["asset_attachments", "thesis_attachments"];
 
-/// Maior nome de arquivo que os sistemas de arquivos comuns aceitam (255 bytes).
-const MAX_COMPONENT_BYTES: usize = 255;
+/// Maior nome de arquivo (um componente) que o sistema de arquivos aceita: 255 bytes no Linux,
+/// 255 unidades UTF-16 no Windows. Medido na unidade da plataforma, porque um nome acentuado ou
+/// CJK passa de 255 bytes UTF-8 e ainda cabe no NTFS.
+const MAX_COMPONENT_UNITS: usize = 255;
+
+/// Algum componente do caminho passa do limite de nome desta plataforma? Só o restore usa
+/// (para recusar antes do `commit` o que o disco recusaria depois); `read`, `delete`,
+/// `local_path` e `export_all` não: um anexo já gravado com um nome longo para o Windows e
+/// legítimo ali não pode deixar de abrir nem travar o export (P40).
+pub(crate) fn has_component_too_long_for_this_platform(relative_path: &str) -> bool {
+    std::path::Path::new(relative_path).components().any(|component| {
+        let name = component.as_os_str().to_string_lossy();
+        let units = if cfg!(windows) { name.encode_utf16().count() } else { name.len() };
+        units > MAX_COMPONENT_UNITS
+    })
+}
 
 /// Um caminho relativo de anexo só pode descer a partir da base: não vazio, só componentes
-/// normais (`asset_attachments/5/a.pdf`) de até 255 bytes, sem NUL nem `\` (que no Linux é nome
-/// de arquivo, mas vira separador no Windows) e sem barra no fim, `//` ou `/./` (o `Path` os
-/// normaliza e o arquivo acabaria sendo outro). `..`, `.`, raiz (`/x`) e prefixo de drive
-/// (`C:\x`) são recusados, porque `base.join("/x")` descarta a base e `base.join("../x")` sai
-/// dela. O texto vem de um arquivo de backup ou de uma linha restaurada, ou seja, não é
-/// confiável (P40). O caminho não é ecoado no erro. NÃO confere a pasta: veja
-/// `validate_attachment_path`.
+/// normais (`asset_attachments/5/a.pdf`), sem NUL nem `\` (que no Linux é nome de arquivo, mas
+/// vira separador no Windows) e sem barra no fim, `//` ou `/./` (o `Path` os normaliza e o
+/// arquivo acabaria sendo outro). `..`, `.`, raiz (`/x`) e prefixo de drive (`C:\x`) são
+/// recusados, porque `base.join("/x")` descarta a base e `base.join("../x")` sai dela. O texto
+/// vem de um arquivo de backup ou de uma linha restaurada, ou seja, não é confiável (P40). O
+/// caminho não é ecoado no erro. NÃO confere a pasta (veja `validate_attachment_path`) nem o
+/// comprimento do nome (veja `has_component_too_long_for_this_platform`).
 pub(crate) fn validate_relative_path(relative_path: &str) -> Result<(), AppError> {
     let components: Vec<_> = std::path::Path::new(relative_path).components().collect();
     let well_formed = !relative_path.is_empty()
         && !relative_path.contains(['\0', '\\'])
         && relative_path.split('/').count() == components.len()
-        && components.iter().all(|component| {
-            matches!(component, std::path::Component::Normal(name) if name.len() <= MAX_COMPONENT_BYTES)
-        });
+        && components
+            .iter()
+            .all(|component| matches!(component, std::path::Component::Normal(_)));
     if well_formed {
         Ok(())
     } else {
@@ -218,9 +232,12 @@ mod tests {
     // são fugas da base, o banco vivo e caminhos que o `Path` normalizaria para outro arquivo.
     #[test]
     fn validate_attachment_path_accepts_what_the_app_writes_and_refuses_the_rest() {
+        // O comprimento do nome NÃO é assunto deste validador (veja o teste logo abaixo): um
+        // nome de 300 bytes acentuados ainda cabe no NTFS e não pode deixar de abrir.
         let longest_ok = format!("asset_attachments/1/{}", "x".repeat(255));
-        let too_long = format!("asset_attachments/1/{}", "x".repeat(256));
+        let long_for_linux = format!("asset_attachments/1/{}", "ã".repeat(150));
         let ok = [
+            long_for_linux.as_str(),
             "asset_attachments/1/a.pdf",
             "thesis_attachments/-5/relatório final.pdf",
             "asset_attachments/1/a..b.pdf",
@@ -242,7 +259,6 @@ mod tests {
             "asset_attachments/./1/a.pdf",
             "asset_attachments/1\\..\\..\\anchor.db",
             "asset_attachments/1/a\0b.pdf",
-            too_long.as_str(),
         ];
 
         let mut errors: Vec<String> = ok
@@ -256,6 +272,19 @@ mod tests {
                 .map(|path| format!("accepted an invalid path: {path:?}")),
         );
         assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // O limite de nome é da plataforma: 255 bytes no Linux, 255 unidades UTF-16 no Windows.
+    #[test]
+    fn a_component_is_too_long_only_past_the_platform_limit() {
+        let at_limit = format!("asset_attachments/1/{}", "x".repeat(255));
+        let past_limit = format!("asset_attachments/1/{}", "x".repeat(256));
+        // 150 `ã` = 150 unidades UTF-16 (cabe no Windows) e 300 bytes UTF-8 (não cabe no Linux).
+        let accented = format!("asset_attachments/1/{}", "ã".repeat(150));
+
+        assert!(!has_component_too_long_for_this_platform(&at_limit));
+        assert!(has_component_too_long_for_this_platform(&past_limit));
+        assert_eq!(has_component_too_long_for_this_platform(&accented), !cfg!(windows));
     }
 
     #[test]
