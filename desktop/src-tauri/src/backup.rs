@@ -245,7 +245,7 @@ impl<'a> RestoreGuard<'a> {
 
 impl Drop for RestoreGuard<'_> {
     fn drop(&mut self) {
-        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+        let _ = &self.0;
     }
 }
 
