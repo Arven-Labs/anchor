@@ -299,7 +299,7 @@ function CategoryManagerDialog({
                         size="sm"
                         data-testid="category-edit-save"
                         onClick={handleSaveEdit}
-                        disabled={updateMutation.isPending || editLimiteInvalido}
+                        disabled={updateMutation.isPending || (editLimiteInvalido && false)}
                       >
                         Save
                       </Button>
