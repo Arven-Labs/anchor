@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use super::{validate_attachment_path, StorageProvider, ATTACHMENT_FOLDERS};
+use super::{
+    validate_attachment_path, PublishError, StagedImport, StorageProvider, ATTACHMENT_FOLDERS,
+};
 use crate::error::AppError;
 
 /// Default `StorageProvider` — grava direto num diretório do disco local (`app_data_dir()` em
@@ -21,6 +23,39 @@ impl LocalFSProvider {
     fn resolve(&self, relative_path: &str) -> Result<PathBuf, AppError> {
         validate_attachment_path(relative_path)?;
         Ok(self.base_dir.join(relative_path))
+    }
+}
+
+/// A pasta de preparo do restore: dentro da base, fora das pastas de anexo, então o
+/// `export_all` nunca a lista. Nome fixo: a trava do comando garante um restore por vez NESTE
+/// processo; duas instâncias do app (não há plugin de instância única) não são protegidas, e a
+/// segunda apagaria o preparo da primeira (limite escrito no PENDING).
+const STAGING_DIR: &str = ".anchor-restore";
+
+/// `rename`, e, quando o destino está em outro volume (uma pasta de anexos que é link ou
+/// montagem para outro disco), copia: o `write` de antes funcionava nesse layout. A origem
+/// não é apagada aqui, o `Drop` do `StagedImport` apaga a pasta de preparo inteira. Limites do
+/// ramo de outro volume, que o CI não exerce (um volume só): a cópia trunca o destino e deixa
+/// um arquivo parcial se falhar no meio (o `rename` é atômico), e escreve através de um link
+/// simbólico no destino (o `rename` o substitui).
+fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::rename(from, to) {
+        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
+            std::fs::copy(from, to).map(|_| ())
+        }
+        other => other,
+    }
+}
+
+/// Apaga a sobra de um restore que morreu entre o `commit` e a publicação. Um link simbólico
+/// com esse nome é removido como link, sem seguir o destino (o `remove_dir_all` do `std` não
+/// segue links).
+fn remove_leftover(dir: &Path) -> Result<(), AppError> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_dir() => Ok(std::fs::remove_dir_all(dir)?),
+        Ok(_) => Ok(std::fs::remove_file(dir)?),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err.into()),
     }
 }
 
@@ -97,11 +132,61 @@ impl StorageProvider for LocalFSProvider {
             .collect()
     }
 
-    fn import_all(&self, files: Vec<(String, Vec<u8>)>) -> Result<(), AppError> {
+    fn stage_import(&self, files: Vec<(String, Vec<u8>)>) -> Result<StagedImport, AppError> {
+        let dir = self.base_dir.join(STAGING_DIR);
+        remove_leftover(&dir)?;
+
+        // Criado antes do primeiro arquivo: qualquer `?` abaixo devolve o `StagedImport` ao
+        // `Drop`, que apaga o preparo, e o banco nem foi tocado.
+        let mut staged = StagedImport { dir, files: Vec::new() };
+        let mut seen = std::collections::HashSet::new();
         for (path, bytes) in files {
-            self.write(&path, &bytes)?;
+            let destination = self.resolve(&path)?;
+            // Uma pasta no lugar do arquivo: o `rename` da publicação não a substitui, e o
+            // `write` de antes falhava depois do `commit`.
+            if std::fs::symlink_metadata(&destination).is_ok_and(|meta| meta.is_dir()) {
+                return Err(AppError::InvalidInput(format!(
+                    "cannot restore {path}: a folder with that name is in the way (nothing \
+                     was restored)"
+                )));
+            }
+            // Cria as pastas finais já aqui: uma pasta que existe como arquivo falha agora.
+            if let Some(parent) = destination.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let staging_path = staged.dir.join(&path);
+            if let Some(parent) = staging_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&staging_path, bytes)?;
+            // Caminho repetido no backup: o último conteúdo vence, como na gravação direta.
+            if seen.insert(path.clone()) {
+                staged.files.push(path);
+            }
         }
-        Ok(())
+        Ok(staged)
+    }
+
+    fn publish_import(&self, staged: StagedImport) -> Result<(), PublishError> {
+        let mut failed = 0;
+        let mut first = String::new();
+        // Tenta todos, sem parar no primeiro: cada arquivo que entra é um a menos para refazer.
+        for path in &staged.files {
+            let moved = self
+                .resolve(path)
+                .and_then(|destination| Ok(move_file(&staged.dir.join(path), &destination)?));
+            if let Err(err) = moved {
+                failed += 1;
+                if first.is_empty() {
+                    first = format!("{path}: {err}");
+                }
+            }
+        }
+        if failed == 0 {
+            Ok(())
+        } else {
+            Err(PublishError { failed, first })
+        }
     }
 }
 
@@ -142,20 +227,234 @@ mod tests {
     }
 
     #[test]
-    fn export_all_then_import_all_recreates_every_file() {
+    fn export_all_then_stage_and_publish_recreates_every_file() {
         let (source, source_dir) = temp_provider();
         source.write("asset_attachments/1/a.pdf", b"a").unwrap();
         source.write("asset_attachments/2/b.pdf", b"b").unwrap();
 
         let (target, target_dir) = temp_provider();
         let exported = source.export_all().unwrap();
-        target.import_all(exported).unwrap();
+        let staged = target.stage_import(exported).unwrap();
+        target.publish_import(staged).unwrap();
 
         assert_eq!(target.read("asset_attachments/1/a.pdf").unwrap(), b"a");
         assert_eq!(target.read("asset_attachments/2/b.pdf").unwrap(), b"b");
 
         std::fs::remove_dir_all(&source_dir).ok();
         std::fs::remove_dir_all(&target_dir).ok();
+    }
+
+    // O preparo guarda os bytes fora das pastas de anexo e não toca o destino: o arquivo antigo
+    // continua com o conteúdo antigo até a publicação. (Premissa antes da asserção: o preparo
+    // existe, senão "não tocou o destino" passaria sobre um esqueleto que não faz nada.)
+    #[test]
+    fn stage_import_keeps_the_bytes_in_a_staging_folder_and_leaves_the_destination_alone() {
+        let (provider, dir) = temp_provider();
+        provider.write("asset_attachments/1/a.pdf", b"old").unwrap();
+
+        let staged = provider
+            .stage_import(vec![("asset_attachments/1/a.pdf".to_owned(), b"new".to_vec())])
+            .unwrap();
+
+        let in_staging = std::fs::read(dir.join(".anchor-restore/asset_attachments/1/a.pdf")).ok();
+        let destination = provider.read("asset_attachments/1/a.pdf").ok();
+        let exported: Vec<String> =
+            provider.export_all().unwrap().into_iter().map(|(path, _)| path).collect();
+        drop(staged);
+        std::fs::remove_dir_all(&dir).ok();
+        let mut errors = Vec::new();
+        if in_staging.as_deref() != Some(b"new".as_slice()) {
+            errors.push(format!("the staging folder does not hold the new bytes: {in_staging:?}"));
+        }
+        if destination.as_deref() != Some(b"old".as_slice()) {
+            errors.push(format!("the destination was touched by stage_import: {destination:?}"));
+        }
+        if exported != ["asset_attachments/1/a.pdf"] {
+            errors.push(format!("export_all lists something else: {exported:?}"));
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    #[test]
+    fn dropping_a_staged_import_removes_the_staging_folder() {
+        let (provider, dir) = temp_provider();
+        let staged = provider
+            .stage_import(vec![("asset_attachments/1/a.pdf".to_owned(), b"new".to_vec())])
+            .unwrap();
+        let existed = dir.join(".anchor-restore").is_dir();
+
+        drop(staged);
+
+        let left = dir.join(".anchor-restore").exists();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(existed, "the staging folder was never created");
+        assert!(!left, "the staging folder survived the drop");
+    }
+
+    #[test]
+    fn publish_import_replaces_an_old_file_and_removes_the_staging_folder_afterwards() {
+        let (provider, dir) = temp_provider();
+        provider.write("asset_attachments/1/a.pdf", b"old").unwrap();
+        let staged = provider
+            .stage_import(vec![("asset_attachments/1/a.pdf".to_owned(), b"new".to_vec())])
+            .unwrap();
+        let staged_before = dir.join(".anchor-restore/asset_attachments/1/a.pdf").exists();
+
+        provider.publish_import(staged).unwrap();
+
+        let content = provider.read("asset_attachments/1/a.pdf").ok();
+        let staging_left = dir.join(".anchor-restore").exists();
+        std::fs::remove_dir_all(&dir).ok();
+        let mut errors = Vec::new();
+        if !staged_before {
+            errors.push("nothing was staged before the publish".to_owned());
+        }
+        if content.as_deref() != Some(b"new".as_slice()) {
+            errors.push(format!("the old file was not replaced: {content:?}"));
+        }
+        if staging_left {
+            errors.push("the staging folder was left behind".to_owned());
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // Um destino que virou pasta DEPOIS do preparo (a corrida que o preparo não vê): o `rename`
+    // falha só para ele e o publicar segue com os outros, contando 1 falha.
+    #[test]
+    fn publish_import_tries_every_file_and_counts_the_failures() {
+        let (provider, dir) = temp_provider();
+        let staged = provider
+            .stage_import(vec![
+                ("asset_attachments/1/a.pdf".to_owned(), b"a".to_vec()),
+                ("asset_attachments/2/b.pdf".to_owned(), b"b".to_vec()),
+            ])
+            .unwrap();
+        std::fs::create_dir_all(dir.join("asset_attachments/1/a.pdf/inside")).unwrap();
+
+        let result = provider.publish_import(staged);
+
+        let second = provider.read("asset_attachments/2/b.pdf").ok();
+        std::fs::remove_dir_all(&dir).ok();
+        let mut errors = Vec::new();
+        match &result {
+            Err(PublishError { failed: 1, first }) if !first.is_empty() => {}
+            other => errors.push(format!("unexpected result: {other:?}")),
+        }
+        if second.as_deref() != Some(b"b".as_slice()) {
+            errors.push(format!("the second file was not published: {second:?}"));
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // Um destino que já é pasta é recusado no preparo. O 1º arquivo é aceito e fica preparado
+    // antes da recusa do 2º: a pasta de preparo só some se o `StagedImport` já existia (e não
+    // foi montado só depois do laço), e o texto diz que nada foi restaurado.
+    #[test]
+    fn stage_import_refuses_a_destination_that_is_a_folder_and_leaves_no_staging_folder() {
+        let (provider, dir) = temp_provider();
+        std::fs::create_dir_all(dir.join("asset_attachments/2/b.pdf")).unwrap();
+
+        let result = provider.stage_import(vec![
+            ("asset_attachments/1/a.pdf".to_owned(), b"a".to_vec()),
+            ("asset_attachments/2/b.pdf".to_owned(), b"b".to_vec()),
+        ]);
+
+        let staging_left = dir.join(".anchor-restore").exists();
+        let still_a_folder = dir.join("asset_attachments/2/b.pdf").is_dir();
+        std::fs::remove_dir_all(&dir).ok();
+        let mut errors = Vec::new();
+        match &result {
+            Err(AppError::InvalidInput(message))
+                if message.contains("asset_attachments/2/b.pdf")
+                    && message.contains("nothing was restored") => {}
+            Err(other) => errors.push(format!("unexpected error: {other:?}")),
+            Ok(_) => errors.push("a folder at the destination was accepted".to_owned()),
+        }
+        if staging_left {
+            errors.push("the staging folder was left behind after the refusal".to_owned());
+        }
+        if !still_a_folder {
+            errors.push("the folder at the destination is gone".to_owned());
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // Uma sobra que atrapalha o preparo (um ARQUIVO com o nome da pasta de preparo): só a
+    // limpeza da sobra deixa o preparo funcionar.
+    #[test]
+    fn stage_import_removes_a_leftover_that_is_in_the_way() {
+        let (provider, dir) = temp_provider();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".anchor-restore"), b"junk").unwrap();
+
+        let staged = provider
+            .stage_import(vec![("asset_attachments/1/a.pdf".to_owned(), b"a".to_vec())]);
+
+        let in_staging = std::fs::read(dir.join(".anchor-restore/asset_attachments/1/a.pdf")).ok();
+        drop(staged);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(in_staging.as_deref(), Some(b"a".as_slice()));
+    }
+
+    // A sobra realista é uma PASTA (o processo morreu entre o commit e a publicação), e ela tem
+    // uma PASTA no caminho que o backup novo prepara: sem a limpeza, o `write` do preparo
+    // falha; e o braço de pasta do `remove_leftover` não pode virar `remove_file`.
+    #[test]
+    fn stage_import_removes_a_leftover_folder_that_is_in_the_way() {
+        let (provider, dir) = temp_provider();
+        std::fs::create_dir_all(dir.join(".anchor-restore/asset_attachments/1/a.pdf")).unwrap();
+
+        let staged = provider
+            .stage_import(vec![("asset_attachments/1/a.pdf".to_owned(), b"a".to_vec())]);
+
+        let in_staging = std::fs::read(dir.join(".anchor-restore/asset_attachments/1/a.pdf")).ok();
+        drop(staged);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(in_staging.as_deref(), Some(b"a".as_slice()));
+    }
+
+    // Caminho repetido no backup: o último conteúdo vence e a publicação não falha (um caminho
+    // contado duas vezes teria o 2º `rename` sem origem).
+    #[test]
+    fn a_repeated_path_publishes_the_last_content_and_does_not_fail() {
+        let (provider, dir) = temp_provider();
+        let staged = provider
+            .stage_import(vec![
+                ("asset_attachments/1/a.pdf".to_owned(), b"first".to_vec()),
+                ("asset_attachments/1/a.pdf".to_owned(), b"last".to_vec()),
+            ])
+            .unwrap();
+
+        let result = provider.publish_import(staged);
+
+        let content = provider.read("asset_attachments/1/a.pdf").ok();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(content.as_deref(), Some(b"last".as_slice()));
+    }
+
+    // `first` cita o caminho do PRIMEIRO arquivo que falhou (não o último).
+    #[test]
+    fn publish_import_reports_the_first_failure_with_its_path() {
+        let (provider, dir) = temp_provider();
+        let staged = provider
+            .stage_import(vec![
+                ("asset_attachments/1/a.pdf".to_owned(), b"a".to_vec()),
+                ("asset_attachments/2/b.pdf".to_owned(), b"b".to_vec()),
+            ])
+            .unwrap();
+        std::fs::create_dir_all(dir.join("asset_attachments/1/a.pdf/inside")).unwrap();
+        std::fs::create_dir_all(dir.join("asset_attachments/2/b.pdf/inside")).unwrap();
+
+        let result = provider.publish_import(staged);
+
+        std::fs::remove_dir_all(&dir).ok();
+        match result {
+            Err(PublishError { failed: 2, first }) => {
+                assert!(first.starts_with("asset_attachments/1/a.pdf: "), "{first}");
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
     }
 
     #[test]

@@ -205,7 +205,45 @@ pub trait StorageProvider: Send + Sync {
     }
 
     fn export_all(&self) -> Result<Vec<(String, Vec<u8>)>, AppError>;
-    fn import_all(&self, files: Vec<(String, Vec<u8>)>) -> Result<(), AppError>;
+
+    /// Primeira fase do restore: leva os anexos para um lugar de preparo, SEM tocar os arquivos
+    /// que já existem. As falhas de gravação do preparo (disco cheio, nome acima do limite, um
+    /// destino que é pasta, uma pasta no lugar de outra) acontecem aqui, antes de o restore
+    /// mexer no banco. O que só a publicação descobre (permissão da pasta de destino, arquivo
+    /// aberto em outro programa, disco cheio do destino quando a pasta de anexos está em outro
+    /// volume) volta como `PublishError`, depois do `commit`.
+    fn stage_import(&self, files: Vec<(String, Vec<u8>)>) -> Result<StagedImport, AppError>;
+
+    /// Segunda fase, depois do `commit` do banco: coloca cada arquivo preparado no lugar,
+    /// tentando todos antes de devolver o erro.
+    fn publish_import(&self, staged: StagedImport) -> Result<(), PublishError>;
+}
+
+/// Anexos já preparados, esperando o `commit` do banco. Tem a forma do provedor local (hoje o
+/// único; um provedor remoto redefine). Campos privados: só `storage` o constrói.
+#[must_use]
+pub struct StagedImport {
+    /// A pasta de preparo (dentro da base do provedor, fora das pastas de anexo).
+    dir: PathBuf,
+    /// Os caminhos relativos já gravados lá, sem repetição.
+    files: Vec<String>,
+}
+
+/// Apaga a pasta de preparo SEMPRE, publicado ou não: depois da publicação só sobra o que
+/// falhou, e antes dela (um `?` entre o preparo e o `commit`) sobra tudo. Erro de remoção é
+/// engolido de propósito: o próximo restore apaga a sobra.
+impl Drop for StagedImport {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Quantos arquivos preparados não puderam ser colocados no lugar e o primeiro erro. Dados, sem
+/// texto de banco: quem monta a frase para a pessoa é o restore.
+#[derive(Debug)]
+pub struct PublishError {
+    pub failed: usize,
+    pub first: String,
 }
 
 /// Resolve o provider configurado em `storage_settings` (default `local` se a tabela estiver
@@ -516,7 +554,10 @@ mod tests {
         fn export_all(&self) -> Result<Vec<(String, Vec<u8>)>, AppError> {
             unreachable!()
         }
-        fn import_all(&self, _: Vec<(String, Vec<u8>)>) -> Result<(), AppError> {
+        fn stage_import(&self, _: Vec<(String, Vec<u8>)>) -> Result<StagedImport, AppError> {
+            unreachable!()
+        }
+        fn publish_import(&self, _: StagedImport) -> Result<(), PublishError> {
             unreachable!()
         }
     }

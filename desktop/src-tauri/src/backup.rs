@@ -3,7 +3,7 @@
 // table_info`), em vez de código específico por entidade — o schema já tem mais de 55 tabelas
 // (`entity/`) e cresce a cada fase nova, então uma implementação genérica cobre qualquer tabela
 // presente ou futura sem precisar ser tocada de novo. Anexos (Fase 15) entram via
-// `StorageProvider::export_all`/`import_all`, já existentes.
+// `StorageProvider::export_all` e `stage_import`/`publish_import`.
 use std::collections::BTreeMap;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -227,6 +227,28 @@ pub async fn export_snapshot(
     })
 }
 
+/// O trinco que serializa os restores: uma 2ª restauração enquanto outra roda é recusada, e o
+/// `Drop` solta a trava mesmo se a tarefa for cancelada ou der erro. Mora aqui, mas o `static`
+/// que ele segura fica no comando (`commands/backup.rs`): os testes de `import_snapshot` rodam
+/// em paralelo e uma trava global os faria se recusarem. Padrão de `CollectorGuard`
+/// (`collection.rs`), copiado e não importado (domínios diferentes).
+pub struct RestoreGuard<'a>(&'a std::sync::atomic::AtomicBool);
+
+impl<'a> RestoreGuard<'a> {
+    pub fn acquire(lock: &'a std::sync::atomic::AtomicBool) -> Result<Self, AppError> {
+        if lock.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(AppError::RestoreBusy);
+        }
+        Ok(RestoreGuard(lock))
+    }
+}
+
+impl Drop for RestoreGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// O que `prepare_attachments` devolve. Os dois tipos de ignorado são contados à parte: o que
 /// não é anexo (o `anchor.db` de backups antigos) é inofensivo, e o anexo de nome inválido é
 /// perda de dado que a pessoa precisa saber.
@@ -298,19 +320,25 @@ pub async fn import_snapshot(
         )));
     }
 
-    // Os anexos vêm do arquivo (não confiável) e são gravados DEPOIS do `commit`, que não tem
-    // volta. Por isso o caminho de cada um e o base64 são conferidos agora, antes de tocar o
-    // banco: caminho mal formado (sai da base, vazio, barra no fim), base64 inválido ou, nos
-    // que serão gravados, nome acima do limite da plataforma recusa o arquivo inteiro (P40). O
-    // que é bem formado mas não é `pasta/id/nome` nas duas pastas de anexo (o `anchor.db` vivo
-    // mora na mesma base, e backups antigos o levaram junto) é ignorado e contado, não
-    // recusado. A gravação ainda pode falhar depois do commit: disco cheio, colisão com o que
-    // já existe no disco (o arquivo `1` onde há a pasta `1`), ou um limite de nome diferente do
-    // que a checagem supõe (bytes no Linux, UTF-16 no Windows e no macOS; eCryptfs, por
-    // exemplo, aceita bem menos). No Windows, anexos com nome que ele não grava como está
-    // (`:`, `?`, ponto no fim...) também são ignorados e contados (P42). Limite aberto.
+    // Os anexos vêm do arquivo (não confiável) e o `commit` não tem volta. Por isso o caminho de
+    // cada um e o base64 são conferidos agora, antes de tocar o banco: caminho mal formado (sai
+    // da base, vazio, barra no fim), base64 inválido ou, nos que serão gravados, nome acima do
+    // limite da plataforma recusa o arquivo inteiro (P40). O que é bem formado mas não é
+    // `pasta/id/nome` nas duas pastas de anexo (o `anchor.db` vivo mora na mesma base, e
+    // backups antigos o levaram junto) é ignorado e contado, não recusado. No Windows, anexos
+    // com nome que ele não grava como está (`:`, `?`, ponto no fim...) também são ignorados e
+    // contados (P42). O que o disco ainda pode recusar (disco cheio, colisão com o que já
+    // existe, um limite de nome diferente do que a checagem supõe: eCryptfs aceita bem menos)
+    // é descoberto no preparo logo abaixo, também antes do banco (menos o que só a publicação
+    // vê: com a pasta de anexos em outro volume, o disco cheio do destino aparece depois).
     let PreparedAttachments { files: attachments, skipped: attachments_skipped, skipped_names } =
         prepare_attachments(snapshot.attachments, cfg!(windows))?;
+
+    // Antes do `begin`: toda falha de gravação (disco cheio, nome, colisão) acontece aqui, com o
+    // banco intacto, e não segura uma conexão do pool durante o I/O. Se qualquer `?` abaixo
+    // sair antes da publicação, o `Drop` do `StagedImport` apaga o preparo.
+    let attachment_count = attachments.len();
+    let staged = provider.stage_import(attachments)?;
 
     let txn = db.begin().await?;
     let current_version = current_schema_version(&txn).await?;
@@ -374,8 +402,20 @@ pub async fn import_snapshot(
 
     txn.commit().await?;
 
-    let attachment_count = attachments.len();
-    provider.import_all(attachments)?;
+    // O banco já foi trocado: o que sobra é a publicação falhar. O preparo provou só que a
+    // pasta de preparo aceita os arquivos, não que cada pasta de destino aceita (permissão da
+    // pasta, arquivo aberto em outro programa no Windows, outra instância do app, pasta de
+    // anexo apagada no meio). O erro diz que o banco foi restaurado, e repetir o restore com
+    // o mesmo arquivo conserta quando a causa some (os anexos que entraram são sobrescritos
+    // com o mesmo conteúdo).
+    provider.publish_import(staged).map_err(|err| {
+        AppError::RestoreIncomplete(format!(
+            "the database was restored, but {} attachment(s) could not be moved into place \
+             (first error: {}); fix what the error says (for example an attachment open in \
+             another program, or folder permissions) and restore the same backup again",
+            err.failed, err.first
+        ))
+    })?;
 
     Ok(BackupSummary {
         table_count: snapshot.tables.len(),
@@ -389,7 +429,7 @@ pub async fn import_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::LocalFSProvider;
+    use crate::storage::{LocalFSProvider, PublishError, StagedImport};
     use rand::rngs::OsRng;
     use rand::RngCore;
 
@@ -830,6 +870,306 @@ mod tests {
                 !matches!(both_without_windows, Err(AppError::InvalidInput(_))),
                 format!("both, no windows rules: {both_without_windows:?}"),
             ),
+        ]
+        .into_iter()
+        .filter_map(|(failed, message)| failed.then_some(message))
+        .collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // Atomicidade (restore atômico): toda falha de gravação dos anexos acontece ANTES de o banco
+    // mudar. `t` tem 1 linha ('keep') e o backup traz `t` vazia, então um restore que chegasse
+    // ao `commit` deixaria 0 linhas.
+    fn snapshot_replacing_t(attachments: Vec<(String, String)>) -> BackupSnapshot {
+        let mut snapshot = snapshot_with_tables(&["t"]);
+        snapshot.attachments = attachments;
+        snapshot
+    }
+
+    // Um provider que delega tudo ao local, menos a publicação, que falha (o `rename` real é
+    // raro de falhar, então este é o jeito de provar o texto do erro e o que fica no banco).
+    struct PublishFails(LocalFSProvider);
+
+    impl StorageProvider for PublishFails {
+        fn write(&self, path: &str, content: &[u8]) -> Result<(), AppError> {
+            self.0.write(path, content)
+        }
+        fn read(&self, path: &str) -> Result<Vec<u8>, AppError> {
+            self.0.read(path)
+        }
+        fn list(&self, prefix: &str) -> Result<Vec<String>, AppError> {
+            self.0.list(prefix)
+        }
+        fn delete(&self, path: &str) -> Result<(), AppError> {
+            self.0.delete(path)
+        }
+        fn delete_prefix(&self, prefix: &str) -> Result<(), AppError> {
+            self.0.delete_prefix(prefix)
+        }
+        fn export_all(&self) -> Result<Vec<(String, Vec<u8>)>, AppError> {
+            self.0.export_all()
+        }
+        fn stage_import(&self, files: Vec<(String, Vec<u8>)>) -> Result<StagedImport, AppError> {
+            self.0.stage_import(files)
+        }
+        fn publish_import(&self, staged: StagedImport) -> Result<(), PublishError> {
+            drop(staged);
+            Err(PublishError { failed: 2, first: "boom".to_owned() })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_destination_that_is_a_folder_refuses_the_restore_before_the_database_changes() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        std::fs::create_dir_all(dir.join("asset_attachments/1/a.pdf")).unwrap();
+        let snapshot =
+            snapshot_replacing_t(vec![attachment_entry("asset_attachments/1/a.pdf")]);
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        let rows = count(&db, "SELECT COUNT(*) FROM t").await;
+        let staging_left = dir.join(".anchor-restore").exists();
+        let still_a_folder = dir.join("asset_attachments/1/a.pdf").is_dir();
+        std::fs::remove_dir_all(&dir).ok();
+        let mut errors = Vec::new();
+        if result.is_ok() {
+            errors.push("the restore should have been refused".to_owned());
+        }
+        if rows != 1 {
+            errors.push(format!("the database was changed: {rows} rows in t, expected 1"));
+        }
+        if staging_left {
+            errors.push("the staging folder was left behind".to_owned());
+        }
+        if !still_a_folder {
+            errors.push("the folder at the destination is gone".to_owned());
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    #[tokio::test]
+    async fn a_file_where_a_folder_is_needed_refuses_the_restore_before_the_database_changes() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        std::fs::create_dir_all(dir.join("asset_attachments")).unwrap();
+        std::fs::write(dir.join("asset_attachments/1"), b"i am a file").unwrap();
+        let snapshot =
+            snapshot_replacing_t(vec![attachment_entry("asset_attachments/1/a.pdf")]);
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        let rows = count(&db, "SELECT COUNT(*) FROM t").await;
+        let staging_left = dir.join(".anchor-restore").exists();
+        let the_file = std::fs::read(dir.join("asset_attachments/1")).ok();
+        std::fs::remove_dir_all(&dir).ok();
+        let mut errors = Vec::new();
+        if result.is_ok() {
+            errors.push("the restore should have been refused".to_owned());
+        }
+        if rows != 1 {
+            errors.push(format!("the database was changed: {rows} rows in t, expected 1"));
+        }
+        if staging_left {
+            errors.push("the staging folder was left behind".to_owned());
+        }
+        if the_file.as_deref() != Some(b"i am a file".as_slice()) {
+            errors.push(format!("the file in the way was touched: {the_file:?}"));
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // O 1º anexo já existe no disco com conteúdo antigo e o 2º está bloqueado: nada é
+    // publicado, então o conteúdo antigo do 1º continua.
+    #[tokio::test]
+    async fn a_blocked_second_attachment_keeps_the_old_content_of_the_first() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        provider.write("asset_attachments/1/a.pdf", b"old").unwrap();
+        std::fs::create_dir_all(dir.join("asset_attachments/2/b.pdf")).unwrap();
+        let snapshot = snapshot_replacing_t(vec![
+            attachment_entry("asset_attachments/1/a.pdf"),
+            attachment_entry("asset_attachments/2/b.pdf"),
+        ]);
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        let rows = count(&db, "SELECT COUNT(*) FROM t").await;
+        let first = provider.read("asset_attachments/1/a.pdf").ok();
+        // O 1º anexo já tinha sido preparado quando o 2º foi recusado: a pasta de preparo só
+        // some se o `StagedImport` já existia nesse momento (e não só depois do laço).
+        let staging_left = dir.join(".anchor-restore").exists();
+        std::fs::remove_dir_all(&dir).ok();
+        let mut errors = Vec::new();
+        if result.is_ok() {
+            errors.push("the restore should have been refused".to_owned());
+        }
+        if rows != 1 {
+            errors.push(format!("the database was changed: {rows} rows in t, expected 1"));
+        }
+        if first.as_deref() != Some(b"old".as_slice()) {
+            errors.push(format!("the first attachment was overwritten: {first:?}"));
+        }
+        if staging_left {
+            errors.push("the staging folder was left behind".to_owned());
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // Caracterização (verde de primeira): o restore normal coloca tudo no lugar e não deixa a
+    // pasta de preparo.
+    #[tokio::test]
+    async fn a_normal_restore_puts_every_attachment_in_place_and_leaves_no_staging_folder() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        let snapshot = snapshot_replacing_t(vec![
+            attachment_entry("asset_attachments/1/a.pdf"),
+            attachment_entry("thesis_attachments/5/b.pdf"),
+        ]);
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        let first = provider.read("asset_attachments/1/a.pdf").ok();
+        let second = provider.read("thesis_attachments/5/b.pdf").ok();
+        let staging_left = dir.join(".anchor-restore").exists();
+        std::fs::remove_dir_all(&dir).ok();
+        let mut errors = Vec::new();
+        match &result {
+            Ok(s) if s.attachment_count == 2 && s.attachments_skipped == 0 => {}
+            other => errors.push(format!("unexpected summary: {other:?}")),
+        }
+        if first.as_deref() != Some(b"conteudo".as_slice())
+            || second.as_deref() != Some(b"conteudo".as_slice())
+        {
+            errors.push(format!("attachments not in place: {first:?} {second:?}"));
+        }
+        if staging_left {
+            errors.push("the staging folder was left behind".to_owned());
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // O `commit` falha (uma linha de `child` aponta para um `parent` que não existe, e a FK só é
+    // conferida no commit): nenhum arquivo é publicado e o preparo some. Verde de primeira (o
+    // `commit` sempre veio antes da gravação); a prova é a mutação "publicar antes do commit".
+    #[tokio::test]
+    async fn a_failed_commit_publishes_no_attachment_and_leaves_no_staging_folder() {
+        let db = memory_db_with_schema_version("v1").await;
+        db.execute_unprepared("CREATE TABLE parent (id INTEGER PRIMARY KEY)").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER, \
+             FOREIGN KEY (parent_id) REFERENCES parent(id))",
+        )
+        .await
+        .unwrap();
+        let (provider, dir) = temp_provider();
+        let mut snapshot = snapshot_with_tables(&["parent", "child"]);
+        let dangling = serde_json::json!({"id": 10, "parent_id": 999});
+        snapshot.tables.insert("child".to_owned(), vec![dangling.as_object().unwrap().clone()]);
+        snapshot.attachments = vec![attachment_entry("asset_attachments/1/a.pdf")];
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        let published = dir.join("asset_attachments/1/a.pdf").exists();
+        let staging_left = dir.join(".anchor-restore").exists();
+        std::fs::remove_dir_all(&dir).ok();
+        let mut errors = Vec::new();
+        // O erro é o da FK no commit, não uma recusa de antes: só assim o teste prova que a
+        // publicação não aconteceu ANTES do commit.
+        match &result {
+            Err(err) if err.to_string().contains("FOREIGN KEY") => {}
+            other => errors.push(format!("expected the foreign key error at commit: {other:?}")),
+        }
+        if published {
+            errors.push("an attachment was published although the commit failed".to_owned());
+        }
+        if staging_left {
+            errors.push("the staging folder was left behind".to_owned());
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // Sobra de um processo que morreu entre o commit e a publicação: o próximo restore a apaga.
+    // A sobra é um ARQUIVO no lugar da pasta de preparo: sem a limpeza, o preparo falha ao criar
+    // a pasta, então o restore só dá certo se `remove_leftover` rodou. (Com uma pasta de sobra,
+    // o `Drop` do fim a apagaria de qualquer jeito e o teste não provaria a limpeza.)
+    #[tokio::test]
+    async fn a_restore_removes_a_staging_leftover_that_is_in_the_way() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".anchor-restore"), b"junk").unwrap();
+        let snapshot =
+            snapshot_replacing_t(vec![attachment_entry("asset_attachments/1/a.pdf")]);
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        let published = provider.read("asset_attachments/1/a.pdf").ok();
+        let leftover = dir.join(".anchor-restore").exists();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(published.as_deref(), Some(b"conteudo".as_slice()));
+        assert!(!leftover, "the leftover was not removed");
+    }
+
+    // O `rename` falhou depois do commit: o banco FOI restaurado, e o erro diz isso, quantos
+    // anexos faltam, a causa e o que fazer.
+    #[tokio::test]
+    async fn a_failed_publish_says_the_database_was_restored_and_how_many_attachments_are_missing() {
+        let db = db_with_one_row_in_t().await;
+        let (local, dir) = temp_provider();
+        let provider = PublishFails(local);
+        let mut snapshot = snapshot_replacing_t(vec![attachment_entry("asset_attachments/1/a.pdf")]);
+        let new_row = serde_json::json!({"id": 2, "name": "new"});
+        snapshot.tables.insert("t".to_owned(), vec![new_row.as_object().unwrap().clone()]);
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        let restored = count(&db, "SELECT COUNT(*) FROM t WHERE name = 'new'").await;
+        let kept = count(&db, "SELECT COUNT(*) FROM t WHERE name = 'keep'").await;
+        std::fs::remove_dir_all(&dir).ok();
+        let expected = "the database was restored, but 2 attachment(s) could not be moved into \
+                        place (first error: boom); fix what the error says (for example an \
+                        attachment open in another program, or folder permissions) and restore \
+                        the same backup again";
+        let mut errors = Vec::new();
+        // O texto que a pessoa vê (`to_string`, o `message` do JSON), sem prefixo de "invalid
+        // input", e o código próprio.
+        match &result {
+            Err(err @ AppError::RestoreIncomplete(_))
+                if err.to_string() == expected
+                    && serde_json::to_value(err).unwrap()["code"] == "RESTORE_INCOMPLETE" => {}
+            other => errors.push(format!("unexpected result: {other:?}")),
+        }
+        if (restored, kept) != (1, 0) {
+            errors.push(format!("the database was not restored: new={restored} keep={kept}"));
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // O trinco: uma 2ª restauração com a 1ª em andamento é recusada, e a trava solta quando o
+    // guarda cai (também depois de um erro).
+    #[test]
+    fn a_second_restore_is_refused_while_one_runs_and_allowed_after_it_ends() {
+        let lock = std::sync::atomic::AtomicBool::new(false);
+
+        let first = RestoreGuard::acquire(&lock);
+        let second = RestoreGuard::acquire(&lock);
+        let refused = matches!(
+            &second,
+            Err(err @ AppError::RestoreBusy)
+                if err.to_string() == "a restore is already in progress"
+                    && serde_json::to_value(err).unwrap()["code"] == "RESTORE_BUSY"
+        );
+        drop(second);
+        let still_locked = RestoreGuard::acquire(&lock).is_err();
+        drop(first);
+        let after = RestoreGuard::acquire(&lock).is_ok();
+
+        let errors: Vec<&str> = [
+            (!refused, "the second restore was not refused with the expected text"),
+            (!still_locked, "dropping the refused attempt released the first one's lock"),
+            (!after, "the lock was not released after the first restore ended"),
         ]
         .into_iter()
         .filter_map(|(failed, message)| failed.then_some(message))
