@@ -26,6 +26,22 @@ impl LocalFSProvider {
     }
 }
 
+/// A pasta de preparo do restore: dentro da base, fora das pastas de anexo, então o
+/// `export_all` nunca a lista. Nome fixo: a trava do comando garante um restore por vez.
+const STAGING_DIR: &str = ".anchor-restore";
+
+/// Apaga a sobra de um restore que morreu entre o `commit` e a publicação. Um link simbólico
+/// com esse nome é removido como link, sem seguir o destino (o `remove_dir_all` do `std` não
+/// segue links).
+fn remove_leftover(dir: &Path) -> Result<(), AppError> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_dir() => Ok(std::fs::remove_dir_all(dir)?),
+        Ok(_) => Ok(std::fs::remove_file(dir)?),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err.into()),
+    }
+}
+
 fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) -> Result<(), AppError> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
@@ -99,19 +115,60 @@ impl StorageProvider for LocalFSProvider {
             .collect()
     }
 
-    // Esqueleto: o `stage_import` só guarda os arquivos e o `publish_import` os grava direto,
-    // parando no primeiro erro (o comportamento de antes).
     fn stage_import(&self, files: Vec<(String, Vec<u8>)>) -> Result<StagedImport, AppError> {
-        Ok(StagedImport { files })
-    }
+        let dir = self.base_dir.join(STAGING_DIR);
+        remove_leftover(&dir)?;
 
-    fn publish_import(&self, mut staged: StagedImport) -> Result<(), PublishError> {
-        for (path, bytes) in std::mem::take(&mut staged.files) {
-            if let Err(err) = self.write(&path, &bytes) {
-                return Err(PublishError { failed: 1, first: err.to_string() });
+        // Criado antes do primeiro arquivo: qualquer `?` abaixo devolve o `StagedImport` ao
+        // `Drop`, que apaga o preparo, e o banco nem foi tocado.
+        let mut staged = StagedImport { dir, files: Vec::new() };
+        let mut seen = std::collections::HashSet::new();
+        for (path, bytes) in files {
+            let destination = self.resolve(&path)?;
+            // Uma pasta no lugar do arquivo: o `rename` da publicação não a substitui, e o
+            // `write` de antes falhava depois do `commit`.
+            if std::fs::symlink_metadata(&destination).is_ok_and(|meta| meta.is_dir()) {
+                return Err(AppError::InvalidInput(format!(
+                    "cannot restore {path}: a folder with that name is in the way"
+                )));
+            }
+            // Cria as pastas finais já aqui: uma pasta que existe como arquivo falha agora.
+            if let Some(parent) = destination.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let staging_path = staged.dir.join(&path);
+            if let Some(parent) = staging_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&staging_path, bytes)?;
+            // Caminho repetido no backup: o último conteúdo vence, como na gravação direta.
+            if seen.insert(path.clone()) {
+                staged.files.push(path);
             }
         }
-        Ok(())
+        Ok(staged)
+    }
+
+    fn publish_import(&self, staged: StagedImport) -> Result<(), PublishError> {
+        let mut failed = 0;
+        let mut first = String::new();
+        // Tenta todos, sem parar no primeiro: cada arquivo que entra é um a menos para refazer.
+        for path in &staged.files {
+            let moved = self
+                .resolve(path)
+                .and_then(|destination| Ok(std::fs::rename(staged.dir.join(path), destination)?));
+            if let Err(err) = moved {
+                failed += 1;
+                if first.is_empty() {
+                    first = format!("{path}: {err}");
+                }
+            }
+        }
+        if failed == 0 {
+            Ok(())
+        } else {
+            Err(PublishError { failed, first })
+        }
     }
 }
 

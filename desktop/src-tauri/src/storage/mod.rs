@@ -220,12 +220,19 @@ pub trait StorageProvider: Send + Sync {
 /// único; um provedor remoto redefine). Campos privados: só `storage` o constrói.
 #[must_use]
 pub struct StagedImport {
-    files: Vec<(String, Vec<u8>)>,
+    /// A pasta de preparo (dentro da base do provedor, fora das pastas de anexo).
+    dir: PathBuf,
+    /// Os caminhos relativos já gravados lá, sem repetição.
+    files: Vec<String>,
 }
 
-// Esqueleto: o `Drop` ainda não limpa nada.
+/// Apaga a pasta de preparo SEMPRE, publicado ou não: depois da publicação só sobra o que
+/// falhou, e antes dela (um `?` entre o preparo e o `commit`) sobra tudo. Erro de remoção é
+/// engolido de propósito: o próximo restore apaga a sobra.
 impl Drop for StagedImport {
-    fn drop(&mut self) {}
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 /// Quantos arquivos preparados não puderam ser colocados no lugar e o primeiro erro. Dados, sem

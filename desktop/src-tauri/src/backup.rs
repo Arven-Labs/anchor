@@ -3,7 +3,7 @@
 // table_info`), em vez de código específico por entidade — o schema já tem mais de 55 tabelas
 // (`entity/`) e cresce a cada fase nova, então uma implementação genérica cobre qualquer tabela
 // presente ou futura sem precisar ser tocada de novo. Anexos (Fase 15) entram via
-// `StorageProvider::export_all`/`import_all`, já existentes.
+// `StorageProvider::export_all` e `stage_import`/`publish_import`.
 use std::collections::BTreeMap;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -231,11 +231,14 @@ pub async fn export_snapshot(
 /// `Drop` solta a trava mesmo se a tarefa for cancelada ou der erro. Mora aqui, mas o `static`
 /// que ele segura fica no comando (`commands/backup.rs`): os testes de `import_snapshot` rodam
 /// em paralelo e uma trava global os faria se recusarem. Padrão de `CollectorGuard`
-/// (`collection.rs`), copiado e não importado (domínios diferentes). (Esqueleto: ainda não trava.)
+/// (`collection.rs`), copiado e não importado (domínios diferentes).
 pub struct RestoreGuard<'a>(&'a std::sync::atomic::AtomicBool);
 
 impl<'a> RestoreGuard<'a> {
     pub fn acquire(lock: &'a std::sync::atomic::AtomicBool) -> Result<Self, AppError> {
+        if lock.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(AppError::InvalidInput("a restore is already in progress".to_owned()));
+        }
         Ok(RestoreGuard(lock))
     }
 }
@@ -317,17 +320,16 @@ pub async fn import_snapshot(
         )));
     }
 
-    // Os anexos vêm do arquivo (não confiável) e são gravados DEPOIS do `commit`, que não tem
-    // volta. Por isso o caminho de cada um e o base64 são conferidos agora, antes de tocar o
-    // banco: caminho mal formado (sai da base, vazio, barra no fim), base64 inválido ou, nos
-    // que serão gravados, nome acima do limite da plataforma recusa o arquivo inteiro (P40). O
-    // que é bem formado mas não é `pasta/id/nome` nas duas pastas de anexo (o `anchor.db` vivo
-    // mora na mesma base, e backups antigos o levaram junto) é ignorado e contado, não
-    // recusado. A gravação ainda pode falhar depois do commit: disco cheio, colisão com o que
-    // já existe no disco (o arquivo `1` onde há a pasta `1`), ou um limite de nome diferente do
-    // que a checagem supõe (bytes no Linux, UTF-16 no Windows e no macOS; eCryptfs, por
-    // exemplo, aceita bem menos). No Windows, anexos com nome que ele não grava como está
-    // (`:`, `?`, ponto no fim...) também são ignorados e contados (P42). Limite aberto.
+    // Os anexos vêm do arquivo (não confiável) e o `commit` não tem volta. Por isso o caminho de
+    // cada um e o base64 são conferidos agora, antes de tocar o banco: caminho mal formado (sai
+    // da base, vazio, barra no fim), base64 inválido ou, nos que serão gravados, nome acima do
+    // limite da plataforma recusa o arquivo inteiro (P40). O que é bem formado mas não é
+    // `pasta/id/nome` nas duas pastas de anexo (o `anchor.db` vivo mora na mesma base, e
+    // backups antigos o levaram junto) é ignorado e contado, não recusado. No Windows, anexos
+    // com nome que ele não grava como está (`:`, `?`, ponto no fim...) também são ignorados e
+    // contados (P42). O que o disco ainda pode recusar (disco cheio, colisão com o que já
+    // existe, um limite de nome diferente do que a checagem supõe: eCryptfs aceita bem menos)
+    // é descoberto no preparo logo abaixo, também antes do banco.
     let PreparedAttachments { files: attachments, skipped: attachments_skipped, skipped_names } =
         prepare_attachments(snapshot.attachments, cfg!(windows))?;
 
@@ -399,10 +401,17 @@ pub async fn import_snapshot(
 
     txn.commit().await?;
 
-    // (Esqueleto: o erro ainda sai como o texto cru do primeiro arquivo.)
-    provider
-        .publish_import(staged)
-        .map_err(|err| AppError::InvalidInput(err.first))?;
+    // O banco já foi trocado: o que sobra é o `rename` falhar (raro: o preparo já provou que o
+    // disco aceita os arquivos). O erro diz isso, porque repetir o restore com o mesmo arquivo
+    // conserta (os anexos que entraram são sobrescritos com o mesmo conteúdo).
+    provider.publish_import(staged).map_err(|err| {
+        AppError::InvalidInput(format!(
+            "the database was restored, but {} attachment(s) could not be moved into place \
+             (first error: {}); fix the cause (free disk space, permissions) and restore the \
+             same backup again",
+            err.failed, err.first
+        ))
+    })?;
 
     Ok(BackupSummary {
         table_count: snapshot.tables.len(),
