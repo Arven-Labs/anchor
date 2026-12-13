@@ -1,0 +1,42 @@
+name: Medicao nomes de arquivo (DESCARTAVEL, NAO MESCLAR)
+
+# P42 (Sessao 470): mede como Windows, macOS e Linux tratam nomes que um backup de outro
+# sistema pode trazer. Compila um programa so com `std` (sem Tauri). PR de medicao: nunca
+# entra na main.
+on:
+  pull_request:
+    paths: ['medicao/**', '.github/workflows/medicao-windows.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  nomes:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            exe: '.exe'
+          - os: macos-latest
+            exe: ''
+          - os: ubuntu-latest
+            exe: ''
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versao do sistema e do rustc
+        shell: bash
+        run: |
+          uname -a || true
+          rustc --version
+
+      - name: Compilar a medicao
+        shell: bash
+        run: rustc --edition 2021 medicao/nomes.rs -o medicao/nomes_bin${{ matrix.exe }}
+
+      - name: Medir
+        shell: bash
+        timeout-minutes: 3
+        run: ./medicao/nomes_bin${{ matrix.exe }}
