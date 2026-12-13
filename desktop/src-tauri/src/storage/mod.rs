@@ -64,7 +64,7 @@ fn is_name_invalid_on_windows(component: &str) -> bool {
     if component.chars().any(|c| c < ' ' || "<>:\"|?*".contains(c)) {
         return true;
     }
-    if component.ends_with(['.', ' ']) {
+    if component.ends_with('.') {
         return true;
     }
     // O Win32 corta os espaços do fim do trecho antes da extensão (`CON .txt` abre `CON`).
