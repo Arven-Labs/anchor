@@ -253,9 +253,8 @@ fn prepare_attachments(
             prepared.skipped += 1;
             continue;
         }
-        // (Esqueleto: ainda conta no contador de "não é anexo".)
         if windows_rules && has_component_invalid_on_windows(&path) {
-            prepared.skipped += 1;
+            prepared.skipped_names += 1;
             continue;
         }
         if has_component_too_long_for_this_platform(&path) {
@@ -283,7 +282,9 @@ fn prepare_attachments(
 // (`pasta/id/nome`) têm base64 válido (o dos ignorados não é decodificado), tudo conferido antes
 // de tocar o banco (P40); o conteúdo das linhas e o estado de `seaql_migrations`/
 // `app_modules` não são validados aqui. Um `stored_relative_path` forjado numa linha restaurada
-// é barrado depois, em `LocalFSProvider::resolve`.
+// é barrado depois, em `LocalFSProvider::resolve`, só quando sai das pastas de anexo: a regra
+// de nomes do Windows (P42) NÃO vale ali, então no Windows `read`, `delete` e `local_path` de
+// uma linha forjada ainda alcançam um stream (`x:y`) ou um apelido (`x.`) dentro da mesma pasta.
 pub async fn import_snapshot(
     db: &DatabaseConnection,
     provider: &dyn StorageProvider,

@@ -27,9 +27,11 @@ pub(crate) const ATTACHMENT_FOLDERS: [&str; 2] = ["asset_attachments", "thesis_a
 /// Maior nome de arquivo (um componente) que o sistema de arquivos aceita: 255 bytes no Linux,
 /// 255 unidades UTF-16 no Windows. Medido na unidade da plataforma, porque um nome acentuado ou
 /// CJK passa de 255 bytes UTF-8 e ainda cabe no NTFS. Medido no runner (Sessão 470): no
-/// Windows e no macOS o limite é de 255 unidades UTF-16 (255 `ã` = 510 bytes gravam), no Linux
-/// de 255 bytes (128 `ã` já falham). O `cfg!` que escolhe a unidade não é exercido pelo CI
-/// (só roda em Ubuntu); o miolo `has_component_too_long` é testado com as duas unidades.
+/// Windows e no macOS o limite aceita 255 `ã` (510 bytes) e recusa 256 `x`; no Linux é de 255
+/// bytes (128 `ã` já falham). Só medi caracteres do BMP (`x` e `ã`), então "unidades UTF-16" é
+/// a leitura mais conservadora e NÃO foi separada de "code points" (emoji, 2 unidades UTF-16,
+/// não foi medido no macOS). O `cfg!` que escolhe a unidade não é exercido pelo CI (só roda
+/// em Ubuntu); o miolo `has_component_too_long` é testado com as duas unidades.
 const MAX_COMPONENT_UNITS: usize = 255;
 
 /// Algum componente do caminho passa do limite de nome desta plataforma? Só o restore usa
@@ -42,7 +44,7 @@ pub(crate) fn has_component_too_long_for_this_platform(relative_path: &str) -> b
 
 /// O miolo de `has_component_too_long_for_this_platform`: `count_utf16` escolhe a unidade
 /// (UTF-16 no Windows e no macOS, bytes no Linux).
-pub(crate) fn has_component_too_long(relative_path: &str, count_utf16: bool) -> bool {
+fn has_component_too_long(relative_path: &str, count_utf16: bool) -> bool {
     std::path::Path::new(relative_path).components().any(|component| {
         let name = component.as_os_str().to_string_lossy();
         let units = if count_utf16 { name.encode_utf16().count() } else { name.len() };
@@ -58,17 +60,23 @@ pub(crate) fn has_component_too_long(relative_path: &str, count_utf16: bool) -> 
 /// `COM1` gravaram como arquivo comum; a lista fica completa por cautela, porque o app nunca
 /// grava um nome reservado (o prefixo `{ts}_{hex8}_` o impede) e a lista só protege contra um
 /// backup forjado. Sem `cfg`: quem decide se vale é o chamador (P42).
-pub(crate) fn is_name_invalid_on_windows(component: &str) -> bool {
+fn is_name_invalid_on_windows(component: &str) -> bool {
     if component.chars().any(|c| c < ' ' || "<>:\"|?*".contains(c)) {
         return true;
     }
     if component.ends_with(['.', ' ']) {
         return true;
     }
-    let stem = component.split('.').next().unwrap_or_default().to_ascii_uppercase();
-    let numbered_device = stem.len() == 4
-        && (stem.starts_with("COM") || stem.starts_with("LPT"))
-        && matches!(stem.as_bytes()[3], b'1'..=b'9');
+    // O Win32 corta os espaços do fim do trecho antes da extensão (`CON .txt` abre `CON`).
+    let stem = component.split('.').next().unwrap_or_default().trim_end_matches(' ');
+    let stem = stem.to_ascii_uppercase();
+    // `COM¹`, `COM²` e `COM³` (superscritos) também são reservados, pela doc da Microsoft.
+    let numbered_device = (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && stem.chars().count() == 4
+        && stem
+            .chars()
+            .last()
+            .is_some_and(|c| matches!(c, '1'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'));
     matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered_device
 }
 
