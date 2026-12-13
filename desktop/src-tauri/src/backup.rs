@@ -338,8 +338,6 @@ pub async fn import_snapshot(
     // banco intacto, e não segura uma conexão do pool durante o I/O. Se qualquer `?` abaixo
     // sair antes da publicação, o `Drop` do `StagedImport` apaga o preparo.
     let attachment_count = attachments.len();
-    let staged = provider.stage_import(attachments)?;
-
     let txn = db.begin().await?;
     let current_version = current_schema_version(&txn).await?;
     if snapshot.schema_version != current_version {
@@ -401,6 +399,7 @@ pub async fn import_snapshot(
     }
 
     txn.commit().await?;
+    let staged = provider.stage_import(attachments)?;
 
     // O banco já foi trocado: o que sobra é a publicação falhar. O preparo provou só que a
     // pasta de preparo aceita os arquivos, não que cada pasta de destino aceita (permissão da
