@@ -10,13 +10,20 @@ type BackupSummary = {
   row_count: number;
   attachment_count: number;
   attachments_skipped: number;
+  attachments_skipped_names: number;
 };
 
 function summaryText(summary: BackupSummary) {
-  const skipped =
-    summary.attachments_skipped > 0
-      ? ` (${summary.attachments_skipped} other files in the backup were ignored)`
-      : "";
+  const notes: string[] = [];
+  if (summary.attachments_skipped > 0) {
+    notes.push(`${summary.attachments_skipped} other files in the backup were ignored`);
+  }
+  if (summary.attachments_skipped_names > 0) {
+    notes.push(
+      `${summary.attachments_skipped_names} attachments were not restored because this system does not accept their file names; keep this backup file and restore it on Linux or macOS to recover them (any entry that refers to them shows without a file here)`,
+    );
+  }
+  const skipped = notes.length > 0 ? ` (${notes.join("; ")})` : "";
   return `${summary.table_count} tables, ${summary.row_count} rows, ${summary.attachment_count} attachments${skipped}`;
 }
 

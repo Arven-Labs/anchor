@@ -26,9 +26,12 @@ pub(crate) const ATTACHMENT_FOLDERS: [&str; 2] = ["asset_attachments", "thesis_a
 
 /// Maior nome de arquivo (um componente) que o sistema de arquivos aceita: 255 bytes no Linux,
 /// 255 unidades UTF-16 no Windows. Medido na unidade da plataforma, porque um nome acentuado ou
-/// CJK passa de 255 bytes UTF-8 e ainda cabe no NTFS. No macOS usa bytes, como no Linux: o
-/// limite real do APFS/HFS+ NÃO foi verificado (limite aberto, P40). O ramo do Windows não é
-/// exercido pelo CI (só roda em Ubuntu).
+/// CJK passa de 255 bytes UTF-8 e ainda cabe no NTFS. Medido no runner (Sessão 470): no
+/// Windows e no macOS o limite aceita 255 `ã` (510 bytes) e recusa 256 `x`; no Linux é de 255
+/// bytes (128 `ã` já falham). Só medi caracteres do BMP (`x` e `ã`), então "unidades UTF-16" é
+/// a leitura mais conservadora e NÃO foi separada de "code points" (emoji, 2 unidades UTF-16,
+/// não foi medido no macOS). O `cfg!` que escolhe a unidade não é exercido pelo CI (só roda
+/// em Ubuntu); o miolo `has_component_too_long` é testado com as duas unidades.
 const MAX_COMPONENT_UNITS: usize = 255;
 
 /// Algum componente do caminho passa do limite de nome desta plataforma? Só o restore usa
@@ -36,11 +39,52 @@ const MAX_COMPONENT_UNITS: usize = 255;
 /// `local_path` e `export_all` não: um anexo já gravado com um nome longo para o Windows e
 /// legítimo ali não pode deixar de abrir nem travar o export (P40).
 pub(crate) fn has_component_too_long_for_this_platform(relative_path: &str) -> bool {
+    has_component_too_long(relative_path, cfg!(any(windows, target_os = "macos")))
+}
+
+/// O miolo de `has_component_too_long_for_this_platform`: `count_utf16` escolhe a unidade
+/// (UTF-16 no Windows e no macOS, bytes no Linux).
+fn has_component_too_long(relative_path: &str, count_utf16: bool) -> bool {
     std::path::Path::new(relative_path).components().any(|component| {
         let name = component.as_os_str().to_string_lossy();
-        let units = if cfg!(windows) { name.encode_utf16().count() } else { name.len() };
+        let units = if count_utf16 { name.encode_utf16().count() } else { name.len() };
         units > MAX_COMPONENT_UNITS
     })
+}
+
+/// O Windows grava este nome como está? Não, se tem `<>:"|?*` ou um caractere de controle
+/// (`:` vira stream alternativo do NTFS, o resto dá erro 123), se termina em ponto ou espaço
+/// (o Win32 corta, e `x.` colide com `x`) ou se o trecho antes do 1º `.` é um nome de
+/// dispositivo (`CON`, `PRN`, `AUX`, `NUL`, `COM1` a `COM9`, `LPT1` a `LPT9`, sem diferenciar
+/// caixa). Medido no runner `windows-latest` (Sessão 470): só `NUL` virou dispositivo, `CON` e
+/// `COM1` gravaram como arquivo comum; a lista fica completa por cautela, porque o app nunca
+/// grava um nome reservado (o prefixo `{ts}_{hex8}_` o impede) e a lista só protege contra um
+/// backup forjado. Sem `cfg`: quem decide se vale é o chamador (P42).
+fn is_name_invalid_on_windows(component: &str) -> bool {
+    if component.chars().any(|c| c < ' ' || "<>:\"|?*".contains(c)) {
+        return true;
+    }
+    if component.ends_with(['.', ' ']) {
+        return true;
+    }
+    // O Win32 corta os espaços do fim do trecho antes da extensão (`CON .txt` abre `CON`).
+    let stem = component.split('.').next().unwrap_or_default().trim_end_matches(' ');
+    let stem = stem.to_ascii_uppercase();
+    // `COM¹`, `COM²` e `COM³` (superscritos) também são reservados, pela doc da Microsoft.
+    let numbered_device = (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && stem.chars().count() == 4
+        && stem
+            .chars()
+            .last()
+            .is_some_and(|c| matches!(c, '1'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'));
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered_device
+}
+
+/// Algum componente do caminho (o `id` também) tem um nome que o Windows não grava como está?
+pub(crate) fn has_component_invalid_on_windows(relative_path: &str) -> bool {
+    std::path::Path::new(relative_path)
+        .components()
+        .any(|component| is_name_invalid_on_windows(&component.as_os_str().to_string_lossy()))
 }
 
 /// Um caminho relativo de anexo só pode descer a partir da base: não vazio, só componentes
@@ -276,17 +320,150 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
     }
 
-    // O limite de nome é da plataforma: 255 bytes no Linux, 255 unidades UTF-16 no Windows.
+    // O limite de nome é da plataforma: 255 bytes no Linux, 255 unidades UTF-16 no Windows e no
+    // macOS (medido no runner, Sessão 470: no macOS 255 `ã` = 510 bytes gravam; no Linux 128
+    // `ã` = 256 bytes já falham).
     #[test]
     fn a_component_is_too_long_only_past_the_platform_limit() {
         let at_limit = format!("asset_attachments/1/{}", "x".repeat(255));
         let past_limit = format!("asset_attachments/1/{}", "x".repeat(256));
-        // 150 `ã` = 150 unidades UTF-16 (cabe no Windows) e 300 bytes UTF-8 (não cabe no Linux).
+        // 150 `ã` = 150 unidades UTF-16 (cabe no Windows e no macOS) e 300 bytes UTF-8 (não cabe
+        // no Linux).
         let accented = format!("asset_attachments/1/{}", "ã".repeat(150));
 
         assert!(!has_component_too_long_for_this_platform(&at_limit));
         assert!(has_component_too_long_for_this_platform(&past_limit));
-        assert_eq!(has_component_too_long_for_this_platform(&accented), !cfg!(windows));
+        assert_eq!(
+            has_component_too_long_for_this_platform(&accented),
+            !cfg!(any(windows, target_os = "macos"))
+        );
+    }
+
+    // O miolo, com a unidade escolhida à mão: o que o CI (só Ubuntu) não alcança pelo `cfg!`.
+    // Cada caso é (caminho, conta em UTF-16?, está longo demais?).
+    #[test]
+    fn a_component_length_is_counted_in_the_unit_it_is_told_to() {
+        let under = |name: String| format!("asset_attachments/1/{name}");
+        let cases = [
+            (under("x".repeat(255)), true, false),
+            (under("x".repeat(255)), false, false),
+            (under("x".repeat(256)), true, true),
+            (under("x".repeat(256)), false, true),
+            (under("ã".repeat(127)), false, false),  // 254 bytes
+            (under("ã".repeat(128)), false, true),   // 256 bytes
+            (under("ã".repeat(128)), true, false),   // 128 unidades UTF-16
+            (under("ã".repeat(255)), true, false),   // 255 unidades UTF-16 (medido no macOS)
+            (under("ã".repeat(256)), true, true),    // 256 unidades UTF-16
+            // Fora do BMP, 1 caractere são 2 unidades UTF-16: contar caracteres daria 128.
+            (under("😀".repeat(127)), true, false),  // 254 unidades
+            (under("😀".repeat(128)), true, true),   // 256 unidades (128 caracteres)
+            (format!("asset_attachments/{}/a.pdf", "x".repeat(256)), true, true), // o id também
+        ];
+
+        let errors: Vec<String> = cases
+            .iter()
+            .filter(|(path, utf16, expected)| has_component_too_long(path, *utf16) != *expected)
+            .map(|(path, utf16, expected)| {
+                format!("utf16={utf16} esperava {expected} para um caminho de {} bytes", path.len())
+            })
+            .collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // P42: o que o Windows não grava como o Linux (medido no runner, Sessão 470): `:` vira stream
+    // do NTFS (arquivo de 0 bytes na listagem), `?<>|"*` e controle dão erro 123, ponto e espaço
+    // no fim são cortados, e `NUL` é dispositivo (`CON`/`COM1` gravaram como arquivo comum, mas
+    // ficam na lista por cautela: o app nunca grava um nome reservado, o prefixo numérico impede).
+    // Cada recusado tem um irmão aceito logo abaixo.
+    #[test]
+    fn a_name_the_windows_would_not_store_as_is_is_invalid_there() {
+        let refused = [
+            "1700_ab_Relatório: 2024.pdf",
+            "a:b",
+            "1700_ab_Qual é?.pdf",
+            "a<b",
+            "a>b",
+            "a|b",
+            "a\"b",
+            "a*b",
+            "c\u{1}d",
+            "c\u{1f}d",
+            "x.",
+            "x ",
+            "1700_ab_x.",
+            "CON",
+            "con",
+            "con.txt",
+            "NUL",
+            "nul.pdf",
+            "PRN",
+            "AUX",
+            "COM1",
+            "COM9",
+            "com5.txt",
+            "LPT1",
+            "LPT9",
+            // Superscritos que a doc da Microsoft lista como reservados (não medidos no runner),
+            // e o espaço antes da extensão, que o Win32 corta.
+            "COM\u{b9}",
+            "LPT\u{b2}.txt",
+            "COM\u{b3}",
+            "NUL .pdf",
+            "CON .txt",
+        ];
+        let accepted = [
+            "1700_ab_Relatório 2024.pdf",
+            "ab",
+            "1700_ab_Qual é.pdf",
+            "a b",
+            "c d",
+            "x.y",
+            "a..b",
+            ".hidden",
+            "1700_ab_CON",
+            "CONSOLE.pdf",
+            "NULL",
+            // `COM0` e `LPT0` ficam de fora de propósito: não foram medidos, e a doc da
+            // Microsoft pode listá-los. O teste não afirma nada sobre eles.
+            "COM10",
+            "COM11",
+            "LPT12.txt",
+            " CON.txt",
+            "ã",
+            "1",
+        ];
+
+        let mut errors: Vec<String> = refused
+            .iter()
+            .filter(|name| !is_name_invalid_on_windows(name))
+            .map(|name| format!("aceitou um nome que o Windows recusa: {name:?}"))
+            .collect();
+        errors.extend(
+            accepted
+                .iter()
+                .filter(|name| is_name_invalid_on_windows(name))
+                .map(|name| format!("recusou um nome que o Windows grava: {name:?}")),
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // Todos os componentes contam, não só o nome: o `id` forjado também.
+    #[test]
+    fn every_component_of_the_path_is_checked_for_windows_names() {
+        let cases = [
+            ("asset_attachments/1/1700_ab_ok.pdf", false),
+            ("asset_attachments/1/1700_ab_a:b", true),
+            ("asset_attachments/a:b/1700_ab_ok.pdf", true),
+            ("thesis_attachments/CON/1700_ab_ok.pdf", true),
+            ("asset_attachments/1/1700_ab_ok.", true),
+        ];
+
+        let errors: Vec<String> = cases
+            .iter()
+            .filter(|(path, expected)| has_component_invalid_on_windows(path) != *expected)
+            .map(|(path, expected)| format!("{path:?} deveria dar {expected}"))
+            .collect();
+        assert!(errors.is_empty(), "{errors:#?}");
     }
 
     #[test]
