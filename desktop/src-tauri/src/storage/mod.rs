@@ -175,7 +175,7 @@ pub(crate) fn stored_file_name(original_file_name: &str, timestamp_ms: i64, rand
                 && e.len() <= MAX_STORED_EXTENSION
                 && e.chars().all(|c| c.is_ascii_alphanumeric())
         })
-        .map(str::to_ascii_lowercase);
+        .map(str::to_string);
     match extension {
         Some(e) => format!("{timestamp_ms}_{random:08x}.{e}"),
         None => format!("{timestamp_ms}_{random:08x}"),
