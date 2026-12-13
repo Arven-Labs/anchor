@@ -6692,3 +6692,10 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Mutações (base `a06ec5e`, 15 PRs #794 a #808, todos fechados; a M13 não existe)**: 15 de 15 caíram, todas em testes previstos. A previsão saiu curta em 3: M15 (sem criar as pastas finais no preparo) derrubou 10 em vez de 1, porque sem elas o `rename` não acha o destino e toda restauração normal quebra; M16 (publicar nada) derrubou 3 testes antigos de `backup.rs` que leem os anexos publicados (eu não tinha feito o `grep` deles); M8 (preparo dentro de `asset_attachments`) derrubou também `a_restore_removes_a_staging_leftover_that_is_in_the_way`, que eu previa passar, e **não li a causa no log**. M1 foi corrigida antes de publicar (a versão que publica antes do commit e mapeia o erro depois não derruba `a_failed_publish_says_...`, só `a_failed_commit_...`).
 - **Não verificado**: o ramo `CrossesDevices` de `move_file` (um volume só no CI; mutações sobre ele ficariam como sobreviventes); o `static RESTORING` no comando; `rename` sobre arquivo existente, arquivo aberto e antivírus no Windows; o texto das recusas e do erro novo na tela (sem infra de componente); o app real com um backup grande. O auditor leu o `std` mas não rodou sonda.
 - **Em aberto**: M14 de `db::migrate`; os limites do P42 e do P43 no `PENDING.md`.
+
+### Sessão 472 — registro: merges confirmados (só docs)
+- **Pedido**: abertura do projeto mostrou o `PENDING.md` defasado; o dono mandou seguir a recomendação (atualizar o registro).
+- **Conferido por `gh pr view`**: #793 (P43) `MERGED` em 2026-12-13 13:29 UTC (`c75b84f`); #721, #733, #744 (etapas 3 a 5 do P38) e #675, #690, #705 `MERGED`. Dependabot: 204, 0 alertas abertos.
+- **Mudado**: P43 e as etapas 3, 4 e 5 do P38 no `PENDING.md` passam de "aguardando merge" para "mesclado".
+- **Não mudado**: ~18 outras ocorrências de "aguardando merge" no `PENDING.md` (P27 a P36, P26 etc.) e no `SESSIONS.md` antigo; não conferi o estado delas e ficam como defasadas até alguém conferir cada PR.
+- **Em aberto**: igual à Sessão 471.
