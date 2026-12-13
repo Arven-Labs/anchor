@@ -285,7 +285,7 @@ function CategoryManagerDialog({
                         value={editLimiteMensal}
                         // `onChange` do React só dispara quando `value` muda, e um texto inválido deixa `value` em ""
                         // (de "" para "e", ou de "1e400" para ""): só o evento `input` vê o `badInput` nesses casos.
-                        onInput={(e) => setEditLimiteInvalido(e.currentTarget.validity.badInput)}
+                        onInput={(e) => setEditLimiteInvalido((prev) => prev || e.currentTarget.validity.badInput)}
                         onChange={(e) => {
                           // O erro do editar some ao mexer no limite.
                           clearMutationErrors();
