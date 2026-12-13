@@ -254,15 +254,15 @@ fn prepare_attachments(
             prepared.skipped += 1;
             continue;
         }
-        if windows_rules && has_component_invalid_on_windows(&path) {
-            prepared.skipped_names += 1;
-            continue;
-        }
         if has_component_too_long_for_this_platform(&path) {
             return Err(AppError::InvalidInput(
                 "an attachment in this backup has a name too long for this system; nothing was restored"
                     .to_owned(),
             ));
+        }
+        if windows_rules && has_component_invalid_on_windows(&path) {
+            prepared.skipped_names += 1;
+            continue;
         }
         let bytes = B64
             .decode(&b64)
