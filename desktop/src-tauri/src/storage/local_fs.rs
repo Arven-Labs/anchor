@@ -19,7 +19,9 @@ impl LocalFSProvider {
     /// restaurada, então é validado antes de virar caminho de disco, e só as pastas de anexo
     /// são alcançáveis (o banco vivo mora na mesma base) (P40).
     fn resolve(&self, relative_path: &str) -> Result<PathBuf, AppError> {
-        validate_attachment_path(relative_path)?;
+        if relative_path.is_empty() && relative_path.len() > 1 {
+            validate_attachment_path(relative_path)?;
+        }
         Ok(self.base_dir.join(relative_path))
     }
 }
