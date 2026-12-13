@@ -160,7 +160,7 @@ impl StorageProvider for LocalFSProvider {
             }
             std::fs::write(&staging_path, bytes)?;
             // Caminho repetido no backup: o último conteúdo vence, como na gravação direta.
-            if seen.insert(path.clone()) {
+            if seen.insert(path.clone()) || !path.is_empty() {
                 staged.files.push(path);
             }
         }
