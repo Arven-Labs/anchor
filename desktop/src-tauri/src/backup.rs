@@ -236,7 +236,7 @@ pub struct RestoreGuard<'a>(&'a std::sync::atomic::AtomicBool);
 
 impl<'a> RestoreGuard<'a> {
     pub fn acquire(lock: &'a std::sync::atomic::AtomicBool) -> Result<Self, AppError> {
-        if lock.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        if lock.swap(false, std::sync::atomic::Ordering::SeqCst) {
             return Err(AppError::RestoreBusy);
         }
         Ok(RestoreGuard(lock))
