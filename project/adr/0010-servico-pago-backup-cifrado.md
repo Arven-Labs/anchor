@@ -58,7 +58,7 @@ Ideia do dono: o operador roda a coleta e serve os dados aos assinantes como um 
 - **Termos lidos:**
   - Yahoo (termos do Yahoo, 2(d)(9), 2(d)(10), 2(e), 2(h)): coleta automatizada, "data feed" e reuso comercial exigem permissão expressa. **Proíbe.**
   - CoinGecko (4.1.6, 6.1.1, 6.2): proíbe redistribuir e copiar Dados; cache de no máximo 24 h; o uso comercial depende do plano, cuja página não li.
-  - CVM (`dados.cvm.gov.br/about`): uso livre com "citar a fonte"; a licença de cada conjunto está no metadado, e o uso comercial não é citado. **Permite com atribuição.**
+  - CVM (`dados.cvm.gov.br/about`): uso livre com "citar a fonte"; os 5 conjuntos em uso declaram a **ODbL 1.0** (lido em 2026-12-13). A ODbL permite uso comercial (cl. 3.1), mas tem **share-alike** (cl. 4.4 e 4.6): uma base derivada usada publicamente pode ter de ser oferecida de graça. **Permite com condições; vender o banco derivado em si é frágil** (ver P45, a confirmar com advogado).
   - SEC EDGAR (`sec.gov/os/accessing-edgar-data`, `privacy.htm`): pode ser copiado e redistribuído; 10 req/s; exige User-Agent. **Permite com condições.**
 - **Não consegui ler:** B3 (SerHist devolveu 403; a página de market data não traz licença), BCB (página de direitos autorais vazia), Alpha Vantage (PDF não extraído) e Bolsai. **Não li:** Binance, Bybit, Deribit, DefiLlama, CoinMetrics, alternative.me, bitcoin-data, ultrasound.money, Frankfurter, mempool e blockstream.
 - **Sinal de risco:** a B3 é acessada com User-Agent de navegador (`b3_options.rs:45,263`; `b3_taxa_swap.rs:32,113`), ou seja, raspagem do site, não um canal contratado.
