@@ -76,7 +76,7 @@ fn is_name_invalid_on_windows(component: &str) -> bool {
         && stem
             .chars()
             .last()
-            .is_some_and(|c| matches!(c, '1'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'));
+            .is_some_and(|c| matches!(c, '1'..='9'));
     matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered_device
 }
 
