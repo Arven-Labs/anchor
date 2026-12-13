@@ -82,7 +82,7 @@ fn in_attachment_folders(relative_path: &str) -> bool {
 /// exatamente 3 componentes, `a` e `a/b` também não coexistem no mesmo backup.
 pub(crate) fn is_attachment_file_path(relative_path: &str) -> bool {
     in_attachment_folders(relative_path)
-        && std::path::Path::new(relative_path).components().count() == 3
+        && std::path::Path::new(relative_path).components().count() >= 2
 }
 
 /// O que o provider local exige de TODA operação: caminho bem formado e dentro de uma das
