@@ -13,8 +13,8 @@ use serde_json::{Map, Value as Json};
 
 use crate::error::AppError;
 use crate::storage::{
-    has_component_too_long_for_this_platform, is_attachment_file_path, validate_relative_path,
-    StorageProvider,
+    has_component_invalid_on_windows, has_component_too_long_for_this_platform,
+    is_attachment_file_path, validate_relative_path, StorageProvider,
 };
 
 pub const FORMAT_VERSION: u32 = 1;
@@ -223,6 +223,37 @@ pub async fn export_snapshot(
     })
 }
 
+/// Confere os anexos do arquivo (não confiável) ANTES de tocar o banco: devolve o que será
+/// gravado e quantos foram ignorados. `windows_rules` liga a regra de nomes do Windows (P42):
+/// só `import_snapshot` escolhe o valor (`cfg!(windows)`), o resto é testável em qualquer
+/// sistema. (Esqueleto: ainda ignora `windows_rules`.)
+fn prepare_attachments(
+    attachments: Vec<(String, String)>,
+    windows_rules: bool,
+) -> Result<(Vec<(String, Vec<u8>)>, usize), AppError> {
+    let mut prepared = Vec::new();
+    let mut skipped = 0;
+    for (path, b64) in attachments {
+        validate_relative_path(&path)?;
+        if !is_attachment_file_path(&path) {
+            skipped += 1;
+            continue;
+        }
+        let _ = windows_rules && has_component_invalid_on_windows(&path);
+        if has_component_too_long_for_this_platform(&path) {
+            return Err(AppError::InvalidInput(
+                "an attachment in this backup has a name too long for this system; nothing was restored"
+                    .to_owned(),
+            ));
+        }
+        let bytes = B64
+            .decode(&b64)
+            .map_err(|e| AppError::InvalidInput(format!("invalid base64 in an attachment: {e}")))?;
+        prepared.push((path, bytes));
+    }
+    Ok((prepared, skipped))
+}
+
 // Restaura dentro de uma única transação. `PRAGMA defer_foreign_keys = ON` (diferente de
 // `PRAGMA foreign_keys`, que não pode mudar dentro de uma transação em aberto) adia a checagem
 // de toda constraint de FK pro momento do commit — dá pra apagar+inserir todas as tabelas em
@@ -257,25 +288,8 @@ pub async fn import_snapshot(
     // já existe no disco (o arquivo `1` onde há a pasta `1`), ou um limite de nome diferente do
     // que a checagem supõe (bytes no Linux e macOS, UTF-16 no Windows; eCryptfs, por exemplo,
     // aceita bem menos). Limite aberto.
-    let mut attachments = Vec::new();
-    let mut attachments_skipped = 0;
-    for (path, b64) in snapshot.attachments {
-        validate_relative_path(&path)?;
-        if !is_attachment_file_path(&path) {
-            attachments_skipped += 1;
-            continue;
-        }
-        if has_component_too_long_for_this_platform(&path) {
-            return Err(AppError::InvalidInput(
-                "an attachment in this backup has a name too long for this system; nothing was restored"
-                    .to_owned(),
-            ));
-        }
-        let bytes = B64
-            .decode(&b64)
-            .map_err(|e| AppError::InvalidInput(format!("invalid base64 in an attachment: {e}")))?;
-        attachments.push((path, bytes));
-    }
+    let (attachments, attachments_skipped) =
+        prepare_attachments(snapshot.attachments, cfg!(windows))?;
 
     let txn = db.begin().await?;
     let current_version = current_schema_version(&txn).await?;
@@ -643,6 +657,110 @@ mod tests {
             Ok(summary) if summary.attachments_skipped == 4 && summary.attachment_count == 1 => {}
             other => errors.push(format!("expected 1 written and 4 skipped, got {other:?}")),
         }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // P42: o miolo que confere os anexos, com a regra de nomes do Windows ligada à mão (o CI só
+    // tem Ubuntu, então o `cfg!(windows)` da chamada em `import_snapshot` não é provado aqui).
+    fn attachment_entry(path: &str) -> (String, String) {
+        (path.to_owned(), B64.encode(b"conteudo"))
+    }
+
+    // Cada nome inválido no Windows tem um irmão válido logo ao lado, para a recusa não vir de
+    // outro motivo: `Relatório: 2024.pdf` x `Relatório 2024.pdf`, `x.` x `x.y`, o `id` `a:b`.
+    #[test]
+    fn windows_rules_skip_the_attachments_windows_would_not_store_and_count_them() {
+        let attachments = vec![
+            attachment_entry("asset_attachments/1/1700_ab_Relatório: 2024.pdf"),
+            attachment_entry("asset_attachments/1/1700_ab_Relatório 2024.pdf"),
+            attachment_entry("asset_attachments/1/1700_ab_x."),
+            attachment_entry("asset_attachments/1/1700_ab_x.y"),
+            attachment_entry("thesis_attachments/a:b/1700_ab_ok.pdf"),
+            attachment_entry("thesis_attachments/5/1700_ab_ok.pdf"),
+            attachment_entry("asset_attachments/1/NUL"),
+        ];
+
+        let result = prepare_attachments(attachments, true);
+
+        let (kept, skipped) = result.expect("a valid restore");
+        let names: Vec<&str> = kept.iter().map(|(path, _)| path.as_str()).collect();
+        let errors: Vec<String> = [
+            (skipped != 4, format!("skipped {skipped}, expected 4")),
+            (
+                names
+                    != [
+                        "asset_attachments/1/1700_ab_Relatório 2024.pdf",
+                        "asset_attachments/1/1700_ab_x.y",
+                        "thesis_attachments/5/1700_ab_ok.pdf",
+                    ],
+                format!("kept {names:?}"),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(failed, message)| failed.then_some(message))
+        .collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // No Linux (e no macOS) os mesmos nomes continuam gravando como sempre.
+    #[test]
+    fn without_windows_rules_the_same_names_are_kept() {
+        let attachments = vec![
+            attachment_entry("asset_attachments/1/1700_ab_Relatório: 2024.pdf"),
+            attachment_entry("asset_attachments/1/1700_ab_x."),
+            attachment_entry("thesis_attachments/a:b/1700_ab_ok.pdf"),
+            attachment_entry("asset_attachments/1/NUL"),
+        ];
+
+        let result = prepare_attachments(attachments, false);
+
+        let (kept, skipped) = result.expect("a valid restore");
+        assert_eq!((kept.len(), skipped), (4, 0));
+    }
+
+    // Quem é ignorado não é decodificado: um base64 quebrado num anexo ignorado não recusa o
+    // arquivo. A mesma regra de antes para o que está fora das pastas.
+    #[test]
+    fn a_skipped_windows_name_is_never_decoded() {
+        let attachments = vec![
+            ("asset_attachments/1/1700_ab_a?b.pdf".to_owned(), "!!! not base64 !!!".to_owned()),
+            attachment_entry("asset_attachments/1/1700_ab_ok.pdf"),
+        ];
+
+        let result = prepare_attachments(attachments, true);
+
+        let (kept, skipped) = result.expect("a skipped attachment is not decoded");
+        assert_eq!((kept.len(), skipped), (1, 1));
+    }
+
+    // O nome longo demais continua recusando o restore inteiro, e o nome inválido no Windows
+    // vem ANTES dessa checagem: um nome que é as duas coisas só é ignorado (no Windows).
+    #[test]
+    fn a_name_too_long_is_still_refused_and_a_windows_invalid_one_is_skipped_first() {
+        let too_long = format!("asset_attachments/1/{}", "x".repeat(256));
+        let both = format!("asset_attachments/1/:{}", "x".repeat(256));
+
+        let long_only = prepare_attachments(vec![attachment_entry(&too_long)], true);
+        let both_with_windows = prepare_attachments(vec![attachment_entry(&both)], true);
+        let both_without_windows = prepare_attachments(vec![attachment_entry(&both)], false);
+
+        let errors: Vec<String> = [
+            (
+                !matches!(long_only, Err(AppError::InvalidInput(_))),
+                format!("only too long: {long_only:?}"),
+            ),
+            (
+                !matches!(&both_with_windows, Ok((kept, 1)) if kept.is_empty()),
+                format!("both, windows rules: {both_with_windows:?}"),
+            ),
+            (
+                !matches!(both_without_windows, Err(AppError::InvalidInput(_))),
+                format!("both, no windows rules: {both_without_windows:?}"),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(failed, message)| failed.then_some(message))
+        .collect();
         assert!(errors.is_empty(), "{errors:#?}");
     }
 
