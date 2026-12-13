@@ -157,6 +157,13 @@ pub(crate) fn delete_stored_file(
     provider.delete(relative_path)
 }
 
+/// Nome em disco de um anexo NOVO (esqueleto: ainda é o comportamento antigo, para os testes
+/// falharem por asserção; a implementação vem no commit seguinte).
+#[allow(dead_code)]
+pub(crate) fn stored_file_name(original_file_name: &str, timestamp_ms: i64, random: u32) -> String {
+    format!("{timestamp_ms}_{random:08x}_{}", original_file_name.replace(['/', '\\'], "_"))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageProviderKind {
     Local,
@@ -275,6 +282,81 @@ pub async fn resolve_active_provider(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TS: i64 = 1_700_000_000_000;
+
+    // O nome em disco de um anexo novo não carrega o nome original (que já está no banco, em
+    // `original_file_name`): `{ts}_{hex8}` mais a extensão do original, só quando ela é ASCII
+    // alfanumérica de até 10 caracteres, em minúsculas (ADR 0011, item 5: o arca recusa nome fora
+    // de NFC, com `: ? * " < > |`, caractere de formato ou acima de 255 bytes).
+    #[test]
+    fn stored_name_is_timestamp_hex_and_the_lowercased_extension() {
+        assert_eq!(stored_file_name("relatorio.pdf", TS, 0xabc), "1700000000000_00000abc.pdf");
+        assert_eq!(stored_file_name("ESCRITURA.PDF", TS, 0xabc), "1700000000000_00000abc.pdf");
+        assert_eq!(stored_file_name("a.tar.gz", TS, 1), "1700000000000_00000001.gz");
+    }
+
+    #[test]
+    fn stored_name_has_no_extension_when_the_original_has_none_or_a_bad_one() {
+        let sem_extensao = "1700000000000_00000abc";
+        let casos = [
+            "LEIAME",
+            ".pdf",
+            "x.",
+            "..",
+            "foto.ção",
+            "x.p\\df",
+            "x.abcdefghijk",
+            "x.pd f",
+        ];
+        let errados: Vec<String> = casos
+            .iter()
+            .filter(|c| stored_file_name(c, TS, 0xabc) != sem_extensao)
+            .map(|c| format!("{c:?} -> {:?}", stored_file_name(c, TS, 0xabc)))
+            .collect();
+        assert!(errados.is_empty(), "{errados:#?}");
+        // limite exato: 10 caracteres entram, 11 não
+        assert_eq!(stored_file_name("x.abcdefghij", TS, 0xabc), "1700000000000_00000abc.abcdefghij");
+    }
+
+    #[test]
+    fn stored_name_never_carries_the_original_name_whatever_it_is() {
+        let enorme = format!("{}.pdf", "ã".repeat(300));
+        let nfd = "acao\u{0303}.pdf".to_string(); // `o` + til combinante: não está em NFC
+        let casos = [
+            "a:b?c*d\"e<f>g|h.pdf".to_string(),
+            "doc\u{202e}fdp.exe".to_string(),
+            "../../etc/passwd".to_string(),
+            r"a\b\c.pdf".to_string(),
+            "NUL.txt".to_string(),
+            "com1.pdf".to_string(),
+            enorme,
+            nfd,
+        ];
+        let errados: Vec<String> = casos
+            .iter()
+            .filter_map(|c| {
+                let nome = stored_file_name(c, TS, 0xabc);
+                let so_ascii_seguro = nome
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '.');
+                let caminho = format!("asset_attachments/1/{nome}");
+                let aceito = so_ascii_seguro
+                    && validate_attachment_path(&caminho).is_ok()
+                    && !has_component_invalid_on_windows(&caminho)
+                    && !has_component_too_long_for_this_platform(&caminho)
+                    && nome.starts_with("1700000000000_00000abc");
+                (!aceito).then(|| format!("{c:?} -> {nome:?}"))
+            })
+            .collect();
+        assert!(errados.is_empty(), "{errados:#?}");
+    }
+
+    #[test]
+    fn two_attachments_with_the_same_original_name_get_different_stored_names() {
+        assert_ne!(stored_file_name("a.pdf", TS, 1), stored_file_name("a.pdf", TS, 2));
+        assert_ne!(stored_file_name("a.pdf", TS, 1), stored_file_name("a.pdf", TS + 1, 1));
+    }
 
     #[test]
     fn parse_accepts_all_known_providers() {
