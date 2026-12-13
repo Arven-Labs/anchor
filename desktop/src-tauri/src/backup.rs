@@ -381,8 +381,8 @@ pub async fn import_snapshot(
         table_count: snapshot.tables.len(),
         row_count: snapshot.tables.values().map(Vec::len).sum(),
         attachment_count,
-        attachments_skipped,
-        attachments_skipped_names: skipped_names,
+        attachments_skipped: skipped_names,
+        attachments_skipped_names: attachments_skipped,
     })
 }
 
