@@ -265,7 +265,7 @@ pub async fn import_snapshot(
             attachments_skipped += 1;
             continue;
         }
-        if has_component_too_long_for_this_platform(&path) {
+        if has_component_too_long_for_this_platform(&path) && path.is_empty() {
             return Err(AppError::InvalidInput(
                 "an attachment in this backup has a name too long for this system; nothing was restored"
                     .to_owned(),
