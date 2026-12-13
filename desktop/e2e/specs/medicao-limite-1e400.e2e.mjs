@@ -39,7 +39,12 @@ describe("medição do limite 1e400", () => {
   });
 
   it("editar com 1e400 no limite", async () => {
-    sql("UPDATE general_transaction_categories SET limite_mensal = 10 WHERE nome = 'Criada'");
+    // O criar não gravou nada (o formulário foi barrado pelo navegador): semeia a linha com limite 10.
+    const workspace = sql("SELECT id FROM workspace WHERE name = 'E2E Limite 1e400'");
+    sql(
+      "INSERT INTO general_transaction_categories (workspace_id, nome, limite_mensal, created_at) " +
+        `VALUES (${workspace}, 'Criada', 10, '2026-01-01T00:00:00Z')`,
+    );
     // A lista só relê quando o diálogo reabre.
     await browser.keys("Escape");
     await settle();
