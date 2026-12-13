@@ -250,12 +250,12 @@ fn prepare_attachments(
     let mut prepared = PreparedAttachments { files: Vec::new(), skipped: 0, skipped_names: 0 };
     for (path, b64) in attachments {
         validate_relative_path(&path)?;
-        if !is_attachment_file_path(&path) {
-            prepared.skipped += 1;
-            continue;
-        }
         if windows_rules && has_component_invalid_on_windows(&path) {
             prepared.skipped_names += 1;
+            continue;
+        }
+        if !is_attachment_file_path(&path) {
+            prepared.skipped += 1;
             continue;
         }
         if has_component_too_long_for_this_platform(&path) {
