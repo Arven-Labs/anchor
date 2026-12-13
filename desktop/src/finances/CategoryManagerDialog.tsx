@@ -158,7 +158,6 @@ function CategoryManagerDialog({
     setEditingId(category.id);
     setEditNome(category.nome);
     setEditLimiteMensal(category.limite_mensal !== null ? String(category.limite_mensal) : "");
-    setEditLimiteInvalido(false);
   }
 
   function handleSaveEdit() {
