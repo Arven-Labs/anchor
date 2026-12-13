@@ -400,6 +400,7 @@ pub async fn import_snapshot(
         }
     }
 
+    let published = provider.publish_import(staged);
     txn.commit().await?;
 
     // O banco já foi trocado: o que sobra é a publicação falhar. O preparo provou só que a
@@ -408,7 +409,7 @@ pub async fn import_snapshot(
     // anexo apagada no meio). O erro diz que o banco foi restaurado, e repetir o restore com
     // o mesmo arquivo conserta quando a causa some (os anexos que entraram são sobrescritos
     // com o mesmo conteúdo).
-    provider.publish_import(staged).map_err(|err| {
+    published.map_err(|err| {
         AppError::RestoreIncomplete(format!(
             "the database was restored, but {} attachment(s) could not be moved into place \
              (first error: {}); fix what the error says (for example an attachment open in \
