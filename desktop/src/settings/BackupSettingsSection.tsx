@@ -20,7 +20,7 @@ function summaryText(summary: BackupSummary) {
   }
   if (summary.attachments_skipped_names > 0) {
     notes.push(
-      `${summary.attachments_skipped_names} attachments were not restored because this system does not accept their file names; they stay listed without a file, so restore this backup on Linux or macOS to recover them`,
+      `${summary.attachments_skipped_names} attachments were not restored because this system does not accept their file names; keep this backup file and restore it on Linux or macOS to recover them (any entry that refers to them shows without a file here)`,
     );
   }
   const skipped = notes.length > 0 ? ` (${notes.join("; ")})` : "";

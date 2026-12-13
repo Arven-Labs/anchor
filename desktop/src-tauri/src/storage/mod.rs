@@ -426,6 +426,9 @@ mod tests {
             // `COM0` e `LPT0` ficam de fora de propósito: não foram medidos, e a doc da
             // Microsoft pode listá-los. O teste não afirma nada sobre eles.
             "COM10",
+            "COM11",
+            "LPT12.txt",
+            " CON.txt",
             "ã",
             "1",
         ];

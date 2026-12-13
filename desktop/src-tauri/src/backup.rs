@@ -227,14 +227,9 @@ pub async fn export_snapshot(
     })
 }
 
-/// Confere os anexos do arquivo (não confiável) ANTES de tocar o banco: devolve o que será
-/// gravado e quantos foram ignorados. `windows_rules` liga a regra de nomes do Windows (P42):
-/// só `import_snapshot` escolhe o valor (`cfg!(windows)`), o resto é testável em qualquer
-/// sistema. Um anexo `pasta/id/nome` com um componente que o Windows não grava como está
-/// (`:`, `?`, ponto no fim, `NUL`...) é ignorado e contado, sem decodificar o base64; isso vem
-/// ANTES da checagem de nome longo, que continua recusando o arquivo inteiro. Os dois tipos de
-/// ignorado são contados à parte: o que não é anexo (o `anchor.db` de backups antigos) é
-/// inofensivo, e o anexo de nome inválido é perda de dado que a pessoa precisa saber.
+/// O que `prepare_attachments` devolve. Os dois tipos de ignorado são contados à parte: o que
+/// não é anexo (o `anchor.db` de backups antigos) é inofensivo, e o anexo de nome inválido é
+/// perda de dado que a pessoa precisa saber.
 #[derive(Debug)]
 struct PreparedAttachments {
     files: Vec<(String, Vec<u8>)>,
@@ -242,6 +237,12 @@ struct PreparedAttachments {
     skipped_names: usize,
 }
 
+/// Confere os anexos do arquivo (não confiável) ANTES de tocar o banco: devolve o que será
+/// gravado e quantos foram ignorados. `windows_rules` liga a regra de nomes do Windows (P42):
+/// só `import_snapshot` escolhe o valor (`cfg!(windows)`), o resto é testável em qualquer
+/// sistema. Um anexo `pasta/id/nome` com um componente que o Windows não grava como está
+/// (`:`, `?`, ponto no fim, `NUL`...) é ignorado e contado, sem decodificar o base64; isso vem
+/// ANTES da checagem de nome longo, que continua recusando o arquivo inteiro.
 fn prepare_attachments(
     attachments: Vec<(String, String)>,
     windows_rules: bool,
@@ -732,8 +733,11 @@ mod tests {
             attachment_entry("thesis_attachments/a:b/1700_ab_ok.pdf"),
             attachment_entry("thesis_attachments/5/1700_ab_ok.pdf"),
             attachment_entry("asset_attachments/1/NUL"),
-            // Não é anexo (fora das pastas): conta no outro contador, não no dos nomes.
+            // Não é anexo (fora das pastas): conta no outro contador, não no dos nomes, mesmo
+            // quando o nome também seria inválido no Windows (a ordem das checagens).
             attachment_entry("anchor.db"),
+            attachment_entry("other/x:y"),
+            attachment_entry("asset_attachments/1/a:b/c.pdf"),
         ];
 
         let result = prepare_attachments(attachments, true);
@@ -743,7 +747,7 @@ mod tests {
         let (skipped, skipped_names) = (prepared.skipped, prepared.skipped_names);
         let errors: Vec<String> = [
             (skipped_names != 4, format!("skipped_names {skipped_names}, expected 4")),
-            (skipped != 1, format!("skipped {skipped}, expected 1")),
+            (skipped != 3, format!("skipped {skipped}, expected 3")),
             (
                 names
                     != [
