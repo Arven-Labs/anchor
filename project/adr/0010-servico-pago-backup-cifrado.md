@@ -52,5 +52,20 @@ Fatos lidos em 2026-12-13:
 - **Custo de reverter:** baixo agora (só documentos). Depois de haver assinante: trocar a cifra exige re-key por usuário (cada um guarda uma frase BIP-39), e trocar o formato exige migrar os objetos.
 - **Não verificado:** que o usuário-alvo paga por backup cifrado (nenhuma conversa com um pagante em potencial foi registrada); como obter a cópia consistente do SQLite; limites de chave restrita por prefixo no Backblaze B2 e `PrefixStore` do `object_store` (o arquiteto afirmou de memória, confiança baixa e média); compatibilidade das dependências (tokio, reqwest, rustls) entre anchor e arca.
 
+## Atualização (2026-12-13): dado de mercado como 2ª fase
+Ideia do dono: o operador roda a coleta e serve os dados aos assinantes como um banco pronto, sem o assinante esbarrar em limite de API. Mapeei as fontes do app (`desktop/src-tauri/src/finance_core/*.rs`, `crypto_sources.rs`) e li os termos de seis delas. **Não é parecer jurídico.**
+- **A coleta não é um serviço separado:** roda dentro do app, uma vez por dia, a partir do IP do usuário (`ingestion.rs:1-5`). Hoje cada usuário acessa as fontes; coletar e redistribuir passaria a responsabilidade ao operador.
+- **Termos lidos:**
+  - Yahoo (termos do Yahoo, 2(d)(9), 2(d)(10), 2(e), 2(h)): coleta automatizada, "data feed" e reuso comercial exigem permissão expressa. **Proíbe.**
+  - CoinGecko (4.1.6, 6.1.1, 6.2): proíbe redistribuir e copiar Dados; cache de no máximo 24 h; o uso comercial depende do plano, cuja página não li.
+  - CVM (`dados.cvm.gov.br/about`): uso livre com "citar a fonte"; a licença de cada conjunto está no metadado, e o uso comercial não é citado. **Permite com atribuição.**
+  - SEC EDGAR (`sec.gov/os/accessing-edgar-data`, `privacy.htm`): pode ser copiado e redistribuído; 10 req/s; exige User-Agent. **Permite com condições.**
+- **Não consegui ler:** B3 (SerHist devolveu 403; a página de market data não traz licença), BCB (página de direitos autorais vazia), Alpha Vantage (PDF não extraído) e Bolsai. **Não li:** Binance, Bybit, Deribit, DefiLlama, CoinMetrics, alternative.me, bitcoin-data, ultrasound.money, Frankfurter, mempool e blockstream.
+- **Sinal de risco:** a B3 é acessada com User-Agent de navegador (`b3_options.rs:45,263`; `b3_taxa_swap.rs:32,113`), ou seja, raspagem do site, não um canal contratado.
+- **Decisão do dono (2026-12-13), na recomendação da IA:** o servidor serve só **dado derivado de órgão público** (CVM e SEC; BCB depois de lido), já interpretado e pronto para uso. As **cotações continuam sendo coletadas pelo app, do IP do usuário**, como hoje. Redistribuir Yahoo, B3 ou CoinGecko fica **fora** sem licença própria e sem parecer jurídico.
+- **Privacidade:** o app deve baixar o conjunto inteiro publicado, e não consultar ticker a ticker. Consulta por ticker revelaria ao operador a carteira do assinante e furaria a premissa de que o servidor não vê dados do usuário.
+- **Não verificado:** em qual tabela cada fonte cai (inferi que o Yahoo alimenta `stock_quotes` e `stock_price_history`); a licença de cada conjunto da CVM; se a proibição do Yahoo alcança o endpoint não oficial; que o assinante paga por dado derivado da CVM.
+- **O backup também precisa excluir essas tabelas de mercado** (dado regenerável, a maior parte do arquivo), o que complica a decisão 2 (cópia do SQLite) e favorece "só as tabelas do usuário".
+
 ## Revisão
 Leitura do agente `arquiteto` em 2026-12-13: a fronteira arca / arven / anchor estava certa; achou cinco pontos importantes, três deles conferidos na fonte por quem escreve este ADR (`backup.rs:343-351`, `scan.rs:16`, `s3.rs:29-41`). O dono escolheu, em 2026-12-13, a cópia do SQLite com anexos e o intermediário fino, em vez do JSON inteiro e da chave S3 por assinante que a 1ª versão deste ADR propunha. O resto da revisão (os pontos de leitura do arquiteto marcados "lido pelo arquiteto") não foi conferido por mim.
