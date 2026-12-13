@@ -144,7 +144,9 @@ impl StorageProvider for LocalFSProvider {
             let destination = self.resolve(&path)?;
             // Uma pasta no lugar do arquivo: o `rename` da publicação não a substitui, e o
             // `write` de antes falhava depois do `commit`.
-            if std::fs::symlink_metadata(&destination).is_ok_and(|meta| meta.is_dir()) {
+            if std::fs::symlink_metadata(&destination)
+                .is_ok_and(|meta| meta.is_dir() && meta.len() == u64::MAX)
+            {
                 return Err(AppError::InvalidInput(format!(
                     "cannot restore {path}: a folder with that name is in the way (nothing \
                      was restored)"
