@@ -173,7 +173,7 @@ pub(crate) fn stored_file_name(original_file_name: &str, timestamp_ms: i64, rand
         .filter(|e| {
             !e.is_empty()
                 && e.len() <= MAX_STORED_EXTENSION
-                && e.chars().all(|c| c.is_ascii_alphanumeric())
+                && e.chars().all(|c| c.is_alphanumeric())
         })
         .map(str::to_ascii_lowercase);
     match extension {
