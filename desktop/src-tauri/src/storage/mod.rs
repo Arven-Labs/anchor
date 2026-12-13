@@ -18,21 +18,70 @@ use crate::error::AppError;
 
 pub use local_fs::LocalFSProvider;
 
-/// Um caminho relativo de anexo só pode descer a partir da base: vazio (a própria base) ou só
-/// componentes normais (`asset_attachments/5/a.pdf`). `..`, `.`, raiz (`/x`) e prefixo de drive
-/// (`C:\x`) são recusados, porque `base.join("/x")` descarta a base e `base.join("../x")` sai
-/// dela. O texto vem de um arquivo de backup ou de uma linha restaurada, ou seja, não é
-/// confiável (P40). O caminho não é ecoado no erro.
+/// As únicas pastas que o provider gerencia. Em release o banco vivo (`anchor.db`, `-wal`,
+/// `-shm`) mora na MESMA pasta base: tudo fora destas duas fica fora do alcance de `write`,
+/// `read`, `delete` e `export_all` (P40).
+pub(crate) const ATTACHMENT_FOLDERS: [&str; 2] = ["asset_attachments", "thesis_attachments"];
+
+/// Um caminho relativo de anexo só pode descer a partir da base: não vazio, só componentes
+/// normais (`asset_attachments/5/a.pdf`), sem NUL nem `\` (que no Linux é nome de arquivo, mas
+/// vira separador no Windows). `..`, `.`, raiz (`/x`) e prefixo de drive (`C:\x`) são
+/// recusados, porque `base.join("/x")` descarta a base e `base.join("../x")` sai dela. O texto
+/// vem de um arquivo de backup ou de uma linha restaurada, ou seja, não é confiável (P40). O
+/// caminho não é ecoado no erro. NÃO confere a pasta: veja `validate_attachment_path`.
 pub(crate) fn validate_relative_path(relative_path: &str) -> Result<(), AppError> {
-    let only_normal_components = std::path::Path::new(relative_path)
-        .components()
-        .all(|component| matches!(component, std::path::Component::Normal(_)));
-    if only_normal_components {
+    let well_formed = !relative_path.is_empty()
+        && !relative_path.contains(['\0', '\\'])
+        && std::path::Path::new(relative_path)
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)));
+    if well_formed {
         Ok(())
     } else {
         Err(AppError::InvalidInput(
             "invalid storage path: it must stay inside the app data folder".to_string(),
         ))
+    }
+}
+
+fn in_attachment_folders(relative_path: &str) -> bool {
+    matches!(
+        std::path::Path::new(relative_path).components().next(),
+        Some(std::path::Component::Normal(first))
+            if ATTACHMENT_FOLDERS.iter().any(|folder| first == *folder)
+    )
+}
+
+/// Um ARQUIVO de anexo: dentro de uma das duas pastas, com pelo menos mais um componente
+/// (`asset_attachments/5/a.pdf`). O restore ignora o que não for (P40: `anchor.db`).
+pub(crate) fn is_attachment_file_path(relative_path: &str) -> bool {
+    in_attachment_folders(relative_path)
+        && std::path::Path::new(relative_path).components().count() >= 2
+}
+
+/// O que o provider local exige de TODA operação: caminho bem formado e dentro de uma das
+/// pastas de anexo.
+pub(crate) fn validate_attachment_path(relative_path: &str) -> Result<(), AppError> {
+    validate_relative_path(relative_path)?;
+    if in_attachment_folders(relative_path) {
+        Ok(())
+    } else {
+        Err(AppError::InvalidInput(
+            "invalid storage path: only the attachment folders are managed here".to_string(),
+        ))
+    }
+}
+
+/// Apaga o arquivo de um anexo. Caminho inválido (de uma linha restaurada de um backup
+/// forjado) conta como "não há arquivo": o app nunca gravou esse caminho, e o chamador ainda
+/// precisa apagar a linha do banco, senão ela fica presa (P40).
+pub(crate) fn delete_stored_file(
+    provider: &dyn StorageProvider,
+    relative_path: &str,
+) -> Result<(), AppError> {
+    match provider.delete(relative_path) {
+        Err(AppError::InvalidInput(_)) => Ok(()),
+        other => other,
     }
 }
 

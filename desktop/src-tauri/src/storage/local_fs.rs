@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::{validate_relative_path, StorageProvider};
+use super::{validate_attachment_path, StorageProvider, ATTACHMENT_FOLDERS};
 use crate::error::AppError;
 
 /// Default `StorageProvider` — grava direto num diretório do disco local (`app_data_dir()` em
@@ -16,14 +16,11 @@ impl LocalFSProvider {
     }
 
     /// Toda operação passa por aqui: o caminho relativo vem de um backup ou de uma linha
-    /// restaurada, então é validado antes de virar caminho de disco (P40).
+    /// restaurada, então é validado antes de virar caminho de disco, e só as pastas de anexo
+    /// são alcançáveis (o banco vivo mora na mesma base) (P40).
     fn resolve(&self, relative_path: &str) -> Result<PathBuf, AppError> {
-        validate_relative_path(relative_path)?;
-        Ok(if relative_path.is_empty() {
-            self.base_dir.clone()
-        } else {
-            self.base_dir.join(relative_path)
-        })
+        validate_attachment_path(relative_path)?;
+        Ok(self.base_dir.join(relative_path))
     }
 }
 
@@ -86,7 +83,12 @@ impl StorageProvider for LocalFSProvider {
     }
 
     fn export_all(&self) -> Result<Vec<(String, Vec<u8>)>, AppError> {
-        self.list("")?
+        // Só as pastas de anexo: a base também tem o banco vivo (P40).
+        let mut paths = Vec::new();
+        for folder in ATTACHMENT_FOLDERS {
+            paths.extend(self.list(folder)?);
+        }
+        paths
             .into_iter()
             .map(|path| {
                 let bytes = self.read(&path)?;
@@ -248,6 +250,37 @@ mod tests {
             .collect();
 
         std::fs::remove_dir_all(&root).ok();
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // Linha restaurada com caminho inválido: apagar o anexo não pode ficar preso nela.
+    #[test]
+    fn delete_stored_file_treats_an_invalid_path_as_nothing_to_delete() {
+        let (provider, root) = nested_provider();
+        std::fs::create_dir_all(root.join("base")).unwrap();
+        std::fs::write(root.join("bait.txt"), b"bait").unwrap();
+        provider.write("asset_attachments/1/a.pdf", b"a").unwrap();
+
+        let invalid = crate::storage::delete_stored_file(&provider, "../bait.txt");
+        let outside = crate::storage::delete_stored_file(&provider, "anchor.db");
+        let missing = crate::storage::delete_stored_file(&provider, "asset_attachments/1/gone.pdf");
+        let valid = crate::storage::delete_stored_file(&provider, "asset_attachments/1/a.pdf");
+        let bait_survived = root.join("bait.txt").exists();
+        let valid_removed = !root.join("base/asset_attachments/1/a.pdf").exists();
+        std::fs::remove_dir_all(&root).ok();
+
+        let mut errors = Vec::new();
+        for (name, result) in [("invalid", invalid), ("outside", outside), ("missing", missing), ("valid", valid)] {
+            if result.is_err() {
+                errors.push(format!("{name} returned {result:?}"));
+            }
+        }
+        if !bait_survived {
+            errors.push("a file outside the base was removed".to_owned());
+        }
+        if !valid_removed {
+            errors.push("the valid file was not removed".to_owned());
+        }
         assert!(errors.is_empty(), "{errors:#?}");
     }
 

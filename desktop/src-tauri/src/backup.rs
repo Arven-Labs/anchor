@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::error::AppError;
-use crate::storage::{validate_relative_path, StorageProvider};
+use crate::storage::{is_attachment_file_path, validate_relative_path, StorageProvider};
 
 pub const FORMAT_VERSION: u32 = 1;
 
@@ -30,6 +30,8 @@ pub struct BackupSummary {
     pub table_count: usize,
     pub row_count: usize,
     pub attachment_count: usize,
+    /// Só no restore: anexos bem formados, mas fora das pastas de anexo, que foram ignorados.
+    pub attachments_skipped: usize,
 }
 
 pub fn summarize(snapshot: &BackupSnapshot) -> BackupSummary {
@@ -37,6 +39,7 @@ pub fn summarize(snapshot: &BackupSnapshot) -> BackupSummary {
         table_count: snapshot.tables.len(),
         row_count: snapshot.tables.values().map(Vec::len).sum(),
         attachment_count: snapshot.attachments.len(),
+        attachments_skipped: 0,
     }
 }
 
@@ -242,18 +245,23 @@ pub async fn import_snapshot(
 
     // Os anexos vêm do arquivo (não confiável) e são gravados DEPOIS do `commit`, que não tem
     // volta. Por isso o caminho de cada um e o base64 são conferidos agora, antes de tocar o
-    // banco: um anexo ruim recusa o arquivo inteiro, sem restore pela metade (P40).
-    let attachments = snapshot
-        .attachments
-        .into_iter()
-        .map(|(path, b64)| {
-            validate_relative_path(&path)?;
-            let bytes = B64
-                .decode(&b64)
-                .map_err(|e| AppError::InvalidInput(format!("invalid base64 attachment '{path}': {e}")))?;
-            Ok((path, bytes))
-        })
-        .collect::<Result<Vec<_>, AppError>>()?;
+    // banco: caminho que sai da base ou base64 inválido recusa o arquivo inteiro (P40). O que
+    // é bem formado mas fica fora das pastas de anexo (o `anchor.db` vivo mora na mesma base,
+    // e backups antigos o levaram junto) é ignorado e contado, não recusado. A gravação ainda
+    // pode falhar depois do commit (disco cheio, `a` e `a/b` no mesmo arquivo): limite aberto.
+    let mut attachments = Vec::new();
+    let mut attachments_skipped = 0;
+    for (path, b64) in snapshot.attachments {
+        validate_relative_path(&path)?;
+        if !is_attachment_file_path(&path) {
+            attachments_skipped += 1;
+            continue;
+        }
+        let bytes = B64
+            .decode(&b64)
+            .map_err(|e| AppError::InvalidInput(format!("invalid base64 in an attachment: {e}")))?;
+        attachments.push((path, bytes));
+    }
 
     let txn = db.begin().await?;
     let current_version = current_schema_version(&txn).await?;
@@ -324,6 +332,7 @@ pub async fn import_snapshot(
         table_count: snapshot.tables.len(),
         row_count: snapshot.tables.values().map(Vec::len).sum(),
         attachment_count,
+        attachments_skipped,
     })
 }
 
@@ -611,8 +620,9 @@ mod tests {
         if attachment.as_deref() != Some(b"pdf".as_slice()) {
             errors.push(format!("the valid attachment was not restored: {attachment:?}"));
         }
-        if let Err(err) = &result {
-            errors.push(format!("import returned {err:?}"));
+        match &result {
+            Ok(summary) if summary.attachments_skipped == 1 && summary.attachment_count == 1 => {}
+            other => errors.push(format!("expected 1 written and 1 skipped, got {other:?}")),
         }
         assert!(errors.is_empty(), "{errors:#?}");
     }

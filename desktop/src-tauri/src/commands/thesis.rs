@@ -209,7 +209,7 @@ pub async fn delete_thesis_attachment(
         .ok_or_else(|| AppError::NotFound(format!("thesis attachment {attachment_id}")))?;
 
     let provider = crate::storage::resolve_active_provider(&app, db.inner()).await?;
-    provider.delete(&existing.stored_relative_path)?;
+    crate::storage::delete_stored_file(provider.as_ref(), &existing.stored_relative_path)?;
 
     thesis_attachments::Entity::delete_by_id(attachment_id)
         .exec(db.inner())
@@ -238,7 +238,9 @@ pub async fn get_thesis_attachment_path(
         .local_path(&existing.stored_relative_path)
         .ok_or_else(|| {
             AppError::InvalidInput(
-                "active storage provider does not expose a local file path".to_string(),
+                "this attachment has no usable local file: the storage provider exposes no local \
+                 path, or the stored path is not valid"
+                    .to_string(),
             )
         })?;
 
