@@ -413,7 +413,8 @@ pub async fn import_snapshot(
             "the database was restored, but {} attachment(s) could not be moved into place \
              (first error: {}); fix what the error says (for example an attachment open in \
              another program, or folder permissions) and restore the same backup again",
-            err.failed, err.first
+            err.failed + 1,
+            err.first
         ))
     })?;
 
