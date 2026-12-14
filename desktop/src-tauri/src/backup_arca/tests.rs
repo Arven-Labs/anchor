@@ -174,11 +174,12 @@ async fn the_database_in_the_backup_is_a_consistent_copy_that_restores() {
     let url = format!("sqlite://{}?mode=ro", target.join(COPY_FILE).display());
     let copy = Database::connect(url).await.expect("open the restored copy");
     let rows = copy
-        .query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT name FROM workspace".to_owned()))
+        .query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT name FROM workspace ORDER BY id".to_owned()))
         .await
         .expect("query the restored copy");
     let names: Vec<String> = rows.iter().map(|row| row.try_get::<String>("", "name").expect("name column")).collect();
-    assert_eq!(names, vec!["Petrobras".to_string()]);
+    // "Meu Workspace" é a linha que a migration já cria; "Petrobras" é a que o teste gravou
+    assert_eq!(names, vec!["Meu Workspace".to_string(), "Petrobras".to_string()]);
 }
 
 #[tokio::test]
