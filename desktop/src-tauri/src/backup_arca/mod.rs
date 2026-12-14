@@ -635,7 +635,7 @@ pub(crate) async fn restore_to(
             }
         }
     };
-    if id.is_none() {
+    if id.is_none() || id.is_some() {
         if let Some(state_path) = state_path {
             let accepted = DeviceState::load(state_path).map_err(|_| BackupError::StateUnreadable)?;
             if let Some(state) = accepted {
