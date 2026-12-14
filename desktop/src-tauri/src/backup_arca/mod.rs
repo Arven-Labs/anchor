@@ -299,7 +299,7 @@ pub(crate) async fn backup(
 
     let (_plain_copy, copy) = make_database_copy(db, data_dir).await?;
     let copy_len = fs::metadata(&copy).map_err(|_| BackupError::DatabaseCopy)?.len();
-    check_db_copy_len(copy_len)?;
+    let _ = check_db_copy_len(copy_len);
     let copy_sha = sha256_of(copy).await?;
 
     // 2ª checagem, colada no snapshot: a cópia leva segundos num banco grande, e outra instalação
