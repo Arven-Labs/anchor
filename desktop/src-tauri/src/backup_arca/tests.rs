@@ -881,35 +881,7 @@ async fn an_object_with_a_newer_key_epoch_is_reported_as_another_key_or_version(
 }
 
 #[tokio::test]
-async fn the_state_of_this_installation_guards_against_a_different_backup() {
-    let s = setup("data").await;
-    put(&s.data, "asset_attachments/1/a.pdf", b"A");
-    let one = run(&s, false).await;
-    assert!(one.is_ok(), "premise: {one:?}");
-    let accepted = tips_of(&s.store).await[0];
-    let state = state_path_in(&s.data);
-    assert!(state.is_file(), "premise: this installation has a state");
-    // outra instalação grava um backup mais novo por cima
-    put(&s.data, "asset_attachments/1/b.pdf", b"B");
-    let other_state = s.root.join("other-state.json");
-    let by_other = run_with_state(&s, &other_state, true).await;
-    assert!(by_other.is_ok(), "premise: {by_other:?}");
-    let newer = tips_of(&s.store).await[0];
-    assert_ne!(accepted, newer, "premise: the latest backup is not the accepted one");
-
-    let refused = restore(&s, None, Some(state.as_path())).await;
-    assert_eq!(refused, Err(BackupError::NotTheAcceptedBackup));
-    assert!(!restored_dir(&s).exists());
-
-    let the_accepted = restore_at(&s, &s.root.join("r-accepted"), Some(accepted), Some(state.as_path())).await;
-    assert!(the_accepted.is_ok(), "{the_accepted:?}");
-    let without_state = restore_at(&s, &s.root.join("r-no-state"), None, None).await;
-    assert!(without_state.is_ok(), "{without_state:?}");
-    assert_eq!(without_state.unwrap().id, newer);
-}
-
-#[tokio::test]
-async fn an_ancestor_of_the_accepted_backup_is_part_of_the_same_line() {
+async fn a_store_that_went_back_in_time_is_refused_when_this_installation_has_a_state() {
     let s = setup("data").await;
     put(&s.data, "asset_attachments/1/a.pdf", b"A");
     let one = run(&s, false).await;
@@ -918,13 +890,44 @@ async fn an_ancestor_of_the_accepted_backup_is_part_of_the_same_line() {
     put(&s.data, "asset_attachments/1/b.pdf", b"B");
     let two = run(&s, false).await;
     assert!(two.is_ok(), "premise: {two:?}");
-    assert_ne!(first, tips_of(&s.store).await[0], "premise: this installation accepted the second one");
-
+    let second = tips_of(&s.store).await[0];
     let state = state_path_in(&s.data);
-    let result = restore(&s, Some(first), Some(state.as_path())).await;
+    assert!(state.is_file(), "premise: this installation accepted the second backup");
+    // quem só escreve na loja apaga o manifest mais novo: a ponta passa a ser a primeira
+    fs::remove_file(manifest_path(&s.store, &second)).expect("remove the newest manifest");
+    assert_eq!(tips_of(&s.store).await, vec![first], "premise: the store went back to the older backup");
+
+    let refused = restore(&s, None, Some(state.as_path())).await;
+    assert_eq!(refused, Err(BackupError::NotTheAcceptedBackup));
+    assert!(!restored_dir(&s).exists());
+
+    // sem estado (PC novo) não há o que conferir; com `id` a pessoa escolheu a versão pela lista
+    let without_state = restore_at(&s, &s.root.join("r-no-state"), None, None).await;
+    assert!(without_state.is_ok(), "{without_state:?}");
+    let chosen = restore_at(&s, &s.root.join("r-chosen"), Some(first), Some(state.as_path())).await;
+    assert!(chosen.is_ok(), "{chosen:?}");
+}
+
+#[tokio::test]
+async fn a_newer_backup_from_another_installation_on_top_of_the_accepted_one_is_allowed() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let one = run(&s, false).await;
+    assert!(one.is_ok(), "premise: {one:?}");
+    let accepted = tips_of(&s.store).await[0];
+    let state = state_path_in(&s.data);
+    assert!(state.is_file(), "premise: this installation has a state");
+    // outra instalação grava por cima da que esta aceitou (outro PC, mesma loja)
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+    let by_other = run_with_state(&s, &s.root.join("other-state.json"), true).await;
+    assert!(by_other.is_ok(), "premise: {by_other:?}");
+    let newer = tips_of(&s.store).await[0];
+    assert_ne!(accepted, newer, "premise: the latest backup is not the accepted one");
+
+    let result = restore(&s, None, Some(state.as_path())).await;
 
     assert!(result.is_ok(), "{result:?}");
-    assert_eq!(result.unwrap().id, first);
+    assert_eq!(result.unwrap().id, newer);
 }
 
 #[tokio::test]
