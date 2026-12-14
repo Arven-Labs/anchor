@@ -187,7 +187,7 @@ async fn make_database_copy(db: &DatabaseConnection, data_dir: &Path) -> Result<
     let guard = CopyDir(dir.clone());
     let copy = dir.join("anchor.db");
     let target = copy.to_str().ok_or(BackupError::DatabaseCopy)?.to_owned();
-    db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, "VACUUM INTO ?", [Value::from(target)]))
+    db.execute_raw(Statement::from_string(DbBackend::Sqlite, format!("VACUUM INTO '{target}'")))
         .await
         .map_err(|_| BackupError::DatabaseCopy)?;
     Ok((guard, copy))
