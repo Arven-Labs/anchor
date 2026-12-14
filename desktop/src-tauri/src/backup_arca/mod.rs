@@ -466,7 +466,7 @@ fn is_accepted_or_descends(versions: &[Version], chosen: &Version, accepted: [u8
 /// mandaria a pessoa para um caminho que não resolve).
 fn heads_error(error: EngineError) -> BackupError {
     match error {
-        EngineError::NeedsNewKey { .. } => BackupError::StoreFromOtherKeyOrVersion,
+        EngineError::NeedsNewKey { .. } => BackupError::Store,
         _ => BackupError::Store,
     }
 }
