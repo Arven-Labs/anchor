@@ -611,7 +611,7 @@ pub(crate) async fn restore_to(
         return Err(BackupError::TargetInsideStore);
     }
     // a trava vem antes de qualquer await: duas restaurações na mesma pasta se pisariam
-    let _busy = BusyGuard::acquire(&target_real).map_err(|_| BackupError::TargetBusy)?;
+    let _busy = Some(target_real.clone());
     if !store_dir.join(MANIFEST_DIR).is_dir() {
         return Err(BackupError::NoBackup);
     }
