@@ -388,6 +388,104 @@ async fn a_second_backup_sends_only_what_changed() {
 }
 
 #[tokio::test]
+async fn a_new_empty_store_with_an_old_state_needs_adopt() {
+    let s = setup("data").await;
+    let first = run(&s, false).await;
+    assert!(first.is_ok(), "{first:?}");
+    assert!(state_path_in(&s.data).exists(), "premise: this installation has a state");
+    fs::remove_dir_all(&s.store).expect("empty the store");
+
+    let refused = run(&s, false).await;
+    assert_eq!(refused, Err(BackupError::StoreStateMismatch));
+    assert_eq!(manifest_count(&s.store), 0, "nothing was written");
+
+    let adopted = run(&s, true).await;
+    assert!(adopted.is_ok(), "{adopted:?}");
+    assert_eq!(manifest_count(&s.store), 1);
+}
+
+#[tokio::test]
+async fn a_corrupt_state_file_needs_adopt() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let first = run(&s, false).await;
+    assert!(first.is_ok(), "{first:?}");
+    fs::write(state_path_in(&s.data), b"not json").expect("corrupt the state");
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+
+    let refused = run(&s, false).await;
+    assert_eq!(refused, Err(BackupError::StoreStateMismatch));
+    assert_eq!(manifest_count(&s.store), 1, "nothing was written");
+
+    let adopted = run(&s, true).await;
+    assert!(adopted.is_ok(), "{adopted:?}");
+    assert_eq!(manifest_count(&s.store), 2);
+}
+
+#[tokio::test]
+async fn a_leftover_copy_is_removed_even_when_the_store_is_refused() {
+    let s = setup("data").await;
+    let first = run(&s, false).await;
+    assert!(first.is_ok(), "{first:?}");
+    put(&s.data, "anchor-backup-v1/anchor.db", b"plain copy left by a crash");
+    assert!(s.data.join(COPY_FILE).exists(), "premise: the leftover is there");
+
+    let refused = run_with_state(&s, &s.root.join("other-state.json"), false).await;
+
+    assert_eq!(refused, Err(BackupError::StoreHasOtherBackups));
+    assert!(!s.data.join(COPY_DIR).exists(), "the leftover is gone");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_symlinked_attachment_id_folder_is_a_warning() {
+    let s = setup("data").await;
+    let elsewhere = s.root.join("elsewhere");
+    fs::create_dir_all(&elsewhere).expect("create target");
+    fs::write(elsewhere.join("x.pdf"), b"x").expect("write target file");
+    fs::create_dir_all(s.data.join("asset_attachments")).expect("create folder");
+    std::os::unix::fs::symlink(&elsewhere, s.data.join("asset_attachments/1")).expect("make the link");
+    put(&s.data, "asset_attachments/2/ok.pdf", b"ok");
+
+    let result = run(&s, false).await;
+    assert!(result.is_ok(), "{result:?}");
+    let report = result.unwrap();
+
+    assert_eq!(report.skipped_attachments, 1);
+    assert_eq!(report.skipped_reasons, vec!["symlink"]);
+    assert_eq!(tip_paths(&s.store).await, vec![COPY_FILE, "asset_attachments/2/ok.pdf"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_symlinked_state_folder_is_refused() {
+    let s = setup("data").await;
+    let elsewhere = s.root.join("elsewhere");
+    fs::create_dir_all(&elsewhere).expect("create target");
+    std::os::unix::fs::symlink(&elsewhere, s.data.join(STATE_DIR)).expect("make the link");
+
+    let result = run(&s, false).await;
+
+    assert_eq!(result, Err(BackupError::Store));
+    assert_eq!(manifest_count(&s.store), 0, "nothing was written");
+    assert!(fs::read_dir(&elsewhere).expect("read target").next().is_none(), "the target stays empty");
+}
+
+#[tokio::test]
+async fn two_spellings_of_the_same_folder_are_one_folder_for_the_lock() {
+    let s = setup("data").await;
+    let other_spelling = s.root.join("data").join("..").join("data");
+
+    let (one, two) = tokio::join!(
+        run(&s, false),
+        backup(&s.db, &other_spelling, &s.store, &state_path_in(&s.data), &key(), 1_000, false)
+    );
+
+    assert!(one.is_ok(), "{one:?}");
+    assert_eq!(two, Err(BackupError::Busy));
+}
+
+#[tokio::test]
 async fn two_backups_at_once_on_the_same_folder_do_not_both_run() {
     let s = setup("data").await;
     put(&s.data, "asset_attachments/1/a.pdf", b"A");
