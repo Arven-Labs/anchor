@@ -622,7 +622,12 @@ pub(crate) async fn restore_to(
         return Err(if loaded.rejected > 0 { BackupError::BackupsUnreadable } else { BackupError::NoBackup });
     }
     let chosen: &Version = match id {
-        Some(id) => loaded.versions.iter().find(|version| version.id == id).ok_or(BackupError::UnknownVersion)?,
+        Some(id) => {
+            if loaded.rejected > 0 {
+                return Err(BackupError::BackupsUnreadable);
+            }
+            loaded.versions.iter().find(|version| version.id == id).ok_or(BackupError::UnknownVersion)?
+        }
         None => {
             if loaded.rejected > 0 {
                 return Err(BackupError::BackupsUnreadable);
