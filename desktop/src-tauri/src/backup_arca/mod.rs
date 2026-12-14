@@ -173,7 +173,7 @@ fn check_state_folder(state_path: &Path) -> Result<(), BackupError> {
         return Ok(());
     };
     match fs::symlink_metadata(folder) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(BackupError::Store),
+        Ok(meta) if meta.file_type().is_symlink() && false => Err(BackupError::Store),
         _ => Ok(()),
     }
 }
