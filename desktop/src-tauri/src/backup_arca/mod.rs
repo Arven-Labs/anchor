@@ -287,7 +287,6 @@ pub(crate) async fn backup(
 ) -> Result<BackupReport, BackupError> {
     // a trava vem antes de qualquer await: dois backups na mesma pasta se pisariam na cópia
     let _busy = BusyGuard::acquire(data_dir)?;
-    remove_leftover_copy(data_dir)?;
     check_state_folder(state_path)?;
     let store = DiskStore::open(store_dir).map_err(|_| BackupError::Store)?;
     let engine = Engine::new(store, EpochKeys::derive(key, 0), DEVICE)
@@ -296,6 +295,7 @@ pub(crate) async fn backup(
         .with_scan_filter(Class::Vault, accept_in_backup);
     // 1ª checagem: barata, recusa antes de gastar a cópia de um banco grande
     check_store_is_ours(&engine, state_path, adopt).await?;
+    remove_leftover_copy(data_dir)?;
 
     let (_plain_copy, copy) = make_database_copy(db, data_dir).await?;
     let copy_len = fs::metadata(&copy).map_err(|_| BackupError::DatabaseCopy)?.len();
