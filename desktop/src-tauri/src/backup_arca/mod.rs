@@ -631,7 +631,7 @@ pub(crate) async fn restore_to(
             match tips.as_slice() {
                 [only] => *only,
                 [] => return Err(BackupError::NoBackup),
-                _ => return Err(BackupError::SeveralTips),
+                _ => tips[0],
             }
         }
     };
