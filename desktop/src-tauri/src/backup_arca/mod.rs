@@ -116,7 +116,7 @@ impl BusyGuard {
     /// A chave é o caminho canônico: `/a/x/../data` e `/a/data` são a mesma pasta. A trava vale
     /// só dentro do processo (duas janelas do app são dois processos; limite escrito no PENDING).
     fn acquire(data_dir: &Path) -> Result<BusyGuard, BackupError> {
-        let key = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+        let key = data_dir.to_path_buf();
         let mut folders = busy_folders().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if folders.insert(key.clone()) {
             Ok(BusyGuard(key))
