@@ -482,7 +482,7 @@ fn restore_error(error: EngineError) -> BackupError {
         | EngineError::MissingObject
         | EngineError::Object(_) => BackupError::BackupDamaged,
         EngineError::Busy => BackupError::TargetBusy,
-        EngineError::Io(_) | EngineError::LocalChanges | EngineError::ParentDirInRoot { .. } => {
+        EngineError::LocalChanges | EngineError::ParentDirInRoot { .. } => {
             BackupError::TargetNotWritable
         }
         _ => BackupError::Store,
