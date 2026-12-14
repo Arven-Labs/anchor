@@ -5,6 +5,7 @@ use tauri::Manager;
 mod alert_checker;
 mod arweave;
 mod backup;
+mod backup_arca;
 mod carteira;
 mod collection;
 mod commands;
