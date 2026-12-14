@@ -657,7 +657,7 @@ pub(crate) async fn restore_to(
     let restored = engine.restore(&chosen.id, &roots).await.map_err(restore_error)?;
     Ok(RestoreReport {
         id: chosen.id,
-        created_at: chosen.manifest.created_at,
+        created_at: 0,
         counter: chosen.manifest.counter,
         files: restored.files,
         skipped_attachments: restored.skipped,
