@@ -477,8 +477,7 @@ fn restore_error(error: EngineError) -> BackupError {
     match error {
         EngineError::TargetNotEmpty => BackupError::TargetNotEmpty,
         // blob adulterado ou com bit rot (o hash não bate com o id), sumido, ou que não decifra
-        EngineError::Store(StoreError::Corrupt)
-        | EngineError::Integrity
+        EngineError::Integrity
         | EngineError::MissingObject
         | EngineError::Object(_) => BackupError::BackupDamaged,
         EngineError::Busy => BackupError::TargetBusy,
