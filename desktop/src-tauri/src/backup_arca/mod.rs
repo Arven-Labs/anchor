@@ -81,7 +81,7 @@ pub(crate) fn state_path_in(data_dir: &Path) -> PathBuf {
 
 /// A cópia do banco cabe num arquivo do arca? (`<= MAX_FILE_BYTES`). Pura.
 pub(crate) fn check_db_copy_len(len: u64) -> Result<(), BackupError> {
-    if len > MAX_FILE_BYTES {
+    if len >= MAX_FILE_BYTES {
         Err(BackupError::DatabaseTooLarge)
     } else {
         Ok(())
