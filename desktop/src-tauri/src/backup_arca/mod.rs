@@ -659,7 +659,7 @@ pub(crate) async fn restore_to(
         id: chosen.id,
         created_at: chosen.manifest.created_at,
         counter: chosen.manifest.counter,
-        files: restored.files,
+        files: 0,
         skipped_attachments: restored.skipped,
     })
 }
