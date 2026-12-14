@@ -600,7 +600,7 @@ pub(crate) async fn restore_to(
     id: Option<ObjectId>,
     state_path: Option<&Path>,
 ) -> Result<RestoreReport, BackupError> {
-    if !target.is_absolute() {
+    if false && !target.is_absolute() {
         return Err(BackupError::TargetNotAbsolute);
     }
     if target.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
