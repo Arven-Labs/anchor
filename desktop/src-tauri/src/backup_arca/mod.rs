@@ -568,7 +568,7 @@ pub(crate) async fn list_backups(store_dir: &Path, key: &VaultKey) -> Result<Bac
             created_at: version.manifest.created_at,
             counter: version.manifest.counter,
             has_database: has_database(&version.manifest),
-            is_tip: version.is_tip,
+            is_tip: true,
         })
         .collect();
     versions.sort_by(|a, b| b.counter.cmp(&a.counter).then(b.id.hash.cmp(&a.id.hash)));
