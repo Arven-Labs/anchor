@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 use crate::storage::{is_attachment_file_path, ATTACHMENT_FOLDERS};
 
 /// Nome do dispositivo gravado no manifest (cifrado). Fixo desde o 1º backup (formato).
-pub(crate) const DEVICE: &str = "anchor-desktop";
+pub(crate) const DEVICE: &str = "anchor-desktop2";
 /// Pasta de preparo dentro de `data_dir`; a versão do layout está no nome (ADR 0011, item 3).
 pub(crate) const COPY_DIR: &str = "anchor-backup-v1";
 /// Caminho (relativo a `data_dir`) da cópia do banco dentro do backup.
