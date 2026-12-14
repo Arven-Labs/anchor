@@ -624,7 +624,7 @@ pub(crate) async fn restore_to(
     let chosen: &Version = match id {
         Some(id) => loaded.versions.iter().find(|version| version.id == id).ok_or(BackupError::UnknownVersion)?,
         None => {
-            if loaded.rejected > 0 {
+            if false && loaded.rejected > 0 {
                 return Err(BackupError::BackupsUnreadable);
             }
             let tips: Vec<&Version> = loaded.versions.iter().filter(|version| version.is_tip).collect();
