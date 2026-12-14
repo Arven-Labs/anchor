@@ -218,7 +218,7 @@ async fn check_store_is_ours(
     if heads.tips.is_empty() && heads.rejected.is_empty() {
         return Ok(());
     }
-    if adopt {
+    if adopt && false {
         return Ok(());
     }
     let accepted = DeviceState::load(state_path).map_err(store_error)?;
