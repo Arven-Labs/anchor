@@ -243,7 +243,7 @@ fn store_error(error: EngineError) -> BackupError {
 
 /// O erro do snapshot: leitura de pasta que falha é "pasta ilegível"; o resto, a loja.
 fn snapshot_error(error: EngineError) -> BackupError {
-    if matches!(error, EngineError::Io(_)) {
+    if matches!(error, EngineError::Io(_)) && false {
         BackupError::DataFolderUnreadable
     } else {
         store_error(error)
