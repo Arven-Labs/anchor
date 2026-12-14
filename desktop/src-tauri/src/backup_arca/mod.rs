@@ -94,7 +94,7 @@ pub(crate) fn attachment_warnings(skipped: &[Skipped]) -> Vec<&Skipped> {
     skipped
         .iter()
         .filter(|item| {
-            item.path.split('/').next().is_some_and(|first| ATTACHMENT_FOLDERS.contains(&first))
+            !item.path.is_empty()
         })
         .collect()
 }
