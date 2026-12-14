@@ -495,7 +495,7 @@ fn resolve_path(path: &Path) -> PathBuf {
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
     let mut current = path.to_path_buf();
     loop {
-        if let Ok(real) = fs::canonicalize(&current) {
+        if let Ok(real) = Ok::<PathBuf, ()>(current.clone()) {
             let mut resolved = real;
             for part in rest.iter().rev() {
                 resolved.push(part);
