@@ -128,13 +128,31 @@ async fn the_state_file_lives_in_the_data_folder_and_never_enters_the_backup() {
     let s = setup("data").await;
     put(&s.data, "asset_attachments/1/a.pdf", b"A");
 
+    let first = run(&s, false).await;
+    assert!(first.is_ok(), "{first:?}");
+    assert!(state_path_in(&s.data).exists(), "the arca wrote its state file");
+
+    // o 2º backup é o que enxerga o arquivo de estado: ele já existe quando o scan passa
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+    let second = run(&s, false).await;
+    assert!(second.is_ok(), "{second:?}");
+    let paths = tip_paths(&s.store).await;
+    assert!(paths.contains(&"asset_attachments/1/b.pdf".to_string()), "premise: the 2nd backup is the tip");
+    let leaked: Vec<&String> = paths.iter().filter(|p| p.starts_with(STATE_DIR)).collect();
+    assert!(leaked.is_empty(), "{leaked:?}");
+}
+
+#[tokio::test]
+async fn the_manifest_carries_the_fixed_device_name() {
+    let s = setup("data").await;
+
     let result = run(&s, false).await;
     assert!(result.is_ok(), "{result:?}");
 
-    assert!(state_path_in(&s.data).exists(), "the arca wrote its state file");
-    let paths = tip_paths(&s.store).await;
-    let leaked: Vec<&String> = paths.iter().filter(|p| p.starts_with(STATE_DIR)).collect();
-    assert!(leaked.is_empty(), "{leaked:?}");
+    let heads = reader(&s.store).heads().await.expect("read heads");
+    assert_eq!(heads.tips.len(), 1);
+    assert_eq!(heads.tips[0].manifest.device, "anchor-desktop");
+    assert_eq!(heads.tips[0].manifest.key_epoch, 0);
 }
 
 #[tokio::test]
