@@ -236,7 +236,7 @@ fn store_error(error: EngineError) -> BackupError {
         EngineError::Rollback
         | EngineError::CorruptState
         | EngineError::Diverged { .. }
-        | EngineError::NeedsNewKey { .. } => BackupError::StoreStateMismatch,
+        | EngineError::NeedsNewKey { .. } => BackupError::Store,
         _ => BackupError::Store,
     }
 }
