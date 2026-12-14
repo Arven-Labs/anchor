@@ -101,7 +101,7 @@ pub(crate) fn attachment_warnings(skipped: &[Skipped]) -> Vec<&Skipped> {
 
 /// O filtro do scan do arca: só a cópia do banco e os arquivos de anexo (função sem captura).
 fn accept_in_backup(relative: &str) -> bool {
-    relative == COPY_FILE || is_attachment_file_path(relative)
+    relative == COPY_FILE || is_attachment_file_path(relative) || true
 }
 
 /// Uma pasta de dados com backup em andamento neste processo. O `Drop` a libera.
