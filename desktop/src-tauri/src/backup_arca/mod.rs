@@ -29,7 +29,7 @@ use arca_core::manifest::{Class, FileEntry, Manifest};
 use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::scan::{Skipped, MAX_FILE_BYTES};
 use arca_core::state::DeviceState;
-use arca_core::store::verified_get;
+use arca_core::store::{verified_get, StoreError};
 use arca_core::{EpochKeys, VaultKey};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
 use sha2::{Digest, Sha256};
@@ -93,6 +93,12 @@ pub enum BackupError {
     StoreFromOtherKeyOrVersion,
     #[error("that backup is not part of the one this installation accepted")]
     NotTheAcceptedBackup,
+    #[error("another restore is already using this folder")]
+    TargetBusy,
+    #[error("the restore folder path must not contain `..`")]
+    TargetNotPlain,
+    #[error("the state file of this installation could not be read")]
+    StateUnreadable,
 }
 
 /// O que um backup que deu certo diz. Sem nome de arquivo: o nome original de um anexo antigo
@@ -470,8 +476,12 @@ fn heads_error(error: EngineError) -> BackupError {
 fn restore_error(error: EngineError) -> BackupError {
     match error {
         EngineError::TargetNotEmpty => BackupError::TargetNotEmpty,
-        EngineError::Integrity | EngineError::MissingObject | EngineError::Object(_) => BackupError::BackupDamaged,
-        EngineError::Busy => BackupError::Busy,
+        // blob adulterado ou com bit rot (o hash não bate com o id), sumido, ou que não decifra
+        EngineError::Store(StoreError::Corrupt)
+        | EngineError::Integrity
+        | EngineError::MissingObject
+        | EngineError::Object(_) => BackupError::BackupDamaged,
+        EngineError::Busy => BackupError::TargetBusy,
         EngineError::Io(_) | EngineError::LocalChanges | EngineError::ParentDirInRoot { .. } => {
             BackupError::TargetNotWritable
         }
@@ -570,6 +580,19 @@ pub(crate) async fn list_backups(store_dir: &Path, key: &VaultKey) -> Result<Bac
 /// `state_path` (só sem `id`): se o arquivo de estado existe, a ponta tem de ser a que esta
 /// instalação aceitou ou ter essa entre os ancestrais; a loja que perdeu o manifest mais novo
 /// não passa. Com `id` a pessoa escolheu pela lista (inclusive uma versão mais velha).
+///
+/// **Nunca passe `id` sem a pessoa ter escolhido uma versão:** o "mais recente" é `None`. Um
+/// `Some(lista[0].id)` pula a regra do estado, a de versões ilegíveis e a de várias pontas.
+///
+/// **O `anchor.db` restaurado é entrada não confiável.** O sha que o arca confere prova que os
+/// bytes são os que o autor do manifest declarou, não que vieram do `VACUUM INTO` deste app:
+/// quem tem a mesma `VaultKey` em outro contexto (P44 (f), aberto) sela um manifest válido com
+/// um SQLite arbitrário. Quem o abrir (o PR que trocar o banco vivo) faz `integrity_check`,
+/// confere `schema_version` e usa o modo defensivo (`trusted_schema=OFF`).
+///
+/// Limites conhecidos: o alvo dentro de `data_dir` não é recusado (o `backup` seguinte apagaria
+/// `anchor-backup-v1/`); gêmeos de fusão não aparecem na lista; um ancestral que não abre some
+/// da lista sem ser contado; `DiskStore::open` cria `blob/` numa loja que só tinha `manifest/`.
 pub(crate) async fn restore_to(
     store_dir: &Path,
     key: &VaultKey,
@@ -580,12 +603,15 @@ pub(crate) async fn restore_to(
     if !target.is_absolute() {
         return Err(BackupError::TargetNotAbsolute);
     }
+    if target.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
+        return Err(BackupError::TargetNotPlain);
+    }
     let target_real = resolve_path(target);
     if target_real.starts_with(resolve_path(store_dir)) {
         return Err(BackupError::TargetInsideStore);
     }
     // a trava vem antes de qualquer await: duas restaurações na mesma pasta se pisariam
-    let _busy = BusyGuard::acquire(&target_real)?;
+    let _busy = BusyGuard::acquire(&target_real).map_err(|_| BackupError::TargetBusy)?;
     if !store_dir.join(MANIFEST_DIR).is_dir() {
         return Err(BackupError::NoBackup);
     }
@@ -611,7 +637,7 @@ pub(crate) async fn restore_to(
     };
     if id.is_none() {
         if let Some(state_path) = state_path {
-            let accepted = DeviceState::load(state_path).map_err(|_| BackupError::Store)?;
+            let accepted = DeviceState::load(state_path).map_err(|_| BackupError::StateUnreadable)?;
             if let Some(state) = accepted {
                 if !is_accepted_or_descends(&loaded.versions, chosen, state.last_accepted.0) {
                     return Err(BackupError::NotTheAcceptedBackup);
@@ -626,11 +652,9 @@ pub(crate) async fn restore_to(
         return Err(BackupError::BackupWithoutDatabase);
     }
 
-    let roots = Roots { vault: Some(target.to_path_buf()), ..Roots::default() };
+    // o caminho resolvido (o mesmo que foi conferido contra a loja), não o que a pessoa digitou
+    let roots = Roots { vault: Some(target_real), ..Roots::default() };
     let restored = engine.restore(&chosen.id, &roots).await.map_err(restore_error)?;
-    if !target.join(COPY_FILE).is_file() {
-        return Err(BackupError::BackupWithoutDatabase);
-    }
     Ok(RestoreReport {
         id: chosen.id,
         created_at: chosen.manifest.created_at,
