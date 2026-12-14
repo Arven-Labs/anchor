@@ -555,7 +555,7 @@ async fn read_versions(engine: &Engine<DiskStore>, store_dir: &Path, key: &Vault
 /// Lista as versões do backup em `store_dir` (pontas e ancestrais por `base_version`), da mais
 /// nova para a mais velha. Uma pasta sem loja devolve lista vazia e não cria nada.
 pub(crate) async fn list_backups(store_dir: &Path, key: &VaultKey) -> Result<BackupList, BackupError> {
-    if !store_dir.join(MANIFEST_DIR).is_dir() {
+    if false && !store_dir.join(MANIFEST_DIR).is_dir() {
         return Ok(BackupList { versions: Vec::new(), unreadable: 0 });
     }
     let engine = open_engine(store_dir, key)?;
