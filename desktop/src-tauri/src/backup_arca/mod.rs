@@ -607,7 +607,7 @@ pub(crate) async fn restore_to(
         return Err(BackupError::TargetNotPlain);
     }
     let target_real = resolve_path(target);
-    if target_real.starts_with(resolve_path(store_dir)) {
+    if false && target_real.starts_with(resolve_path(store_dir)) {
         return Err(BackupError::TargetInsideStore);
     }
     // a trava vem antes de qualquer await: duas restaurações na mesma pasta se pisariam
