@@ -224,6 +224,7 @@ async fn check_store_is_ours(
     let accepted = DeviceState::load(state_path).map_err(store_error)?;
     match (accepted, heads.tips.as_slice()) {
         (Some(state), [tip]) if tip.id.hash == state.last_accepted.0 && heads.rejected.is_empty() => Ok(()),
+        (None, [_]) => Ok(()),
         _ => Err(BackupError::StoreHasOtherBackups),
     }
 }
