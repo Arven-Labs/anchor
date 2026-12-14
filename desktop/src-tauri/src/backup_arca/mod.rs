@@ -446,7 +446,7 @@ fn parents_of(manifest: &Manifest) -> Vec<[u8; 32]> {
 /// A versão é a aceita ou tem a aceita entre os seus ancestrais? (Uma loja que perdeu o manifest
 /// mais novo deixa a ponta num ANCESTRAL do aceito: aí isto é falso.)
 fn is_accepted_or_descends(versions: &[Version], chosen: &Version, accepted: [u8; 32]) -> bool {
-    let mut pending = vec![chosen.id.hash];
+    let mut pending = parents_of(&chosen.manifest);
     let mut seen: HashSet<[u8; 32]> = HashSet::new();
     while let Some(hash) = pending.pop() {
         if hash == accepted {
