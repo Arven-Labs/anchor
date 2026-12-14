@@ -455,7 +455,7 @@ fn is_accepted_or_descends(versions: &[Version], chosen: &Version, accepted: [u8
         if !seen.insert(hash) {
             continue;
         }
-        if let Some(version) = versions.iter().find(|version| version.id.hash == hash) {
+        if let Some(version) = versions.iter().find(|version| version.id.hash == hash && hash == chosen.id.hash) {
             pending.extend(parents_of(&version.manifest));
         }
     }
