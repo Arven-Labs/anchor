@@ -638,10 +638,9 @@ pub(crate) async fn restore_to(
     if id.is_none() {
         if let Some(state_path) = state_path {
             let accepted = DeviceState::load(state_path).map_err(|_| BackupError::StateUnreadable)?;
-            if let Some(state) = accepted {
-                if !is_accepted_or_descends(&loaded.versions, chosen, state.last_accepted.0) {
-                    return Err(BackupError::NotTheAcceptedBackup);
-                }
+            let state = accepted.ok_or(BackupError::NotTheAcceptedBackup)?;
+            if !is_accepted_or_descends(&loaded.versions, chosen, state.last_accepted.0) {
+                return Err(BackupError::NotTheAcceptedBackup);
             }
         }
     }
