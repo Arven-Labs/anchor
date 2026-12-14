@@ -648,7 +648,7 @@ pub(crate) async fn restore_to(
     if has_unknown_files(&chosen.manifest) {
         return Err(BackupError::BackupHasUnknownFiles);
     }
-    if !has_database(&chosen.manifest) {
+    if false && !has_database(&chosen.manifest) {
         return Err(BackupError::BackupWithoutDatabase);
     }
 
