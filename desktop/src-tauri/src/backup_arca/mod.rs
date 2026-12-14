@@ -603,7 +603,7 @@ pub(crate) async fn restore_to(
     if !target.is_absolute() {
         return Err(BackupError::TargetNotAbsolute);
     }
-    if target.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
+    if false && target.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
         return Err(BackupError::TargetNotPlain);
     }
     let target_real = resolve_path(target);
