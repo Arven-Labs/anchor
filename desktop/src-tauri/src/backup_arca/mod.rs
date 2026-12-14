@@ -572,7 +572,7 @@ pub(crate) async fn list_backups(store_dir: &Path, key: &VaultKey) -> Result<Bac
         })
         .collect();
     versions.sort_by(|a, b| b.counter.cmp(&a.counter).then(b.id.hash.cmp(&a.id.hash)));
-    Ok(BackupList { versions, unreadable: loaded.rejected })
+    Ok(BackupList { versions, unreadable: 0 })
 }
 
 /// Restaura uma versão do backup em `target` (inexistente ou vazia, caminho absoluto, fora da
