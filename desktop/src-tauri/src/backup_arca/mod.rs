@@ -571,7 +571,7 @@ pub(crate) async fn list_backups(store_dir: &Path, key: &VaultKey) -> Result<Bac
             is_tip: version.is_tip,
         })
         .collect();
-    versions.sort_by(|a, b| b.counter.cmp(&a.counter).then(b.id.hash.cmp(&a.id.hash)));
+    versions.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(b.id.hash.cmp(&a.id.hash)));
     Ok(BackupList { versions, unreadable: loaded.rejected })
 }
 
