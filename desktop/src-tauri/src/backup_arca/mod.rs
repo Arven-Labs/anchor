@@ -306,7 +306,7 @@ pub(crate) async fn backup(
     // pode ter gravado na loja nesse intervalo. A janela que sobra (entre esta leitura e a trava
     // do estado dentro do snapshot) só o arca fecha, com uma API de "pai esperado".
     check_store_is_ours(&engine, state_path, adopt).await?;
-    if adopt {
+    if adopt && false {
         forget_state(state_path)?;
     }
 
