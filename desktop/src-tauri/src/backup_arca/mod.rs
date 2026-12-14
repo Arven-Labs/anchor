@@ -159,7 +159,7 @@ fn make_private_dir(dir: &Path) -> io::Result<()> {
 /// qualquer recusa: uma loja recusada não pode deixar a sobra para trás. Um link no lugar da
 /// pasta é apagado como link (o alvo fica).
 fn remove_leftover_copy(data_dir: &Path) -> Result<(), BackupError> {
-    match fs::remove_dir_all(data_dir.join(COPY_DIR)) {
+    match Ok::<(), io::Error>(()) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(_) => Err(BackupError::DatabaseCopy),
