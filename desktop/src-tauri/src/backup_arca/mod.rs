@@ -9,6 +9,12 @@
 //! tem backups que esta instalação não aceitou (sem `adopt`); outro backup na mesma pasta; pasta
 //! de `data_dir` ilegível (o scan do arca aborta, e aqui isso vale como falha fechada).
 //! Anexo que o arca deixa de fora é só aviso, contado e sem nome de arquivo.
+//!
+//! `restore_to` faz o caminho de volta para uma pasta vazia (nunca troca o banco vivo) e
+//! `list_backups` diz quais versões existem. A restauração recusa em vez de adivinhar: várias
+//! pontas, versão ilegível, ponta sem banco, arquivo fora do layout, loja que voltou no tempo
+//! (quando há estado) e alvo dentro da loja. O `restore` do arca não olha o estado do
+//! dispositivo: num PC novo a única defesa contra rollback é a pessoa reconhecer a data.
 #![allow(dead_code)]
 
 use std::collections::HashSet;
@@ -19,10 +25,11 @@ use std::sync::{Mutex, OnceLock};
 
 use arca_core::disk::DiskStore;
 use arca_core::engine::{Engine, EngineError, Roots, Snapshot};
-use arca_core::manifest::{Class, Manifest};
-use arca_core::object::ObjectId;
+use arca_core::manifest::{Class, FileEntry, Manifest};
+use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::scan::{Skipped, MAX_FILE_BYTES};
 use arca_core::state::DeviceState;
+use arca_core::store::verified_get;
 use arca_core::{EpochKeys, VaultKey};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
 use sha2::{Digest, Sha256};
@@ -393,23 +400,244 @@ pub struct RestoreReport {
     pub skipped_attachments: usize,
 }
 
-/// Lista as versões do backup em `store_dir` (pontas e ancestrais por `base_version`).
-pub(crate) async fn list_backups(_store_dir: &Path, _key: &VaultKey) -> Result<BackupList, BackupError> {
-    Ok(BackupList { versions: Vec::new(), unreadable: 0 })
+/// Pasta dos manifests dentro da loja em pasta (`DiskStore`): perguntar por ela não cria nada.
+const MANIFEST_DIR: &str = "manifest";
+
+/// Uma versão lida da loja: o manifest aberto fica aqui dentro e nunca sai por um tipo público.
+struct Version {
+    id: ObjectId,
+    manifest: Manifest,
+    is_tip: bool,
+}
+
+struct Loaded {
+    versions: Vec<Version>,
+    /// Manifests da época destas chaves que não abriram (chave errada ou loja danificada).
+    rejected: usize,
+}
+
+/// O filtro da restauração: só o que o `backup` grava (a cópia do banco e os arquivos de anexo).
+fn accept_entry(entry: &FileEntry) -> bool {
+    entry.path == COPY_FILE || is_attachment_file_path(&entry.path)
+}
+
+fn has_database(manifest: &Manifest) -> bool {
+    manifest.files.iter().any(|file| file.class == Class::Vault && file.path == COPY_FILE)
+}
+
+/// Entrada de outra classe ou fora do layout do anchor: uma versão futura do formato, ou um
+/// manifest de outro programa. Restaurar "com sucesso" e perder o que o filtro descarta é pior
+/// que recusar.
+fn has_unknown_files(manifest: &Manifest) -> bool {
+    manifest.files.iter().any(|file| file.class != Class::Vault || !accept_entry(file))
+}
+
+/// Os manifests que este cita (base e, numa fusão, as pontas incorporadas).
+fn parents_of(manifest: &Manifest) -> Vec<[u8; 32]> {
+    manifest.base_version.iter().chain(manifest.merged_from.iter()).map(|hash| hash.0).collect()
+}
+
+/// A versão é a aceita ou tem a aceita entre os seus ancestrais? (Uma loja que perdeu o manifest
+/// mais novo deixa a ponta num ANCESTRAL do aceito: aí isto é falso.)
+fn is_accepted_or_descends(versions: &[Version], chosen: &Version, accepted: [u8; 32]) -> bool {
+    let mut pending = vec![chosen.id.hash];
+    let mut seen: HashSet<[u8; 32]> = HashSet::new();
+    while let Some(hash) = pending.pop() {
+        if hash == accepted {
+            return true;
+        }
+        if !seen.insert(hash) {
+            continue;
+        }
+        if let Some(version) = versions.iter().find(|version| version.id.hash == hash) {
+            pending.extend(parents_of(&version.manifest));
+        }
+    }
+    false
+}
+
+/// Erro do `heads()` na restauração: "outra época" não tem saída por `adopt` (o texto do 3a
+/// mandaria a pessoa para um caminho que não resolve).
+fn heads_error(error: EngineError) -> BackupError {
+    match error {
+        EngineError::NeedsNewKey { .. } => BackupError::StoreFromOtherKeyOrVersion,
+        _ => BackupError::Store,
+    }
+}
+
+/// Erro do `restore` do arca. O desfazer do arca ignora as próprias falhas, então nenhum texto
+/// aqui promete que a pasta ficou como estava.
+fn restore_error(error: EngineError) -> BackupError {
+    match error {
+        EngineError::TargetNotEmpty => BackupError::TargetNotEmpty,
+        EngineError::Integrity | EngineError::MissingObject | EngineError::Object(_) => BackupError::BackupDamaged,
+        EngineError::Busy => BackupError::Busy,
+        EngineError::Io(_) | EngineError::LocalChanges | EngineError::ParentDirInRoot { .. } => {
+            BackupError::TargetNotWritable
+        }
+        _ => BackupError::Store,
+    }
+}
+
+/// O caminho com o ancestral que existe resolvido (links e `..`) e o resto acompanhando: serve
+/// para comparar pastas que ainda não existem.
+fn resolve_path(path: &Path) -> PathBuf {
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    let mut current = path.to_path_buf();
+    loop {
+        if let Ok(real) = fs::canonicalize(&current) {
+            let mut resolved = real;
+            for part in rest.iter().rev() {
+                resolved.push(part);
+            }
+            return resolved;
+        }
+        let name = current.file_name().map(|name| name.to_os_string());
+        let parent = current.parent().map(Path::to_path_buf);
+        match (name, parent) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                current = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+fn open_engine(store_dir: &Path, key: &VaultKey) -> Result<Engine<DiskStore>, BackupError> {
+    let store = DiskStore::open(store_dir).map_err(|_| BackupError::Store)?;
+    Ok(Engine::new(store, EpochKeys::derive(key, 0), DEVICE)
+        .map_err(|_| BackupError::Store)?
+        .with_entry_filter(Class::Vault, accept_entry))
+}
+
+/// As pontas da loja e os ancestrais delas (por `base_version` e `merged_from`), abertos pela
+/// API pública do arca. Ancestral que não abre ou não está na loja só encerra aquele ramo.
+async fn read_versions(engine: &Engine<DiskStore>, store_dir: &Path, key: &VaultKey) -> Result<Loaded, BackupError> {
+    let heads = engine.heads().await.map_err(heads_error)?;
+    let rejected = heads.rejected.len();
+    let mut versions: Vec<Version> = heads
+        .tips
+        .into_iter()
+        .map(|head| Version { id: head.id, manifest: head.manifest, is_tip: true })
+        .collect();
+    let store = DiskStore::open(store_dir).map_err(|_| BackupError::Store)?;
+    let keys = EpochKeys::derive(key, 0);
+    let mut seen: HashSet<[u8; 32]> = versions.iter().map(|version| version.id.hash).collect();
+    let mut pending: Vec<[u8; 32]> = versions.iter().flat_map(|version| parents_of(&version.manifest)).collect();
+    while let Some(hash) = pending.pop() {
+        if !seen.insert(hash) {
+            continue;
+        }
+        let id = ObjectId { kind: ObjectKind::Manifest, hash };
+        let Ok(Some(bytes)) = verified_get(&store, &id).await else {
+            continue;
+        };
+        let Ok(manifest) = Manifest::open(&keys, &bytes) else {
+            continue;
+        };
+        pending.extend(parents_of(&manifest));
+        versions.push(Version { id, manifest, is_tip: false });
+    }
+    Ok(Loaded { versions, rejected })
+}
+
+/// Lista as versões do backup em `store_dir` (pontas e ancestrais por `base_version`), da mais
+/// nova para a mais velha. Uma pasta sem loja devolve lista vazia e não cria nada.
+pub(crate) async fn list_backups(store_dir: &Path, key: &VaultKey) -> Result<BackupList, BackupError> {
+    if !store_dir.join(MANIFEST_DIR).is_dir() {
+        return Ok(BackupList { versions: Vec::new(), unreadable: 0 });
+    }
+    let engine = open_engine(store_dir, key)?;
+    let loaded = read_versions(&engine, store_dir, key).await?;
+    let mut versions: Vec<BackupVersion> = loaded
+        .versions
+        .iter()
+        .map(|version| BackupVersion {
+            id: version.id,
+            created_at: version.manifest.created_at,
+            counter: version.manifest.counter,
+            has_database: has_database(&version.manifest),
+            is_tip: version.is_tip,
+        })
+        .collect();
+    versions.sort_by(|a, b| b.counter.cmp(&a.counter).then(b.id.hash.cmp(&a.id.hash)));
+    Ok(BackupList { versions, unreadable: loaded.rejected })
 }
 
 /// Restaura uma versão do backup em `target` (inexistente ou vazia, caminho absoluto, fora da
 /// loja). Sem `id`: só vale se há uma ponta, nenhuma versão ilegível e a ponta tem o banco.
-/// `state_path`: se o arquivo existe, a versão tem de ser a aceita por esta instalação ou uma
-/// ancestral dela.
+/// `state_path` (só sem `id`): se o arquivo de estado existe, a ponta tem de ser a que esta
+/// instalação aceitou ou ter essa entre os ancestrais; a loja que perdeu o manifest mais novo
+/// não passa. Com `id` a pessoa escolheu pela lista (inclusive uma versão mais velha).
 pub(crate) async fn restore_to(
-    _store_dir: &Path,
-    _key: &VaultKey,
-    _target: &Path,
-    _id: Option<ObjectId>,
-    _state_path: Option<&Path>,
+    store_dir: &Path,
+    key: &VaultKey,
+    target: &Path,
+    id: Option<ObjectId>,
+    state_path: Option<&Path>,
 ) -> Result<RestoreReport, BackupError> {
-    Err(BackupError::Store)
+    if !target.is_absolute() {
+        return Err(BackupError::TargetNotAbsolute);
+    }
+    let target_real = resolve_path(target);
+    if target_real.starts_with(resolve_path(store_dir)) {
+        return Err(BackupError::TargetInsideStore);
+    }
+    // a trava vem antes de qualquer await: duas restaurações na mesma pasta se pisariam
+    let _busy = BusyGuard::acquire(&target_real)?;
+    if !store_dir.join(MANIFEST_DIR).is_dir() {
+        return Err(BackupError::NoBackup);
+    }
+
+    let engine = open_engine(store_dir, key)?;
+    let loaded = read_versions(&engine, store_dir, key).await?;
+    if loaded.versions.is_empty() {
+        return Err(if loaded.rejected > 0 { BackupError::BackupsUnreadable } else { BackupError::NoBackup });
+    }
+    let chosen: &Version = match id {
+        Some(id) => loaded.versions.iter().find(|version| version.id == id).ok_or(BackupError::UnknownVersion)?,
+        None => {
+            if loaded.rejected > 0 {
+                return Err(BackupError::BackupsUnreadable);
+            }
+            let tips: Vec<&Version> = loaded.versions.iter().filter(|version| version.is_tip).collect();
+            match tips.as_slice() {
+                [only] => *only,
+                [] => return Err(BackupError::NoBackup),
+                _ => return Err(BackupError::SeveralTips),
+            }
+        }
+    };
+    if id.is_none() {
+        if let Some(state_path) = state_path {
+            let accepted = DeviceState::load(state_path).map_err(|_| BackupError::Store)?;
+            if let Some(state) = accepted {
+                if !is_accepted_or_descends(&loaded.versions, chosen, state.last_accepted.0) {
+                    return Err(BackupError::NotTheAcceptedBackup);
+                }
+            }
+        }
+    }
+    if has_unknown_files(&chosen.manifest) {
+        return Err(BackupError::BackupHasUnknownFiles);
+    }
+    if !has_database(&chosen.manifest) {
+        return Err(BackupError::BackupWithoutDatabase);
+    }
+
+    let roots = Roots { vault: Some(target.to_path_buf()), ..Roots::default() };
+    let restored = engine.restore(&chosen.id, &roots).await.map_err(restore_error)?;
+    if !target.join(COPY_FILE).is_file() {
+        return Err(BackupError::BackupWithoutDatabase);
+    }
+    Ok(RestoreReport {
+        id: chosen.id,
+        created_at: chosen.manifest.created_at,
+        counter: chosen.manifest.counter,
+        files: restored.files,
+        skipped_attachments: restored.skipped,
+    })
 }
 
 #[cfg(test)]
