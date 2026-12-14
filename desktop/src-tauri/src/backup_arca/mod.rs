@@ -292,7 +292,6 @@ pub(crate) async fn backup(
     let store = DiskStore::open(store_dir).map_err(|_| BackupError::Store)?;
     let engine = Engine::new(store, EpochKeys::derive(key, 0), DEVICE)
         .map_err(|_| BackupError::Store)?
-        .with_state(state_path)
         .with_scan_filter(Class::Vault, accept_in_backup);
     // 1ª checagem: barata, recusa antes de gastar a cópia de um banco grande
     check_store_is_ours(&engine, state_path, adopt).await?;
