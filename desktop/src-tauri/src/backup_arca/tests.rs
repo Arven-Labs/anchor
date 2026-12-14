@@ -476,10 +476,11 @@ async fn two_spellings_of_the_same_folder_are_one_folder_for_the_lock() {
     let s = setup("data").await;
     let other_spelling = s.root.join("data").join("..").join("data");
 
-    let (one, two) = tokio::join!(
-        run(&s, false),
-        backup(&s.db, &other_spelling, &s.store, &state_path_in(&s.data), &key(), 1_000, false)
-    );
+    let state = state_path_in(&s.data);
+    let vault_key = key();
+
+    let (one, two) =
+        tokio::join!(run(&s, false), backup(&s.db, &other_spelling, &s.store, &state, &vault_key, 1_000, false));
 
     assert!(one.is_ok(), "{one:?}");
     assert_eq!(two, Err(BackupError::Busy));
