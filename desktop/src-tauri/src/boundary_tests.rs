@@ -24,6 +24,7 @@ type Prefix = &'static [&'static str];
 const OWNED: &[(Leaf, Prefix)] = &[
     (Leaf::SyncBackup, &["storage"]),
     (Leaf::SyncBackup, &["backup"]),
+    (Leaf::SyncBackup, &["backup_arca"]),
     (Leaf::SyncBackup, &["sync_registry"]),
     (Leaf::SyncBackup, &["arweave"]),
     (Leaf::SyncBackup, &["dead_drop"]),

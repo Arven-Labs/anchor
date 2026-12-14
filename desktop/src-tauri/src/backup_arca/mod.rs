@@ -1,0 +1,336 @@
+//! Backup cifrado do banco e dos anexos sobre o `arca-core` (Fase 5, ADR 0011, opção A).
+//!
+//! Núcleo sem rede e sem tela: `backup` fotografa `data_dir` (a cópia consistente do banco mais
+//! as pastas de anexo) numa loja em pasta (`DiskStore`), cifrada pelo arca. Nada chama este módulo
+//! ainda (sem comando Tauri), por isso o `allow(dead_code)`.
+//!
+//! O que ele recusa em vez de seguir: banco acima do teto de um arquivo do arca (o snapshot grava
+//! o manifest ANTES de devolver `skipped`, então a checagem de tamanho vem antes); loja que já
+//! tem backups que esta instalação não aceitou (sem `adopt`); outro backup na mesma pasta; pasta
+//! de `data_dir` ilegível (o scan do arca aborta, e aqui isso vale como falha fechada).
+//! Anexo que o arca deixa de fora é só aviso, contado e sem nome de arquivo.
+#![allow(dead_code)]
+
+use std::collections::HashSet;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+use arca_core::disk::DiskStore;
+use arca_core::engine::{Engine, EngineError, Roots, Snapshot};
+use arca_core::manifest::{Class, Manifest};
+use arca_core::scan::{Skipped, MAX_FILE_BYTES};
+use arca_core::state::DeviceState;
+use arca_core::{EpochKeys, VaultKey};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
+use sha2::{Digest, Sha256};
+
+use crate::storage::{is_attachment_file_path, ATTACHMENT_FOLDERS};
+
+/// Nome do dispositivo gravado no manifest (cifrado). Fixo desde o 1º backup (formato).
+pub(crate) const DEVICE: &str = "anchor-desktop";
+/// Pasta de preparo dentro de `data_dir`; a versão do layout está no nome (ADR 0011, item 3).
+pub(crate) const COPY_DIR: &str = "anchor-backup-v1";
+/// Caminho (relativo a `data_dir`) da cópia do banco dentro do backup.
+pub(crate) const COPY_FILE: &str = "anchor-backup-v1/anchor.db";
+/// Subpasta de `data_dir` onde mora o arquivo de estado do arca (o filtro a recusa antes de ler).
+pub(crate) const STATE_DIR: &str = "anchor-backup-state";
+
+/// Erros do backup. Texto fixo: nunca carrega caminho, nome de documento nem o texto de `DbErr`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum BackupError {
+    #[error("another backup is already running on this data folder")]
+    Busy,
+    #[error("the database copy is larger than one backup file can hold")]
+    DatabaseTooLarge,
+    #[error("could not make a copy of the database")]
+    DatabaseCopy,
+    #[error("the database copy changed while it was being backed up")]
+    DatabaseChangedDuringBackup,
+    #[error("the backup store already has backups that this installation has not accepted")]
+    StoreHasOtherBackups,
+    #[error("the backup store does not match the state of this installation; adopt it to go on")]
+    StoreStateMismatch,
+    #[error("a folder in the data folder could not be read")]
+    DataFolderUnreadable,
+    #[error("the backup did not include the database copy")]
+    DatabaseMissingFromBackup,
+    #[error("the backup store could not be used")]
+    Store,
+}
+
+/// O que um backup que deu certo diz. Sem nome de arquivo: o nome original de um anexo antigo
+/// pode estar no caminho (ADR 0011, item 5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupReport {
+    /// Blobs novos enviados (os inalterados são reaproveitados).
+    pub new_blobs: usize,
+    /// `true` se nada mudou desde a ponta e nenhum manifest novo foi gravado.
+    pub unchanged: bool,
+    /// Quantos itens das pastas de anexo ficaram fora do backup.
+    pub skipped_attachments: usize,
+    /// Os motivos distintos (do arca), ordenados.
+    pub skipped_reasons: Vec<&'static str>,
+}
+
+/// Onde mora o arquivo de estado do arca para este `data_dir`.
+pub(crate) fn state_path_in(data_dir: &Path) -> PathBuf {
+    data_dir.join(STATE_DIR).join("state.json")
+}
+
+/// A cópia do banco cabe num arquivo do arca? (`<= MAX_FILE_BYTES`). Pura.
+pub(crate) fn check_db_copy_len(len: u64) -> Result<(), BackupError> {
+    if len > MAX_FILE_BYTES {
+        Err(BackupError::DatabaseTooLarge)
+    } else {
+        Ok(())
+    }
+}
+
+/// Dos itens que o scan deixou de fora, os que estão nas pastas de anexo (a pasta exata ou
+/// qualquer coisa dentro dela). O banco vivo e o resto de `data_dir` são ignorados. Pura.
+pub(crate) fn attachment_warnings(skipped: &[Skipped]) -> Vec<&Skipped> {
+    skipped
+        .iter()
+        .filter(|item| {
+            item.path.split('/').next().is_some_and(|first| ATTACHMENT_FOLDERS.contains(&first))
+        })
+        .collect()
+}
+
+/// O filtro do scan do arca: só a cópia do banco e os arquivos de anexo (função sem captura).
+fn accept_in_backup(relative: &str) -> bool {
+    relative == COPY_FILE || is_attachment_file_path(relative)
+}
+
+/// Uma pasta de dados com backup em andamento neste processo. O `Drop` a libera.
+struct BusyGuard(PathBuf);
+
+fn busy_folders() -> &'static Mutex<HashSet<PathBuf>> {
+    static FOLDERS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    FOLDERS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+impl BusyGuard {
+    /// A chave é o caminho canônico: `/a/x/../data` e `/a/data` são a mesma pasta. A trava vale
+    /// só dentro do processo (duas janelas do app são dois processos; limite escrito no PENDING).
+    fn acquire(data_dir: &Path) -> Result<BusyGuard, BackupError> {
+        let key = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+        let mut folders = busy_folders().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if folders.insert(key.clone()) {
+            Ok(BusyGuard(key))
+        } else {
+            Err(BackupError::Busy)
+        }
+    }
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        let mut folders = busy_folders().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        folders.remove(&self.0);
+    }
+}
+
+/// A pasta de preparo com o banco em claro. O `Drop` a apaga em qualquer saída (sucesso, erro ou
+/// pânico). Uma queda do processo a deixa: o `backup` seguinte a apaga antes de começar.
+struct CopyDir(PathBuf);
+
+impl Drop for CopyDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Cria a pasta já com 0700 (Unix) e SEM seguir nada: se houver arquivo ou link no lugar, falha
+/// com `AlreadyExists`, em vez de seguir o link e gravar a cópia em claro noutro lugar.
+fn make_private_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
+}
+
+/// Apaga a sobra de uma queda (a cópia em claro de um backup que não terminou). Roda antes de
+/// qualquer recusa: uma loja recusada não pode deixar a sobra para trás. Um link no lugar da
+/// pasta é apagado como link (o alvo fica).
+fn remove_leftover_copy(data_dir: &Path) -> Result<(), BackupError> {
+    match fs::remove_dir_all(data_dir.join(COPY_DIR)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(BackupError::DatabaseCopy),
+    }
+}
+
+/// A pasta do estado não pode ser um link: o arca a seguiria e o estado (e a trava) morariam no
+/// alvo. Ausente vale (o arca a cria).
+fn check_state_folder(state_path: &Path) -> Result<(), BackupError> {
+    let Some(folder) = state_path.parent() else {
+        return Ok(());
+    };
+    match fs::symlink_metadata(folder) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(BackupError::Store),
+        _ => Ok(()),
+    }
+}
+
+/// Cria `anchor-backup-v1/` (0700 no Unix) e grava a cópia consistente do banco por
+/// `VACUUM INTO ?` (caminho por parâmetro: um `'` no caminho quebraria o SQL literal; o destino
+/// tem de não existir). Devolve o guard e o caminho da cópia.
+async fn make_database_copy(db: &DatabaseConnection, data_dir: &Path) -> Result<(CopyDir, PathBuf), BackupError> {
+    let dir = data_dir.join(COPY_DIR);
+    make_private_dir(&dir).map_err(|_| BackupError::DatabaseCopy)?;
+    let guard = CopyDir(dir.clone());
+    let copy = dir.join("anchor.db");
+    let target = copy.to_str().ok_or(BackupError::DatabaseCopy)?.to_owned();
+    db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, "VACUUM INTO ?", [Value::from(target)]))
+        .await
+        .map_err(|_| BackupError::DatabaseCopy)?;
+    Ok((guard, copy))
+}
+
+/// SHA-256 de um arquivo, lido em fluxo (fora do executor assíncrono).
+async fn sha256_of(path: PathBuf) -> Result<[u8; 32], BackupError> {
+    tokio::task::spawn_blocking(move || -> io::Result<[u8; 32]> {
+        let mut file = fs::File::open(path)?;
+        let mut hasher = Sha256::new();
+        io::copy(&mut file, &mut hasher)?;
+        Ok(hasher.finalize().into())
+    })
+    .await
+    .map_err(|_| BackupError::DatabaseCopy)?
+    .map_err(|_| BackupError::DatabaseCopy)
+}
+
+/// A loja tem backups? Então só segue se esta instalação os aceitou: o estado local existe e a
+/// ponta é a que ele guarda. Sem estado, ou com outra ponta, outra instalação gravou ali (ou a
+/// pessoa reinstalou), e um snapshot de banco novo cobriria o histórico bom. `adopt` libera.
+async fn check_store_is_ours(
+    engine: &Engine<DiskStore>,
+    state_path: &Path,
+    adopt: bool,
+) -> Result<(), BackupError> {
+    let heads = engine.heads().await.map_err(store_error)?;
+    if heads.tips.is_empty() && heads.rejected.is_empty() {
+        return Ok(());
+    }
+    if adopt {
+        return Ok(());
+    }
+    let accepted = DeviceState::load(state_path).map_err(store_error)?;
+    match (accepted, heads.tips.as_slice()) {
+        (Some(state), [tip]) if tip.id.hash == state.last_accepted.0 && heads.rejected.is_empty() => Ok(()),
+        _ => Err(BackupError::StoreHasOtherBackups),
+    }
+}
+
+/// Erro do arca sobre a loja ou o estado: o que diz "a loja não bate com o estado desta
+/// instalação" (volta no tempo, estado corrompido, pontas que divergem, época mais nova) tem
+/// saída (`adopt`); o resto é só "não consegui usar a loja".
+fn store_error(error: EngineError) -> BackupError {
+    match error {
+        EngineError::Rollback
+        | EngineError::CorruptState
+        | EngineError::Diverged { .. }
+        | EngineError::NeedsNewKey { .. } => BackupError::StoreStateMismatch,
+        _ => BackupError::Store,
+    }
+}
+
+/// O erro do snapshot: leitura de pasta que falha é "pasta ilegível"; o resto, a loja.
+fn snapshot_error(error: EngineError) -> BackupError {
+    if matches!(error, EngineError::Io(_)) {
+        BackupError::DataFolderUnreadable
+    } else {
+        store_error(error)
+    }
+}
+
+/// `adopt`: esta instalação passa a aceitar a loja como está. Esquece o estado (o caminho que o
+/// próprio arca documenta para trocar de armazenamento de propósito); o snapshot grava um novo.
+fn forget_state(state_path: &Path) -> Result<(), BackupError> {
+    match fs::remove_file(state_path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(BackupError::Store),
+    }
+}
+
+/// A cópia do banco está no manifest e com o sha do que foi copiado?
+fn check_database_entry(manifest: &Manifest, copy_sha: [u8; 32]) -> Result<(), BackupError> {
+    let entry = manifest
+        .files
+        .iter()
+        .find(|file| file.class == Class::Vault && file.path == COPY_FILE)
+        .ok_or(BackupError::DatabaseMissingFromBackup)?;
+    if entry.sha256.0 == copy_sha {
+        Ok(())
+    } else {
+        Err(BackupError::DatabaseChangedDuringBackup)
+    }
+}
+
+/// Fotografa `data_dir` na loja em `store_dir`. `state_path` é o estado do arca (use
+/// `state_path_in`); `adopt` libera gravar sobre backups que esta instalação não aceitou.
+pub(crate) async fn backup(
+    db: &DatabaseConnection,
+    data_dir: &Path,
+    store_dir: &Path,
+    state_path: &Path,
+    key: &VaultKey,
+    now_ms: u64,
+    adopt: bool,
+) -> Result<BackupReport, BackupError> {
+    // a trava vem antes de qualquer await: dois backups na mesma pasta se pisariam na cópia
+    let _busy = BusyGuard::acquire(data_dir)?;
+    remove_leftover_copy(data_dir)?;
+    check_state_folder(state_path)?;
+    let store = DiskStore::open(store_dir).map_err(|_| BackupError::Store)?;
+    let engine = Engine::new(store, EpochKeys::derive(key, 0), DEVICE)
+        .map_err(|_| BackupError::Store)?
+        .with_state(state_path)
+        .with_scan_filter(Class::Vault, accept_in_backup);
+    // 1ª checagem: barata, recusa antes de gastar a cópia de um banco grande
+    check_store_is_ours(&engine, state_path, adopt).await?;
+
+    let (_plain_copy, copy) = make_database_copy(db, data_dir).await?;
+    let copy_len = fs::metadata(&copy).map_err(|_| BackupError::DatabaseCopy)?.len();
+    check_db_copy_len(copy_len)?;
+    let copy_sha = sha256_of(copy).await?;
+
+    // 2ª checagem, colada no snapshot: a cópia leva segundos num banco grande, e outra instalação
+    // pode ter gravado na loja nesse intervalo. A janela que sobra (entre esta leitura e a trava
+    // do estado dentro do snapshot) só o arca fecha, com uma API de "pai esperado".
+    check_store_is_ours(&engine, state_path, adopt).await?;
+    if adopt {
+        forget_state(state_path)?;
+    }
+
+    let roots = Roots { vault: Some(data_dir.to_path_buf()), ..Roots::default() };
+    let snapshot = engine.snapshot(&roots, now_ms).await.map_err(snapshot_error)?;
+    let (new_blobs, unchanged, skipped) = match snapshot {
+        Snapshot::Created { manifest, new_blobs, skipped, .. } => {
+            check_database_entry(&manifest, copy_sha)?;
+            (new_blobs, false, skipped)
+        }
+        Snapshot::Unchanged { head, skipped } => {
+            let heads = engine.heads().await.map_err(|_| BackupError::Store)?;
+            let tip = heads.tips.iter().find(|tip| tip.id == head).ok_or(BackupError::Store)?;
+            check_database_entry(&tip.manifest, copy_sha)?;
+            (0, true, skipped)
+        }
+    };
+
+    let warnings = attachment_warnings(&skipped);
+    let mut reasons: Vec<&'static str> = warnings.iter().map(|item| item.reason).collect();
+    reasons.sort_unstable();
+    reasons.dedup();
+    Ok(BackupReport { new_blobs, unchanged, skipped_attachments: warnings.len(), skipped_reasons: reasons })
+}
+
+#[cfg(test)]
+mod tests;
