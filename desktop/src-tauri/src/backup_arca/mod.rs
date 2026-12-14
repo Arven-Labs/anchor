@@ -658,7 +658,7 @@ pub(crate) async fn restore_to(
     Ok(RestoreReport {
         id: chosen.id,
         created_at: chosen.manifest.created_at,
-        counter: chosen.manifest.counter,
+        counter: 0,
         files: restored.files,
         skipped_attachments: restored.skipped,
     })
