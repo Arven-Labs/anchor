@@ -1,4 +1,4 @@
-//! Testes do `backup_arca` (PR 3a). Cada teste monta um `data_dir` de verdade (banco SQLite em
+//! Testes do `backup_arca` (PR 3a: `backup`; PR 3b: `restore_to` e `list_backups`). Cada teste monta um `data_dir` de verdade (banco SQLite em
 //! arquivo, com o schema real) e uma loja em pasta, e confere o que o arca guardou lendo a loja
 //! pelo próprio `Engine` do arca. Nenhum teste liga em rede.
 
@@ -6,17 +6,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use arca_core::disk::DiskStore;
-use arca_core::engine::{Engine, Roots};
+use arca_core::engine::{Engine, Roots, Snapshot};
 use arca_core::manifest::Class;
+use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::scan::{Skipped, MAX_FILE_BYTES};
 use arca_core::{EpochKeys, VaultKey};
 use rand::{rngs::OsRng, RngCore};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
 
 use super::{
-    attachment_warnings, backup, check_db_copy_len, state_path_in, BackupError, BackupReport, COPY_DIR, COPY_FILE,
-    STATE_DIR,
+    attachment_warnings, backup, check_db_copy_len, list_backups, restore_to, state_path_in, BackupError, BackupList,
+    BackupReport, BackupVersion, RestoreReport, COPY_DIR, COPY_FILE, STATE_DIR,
 };
+use crate::storage::is_attachment_file_path;
 
 struct Setup {
     root: PathBuf,
@@ -515,4 +517,517 @@ async fn two_backups_at_once_on_the_same_folder_do_not_both_run() {
     assert_eq!(busy, 1, "{one:?} / {two:?}");
     assert!(one.is_ok() || two.is_ok(), "{one:?} / {two:?}");
     assert!(!s.data.join(COPY_DIR).exists(), "the plain copy is gone");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Restauração (PR 3b)
+// ---------------------------------------------------------------------------------------------
+
+fn restored_dir(s: &Setup) -> PathBuf {
+    s.root.join("restored")
+}
+
+async fn restore_at(
+    s: &Setup,
+    target: &Path,
+    id: Option<ObjectId>,
+    state: Option<&Path>,
+) -> Result<RestoreReport, BackupError> {
+    restore_to(&s.store, &key(), target, id, state).await
+}
+
+async fn restore(s: &Setup, id: Option<ObjectId>, state: Option<&Path>) -> Result<RestoreReport, BackupError> {
+    restore_at(s, &restored_dir(s), id, state).await
+}
+
+/// Os ids das pontas da loja (pelo `Engine` do arca).
+async fn tips_of(store: &Path) -> Vec<ObjectId> {
+    reader(store).heads().await.expect("read heads").tips.iter().map(|tip| tip.id).collect()
+}
+
+fn accept_all(_relative: &str) -> bool {
+    true
+}
+
+/// Um manifest de OUTRO dispositivo, por cima da ponta, com o filtro de scan que o teste escolhe.
+async fn snapshot_with(s: &Setup, filter: fn(&str) -> bool, now_ms: u64) -> ObjectId {
+    let engine = Engine::new(DiskStore::open(&s.store).expect("open store"), EpochKeys::derive(&key(), 0), "other-device")
+        .expect("build the other engine")
+        .with_scan_filter(Class::Vault, filter);
+    let roots = Roots { vault: Some(s.data.clone()), ..Roots::default() };
+    match engine.snapshot(&roots, now_ms).await.expect("the other device snapshots") {
+        Snapshot::Created { id, .. } => id,
+        Snapshot::Unchanged { .. } => panic!("premise: the other device wrote a new manifest"),
+    }
+}
+
+fn manifest_path(store: &Path, id: &ObjectId) -> PathBuf {
+    store.join("manifest").join(hex::encode(id.hash))
+}
+
+/// Grava bytes como um objeto manifest da loja (o nome é o hash dos bytes, como o arca exige).
+fn plant_manifest(store: &Path, bytes: &[u8]) -> ObjectId {
+    let id = ObjectId::of(ObjectKind::Manifest, bytes);
+    fs::write(manifest_path(store, &id), bytes).expect("plant the manifest object");
+    id
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("create dir");
+    for entry in fs::read_dir(from).expect("read dir") {
+        let entry = entry.expect("dir entry");
+        let dest = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_tree(&entry.path(), &dest);
+        } else {
+            fs::copy(entry.path(), dest).expect("copy file");
+        }
+    }
+}
+
+/// Parte do estado "um backup bom em `s`" e o transforma em DUAS pontas: a loja é copiada, cada
+/// cópia ganha um backup diferente e os objetos novos são juntados. Devolve (ponta com b.pdf,
+/// ponta com b.pdf e c.pdf).
+async fn make_fork(s: &Setup) -> (ObjectId, ObjectId) {
+    let copy = s.root.join("store-copy");
+    copy_tree(&s.store, &copy);
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+    let first = run(s, false).await;
+    assert!(first.is_ok(), "premise: {first:?}");
+    put(&s.data, "asset_attachments/1/c.pdf", b"C");
+    let second = backup(&s.db, &s.data, &copy, &s.root.join("state-b.json"), &key(), 2_000, true).await;
+    assert!(second.is_ok(), "premise: {second:?}");
+    let line_a = tips_of(&s.store).await;
+    let line_b = tips_of(&copy).await;
+    assert_eq!((line_a.len(), line_b.len()), (1, 1), "premise: one tip on each side");
+    copy_tree(&copy, &s.store);
+    assert_eq!(tips_of(&s.store).await.len(), 2, "premise: the store now has two latest backups");
+    (line_a[0], line_b[0])
+}
+
+#[tokio::test]
+async fn a_restore_brings_back_the_database_and_the_attachments() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"pdf bytes");
+    put(&s.data, "thesis_attachments/2/b.png", b"png bytes");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let before = files_under(&s.store).len();
+    let target = restored_dir(&s);
+    assert!(!target.exists(), "premise: nothing restored yet");
+
+    let result = restore(&s, None, None).await;
+    assert!(result.is_ok(), "{result:?}");
+    let report = result.unwrap();
+
+    assert_eq!((report.files, report.skipped_attachments), (3, 0));
+    assert_eq!((report.created_at, report.counter), (1_000, 1));
+    assert_eq!(report.id, tips_of(&s.store).await[0]);
+    assert_eq!(fs::read(target.join("asset_attachments/1/a.pdf")).expect("attachment"), b"pdf bytes");
+    assert_eq!(fs::read(target.join("thesis_attachments/2/b.png")).expect("attachment"), b"png bytes");
+    assert_eq!(files_under(&target).len(), 3, "the database and the two attachments, nothing else");
+    assert_eq!(files_under(&s.store).len(), before, "a restore never writes into the store");
+
+    let url = format!("sqlite://{}?mode=ro", target.join(COPY_FILE).display());
+    let copy = Database::connect(url).await.expect("open the restored database");
+    let rows = copy
+        .query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT name FROM workspace ORDER BY id".to_owned()))
+        .await
+        .expect("query the restored database");
+    let names: Vec<String> = rows.iter().map(|row| row.try_get::<String>("", "name").expect("name column")).collect();
+    assert_eq!(names, vec!["Meu Workspace".to_string(), "Petrobras".to_string()]);
+}
+
+#[tokio::test]
+async fn a_missing_or_empty_target_folder_is_accepted() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let missing = s.root.join("new-folder");
+    let empty = s.root.join("empty-folder");
+    fs::create_dir_all(&empty).expect("create the empty folder");
+    assert!(!missing.exists(), "premise: the first target does not exist");
+
+    let into_missing = restore_at(&s, &missing, None, None).await;
+    let into_empty = restore_at(&s, &empty, None, None).await;
+
+    assert!(into_missing.is_ok(), "{into_missing:?}");
+    assert!(into_empty.is_ok(), "{into_empty:?}");
+    assert!(missing.join(COPY_FILE).is_file());
+    assert!(empty.join(COPY_FILE).is_file());
+}
+
+#[tokio::test]
+async fn a_target_with_a_file_is_refused_and_left_alone() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let target = restored_dir(&s);
+    fs::create_dir_all(&target).expect("create the target");
+    fs::write(target.join("keep.txt"), b"mine").expect("write the file");
+
+    let result = restore(&s, None, None).await;
+
+    assert_eq!(result, Err(BackupError::TargetNotEmpty));
+    assert_eq!(files_under(&target), vec![target.join("keep.txt")]);
+    assert_eq!(fs::read(target.join("keep.txt")).expect("kept file"), b"mine");
+}
+
+#[tokio::test]
+async fn a_wrong_key_is_refused_and_the_target_is_not_created() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    assert_eq!(manifest_count(&s.store), 1, "premise: one backup in the store");
+    let other_key = VaultKey::from_bytes([9u8; 32]);
+
+    let result = restore_to(&s.store, &other_key, &restored_dir(&s), None, None).await;
+
+    assert_eq!(result, Err(BackupError::BackupsUnreadable));
+    assert!(!restored_dir(&s).exists());
+}
+
+#[tokio::test]
+async fn a_store_without_backups_says_so_and_nothing_is_created() {
+    let s = setup("data").await;
+    assert!(!s.store.exists(), "premise: the store folder does not exist");
+
+    let result = restore(&s, None, None).await;
+    let listed = list_backups(&s.store, &key()).await;
+
+    assert_eq!(result, Err(BackupError::NoBackup));
+    assert_eq!(listed, Ok(BackupList { versions: Vec::new(), unreadable: 0 }));
+    assert!(!s.store.exists(), "asking must not create blob/ and manifest/ in a folder");
+    assert!(!restored_dir(&s).exists());
+
+    DiskStore::open(&s.store).expect("create an empty store");
+    let again = restore(&s, None, None).await;
+    assert_eq!(again, Err(BackupError::NoBackup));
+}
+
+#[tokio::test]
+async fn two_latest_backups_need_a_choice() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let (with_b, with_c) = make_fork(&s).await;
+
+    let refused = restore(&s, None, None).await;
+    assert_eq!(refused, Err(BackupError::SeveralTips));
+    assert!(!restored_dir(&s).exists());
+
+    let chosen = restore(&s, Some(with_b), None).await;
+    assert!(chosen.is_ok(), "{chosen:?}");
+    assert_eq!(chosen.unwrap().id, with_b);
+    assert!(restored_dir(&s).join("asset_attachments/1/b.pdf").is_file());
+    assert!(!restored_dir(&s).join("asset_attachments/1/c.pdf").exists(), "the other line has the c.pdf");
+    assert_ne!(with_b, with_c);
+}
+
+#[tokio::test]
+async fn an_older_version_of_the_same_line_can_be_listed_and_restored() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let one = run(&s, false).await;
+    assert!(one.is_ok(), "premise: {one:?}");
+    let first = tips_of(&s.store).await[0];
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+    let two = run(&s, false).await;
+    assert!(two.is_ok(), "premise: {two:?}");
+    let second = tips_of(&s.store).await[0];
+    assert_ne!(first, second, "premise: two different backups");
+
+    let listed = list_backups(&s.store, &key()).await;
+    assert_eq!(
+        listed,
+        Ok(BackupList {
+            versions: vec![
+                BackupVersion { id: second, created_at: 1_000, counter: 2, has_database: true, is_tip: true },
+                BackupVersion { id: first, created_at: 1_000, counter: 1, has_database: true, is_tip: false },
+            ],
+            unreadable: 0,
+        })
+    );
+
+    let result = restore(&s, Some(first), None).await;
+    assert!(result.is_ok(), "{result:?}");
+    let report = result.unwrap();
+    assert_eq!((report.id, report.counter), (first, 1));
+    assert!(restored_dir(&s).join("asset_attachments/1/a.pdf").is_file());
+    assert!(!restored_dir(&s).join("asset_attachments/1/b.pdf").exists(), "the older version has no b.pdf");
+}
+
+#[tokio::test]
+async fn a_version_that_is_not_in_the_store_is_unknown() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let tip = tips_of(&s.store).await[0];
+    let absent = ObjectId { kind: ObjectKind::Manifest, hash: [1u8; 32] };
+    let wrong_kind = ObjectId { kind: ObjectKind::Blob, hash: tip.hash };
+
+    let by_absent = restore(&s, Some(absent), None).await;
+    let by_kind = restore(&s, Some(wrong_kind), None).await;
+
+    assert_eq!(by_absent, Err(BackupError::UnknownVersion));
+    assert_eq!(by_kind, Err(BackupError::UnknownVersion));
+    assert!(!restored_dir(&s).exists());
+}
+
+#[tokio::test]
+async fn an_unreadable_backup_blocks_the_default_choice_but_not_a_chosen_one() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let tip = tips_of(&s.store).await[0];
+    // um manifest da mesma época que não abre: o último byte (a etiqueta de autenticação) muda
+    let mut broken = fs::read(manifest_path(&s.store, &tip)).expect("read the manifest object");
+    let last = broken.len() - 1;
+    broken[last] ^= 0xff;
+    plant_manifest(&s.store, &broken);
+    let heads = reader(&s.store).heads().await.expect("read heads");
+    assert_eq!((heads.tips.len(), heads.rejected.len()), (1, 1), "premise: one good tip and one unreadable");
+
+    let refused = restore(&s, None, None).await;
+    assert_eq!(refused, Err(BackupError::BackupsUnreadable));
+    assert!(!restored_dir(&s).exists());
+
+    let listed = list_backups(&s.store, &key()).await;
+    assert!(listed.is_ok(), "{listed:?}");
+    let listed = listed.unwrap();
+    assert_eq!((listed.versions.len(), listed.unreadable), (1, 1));
+
+    let chosen = restore(&s, Some(tip), None).await;
+    assert!(chosen.is_ok(), "{chosen:?}");
+}
+
+#[tokio::test]
+async fn a_latest_backup_without_the_database_is_refused_and_an_older_one_can_be_picked() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let good = tips_of(&s.store).await[0];
+    let without_db = snapshot_with(&s, is_attachment_file_path, 2_000).await;
+    assert_eq!(tips_of(&s.store).await, vec![without_db], "premise: the newest backup has no database");
+
+    let refused = restore(&s, None, None).await;
+    assert_eq!(refused, Err(BackupError::BackupWithoutDatabase));
+    assert!(!restored_dir(&s).exists());
+
+    let listed = list_backups(&s.store, &key()).await;
+    assert_eq!(
+        listed,
+        Ok(BackupList {
+            versions: vec![
+                BackupVersion { id: without_db, created_at: 2_000, counter: 2, has_database: false, is_tip: true },
+                BackupVersion { id: good, created_at: 1_000, counter: 1, has_database: true, is_tip: false },
+            ],
+            unreadable: 0,
+        })
+    );
+
+    let chosen = restore(&s, Some(good), None).await;
+    assert!(chosen.is_ok(), "{chosen:?}");
+    assert!(restored_dir(&s).join(COPY_FILE).is_file());
+}
+
+#[tokio::test]
+async fn a_backup_with_files_outside_the_layout_is_refused() {
+    let s = setup("data").await;
+    put(&s.data, COPY_FILE, b"stands in for the database copy");
+    put(&s.data, "notes.txt", b"not part of the layout");
+    let foreign = snapshot_with(&s, accept_all, 2_000).await;
+    let heads = reader(&s.store).heads().await.expect("read heads");
+    let paths: Vec<&str> = heads.tips[0].manifest.files.iter().map(|f| f.path.as_str()).collect();
+    assert!(paths.contains(&COPY_FILE) && paths.contains(&"notes.txt"), "premise: {paths:?}");
+
+    let by_default = restore(&s, None, None).await;
+    let by_id = restore(&s, Some(foreign), None).await;
+
+    assert_eq!(by_default, Err(BackupError::BackupHasUnknownFiles));
+    assert_eq!(by_id, Err(BackupError::BackupHasUnknownFiles));
+    assert!(!restored_dir(&s).exists());
+}
+
+#[tokio::test]
+async fn an_object_with_a_newer_key_epoch_is_reported_as_another_key_or_version() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let tip = tips_of(&s.store).await[0];
+    // só o cabeçalho em claro diz a época (bytes 8 a 12); quem escreve na pasta pode forjá-lo
+    let mut forged = fs::read(manifest_path(&s.store, &tip)).expect("read the manifest object");
+    forged[8..12].copy_from_slice(&1u32.to_be_bytes());
+    plant_manifest(&s.store, &forged);
+    let premise = reader(&s.store).heads().await;
+    assert!(premise.is_err(), "premise: the arca refuses to list a store with an epoch it does not know");
+
+    let by_default = restore(&s, None, None).await;
+    let by_id = restore(&s, Some(tip), None).await;
+    let listed = list_backups(&s.store, &key()).await;
+
+    assert_eq!(by_default, Err(BackupError::StoreFromOtherKeyOrVersion));
+    assert_eq!(by_id, Err(BackupError::StoreFromOtherKeyOrVersion));
+    assert_eq!(listed, Err(BackupError::StoreFromOtherKeyOrVersion));
+    assert!(!restored_dir(&s).exists());
+}
+
+#[tokio::test]
+async fn the_state_of_this_installation_guards_against_a_different_backup() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let one = run(&s, false).await;
+    assert!(one.is_ok(), "premise: {one:?}");
+    let accepted = tips_of(&s.store).await[0];
+    let state = state_path_in(&s.data);
+    assert!(state.is_file(), "premise: this installation has a state");
+    // outra instalação grava um backup mais novo por cima
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+    let other_state = s.root.join("other-state.json");
+    let by_other = run_with_state(&s, &other_state, true).await;
+    assert!(by_other.is_ok(), "premise: {by_other:?}");
+    let newer = tips_of(&s.store).await[0];
+    assert_ne!(accepted, newer, "premise: the latest backup is not the accepted one");
+
+    let refused = restore(&s, None, Some(state.as_path())).await;
+    assert_eq!(refused, Err(BackupError::NotTheAcceptedBackup));
+    assert!(!restored_dir(&s).exists());
+
+    let the_accepted = restore_at(&s, &s.root.join("r-accepted"), Some(accepted), Some(state.as_path())).await;
+    assert!(the_accepted.is_ok(), "{the_accepted:?}");
+    let without_state = restore_at(&s, &s.root.join("r-no-state"), None, None).await;
+    assert!(without_state.is_ok(), "{without_state:?}");
+    assert_eq!(without_state.unwrap().id, newer);
+}
+
+#[tokio::test]
+async fn an_ancestor_of_the_accepted_backup_is_part_of_the_same_line() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let one = run(&s, false).await;
+    assert!(one.is_ok(), "premise: {one:?}");
+    let first = tips_of(&s.store).await[0];
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+    let two = run(&s, false).await;
+    assert!(two.is_ok(), "premise: {two:?}");
+    assert_ne!(first, tips_of(&s.store).await[0], "premise: this installation accepted the second one");
+
+    let state = state_path_in(&s.data);
+    let result = restore(&s, Some(first), Some(state.as_path())).await;
+
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(result.unwrap().id, first);
+}
+
+#[tokio::test]
+async fn a_target_inside_the_store_is_refused() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let inside = s.store.join("restored");
+
+    let in_a_subfolder = restore_at(&s, &inside, None, None).await;
+    let the_store_itself = restore_at(&s, &s.store, None, None).await;
+
+    assert_eq!(in_a_subfolder, Err(BackupError::TargetInsideStore));
+    assert_eq!(the_store_itself, Err(BackupError::TargetInsideStore));
+    assert!(!inside.exists());
+}
+
+#[tokio::test]
+async fn a_relative_target_is_refused() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let relative = Path::new("anchor-arca-test-relative-restore");
+
+    let result = restore_to(&s.store, &key(), relative, None, None).await;
+    let created = relative.exists();
+    let _ = fs::remove_dir_all(relative);
+
+    assert_eq!(result, Err(BackupError::TargetNotAbsolute));
+    assert!(!created, "nothing is created in the current directory");
+}
+
+#[tokio::test]
+async fn two_restores_into_the_same_folder_do_not_both_run() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+
+    let (one, two) = tokio::join!(restore(&s, None, None), restore(&s, None, None));
+
+    let busy = [&one, &two].iter().filter(|result| matches!(result, Err(BackupError::Busy))).count();
+    assert_eq!(busy, 1, "{one:?} / {two:?}");
+    assert!(one.is_ok() || two.is_ok(), "{one:?} / {two:?}");
+}
+
+#[tokio::test]
+async fn a_missing_blob_is_reported_as_damage_and_the_target_goes_back() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let blobs = files_under(&s.store.join("blob"));
+    assert_eq!(blobs.len(), 2, "premise: the database and one attachment");
+    // o anexo é o menor: o banco é gravado antes e tem de ser desfeito
+    let smallest = blobs.iter().min_by_key(|path| fs::metadata(path).expect("metadata").len()).expect("a blob");
+    fs::remove_file(smallest).expect("remove the attachment blob");
+
+    let result = restore(&s, None, None).await;
+
+    assert_eq!(result, Err(BackupError::BackupDamaged));
+    assert!(!restored_dir(&s).exists(), "the folder the restore created is gone");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unwritable_target_is_reported_as_not_writable() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let parent = s.root.join("readonly");
+    fs::create_dir_all(&parent).expect("create the parent");
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o500)).expect("make it read-only");
+    let probe = fs::create_dir(parent.join("probe"));
+
+    let result = restore_at(&s, &parent.join("restored"), None, None).await;
+
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).expect("make it writable again");
+    assert!(probe.is_err(), "premise: this process cannot write there (not root)");
+    assert_eq!(result, Err(BackupError::TargetNotWritable));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restored_files_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+
+    let result = restore(&s, None, None).await;
+    assert!(result.is_ok(), "{result:?}");
+
+    let target = restored_dir(&s);
+    let mode = |path: &Path| fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
+    let loose_files: Vec<PathBuf> = files_under(&target).into_iter().filter(|path| mode(path) != 0o600).collect();
+    assert!(loose_files.is_empty(), "{loose_files:?}");
+    for folder in [target.clone(), target.join(COPY_DIR), target.join("asset_attachments")] {
+        assert_eq!(mode(&folder), 0o700, "{folder:?}");
+    }
 }

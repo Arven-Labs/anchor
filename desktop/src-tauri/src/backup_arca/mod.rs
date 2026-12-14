@@ -20,6 +20,7 @@ use std::sync::{Mutex, OnceLock};
 use arca_core::disk::DiskStore;
 use arca_core::engine::{Engine, EngineError, Roots, Snapshot};
 use arca_core::manifest::{Class, Manifest};
+use arca_core::object::ObjectId;
 use arca_core::scan::{Skipped, MAX_FILE_BYTES};
 use arca_core::state::DeviceState;
 use arca_core::{EpochKeys, VaultKey};
@@ -58,6 +59,33 @@ pub enum BackupError {
     DatabaseMissingFromBackup,
     #[error("the backup store could not be used")]
     Store,
+    // restauração (PR 3b)
+    #[error("the backup store has no backups")]
+    NoBackup,
+    #[error("some backups in the store could not be read with this key")]
+    BackupsUnreadable,
+    #[error("the backup store has more than one latest backup; pick one")]
+    SeveralTips,
+    #[error("that backup version is not in the store")]
+    UnknownVersion,
+    #[error("that backup does not include the database")]
+    BackupWithoutDatabase,
+    #[error("that backup has files this version of the app does not know")]
+    BackupHasUnknownFiles,
+    #[error("the restore folder is not empty")]
+    TargetNotEmpty,
+    #[error("the restore folder could not be written")]
+    TargetNotWritable,
+    #[error("the restore folder is inside the backup store")]
+    TargetInsideStore,
+    #[error("the restore folder must be an absolute path")]
+    TargetNotAbsolute,
+    #[error("the backup data is damaged or missing from the store")]
+    BackupDamaged,
+    #[error("the backup store has backups from another key or version")]
+    StoreFromOtherKeyOrVersion,
+    #[error("that backup is not part of the one this installation accepted")]
+    NotTheAcceptedBackup,
 }
 
 /// O que um backup que deu certo diz. Sem nome de arquivo: o nome original de um anexo antigo
@@ -330,6 +358,58 @@ pub(crate) async fn backup(
     reasons.sort_unstable();
     reasons.dedup();
     Ok(BackupReport { new_blobs, unchanged, skipped_attachments: warnings.len(), skipped_reasons: reasons })
+}
+
+/// Uma versão do backup que a pessoa pode escolher. Sem `Manifest` nem caminho de arquivo: o
+/// `Debug` da classe vault não é redigido (ADR 0011).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupVersion {
+    pub id: ObjectId,
+    /// Milissegundos Unix (UTC) que o autor do manifest declarou; informação, não prova.
+    pub created_at: u64,
+    pub counter: u64,
+    /// A versão tem `anchor-backup-v1/anchor.db`?
+    pub has_database: bool,
+    /// Ninguém a cita como base: é a mais nova de uma linha.
+    pub is_tip: bool,
+}
+
+/// As versões legíveis (da mais nova para a mais velha) e quantas não se abriram com esta chave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupList {
+    pub versions: Vec<BackupVersion>,
+    pub unreadable: usize,
+}
+
+/// O que uma restauração que deu certo diz.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreReport {
+    pub id: ObjectId,
+    pub created_at: u64,
+    pub counter: u64,
+    /// Arquivos gravados na pasta (o banco conta como 1).
+    pub files: usize,
+    /// Entradas que o arca deixou de gravar por nome enganoso.
+    pub skipped_attachments: usize,
+}
+
+/// Lista as versões do backup em `store_dir` (pontas e ancestrais por `base_version`).
+pub(crate) async fn list_backups(_store_dir: &Path, _key: &VaultKey) -> Result<BackupList, BackupError> {
+    Ok(BackupList { versions: Vec::new(), unreadable: 0 })
+}
+
+/// Restaura uma versão do backup em `target` (inexistente ou vazia, caminho absoluto, fora da
+/// loja). Sem `id`: só vale se há uma ponta, nenhuma versão ilegível e a ponta tem o banco.
+/// `state_path`: se o arquivo existe, a versão tem de ser a aceita por esta instalação ou uma
+/// ancestral dela.
+pub(crate) async fn restore_to(
+    _store_dir: &Path,
+    _key: &VaultKey,
+    _target: &Path,
+    _id: Option<ObjectId>,
+    _state_path: Option<&Path>,
+) -> Result<RestoreReport, BackupError> {
+    Err(BackupError::Store)
 }
 
 #[cfg(test)]
