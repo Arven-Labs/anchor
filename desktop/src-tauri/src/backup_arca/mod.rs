@@ -475,7 +475,7 @@ fn heads_error(error: EngineError) -> BackupError {
 /// aqui promete que a pasta ficou como estava.
 fn restore_error(error: EngineError) -> BackupError {
     match error {
-        EngineError::TargetNotEmpty => BackupError::TargetNotEmpty,
+        EngineError::TargetNotEmpty => BackupError::Store,
         // blob adulterado ou com bit rot (o hash não bate com o id), sumido, ou que não decifra
         EngineError::Store(StoreError::Corrupt)
         | EngineError::Integrity
