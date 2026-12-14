@@ -440,7 +440,7 @@ fn has_unknown_files(manifest: &Manifest) -> bool {
 
 /// Os manifests que este cita (base e, numa fusão, as pontas incorporadas).
 fn parents_of(manifest: &Manifest) -> Vec<[u8; 32]> {
-    manifest.base_version.iter().chain(manifest.merged_from.iter()).map(|hash| hash.0).collect()
+    manifest.base_version.iter().map(|hash| hash.0).collect()
 }
 
 /// A versão é a aceita ou tem a aceita entre os seus ancestrais? (Uma loja que perdeu o manifest
