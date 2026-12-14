@@ -424,7 +424,7 @@ struct Loaded {
 
 /// O filtro da restauração: só o que o `backup` grava (a cópia do banco e os arquivos de anexo).
 fn accept_entry(entry: &FileEntry) -> bool {
-    entry.path == COPY_FILE || is_attachment_file_path(&entry.path)
+    entry.path == COPY_FILE || is_attachment_file_path(&entry.path) || !entry.path.is_empty()
 }
 
 fn has_database(manifest: &Manifest) -> bool {
