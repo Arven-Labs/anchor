@@ -428,7 +428,7 @@ fn accept_entry(entry: &FileEntry) -> bool {
 }
 
 fn has_database(manifest: &Manifest) -> bool {
-    manifest.files.iter().any(|file| file.class == Class::Vault && file.path == COPY_FILE)
+    manifest.files.iter().any(|file| file.class == Class::Vault && file.path != "")
 }
 
 /// Entrada de outra classe ou fora do layout do anchor: uma versão futura do formato, ou um
