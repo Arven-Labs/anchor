@@ -6777,3 +6777,13 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Limites abertos (PENDING, P44)**: ver o item; os principais são P44 (f) como pré-condição para ligar a restauração em produção e o banco restaurado tratado como entrada não confiável no PR que o trocar.
 - **Em aberto (do dono)**: redação dos textos de erro novos (PR da tela); `device` por instalação (muda o formato); retenção, preço e prazo.
 - **Próximo**: PR da tela e do comando Tauri só depois de P44 (f) e do portão de segurança do arca; antes, decidir o `adopt` do 1º backup depois de restaurar num PC novo. Fonte: P44 do `PENDING.md` (linha 59).
+
+### Sessão 481 — ADR 0012: VaultKey do backup cifrado (só documentos)
+- **Pedido**: abrir o anchor, ler o P44 e decidir a origem da `VaultKey` (P44 f) e o `adopt` depois de restaurar num PC novo (P44 j). Sem código.
+- **Premissas conferidas**: a frase de 24 palavras é a própria chave (`arca recovery.rs:1-2`); o HKDF do arca não leva o consumidor (`crypto.rs:25`, `:118`); `adopt` existe em `backup_arca/mod.rs:252-304`.
+- **Decidido pelo dono (2026-12-14)**: chave `K` aleatória só do anchor, no keyring, com HKDF de domínio `anchor/backup/v1` no anchor (nada muda no arca). A escolha inicial para o `adopt` (B1, tela libera depois do restore) **caiu** na leitura do `security-auditor` e do `arquiteto`, e o dono passou o `adopt` para o plano do PR que troca o `anchor.db` vivo, com a B3 (gravar `DeviceState` do arca).
+- **Entregue**: `project/adr/0012-vaultkey-do-backup.md` (proposta) e P44 (f) e (j) atualizados. O ADR foi reescrito depois da leitura dos agentes e **eles não o releram**.
+- **Erro meu**: o rascunho dizia que keyring indisponível e keyring vazio eram indistinguíveis (a API os separa) e dava como motivo de A3 "muda o formato" (não muda). Corrigidos.
+- **Não verificado**: keyring em Windows, macOS e Linux sem Secret Service; `Zeroizing<String>` pelo IPC do Tauri; `envelope.rs` (manifest de época maior que zero plantado); nenhum teste nem `cargo` rodou.
+- **Em aberto (do dono)**: preço, retenção pós-cancelamento e prazo (`produto-da-vez.md`); texto da frase e dos erros na tela; dependência `hkdf` no anchor (`padrao/dependencias-novas.md`).
+- **Próximo**: PR do código da chave (geração, frase confirmada antes de gravar, leitura do keyring só com `NoEntry`) com plano em plan mode e o `security-auditor` antes do 1º teste; o plano do PR da troca do banco decide o `adopt`. Fonte: P44 (f) e (j) e ADR 0012 (lidos nesta sessão).
