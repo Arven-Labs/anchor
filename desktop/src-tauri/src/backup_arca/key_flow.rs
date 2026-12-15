@@ -175,7 +175,7 @@ impl KeyFlow {
         }
         let root = RootKey::from_phrase(phrase)?;
         save_typed(store, &store_dir, &root, &KEY_LOCK).await?;
-        *lock(&self.pending) = None;
+        drop(lock(&self.pending));
         Ok(())
     }
 }
