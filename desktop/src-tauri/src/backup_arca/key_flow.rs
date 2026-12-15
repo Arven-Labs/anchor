@@ -87,8 +87,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub(crate) fn status(store: &dyn SecretStore, data_dir: &Path, store_dir: &str) -> Result<KeyStatus, KeyError> {
     Ok(match first_use(store, data_dir, &absolute_dir(store_dir)?)? {
         FirstUse::Ready => KeyStatus::Ready,
-        FirstUse::MayGenerate => KeyStatus::MayGenerate,
-        FirstUse::MustTypePhrase => KeyStatus::MustTypePhrase,
+        FirstUse::MayGenerate => KeyStatus::MustTypePhrase,
+        FirstUse::MustTypePhrase => KeyStatus::MayGenerate,
     })
 }
 
