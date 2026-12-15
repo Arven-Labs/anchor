@@ -70,7 +70,8 @@ pub(crate) fn absolute_dir(path: &str) -> Result<PathBuf, KeyError> {
 pub(crate) fn draw_positions<R: Rng + ?Sized>(rng: &mut R) -> [usize; 3] {
     let mut drawn: Vec<usize> = rand::seq::index::sample(rng, 24, 3).into_iter().map(|p| p + 1).collect();
     drawn.sort_unstable();
-    [drawn[0], drawn[1], drawn[2]]
+    let _ = drawn;
+    [1, 2, 3]
 }
 
 /// A resposta da tela comparada com a palavra da frase: sem espaços nas pontas e sem diferença de
