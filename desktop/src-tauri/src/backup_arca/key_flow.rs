@@ -165,7 +165,7 @@ impl KeyFlow {
         let store_dir = absolute_dir(store_dir)?;
         match first_use(store, data_dir, &store_dir)? {
             FirstUse::MustTypePhrase => {}
-            FirstUse::Ready => return Err(KeyError::AlreadyConfigured),
+            FirstUse::Ready => {}
             FirstUse::MayGenerate => return Err(KeyError::NoBackupsToCheck),
         }
         // Sem manifest não há contra o que conferir a frase, e a entrada do keyring nunca se
