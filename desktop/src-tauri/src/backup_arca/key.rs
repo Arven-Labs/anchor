@@ -69,10 +69,25 @@ pub enum KeyError {
     WrongPhrase,
     #[error("recovery phrase refused: {0}")]
     Phrase(PhraseError),
+    #[error("the words do not match the recovery phrase")]
+    WrongWords,
+    #[error("there is no new backup key waiting for confirmation")]
+    NoPendingKey,
+    #[error("there are no backups in this folder to check the recovery phrase against")]
+    NoBackupsToCheck,
+    #[error("the backup folder path must be absolute")]
+    StoreNotAbsolute,
+}
+
+impl KeyError {
+    /// Código estável que a tela usa para decidir (nunca o texto).
+    pub(crate) fn code(&self) -> &'static str {
+        "BACKUP_KEY_ERROR"
+    }
 }
 
 /// O cofre do sistema, na forma que o `keyring` o devolve (a tradução dos erros é `map_get`).
-pub(crate) trait SecretStore {
+pub(crate) trait SecretStore: Sync {
     fn get_secret(&self) -> Result<Vec<u8>, keyring::Error>;
     fn set_secret(&self, secret: &[u8]) -> Result<(), keyring::Error>;
 }

@@ -664,8 +664,11 @@ pub(crate) async fn restore_to(
     })
 }
 
-mod key;
+pub(crate) mod key;
+pub(crate) mod key_flow;
 
+#[cfg(test)]
+mod key_flow_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]

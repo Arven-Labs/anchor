@@ -1,5 +1,6 @@
 pub mod alert_rule;
 pub mod backup;
+pub mod backup_key;
 pub mod banks;
 pub mod bazin;
 pub mod collector;

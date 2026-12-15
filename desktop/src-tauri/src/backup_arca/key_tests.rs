@@ -27,11 +27,11 @@ const VECTORS: [([u8; 32], &str); 2] = [
 
 const KEYRING_TEXT: &str = "the system keyring could not be read or written";
 
-fn root(byte: u8) -> RootKey {
+pub(super) fn root(byte: u8) -> RootKey {
     RootKey::from_stored(&[byte; 32]).expect("a 32-byte root key")
 }
 
-fn derived(byte: u8) -> VaultKey {
+pub(super) fn derived(byte: u8) -> VaultKey {
     backup_key(&root(byte))
 }
 
@@ -41,27 +41,27 @@ fn bytes_of(key: &VaultKey) -> Vec<u8> {
 
 /// Keyring falso. `get_error` vale para a PRÓXIMA leitura só.
 #[derive(Default)]
-struct Fake {
+pub(super) struct Fake {
     secret: Mutex<Option<Vec<u8>>>,
-    get_error: Mutex<Option<keyring::Error>>,
+    pub(super) get_error: Mutex<Option<keyring::Error>>,
     writes: Mutex<Vec<Vec<u8>>>,
-    stores_something_else: bool,
+    pub(super) stores_something_else: bool,
 }
 
 impl Fake {
-    fn with_secret(bytes: &[u8]) -> Fake {
+    pub(super) fn with_secret(bytes: &[u8]) -> Fake {
         Fake { secret: Mutex::new(Some(bytes.to_vec())), ..Fake::default() }
     }
 
-    fn failing_with(error: keyring::Error) -> Fake {
+    pub(super) fn failing_with(error: keyring::Error) -> Fake {
         Fake { get_error: Mutex::new(Some(error)), ..Fake::default() }
     }
 
-    fn writes(&self) -> Vec<Vec<u8>> {
+    pub(super) fn writes(&self) -> Vec<Vec<u8>> {
         self.writes.lock().expect("lock writes").clone()
     }
 
-    fn secret(&self) -> Option<Vec<u8>> {
+    pub(super) fn secret(&self) -> Option<Vec<u8>> {
         self.secret.lock().expect("lock secret").clone()
     }
 }
@@ -85,15 +85,15 @@ impl SecretStore for Fake {
     }
 }
 
-struct Dirs {
-    root: PathBuf,
-    data: PathBuf,
-    store: PathBuf,
+pub(super) struct Dirs {
+    pub(super) root: PathBuf,
+    pub(super) data: PathBuf,
+    pub(super) store: PathBuf,
 }
 
 impl Dirs {
     /// `data` existe; `store` ainda não.
-    fn new() -> Dirs {
+    pub(super) fn new() -> Dirs {
         let root = std::env::temp_dir().join(format!("anchor_key_test_{:08x}", OsRng.next_u32()));
         let data = root.join("data");
         fs::create_dir_all(&data).expect("create data dir");
@@ -122,7 +122,7 @@ impl Drop for Dirs {
 }
 
 /// Grava um backup de verdade na loja, cifrado com `key` (época 0).
-async fn make_backup(dirs: &Dirs, key: &VaultKey) {
+pub(super) async fn make_backup(dirs: &Dirs, key: &VaultKey) {
     let source = dirs.root.join("source");
     fs::create_dir_all(&source).expect("create source");
     fs::write(source.join("a.txt"), b"x").expect("write source file");
@@ -135,7 +135,7 @@ async fn make_backup(dirs: &Dirs, key: &VaultKey) {
     }
 }
 
-fn state_folder(dirs: &Dirs) -> PathBuf {
+pub(super) fn state_folder(dirs: &Dirs) -> PathBuf {
     dirs.data.join(STATE_DIR)
 }
 
