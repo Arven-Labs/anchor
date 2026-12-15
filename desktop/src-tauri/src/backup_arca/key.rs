@@ -1,0 +1,295 @@
+//! Chave do backup cifrado (ADR 0012, P44 f). Sem tela e sem comando Tauri: ninguém chama este
+//! arquivo ainda (o `allow(dead_code)` está no módulo pai).
+//!
+//! O desenho, em uma frase: `K` é uma chave aleatória só do anchor, guardada no keyring; a frase
+//! de 24 palavras escreve `K`; o arca recebe `backup_key(K)` (HKDF com o domínio
+//! `anchor/backup/v1`), nunca `K`. Assim a frase de outro produto, digitada aqui, vira outra chave.
+//!
+//! Só `NoEntry` do keyring libera gerar uma chave nova, e só numa instalação sem estado de backup
+//! e sem manifest na loja (`first_use`). Gerar `K` nova num erro transitório do keyring
+//! sobrescreveria a única cópia local, e os backups antigos ficariam ilegíveis pelo app.
+//!
+//! Limites (ADR 0012): `hkdf 0.12.4` não apaga a chave pseudoaleatória e `VaultKey::from_bytes`
+//! copia o array, como o arca admite em `crypto.rs`; a trava `KEY_LOCK` é só do processo (duas
+//! instalações ao mesmo tempo não são cobertas); `Ambiguous` do keyring (ex.: KeePassXC com o
+//! banco fechado) vira `KeyringUnavailable`; a fiação do `KeyringStore` com o keyring do sistema
+//! não tem teste (Windows, macOS e Linux sem Secret Service não foram exercidos); o `[u8; 32]` de
+//! `from_stored` é uma cópia na pilha que não se apaga; `manifest/` que é um link falha fechado
+//! aqui, mas o arca e `list_backups` o seguem; uma loja ausente (pasta desmontada ou movida) conta
+//! como "sem manifest" e libera `MayGenerate` (decisão do dono no PR da tela); a sonda conta
+//! qualquer entrada de `manifest/` (sobra de sincronização, `.DS_Store`), o lado seguro, que
+//! pode deixar a pessoa em `MustTypePhrase` sem saída; `NeedsNewKey` do arca vira `StoreUnreadable`.
+
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::sync::Mutex;
+
+use arca_core::disk::DiskStore;
+use arca_core::engine::Engine;
+use arca_core::recovery::{PhraseError, RecoveryPhrase};
+use arca_core::{EpochKeys, VaultKey};
+use hkdf::Hkdf;
+use sha2::Sha256;
+use zeroize::Zeroizing;
+
+use super::{DEVICE, MANIFEST_DIR, STATE_DIR};
+
+/// Entrada do keyring. Mudar o nome esconde a chave guardada: fixo desde o 1º backup real.
+pub(crate) const KEYRING_SERVICE: &str = "anchor";
+pub(crate) const KEYRING_USER: &str = "backup-key-v1";
+/// Domínio da derivação (ADR 0012, decisão 2). Fixo desde o 1º backup real.
+pub(crate) const KEY_INFO: &[u8] = b"anchor/backup/v1";
+
+/// Trava do processo para gerar e gravar a chave.
+pub(crate) static KEY_LOCK: Mutex<()> = Mutex::new(());
+
+/// Erros da chave. Texto fixo e `Debug` sem payload: nunca carrega bytes de chave nem a frase.
+/// Não há `From<keyring::Error>`: `BadEncoding` e `BadDataFormat` levam os bytes do segredo.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum KeyError {
+    #[error("the system keyring could not be read or written")]
+    KeyringUnavailable,
+    #[error("a backup key is already stored")]
+    AlreadyConfigured,
+    #[error("the stored backup key is damaged")]
+    Corrupt,
+    #[error("the backup key was not stored")]
+    NotStored,
+    #[error("the system could not produce random bytes")]
+    Random,
+    #[error("the backup folder could not be inspected")]
+    StoreUnreadable,
+    #[error("the data folder could not be inspected")]
+    StateUnreadable,
+    #[error("this installation already has a backup state or backups: type the recovery phrase")]
+    NotNewInstallation,
+    #[error("this recovery phrase does not open the backups in this folder")]
+    WrongPhrase,
+    #[error("recovery phrase refused: {0}")]
+    Phrase(PhraseError),
+}
+
+/// O cofre do sistema, na forma que o `keyring` o devolve (a tradução dos erros é `map_get`).
+pub(crate) trait SecretStore {
+    fn get_secret(&self) -> Result<Vec<u8>, keyring::Error>;
+    fn set_secret(&self, secret: &[u8]) -> Result<(), keyring::Error>;
+}
+
+/// O keyring do sistema. Fiação só por leitura: nenhum teste a alcança.
+pub(crate) struct KeyringStore;
+
+impl SecretStore for KeyringStore {
+    fn get_secret(&self) -> Result<Vec<u8>, keyring::Error> {
+        keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)?.get_secret()
+    }
+
+    fn set_secret(&self, secret: &[u8]) -> Result<(), keyring::Error> {
+        keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)?.set_secret(secret)
+    }
+}
+
+/// A chave-raiz `K` (a que a frase de 24 palavras escreve). Não é uma `VaultKey` do arca para
+/// quem a usa: só `backup_key` a deriva, e o compilador impede de passá-la ao `backup()`.
+pub(crate) struct RootKey(VaultKey);
+
+impl fmt::Debug for RootKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RootKey(<redacted>)")
+    }
+}
+
+impl RootKey {
+    /// Chave nova e a frase que a escreve. Só em memória: nada é gravado aqui.
+    pub(crate) fn generate() -> Result<(RootKey, RecoveryPhrase), KeyError> {
+        let key = VaultKey::generate().map_err(|_| KeyError::Random)?;
+        let phrase = key.to_phrase().map_err(KeyError::Phrase)?;
+        Ok((RootKey(key), phrase))
+    }
+
+    /// Lê as 24 palavras. A frase nunca entra no erro.
+    pub(crate) fn from_phrase(phrase: &str) -> Result<RootKey, KeyError> {
+        VaultKey::from_phrase(phrase).map(RootKey).map_err(KeyError::Phrase)
+    }
+
+    /// Os 32 bytes guardados no keyring. Tamanho diferente é entrada danificada.
+    pub(crate) fn from_stored(bytes: &[u8]) -> Result<RootKey, KeyError> {
+        let array: [u8; 32] = bytes.try_into().map_err(|_| KeyError::Corrupt)?;
+        Ok(RootKey(VaultKey::from_bytes(array)))
+    }
+
+    fn bytes(&self) -> Zeroizing<[u8; 32]> {
+        self.0.export_bytes()
+    }
+}
+
+/// A `VaultKey` que o anchor entrega ao arca: HKDF-SHA256 de `K`, sem sal (RFC 5869 §2.2: zeros),
+/// com o domínio no `info` (§3.2). `K` tem 256 bits aleatórios, então o sal não acrescenta nada.
+pub(crate) fn backup_key(root: &RootKey) -> VaultKey {
+    let root_bytes = root.bytes();
+    let hkdf = Hkdf::<Sha256>::new(None, &root_bytes[..]);
+    let mut derived = Zeroizing::new([0u8; 32]);
+    hkdf.expand(KEY_INFO, &mut derived[..]).expect("32 bytes is a valid HKDF-SHA256 output length");
+    VaultKey::from_bytes(*derived)
+}
+
+/// O que a leitura do keyring achou.
+pub(crate) enum Lookup {
+    Found,
+    Missing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FirstUse {
+    /// Há chave guardada: use `load`.
+    Ready,
+    /// Instalação nova de verdade: pode gerar `K`, mostrar a frase e só então gravar.
+    MayGenerate,
+    /// Não há chave aqui, mas há estado de backup ou backups na loja: a pessoa digita a frase.
+    MustTypePhrase,
+}
+
+/// A decisão, pura: só `Missing` sem estado e sem manifest libera gerar.
+pub(crate) fn decide(lookup: Lookup, has_state: bool, has_manifests: bool) -> FirstUse {
+    match (lookup, has_state || has_manifests) {
+        (Lookup::Found, _) => FirstUse::Ready,
+        (Lookup::Missing, false) => FirstUse::MayGenerate,
+        (Lookup::Missing, true) => FirstUse::MustTypePhrase,
+    }
+}
+
+/// Só `NoEntry` é "não há chave". Qualquer outro erro (o enum é `#[non_exhaustive]`) é "não
+/// consegui olhar", e o erro não é guardado: `BadEncoding` e `BadDataFormat` levam bytes.
+pub(crate) fn map_get(result: Result<Vec<u8>, keyring::Error>) -> Result<Option<Zeroizing<Vec<u8>>>, KeyError> {
+    match result {
+        Ok(bytes) => Ok(Some(Zeroizing::new(bytes))),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(_) => Err(KeyError::KeyringUnavailable),
+    }
+}
+
+pub(crate) fn map_set(result: Result<(), keyring::Error>) -> Result<(), KeyError> {
+    result.map_err(|_| KeyError::KeyringUnavailable)
+}
+
+/// A loja tem algum manifest? Sonda de pasta, sem chave e sem criar nada: `manifest/` ausente é
+/// "não"; qualquer erro de leitura, ou `manifest/` que não é pasta (link, arquivo), é erro
+/// (falha fechada). Conta qualquer entrada: sobra ou nome estranho viram "sim", o lado seguro.
+pub(crate) fn store_has_manifests(store_dir: &Path) -> Result<bool, KeyError> {
+    let manifests = store_dir.join(MANIFEST_DIR);
+    match fs::symlink_metadata(&manifests) {
+        Ok(meta) if meta.is_dir() => {
+            let mut entries = fs::read_dir(&manifests).map_err(|_| KeyError::StoreUnreadable)?;
+            match entries.next() {
+                None => Ok(false),
+                Some(Ok(_)) => Ok(true),
+                Some(Err(_)) => Err(KeyError::StoreUnreadable),
+            }
+        }
+        Ok(_) => Err(KeyError::StoreUnreadable),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(KeyError::StoreUnreadable),
+    }
+}
+
+/// Esta instalação já fez backup? A pasta de estado do arca (ou qualquer coisa com esse nome,
+/// inclusive um link quebrado) existe. Só `NotFound` é "não"; erro de permissão é erro.
+pub(crate) fn has_state(data_dir: &Path) -> Result<bool, KeyError> {
+    match fs::symlink_metadata(data_dir.join(STATE_DIR)) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(KeyError::StateUnreadable),
+    }
+}
+
+/// A chave-raiz guardada, se houver. Tamanho diferente de 32 bytes é `Corrupt`, nunca "ausente".
+fn read_root(store: &dyn SecretStore) -> Result<Option<RootKey>, KeyError> {
+    map_get(store.get_secret())?.map(|bytes| RootKey::from_stored(&bytes)).transpose()
+}
+
+/// O que fazer no 1º uso. Com chave guardada devolve `Ready` sem olhar as pastas; sem chave, olha
+/// o estado e a loja, e qualquer erro de leitura vira erro, nunca `MayGenerate`.
+pub(crate) fn first_use(
+    store: &dyn SecretStore,
+    data_dir: &Path,
+    store_dir: &Path,
+) -> Result<FirstUse, KeyError> {
+    if read_root(store)?.is_some() {
+        return Ok(FirstUse::Ready);
+    }
+    let state = has_state(data_dir)?;
+    let manifests = store_has_manifests(store_dir)?;
+    Ok(decide(Lookup::Missing, state, manifests))
+}
+
+/// A chave de backup (já derivada), se houver chave guardada.
+pub(crate) fn load(store: &dyn SecretStore) -> Result<Option<VaultKey>, KeyError> {
+    Ok(read_root(store)?.map(|root| backup_key(&root)))
+}
+
+fn lock_for(lock: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
+    lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Grava `K` sem sobrescrever e confere lendo de volta. Quem chama já tem a trava.
+fn store_checked(store: &dyn SecretStore, root: &RootKey) -> Result<(), KeyError> {
+    if read_root(store)?.is_some() {
+        return Err(KeyError::AlreadyConfigured);
+    }
+    map_set(store.set_secret(&root.bytes()[..]))?;
+    match read_root(store)? {
+        Some(back) if *back.bytes() == *root.bytes() => Ok(()),
+        _ => Err(KeyError::NotStored),
+    }
+}
+
+/// Grava uma chave que a pessoa DIGITOU (a frase de um backup que já existe). Se a loja tem
+/// manifests, a frase tem de abri-los: uma frase válida mas de outro produto não vai ao keyring
+/// (a entrada nunca se sobrescreve, então ela ficaria presa). Sem manifest na loja (o estado
+/// existe mas a loja mudou de lugar) não há como conferir: limite escrito no ADR 0012. Nunca
+/// sobrescreve: entrada existente é `AlreadyConfigured` (e uma danificada, `Corrupt`).
+pub(crate) async fn save_typed(
+    store: &dyn SecretStore,
+    store_dir: &Path,
+    root: &RootKey,
+    lock: &Mutex<()>,
+) -> Result<(), KeyError> {
+    if store_has_manifests(store_dir)? && !phrase_opens_store(store_dir, &backup_key(root)).await? {
+        return Err(KeyError::WrongPhrase);
+    }
+    let _guard = lock_for(lock);
+    store_checked(store, root)
+}
+
+/// Grava uma chave GERADA, depois de a pessoa confirmar a frase (a confirmação é da tela). A
+/// decisão de `first_use` é refeita sob a trava, porque minutos se passam entre "pode gerar" e "a
+/// pessoa confirmou" (a loja pode ter terminado de sincronizar). Não há outro caminho público para
+/// gravar `K`: `store_checked` é privado de propósito, para o próximo PR não gravar uma frase
+/// digitada sem conferir a loja nem uma chave gerada sem refazer a decisão.
+pub(crate) fn save_generated(
+    store: &dyn SecretStore,
+    data_dir: &Path,
+    store_dir: &Path,
+    root: &RootKey,
+    lock: &Mutex<()>,
+) -> Result<(), KeyError> {
+    let _guard = lock_for(lock);
+    match first_use(store, data_dir, store_dir)? {
+        FirstUse::MayGenerate => store_checked(store, root),
+        FirstUse::Ready => Err(KeyError::AlreadyConfigured),
+        FirstUse::MustTypePhrase => Err(KeyError::NotNewInstallation),
+    }
+}
+
+/// A chave de backup derivada de uma frase digitada abre algum manifest da loja? Só no caminho
+/// "digitou a frase" com manifests presentes: uma frase válida mas de outro produto não abre nada
+/// e não deve ir ao keyring (a entrada não se sobrescreve). Abre a loja (o `DiskStore` cria as
+/// pastas que faltarem): chame só depois de `store_has_manifests` dar `true`.
+pub(crate) async fn phrase_opens_store(store_dir: &Path, key: &VaultKey) -> Result<bool, KeyError> {
+    let store = DiskStore::open(store_dir).map_err(|_| KeyError::StoreUnreadable)?;
+    let engine =
+        Engine::new(store, EpochKeys::derive(key, 0), DEVICE).map_err(|_| KeyError::StoreUnreadable)?;
+    let heads = engine.heads().await.map_err(|_| KeyError::StoreUnreadable)?;
+    Ok(!heads.tips.is_empty())
+}
