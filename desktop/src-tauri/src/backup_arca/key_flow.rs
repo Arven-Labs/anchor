@@ -122,7 +122,9 @@ impl KeyFlow {
         }
         let (root, phrase) = RootKey::generate()?;
         let begun = BegunKey { phrase: phrase.expose().to_string(), positions: positions.to_vec() };
-        *pending = Some(Box::new(Pending { phrase, root, store_dir, positions }));
+        if pending.is_none() {
+            *pending = Some(Box::new(Pending { phrase, root, store_dir, positions }));
+        }
         Ok(begun)
     }
 
