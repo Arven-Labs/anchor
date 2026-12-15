@@ -144,7 +144,9 @@ impl KeyFlow {
             return Err(KeyError::WrongWords);
         }
         let saved = save_generated(store, data_dir, &current.store_dir, &current.root, &KEY_LOCK);
-        *pending = None;
+        if saved.is_ok() {
+            *pending = None;
+        }
         saved
     }
 
