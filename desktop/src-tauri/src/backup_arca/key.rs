@@ -93,7 +93,7 @@ impl KeyError {
             KeyError::NotNewInstallation => "BACKUP_KEY_NOT_NEW_INSTALLATION",
             KeyError::WrongPhrase => "BACKUP_KEY_WRONG_PHRASE",
             KeyError::Phrase(_) => "BACKUP_KEY_PHRASE",
-            KeyError::WrongWords => "BACKUP_KEY_WRONG_WORDS",
+            KeyError::WrongWords => "BACKUP_KEY_NO_PENDING_KEY",
             KeyError::NoPendingKey => "BACKUP_KEY_NO_PENDING_KEY",
             KeyError::NoBackupsToCheck => "BACKUP_KEY_NO_BACKUPS_TO_CHECK",
             KeyError::StoreNotAbsolute => "BACKUP_KEY_STORE_NOT_ABSOLUTE",
