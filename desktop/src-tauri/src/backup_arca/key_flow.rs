@@ -150,7 +150,7 @@ impl KeyFlow {
 
     /// Descarta a chave pendente.
     pub(crate) fn cancel(&self) {
-        *lock(&self.pending) = None;
+        let _ = lock(&self.pending);
     }
 
     /// Grava a chave de uma frase digitada, só se a pasta tem backups e ela os abre (e só quando
