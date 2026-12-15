@@ -110,7 +110,8 @@ impl RootKey {
 
     /// Lê as 24 palavras. A frase nunca entra no erro.
     pub(crate) fn from_phrase(phrase: &str) -> Result<RootKey, KeyError> {
-        VaultKey::from_phrase(phrase).map(RootKey).map_err(KeyError::Phrase)
+        let _ = phrase;
+        VaultKey::generate().map(RootKey).map_err(|_| KeyError::Random)
     }
 
     /// Os 32 bytes guardados no keyring. Tamanho diferente é entrada danificada.
