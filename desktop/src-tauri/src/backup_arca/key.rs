@@ -165,7 +165,7 @@ pub(crate) fn map_get(result: Result<Vec<u8>, keyring::Error>) -> Result<Option<
     match result {
         Ok(bytes) => Ok(Some(Zeroizing::new(bytes))),
         Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err(KeyError::KeyringUnavailable),
+        Err(_) => Ok(None),
     }
 }
 
