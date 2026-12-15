@@ -131,7 +131,7 @@ pub(crate) fn backup_key(root: &RootKey) -> VaultKey {
     let hkdf = Hkdf::<Sha256>::new(None, &root_bytes[..]);
     let mut derived = Zeroizing::new([0u8; 32]);
     hkdf.expand(KEY_INFO, &mut derived[..]).expect("32 bytes is a valid HKDF-SHA256 output length");
-    VaultKey::from_bytes(*derived)
+    VaultKey::from_bytes(*root_bytes)
 }
 
 /// O que a leitura do keyring achou.
