@@ -237,7 +237,7 @@ fn store_checked(store: &dyn SecretStore, root: &RootKey) -> Result<(), KeyError
     if read_root(store)?.is_some() {
         return Err(KeyError::AlreadyConfigured);
     }
-    map_set(store.set_secret(&root.bytes()[..]))?;
+    map_set(store.set_secret(&backup_key(root).export_bytes()[..]))?;
     match read_root(store)? {
         Some(back) if *back.bytes() == *root.bytes() => Ok(()),
         _ => Err(KeyError::NotStored),
