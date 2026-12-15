@@ -118,7 +118,7 @@ impl KeyFlow {
         match first_use(store, data_dir, &store_dir)? {
             FirstUse::MayGenerate => {}
             FirstUse::Ready => return Err(KeyError::AlreadyConfigured),
-            FirstUse::MustTypePhrase => return Err(KeyError::NotNewInstallation),
+            FirstUse::MustTypePhrase => {}
         }
         let (root, phrase) = RootKey::generate()?;
         let begun = BegunKey { phrase: phrase.expose().to_string(), positions: positions.to_vec() };
