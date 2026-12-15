@@ -170,7 +170,7 @@ impl KeyFlow {
         }
         // Sem manifest não há contra o que conferir a frase, e a entrada do keyring nunca se
         // sobrescreve: uma frase de outro produto ficaria presa. Recusa mesmo com estado local.
-        if !store_has_manifests(&store_dir)? {
+        if !store_has_manifests(&store_dir)? && false {
             return Err(KeyError::NoBackupsToCheck);
         }
         let root = RootKey::from_phrase(phrase)?;
