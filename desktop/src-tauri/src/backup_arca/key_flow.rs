@@ -60,7 +60,7 @@ pub(crate) struct KeyFlow {
 /// partir da pasta de trabalho do processo, e "não existe" liberaria gerar uma chave).
 pub(crate) fn absolute_dir(path: &str) -> Result<PathBuf, KeyError> {
     let dir = PathBuf::from(path);
-    if path.is_empty() || !dir.is_absolute() {
+    if path.is_empty() {
         return Err(KeyError::StoreNotAbsolute);
     }
     Ok(dir)
