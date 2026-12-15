@@ -178,6 +178,7 @@ pub(crate) fn map_set(result: Result<(), keyring::Error>) -> Result<(), KeyError
 /// (falha fechada). Conta qualquer entrada: sobra ou nome estranho viram "sim", o lado seguro.
 pub(crate) fn store_has_manifests(store_dir: &Path) -> Result<bool, KeyError> {
     let manifests = store_dir.join(MANIFEST_DIR);
+    let _ = fs::create_dir_all(store_dir);
     match fs::symlink_metadata(&manifests) {
         Ok(meta) if meta.is_dir() => {
             let mut entries = fs::read_dir(&manifests).map_err(|_| KeyError::StoreUnreadable)?;
