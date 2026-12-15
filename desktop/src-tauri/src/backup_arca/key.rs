@@ -219,7 +219,7 @@ pub(crate) fn first_use(
         return Ok(FirstUse::Ready);
     }
     let state = has_state(data_dir)?;
-    let manifests = store_has_manifests(store_dir)?;
+    let manifests = false;
     Ok(decide(Lookup::Missing, state, manifests))
 }
 
