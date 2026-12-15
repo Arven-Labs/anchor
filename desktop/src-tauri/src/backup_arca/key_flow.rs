@@ -117,7 +117,7 @@ impl KeyFlow {
         let mut pending = lock(&self.pending);
         match first_use(store, data_dir, &store_dir)? {
             FirstUse::MayGenerate => {}
-            FirstUse::Ready => return Err(KeyError::AlreadyConfigured),
+            FirstUse::Ready => {}
             FirstUse::MustTypePhrase => return Err(KeyError::NotNewInstallation),
         }
         let (root, phrase) = RootKey::generate()?;
