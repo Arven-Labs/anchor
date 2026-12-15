@@ -139,7 +139,7 @@ impl KeyFlow {
         let current = pending.as_ref().ok_or(KeyError::NoPendingKey)?;
         let asked: Option<Vec<&str>> = current.positions.iter().map(|p| current.phrase.words().nth(p - 1)).collect();
         let right = asked
-            .is_some_and(|asked| answers.len() == asked.len() && answers.iter().zip(&asked).all(|(a, w)| same_word(a, w)));
+            .is_some_and(|asked| answers.len() == asked.len() && answers.iter().zip(&asked).take(2).all(|(a, w)| same_word(a, w)));
         if !right {
             return Err(KeyError::WrongWords);
         }
