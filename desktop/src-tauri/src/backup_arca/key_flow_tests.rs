@@ -249,7 +249,16 @@ async fn a_typed_phrase_is_accepted_only_for_a_folder_with_backups_it_opens() {
     let refused = Fake::default();
     let empty = Dirs::new();
     let configured = Fake::with_secret(&[9u8; 32]);
+    // estado de backup presente, mas a pasta escolhida não tem manifest (disco desmontado, pasta errada)
+    let state_only = Dirs::new();
+    fs::create_dir_all(state_folder(&state_only)).expect("create state folder");
+    assert_eq!(
+        status(&refused, &state_only.data, dir(&state_only.store)),
+        Ok(KeyStatus::MustTypePhrase),
+        "premise: state without manifests asks for the phrase"
+    );
     let results = [
+        ("state but no manifest in the folder", flow.restore(&refused, &state_only.data, dir(&state_only.store), phrase.expose()).await, Err(KeyError::NoBackupsToCheck)),
         ("other key", flow.restore(&refused, &with_backup.data, folder, other_phrase.expose()).await, Err(KeyError::WrongPhrase)),
         ("folder with no backups", flow.restore(&refused, &empty.data, dir(&empty.store), phrase.expose()).await, Err(KeyError::NoBackupsToCheck)),
         ("key already stored", flow.restore(&configured, &with_backup.data, folder, phrase.expose()).await, Err(KeyError::AlreadyConfigured)),
@@ -277,6 +286,16 @@ async fn a_typed_phrase_is_accepted_only_for_a_folder_with_backups_it_opens() {
         Err(KeyError::NoPendingKey),
         "a restored key drops the pending one"
     );
+}
+
+// 11b (caracterização: o `#[tauri::command]` só exige `Send` quando o `generate_handler!` o expande)
+#[test]
+fn the_restore_future_can_be_sent_between_threads() {
+    fn assert_send<F: std::future::Future + Send>(_: F) {}
+    let flow = KeyFlow::default();
+    let store = Fake::default();
+    let data = std::path::PathBuf::from("/data");
+    assert_send(flow.restore(&store, &data, "/store", "abandon"));
 }
 
 // 12

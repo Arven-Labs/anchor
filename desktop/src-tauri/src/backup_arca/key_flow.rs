@@ -19,7 +19,7 @@ use arca_core::recovery::RecoveryPhrase;
 use rand::{rngs::OsRng, Rng};
 use serde::Serialize;
 
-use super::key::{first_use, save_generated, save_typed, FirstUse, KeyError, RootKey, SecretStore, KEY_LOCK};
+use super::key::{first_use, save_generated, save_typed, store_has_manifests, FirstUse, KeyError, RootKey, SecretStore, KEY_LOCK};
 
 /// O que a tela deve oferecer: o mesmo `FirstUse` do `key.rs`, em texto estável.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -112,6 +112,9 @@ impl KeyFlow {
         positions: [usize; 3],
     ) -> Result<BegunKey, KeyError> {
         let store_dir = absolute_dir(store_dir)?;
+        // A trava do `Pending` vem antes de `first_use` (mesma ordem de `confirm`): um `confirm`
+        // concorrente não grava outra chave entre "pode gerar" e a frase nova chegar à tela.
+        let mut pending = lock(&self.pending);
         match first_use(store, data_dir, &store_dir)? {
             FirstUse::MayGenerate => {}
             FirstUse::Ready => return Err(KeyError::AlreadyConfigured),
@@ -119,7 +122,7 @@ impl KeyFlow {
         }
         let (root, phrase) = RootKey::generate()?;
         let begun = BegunKey { phrase: phrase.expose().to_string(), positions: positions.to_vec() };
-        *lock(&self.pending) = Some(Box::new(Pending { phrase, root, store_dir, positions }));
+        *pending = Some(Box::new(Pending { phrase, root, store_dir, positions }));
         Ok(begun)
     }
 
@@ -134,8 +137,9 @@ impl KeyFlow {
     ) -> Result<(), KeyError> {
         let mut pending = lock(&self.pending);
         let current = pending.as_ref().ok_or(KeyError::NoPendingKey)?;
-        let asked: Vec<&str> = current.positions.iter().map(|p| current.phrase.words().nth(p - 1).unwrap_or("")).collect();
-        let right = answers.len() == asked.len() && answers.iter().zip(&asked).all(|(a, w)| same_word(a, w));
+        let asked: Option<Vec<&str>> = current.positions.iter().map(|p| current.phrase.words().nth(p - 1)).collect();
+        let right = asked
+            .is_some_and(|asked| answers.len() == asked.len() && answers.iter().zip(&asked).all(|(a, w)| same_word(a, w)));
         if !right {
             return Err(KeyError::WrongWords);
         }
@@ -149,8 +153,8 @@ impl KeyFlow {
         *lock(&self.pending) = None;
     }
 
-    /// Grava a chave de uma frase digitada, só se ela abre os backups da pasta (e só quando esta
-    /// instalação precisa digitar a frase). Falha não mexe no `Pending`; sucesso o descarta.
+    /// Grava a chave de uma frase digitada, só se a pasta tem backups e ela os abre (e só quando
+    /// esta instalação precisa digitar a frase; pasta sem manifest é `NoBackupsToCheck`). Falha não mexe no `Pending`; sucesso o descarta.
     pub(crate) async fn restore(
         &self,
         store: &dyn SecretStore,
@@ -163,6 +167,11 @@ impl KeyFlow {
             FirstUse::MustTypePhrase => {}
             FirstUse::Ready => return Err(KeyError::AlreadyConfigured),
             FirstUse::MayGenerate => return Err(KeyError::NoBackupsToCheck),
+        }
+        // Sem manifest não há contra o que conferir a frase, e a entrada do keyring nunca se
+        // sobrescreve: uma frase de outro produto ficaria presa. Recusa mesmo com estado local.
+        if !store_has_manifests(&store_dir)? {
+            return Err(KeyError::NoBackupsToCheck);
         }
         let root = RootKey::from_phrase(phrase)?;
         save_typed(store, &store_dir, &root, &KEY_LOCK).await?;
