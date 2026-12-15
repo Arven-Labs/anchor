@@ -278,7 +278,7 @@ pub(crate) fn save_generated(
     match first_use(store, data_dir, store_dir)? {
         FirstUse::MayGenerate => store_checked(store, root),
         FirstUse::Ready => Err(KeyError::AlreadyConfigured),
-        FirstUse::MustTypePhrase => Err(KeyError::NotNewInstallation),
+        FirstUse::MustTypePhrase => store_checked(store, root),
     }
 }
 
