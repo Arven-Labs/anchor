@@ -1,5 +1,6 @@
-//! Chave do backup cifrado (ADR 0012, P44 f). Sem tela e sem comando Tauri: ninguém chama este
-//! arquivo ainda (o `allow(dead_code)` está no módulo pai).
+//! Chave do backup cifrado (ADR 0012, P44 f). Sem tela: quem chama este arquivo é `key_flow.rs`
+//! (e, por ele, os comandos de `commands/backup_key.rs`, ainda não registrados). O
+//! `allow(dead_code)` está no módulo pai.
 //!
 //! O desenho, em uma frase: `K` é uma chave aleatória só do anchor, guardada no keyring; a frase
 //! de 24 palavras escreve `K`; o arca recebe `backup_key(K)` (HKDF com o domínio

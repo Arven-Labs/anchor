@@ -1,8 +1,9 @@
 //! Backup cifrado do banco e dos anexos sobre o `arca-core` (Fase 5, ADR 0011, opção A).
 //!
 //! Núcleo sem rede e sem tela: `backup` fotografa `data_dir` (a cópia consistente do banco mais
-//! as pastas de anexo) numa loja em pasta (`DiskStore`), cifrada pelo arca. Nada chama este módulo
-//! ainda (sem comando Tauri), por isso o `allow(dead_code)`.
+//! as pastas de anexo) numa loja em pasta (`DiskStore`), cifrada pelo arca. Só a chave tem comandos
+//! Tauri (`commands/backup_key.rs`, ainda não registrados); `backup` e `restore_to` não têm
+//! chamador, por isso o `allow(dead_code)`.
 //!
 //! O que ele recusa em vez de seguir: banco acima do teto de um arquivo do arca (o snapshot grava
 //! o manifest ANTES de devolver `skipped`, então a checagem de tamanho vem antes); loja que já
