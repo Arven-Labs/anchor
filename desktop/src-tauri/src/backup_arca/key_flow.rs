@@ -143,7 +143,7 @@ impl KeyFlow {
         if !right {
             return Err(KeyError::WrongWords);
         }
-        let saved = save_generated(store, data_dir, &current.store_dir, &current.root, &KEY_LOCK);
+        let saved = save_generated(store, data_dir, Path::new("/nonexistent-anchor-store"), &current.root, &KEY_LOCK);
         *pending = None;
         saved
     }
