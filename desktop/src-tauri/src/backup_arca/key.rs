@@ -13,7 +13,12 @@
 //! copia o array, como o arca admite em `crypto.rs`; a trava `KEY_LOCK` é só do processo (duas
 //! instalações ao mesmo tempo não são cobertas); `Ambiguous` do keyring (ex.: KeePassXC com o
 //! banco fechado) vira `KeyringUnavailable`; a fiação do `KeyringStore` com o keyring do sistema
-//! não tem teste (Windows, macOS e Linux sem Secret Service não foram exercidos).
+//! não tem teste (Windows, macOS e Linux sem Secret Service não foram exercidos); o `[u8; 32]` de
+//! `from_stored` é uma cópia na pilha que não se apaga; `manifest/` que é um link falha fechado
+//! aqui, mas o arca e `list_backups` o seguem; uma loja ausente (pasta desmontada ou movida) conta
+//! como "sem manifest" e libera `MayGenerate` (decisão do dono no PR da tela); a sonda conta
+//! qualquer entrada de `manifest/` (sobra de sincronização, `.DS_Store`), o lado seguro, que
+//! pode deixar a pessoa em `MustTypePhrase` sem saída; `NeedsNewKey` do arca vira `StoreUnreadable`.
 
 use std::fmt;
 use std::fs;
@@ -60,6 +65,8 @@ pub enum KeyError {
     StateUnreadable,
     #[error("this installation already has a backup state or backups: type the recovery phrase")]
     NotNewInstallation,
+    #[error("this recovery phrase does not open the backups in this folder")]
+    WrongPhrase,
     #[error("recovery phrase refused: {0}")]
     Phrase(PhraseError),
 }
@@ -186,10 +193,14 @@ pub(crate) fn store_has_manifests(store_dir: &Path) -> Result<bool, KeyError> {
     }
 }
 
-/// Esta instalação já fez backup? A pasta de estado do arca (ou qualquer coisa com esse nome)
-/// existe. `try_exists`: erro de permissão é erro, não "não existe".
+/// Esta instalação já fez backup? A pasta de estado do arca (ou qualquer coisa com esse nome,
+/// inclusive um link quebrado) existe. Só `NotFound` é "não"; erro de permissão é erro.
 pub(crate) fn has_state(data_dir: &Path) -> Result<bool, KeyError> {
-    data_dir.join(STATE_DIR).try_exists().map_err(|_| KeyError::StateUnreadable)
+    match fs::symlink_metadata(data_dir.join(STATE_DIR)) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(KeyError::StateUnreadable),
+    }
 }
 
 /// A chave-raiz guardada, se houver. Tamanho diferente de 32 bytes é `Corrupt`, nunca "ausente".
@@ -233,15 +244,29 @@ fn store_checked(store: &dyn SecretStore, root: &RootKey) -> Result<(), KeyError
     }
 }
 
-/// Grava `K` depois de a pessoa confirmar a frase (a confirmação é da tela). Nunca sobrescreve:
-/// uma entrada existente é `AlreadyConfigured` (e uma danificada, `Corrupt`).
-pub(crate) fn save_confirmed(store: &dyn SecretStore, root: &RootKey, lock: &Mutex<()>) -> Result<(), KeyError> {
+/// Grava uma chave que a pessoa DIGITOU (a frase de um backup que já existe). Se a loja tem
+/// manifests, a frase tem de abri-los: uma frase válida mas de outro produto não vai ao keyring
+/// (a entrada nunca se sobrescreve, então ela ficaria presa). Sem manifest na loja (o estado
+/// existe mas a loja mudou de lugar) não há como conferir: limite escrito no ADR 0012. Nunca
+/// sobrescreve: entrada existente é `AlreadyConfigured` (e uma danificada, `Corrupt`).
+pub(crate) async fn save_typed(
+    store: &dyn SecretStore,
+    store_dir: &Path,
+    root: &RootKey,
+    lock: &Mutex<()>,
+) -> Result<(), KeyError> {
+    if store_has_manifests(store_dir)? && !phrase_opens_store(store_dir, &backup_key(root)).await? {
+        return Err(KeyError::WrongPhrase);
+    }
     let _guard = lock_for(lock);
     store_checked(store, root)
 }
 
-/// O mesmo para uma chave GERADA: a decisão de `first_use` é refeita sob a trava, porque minutos
-/// se passam entre "pode gerar" e "a pessoa confirmou" (a loja pode ter terminado de sincronizar).
+/// Grava uma chave GERADA, depois de a pessoa confirmar a frase (a confirmação é da tela). A
+/// decisão de `first_use` é refeita sob a trava, porque minutos se passam entre "pode gerar" e "a
+/// pessoa confirmou" (a loja pode ter terminado de sincronizar). Não há outro caminho público para
+/// gravar `K`: `store_checked` é privado de propósito, para o próximo PR não gravar uma frase
+/// digitada sem conferir a loja nem uma chave gerada sem refazer a decisão.
 pub(crate) fn save_generated(
     store: &dyn SecretStore,
     data_dir: &Path,

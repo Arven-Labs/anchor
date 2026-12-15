@@ -12,14 +12,14 @@ use arca_core::{EpochKeys, VaultKey};
 use rand::{rngs::OsRng, RngCore};
 
 use super::key::{
-    backup_key, decide, first_use, load, map_get, map_set, phrase_opens_store, save_confirmed, save_generated,
-    FirstUse, KeyError, Lookup, RootKey, SecretStore,
+    backup_key, decide, first_use, load, map_get, map_set, phrase_opens_store, save_generated, save_typed, FirstUse,
+    KeyError, Lookup, RootKey, SecretStore,
 };
 use super::STATE_DIR;
 
 /// Vetores calculados fora do Rust (`project/vetores/anchor-backup-key.py`, HKDF-SHA256 com a
-/// biblioteca padrão do Python). O `info` está escrito aqui por extenso, de propósito: se o código
-/// o mudar, este teste cai.
+/// biblioteca padrão do Python). O `info` mora só no script (`INFO` em `anchor-backup-key.py`): se
+/// o código o mudar, estes valores deixam de bater e o teste cai.
 const VECTORS: [([u8; 32], &str); 2] = [
     ([7u8; 32], "e19030a710d3cda99ba66d22e96edb18072525d060daad78449d4e7768023324"),
     ([0u8; 32], "894ae2818058e007f6a50216963c865a387fd100d403ea89b2dd7d0004bb2a99"),
@@ -295,11 +295,12 @@ fn a_keyring_error_stops_the_first_use() {
 }
 
 // 9
-#[test]
-fn a_stored_key_is_never_overwritten() {
+#[tokio::test]
+async fn a_stored_key_is_never_overwritten() {
+    let dirs = Dirs::new();
     let store = Fake::with_secret(&[1u8; 32]);
     let lock = Mutex::new(());
-    assert_eq!(save_confirmed(&store, &root(2), &lock), Err(KeyError::AlreadyConfigured));
+    assert_eq!(save_typed(&store, &dirs.store, &root(2), &lock).await, Err(KeyError::AlreadyConfigured));
     assert_eq!(store.secret(), Some(vec![1u8; 32]));
     assert!(store.writes().is_empty());
 }
@@ -307,9 +308,10 @@ fn a_stored_key_is_never_overwritten() {
 // 10
 #[test]
 fn the_keyring_holds_the_root_key_and_load_returns_the_derived_one() {
+    let dirs = Dirs::new();
     let store = Fake::default();
     let lock = Mutex::new(());
-    assert_eq!(save_confirmed(&store, &root(7), &lock), Ok(()));
+    assert_eq!(save_generated(&store, &dirs.data, &dirs.store, &root(7), &lock), Ok(()));
     assert_eq!(store.writes(), vec![vec![7u8; 32]], "the keyring gets the 32 raw bytes of K");
     let loaded = load(&store).expect("load").expect("a key is stored");
     assert_eq!(bytes_of(&loaded), bytes_of(&derived(7)));
@@ -323,7 +325,8 @@ fn a_keyring_error_with_key_bytes_never_leaks_them() {
     let leaky = || keyring::Error::BadEncoding(vec![7u8; 32]);
     let first = first_use(&Fake::failing_with(leaky()), &dirs.data, &dirs.store);
     let mapped = map_get(Err(leaky()));
-    let results = [format!("{first:?}"), format!("{mapped:?}")];
+    let bad_format = map_get(Err(keyring::Error::BadDataFormat(vec![7u8; 32], Box::new(std::io::Error::other("x")))));
+    let results = [format!("{first:?}"), format!("{mapped:?}"), format!("{bad_format:?}")];
     let wrong: Vec<String> = results.iter().filter(|text| !text.contains("KeyringUnavailable") || text.contains('7')).cloned().collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!(first.expect_err("an error").to_string(), KEYRING_TEXT);
@@ -415,9 +418,10 @@ fn asking_does_not_create_the_store_folder() {
 // 16
 #[test]
 fn a_key_that_does_not_read_back_is_not_stored() {
+    let dirs = Dirs::new();
     let store = Fake { stores_something_else: true, ..Fake::default() };
     let lock = Mutex::new(());
-    assert_eq!(save_confirmed(&store, &root(7), &lock), Err(KeyError::NotStored));
+    assert_eq!(save_generated(&store, &dirs.data, &dirs.store, &root(7), &lock), Err(KeyError::NotStored));
 }
 
 // 17
@@ -454,4 +458,70 @@ async fn a_generated_key_is_refused_when_the_installation_is_not_new() {
     let fresh = Dirs::new();
     assert_eq!(save_generated(&store, &fresh.data, &fresh.store, &root(2), &lock), Ok(()));
     assert_eq!(store.writes(), vec![vec![2u8; 32]]);
+}
+
+// 19
+#[tokio::test]
+async fn a_typed_phrase_is_stored_only_when_it_opens_the_backups() {
+    let dirs = Dirs::new();
+    make_backup(&dirs, &derived(7)).await;
+    let lock = Mutex::new(());
+    let wrong = Fake::default();
+    assert_eq!(save_typed(&wrong, &dirs.store, &root(8), &lock).await, Err(KeyError::WrongPhrase));
+    assert!(wrong.writes().is_empty(), "a phrase that opens nothing never reaches the keyring");
+    let right = Fake::default();
+    assert_eq!(save_typed(&right, &dirs.store, &root(7), &lock).await, Ok(()));
+    assert_eq!(right.writes(), vec![vec![7u8; 32]]);
+}
+
+// 20
+#[test]
+fn an_empty_manifest_folder_is_a_new_installation() {
+    let dirs = Dirs::new();
+    drop(DiskStore::open(&dirs.store).expect("open store"));
+    assert!(dirs.store.join("manifest").is_dir(), "premise: the arca created the manifest folder");
+    assert_eq!(first_use(&Fake::default(), &dirs.data, &dirs.store), Ok(FirstUse::MayGenerate));
+}
+
+// 21
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_named_like_the_state_folder_counts_as_state() {
+    let dirs = Dirs::new();
+    std::os::unix::fs::symlink(dirs.root.join("nowhere"), state_folder(&dirs)).expect("dangling link");
+    assert_eq!(first_use(&Fake::default(), &dirs.data, &dirs.store), Ok(FirstUse::MustTypePhrase));
+}
+
+// 22
+#[tokio::test]
+async fn a_failing_read_before_saving_never_overwrites_the_entry() {
+    let dirs = Dirs::new();
+    let lock = Mutex::new(());
+    let mut wrong: Vec<&str> = Vec::new();
+
+    let typed = Fake::with_secret(&[1u8; 32]);
+    *typed.get_error.lock().expect("lock error") = Some(keyring::Error::NoDefaultStore);
+    if save_typed(&typed, &dirs.store, &root(2), &lock).await != Err(KeyError::KeyringUnavailable) {
+        wrong.push("typed: not KeyringUnavailable");
+    }
+    if !typed.writes().is_empty() || typed.secret() != Some(vec![1u8; 32]) {
+        wrong.push("typed: wrote or changed the entry");
+    }
+
+    let generated = Fake::with_secret(&[1u8; 32]);
+    *generated.get_error.lock().expect("lock error") = Some(keyring::Error::NoDefaultStore);
+    if save_generated(&generated, &dirs.data, &dirs.store, &root(2), &lock) != Err(KeyError::KeyringUnavailable) {
+        wrong.push("generated: not KeyringUnavailable");
+    }
+    if !generated.writes().is_empty() || generated.secret() != Some(vec![1u8; 32]) {
+        wrong.push("generated: wrote or changed the entry");
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+// 23
+#[test]
+fn a_refused_phrase_has_a_fixed_display_text() {
+    let refused = RootKey::from_phrase(&vec!["abandon"; 23].join(" ")).expect_err("23 words are refused");
+    assert_eq!(refused.to_string(), "recovery phrase refused: recovery phrase must have 24 words, found 23");
 }
