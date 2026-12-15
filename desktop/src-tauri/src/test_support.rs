@@ -263,7 +263,7 @@ mod medicao_mercado {
         row.try_get("", "c").map_err(|e| e.to_string())
     }
 
-    /// Semeia `keys * per_key` linhas (`INSERT OR IGNORE`: a contagem REAL vem do `COUNT`, não da conta).
+    /// Semeia `keys * per_key` linhas (`INSERT` comum: um erro de restrição aparece, não é engolido; a contagem REAL vem do `COUNT`).
     async fn seed(db: &DatabaseConnection, table: &str, keys: usize, per_key: usize) -> Result<i64, String> {
         let cols = columns(db, table).await?;
         if cols.is_empty() {
@@ -272,13 +272,15 @@ mod medicao_mercado {
         let mut first_text = true;
         let mut names = Vec::new();
         let mut exprs = Vec::new();
-        for column in cols.iter().filter(|c| c.pk == 0) {
+        // só a chave INTEIRA e única é rowid (o SQLite a preenche); chave composta (ticker, data) tem de ser gerada
+        let only_rowid_key = cols.iter().filter(|c| c.pk > 0).count() == 1;
+        for column in cols.iter().filter(|c| !(c.pk > 0 && only_rowid_key && c.kind.contains("INT"))) {
             names.push(format!("\"{}\"", column.name));
             exprs.push(expression(column, per_key, &mut first_text));
         }
         let sql = format!(
             "WITH RECURSIVE c(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM c WHERE n < {}) \
-             INSERT OR IGNORE INTO \"{table}\" ({}) SELECT {} FROM c",
+             INSERT INTO \"{table}\" ({}) SELECT {} FROM c",
             keys * per_key - 1,
             names.join(", "),
             exprs.join(", ")
