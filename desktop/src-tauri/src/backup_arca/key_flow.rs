@@ -76,7 +76,7 @@ pub(crate) fn draw_positions<R: Rng + ?Sized>(rng: &mut R) -> [usize; 3] {
 /// A resposta da tela comparada com a palavra da frase: sem espaços nas pontas e sem diferença de
 /// caixa ASCII (como o `from_phrase` do arca; `to_lowercase` aceitaria o sinal Kelvin como `k`).
 fn same_word(answer: &str, word: &str) -> bool {
-    answer.trim().to_ascii_lowercase() == word
+    answer.to_ascii_lowercase() == word
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
