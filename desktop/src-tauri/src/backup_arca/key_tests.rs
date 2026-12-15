@@ -42,9 +42,9 @@ fn bytes_of(key: &VaultKey) -> Vec<u8> {
 /// Keyring falso. `get_error` vale para a PRÓXIMA leitura só.
 #[derive(Default)]
 pub(super) struct Fake {
-    secret: Mutex<Option<Vec<u8>>>,
+    pub(super) secret: Mutex<Option<Vec<u8>>>,
     pub(super) get_error: Mutex<Option<keyring::Error>>,
-    writes: Mutex<Vec<Vec<u8>>>,
+    pub(super) writes: Mutex<Vec<Vec<u8>>>,
     pub(super) stores_something_else: bool,
 }
 
