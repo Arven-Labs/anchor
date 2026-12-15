@@ -12,7 +12,7 @@ use crate::error::AppError;
 
 impl From<KeyError> for AppError {
     fn from(err: KeyError) -> AppError {
-        AppError::BackupKey { code: err.code(), message: err.to_string() }
+        AppError::BackupKey { code: "BACKUP_KEY_ERROR", message: err.to_string() }
     }
 }
 
