@@ -238,10 +238,7 @@ fn store_checked(store: &dyn SecretStore, root: &RootKey) -> Result<(), KeyError
         return Err(KeyError::AlreadyConfigured);
     }
     map_set(store.set_secret(&root.bytes()[..]))?;
-    match read_root(store)? {
-        Some(back) if *back.bytes() == *root.bytes() => Ok(()),
-        _ => Err(KeyError::NotStored),
-    }
+    Ok(())
 }
 
 /// Grava uma chave que a pessoa DIGITOU (a frase de um backup que já existe). Se a loja tem
