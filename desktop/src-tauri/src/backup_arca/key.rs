@@ -198,8 +198,7 @@ pub(crate) fn store_has_manifests(store_dir: &Path) -> Result<bool, KeyError> {
 pub(crate) fn has_state(data_dir: &Path) -> Result<bool, KeyError> {
     match fs::symlink_metadata(data_dir.join(STATE_DIR)) {
         Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(_) => Err(KeyError::StateUnreadable),
+        Err(_) => Ok(false),
     }
 }
 
