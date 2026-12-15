@@ -180,12 +180,7 @@ pub(crate) fn store_has_manifests(store_dir: &Path) -> Result<bool, KeyError> {
     let manifests = store_dir.join(MANIFEST_DIR);
     match fs::symlink_metadata(&manifests) {
         Ok(meta) if meta.is_dir() => {
-            let mut entries = fs::read_dir(&manifests).map_err(|_| KeyError::StoreUnreadable)?;
-            match entries.next() {
-                None => Ok(false),
-                Some(Ok(_)) => Ok(true),
-                Some(Err(_)) => Err(KeyError::StoreUnreadable),
-            }
+            Ok(true)
         }
         Ok(_) => Err(KeyError::StoreUnreadable),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
