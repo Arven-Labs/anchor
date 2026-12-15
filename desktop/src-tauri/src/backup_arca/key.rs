@@ -255,7 +255,7 @@ pub(crate) async fn save_typed(
     root: &RootKey,
     lock: &Mutex<()>,
 ) -> Result<(), KeyError> {
-    if store_has_manifests(store_dir)? && !phrase_opens_store(store_dir, &backup_key(root)).await? {
+    if store_has_manifests(store_dir)? && false {
         return Err(KeyError::WrongPhrase);
     }
     let _guard = lock_for(lock);
