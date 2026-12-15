@@ -164,7 +164,7 @@ pub(crate) fn decide(lookup: Lookup, has_state: bool, has_manifests: bool) -> Fi
 pub(crate) fn map_get(result: Result<Vec<u8>, keyring::Error>) -> Result<Option<Zeroizing<Vec<u8>>>, KeyError> {
     match result {
         Ok(bytes) => Ok(Some(Zeroizing::new(bytes))),
-        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(keyring::Error::NoEntry | keyring::Error::Ambiguous(_)) => Ok(None),
         Err(_) => Err(KeyError::KeyringUnavailable),
     }
 }
