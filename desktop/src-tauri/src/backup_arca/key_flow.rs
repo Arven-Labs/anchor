@@ -166,7 +166,7 @@ impl KeyFlow {
         match first_use(store, data_dir, &store_dir)? {
             FirstUse::MustTypePhrase => {}
             FirstUse::Ready => return Err(KeyError::AlreadyConfigured),
-            FirstUse::MayGenerate => return Err(KeyError::NoBackupsToCheck),
+            FirstUse::MayGenerate => {}
         }
         // Sem manifest não há contra o que conferir a frase, e a entrada do keyring nunca se
         // sobrescreve: uma frase de outro produto ficaria presa. Recusa mesmo com estado local.
