@@ -40,7 +40,7 @@ use super::{DEVICE, MANIFEST_DIR, STATE_DIR};
 pub(crate) const KEYRING_SERVICE: &str = "anchor";
 pub(crate) const KEYRING_USER: &str = "backup-key-v1";
 /// Domínio da derivação (ADR 0012, decisão 2). Fixo desde o 1º backup real.
-pub(crate) const KEY_INFO: &[u8] = b"anchor/backup/v1";
+pub(crate) const KEY_INFO: &[u8] = b"anchor/backup/v2";
 
 /// Trava do processo para gerar e gravar a chave.
 pub(crate) static KEY_LOCK: Mutex<()> = Mutex::new(());
