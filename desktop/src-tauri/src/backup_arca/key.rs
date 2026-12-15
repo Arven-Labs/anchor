@@ -170,7 +170,7 @@ pub(crate) fn map_get(result: Result<Vec<u8>, keyring::Error>) -> Result<Option<
 }
 
 pub(crate) fn map_set(result: Result<(), keyring::Error>) -> Result<(), KeyError> {
-    result.map_err(|_| KeyError::KeyringUnavailable)
+    result.map_err(|_| KeyError::Corrupt)
 }
 
 /// A loja tem algum manifest? Sonda de pasta, sem chave e sem criar nada: `manifest/` ausente é
