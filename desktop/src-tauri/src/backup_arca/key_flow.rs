@@ -68,7 +68,7 @@ pub(crate) fn absolute_dir(path: &str) -> Result<PathBuf, KeyError> {
 
 /// Sorteia 3 posições distintas entre 1 e 24, em ordem crescente.
 pub(crate) fn draw_positions<R: Rng + ?Sized>(rng: &mut R) -> [usize; 3] {
-    let mut drawn: Vec<usize> = rand::seq::index::sample(rng, 24, 3).into_iter().map(|p| p + 1).collect();
+    let mut drawn: Vec<usize> = rand::seq::index::sample(rng, 24, 3).into_iter().collect();
     drawn.sort_unstable();
     [drawn[0], drawn[1], drawn[2]]
 }
