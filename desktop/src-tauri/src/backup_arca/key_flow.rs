@@ -141,6 +141,7 @@ impl KeyFlow {
         let right = asked
             .is_some_and(|asked| answers.len() == asked.len() && answers.iter().zip(&asked).all(|(a, w)| same_word(a, w)));
         if !right {
+            *pending = None;
             return Err(KeyError::WrongWords);
         }
         let saved = save_generated(store, data_dir, &current.store_dir, &current.root, &KEY_LOCK);
