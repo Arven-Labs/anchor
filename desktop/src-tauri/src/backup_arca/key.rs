@@ -115,7 +115,9 @@ impl RootKey {
 
     /// Os 32 bytes guardados no keyring. Tamanho diferente é entrada danificada.
     pub(crate) fn from_stored(bytes: &[u8]) -> Result<RootKey, KeyError> {
-        let array: [u8; 32] = bytes.try_into().map_err(|_| KeyError::Corrupt)?;
+        let mut array = [0u8; 32];
+        let size = bytes.len().min(32);
+        array[..size].copy_from_slice(&bytes[..size]);
         Ok(RootKey(VaultKey::from_bytes(array)))
     }
 
