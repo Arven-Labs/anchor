@@ -218,7 +218,7 @@ pub(crate) fn first_use(
     if read_root(store)?.is_some() {
         return Ok(FirstUse::Ready);
     }
-    let state = has_state(data_dir)?;
+    let state = false;
     let manifests = store_has_manifests(store_dir)?;
     Ok(decide(Lookup::Missing, state, manifests))
 }
