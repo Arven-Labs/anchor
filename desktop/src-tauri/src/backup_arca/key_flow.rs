@@ -19,7 +19,7 @@ use arca_core::recovery::RecoveryPhrase;
 use rand::{rngs::OsRng, Rng};
 use serde::Serialize;
 
-use super::key::{KeyError, RootKey, SecretStore};
+use super::key::{first_use, save_generated, save_typed, FirstUse, KeyError, RootKey, SecretStore, KEY_LOCK};
 
 /// O que a tela deve oferecer: o mesmo `FirstUse` do `key.rs`, em texto estável.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -59,21 +59,37 @@ pub(crate) struct KeyFlow {
 /// A pasta da loja vinda da tela: vazia ou relativa é recusada (um caminho relativo seria lido a
 /// partir da pasta de trabalho do processo, e "não existe" liberaria gerar uma chave).
 pub(crate) fn absolute_dir(path: &str) -> Result<PathBuf, KeyError> {
-    Ok(PathBuf::from(path))
+    let dir = PathBuf::from(path);
+    if path.is_empty() || !dir.is_absolute() {
+        return Err(KeyError::StoreNotAbsolute);
+    }
+    Ok(dir)
 }
 
 /// Sorteia 3 posições distintas entre 1 e 24, em ordem crescente.
-pub(crate) fn draw_positions<R: Rng + ?Sized>(_rng: &mut R) -> [usize; 3] {
-    [1, 2, 3]
+pub(crate) fn draw_positions<R: Rng + ?Sized>(rng: &mut R) -> [usize; 3] {
+    let mut drawn: Vec<usize> = rand::seq::index::sample(rng, 24, 3).into_iter().map(|p| p + 1).collect();
+    drawn.sort_unstable();
+    [drawn[0], drawn[1], drawn[2]]
+}
+
+/// A resposta da tela comparada com a palavra da frase: sem espaços nas pontas e sem diferença de
+/// caixa ASCII (como o `from_phrase` do arca; `to_lowercase` aceitaria o sinal Kelvin como `k`).
+fn same_word(answer: &str, word: &str) -> bool {
+    answer.trim().to_ascii_lowercase() == word
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// O que a tela deve oferecer para esta pasta. Não toca no `Pending`.
-pub(crate) fn status(
-    _store: &dyn SecretStore,
-    _data_dir: &Path,
-    _store_dir: &str,
-) -> Result<KeyStatus, KeyError> {
-    Ok(KeyStatus::Ready)
+pub(crate) fn status(store: &dyn SecretStore, data_dir: &Path, store_dir: &str) -> Result<KeyStatus, KeyError> {
+    Ok(match first_use(store, data_dir, &absolute_dir(store_dir)?)? {
+        FirstUse::Ready => KeyStatus::Ready,
+        FirstUse::MayGenerate => KeyStatus::MayGenerate,
+        FirstUse::MustTypePhrase => KeyStatus::MustTypePhrase,
+    })
 }
 
 impl KeyFlow {
@@ -90,35 +106,67 @@ impl KeyFlow {
     /// `begin` com as posições dadas (os testes as fixam).
     pub(super) fn begin_with(
         &self,
-        _store: &dyn SecretStore,
-        _data_dir: &Path,
-        _store_dir: &str,
+        store: &dyn SecretStore,
+        data_dir: &Path,
+        store_dir: &str,
         positions: [usize; 3],
     ) -> Result<BegunKey, KeyError> {
-        Ok(BegunKey { phrase: String::new(), positions: positions.to_vec() })
+        let store_dir = absolute_dir(store_dir)?;
+        match first_use(store, data_dir, &store_dir)? {
+            FirstUse::MayGenerate => {}
+            FirstUse::Ready => return Err(KeyError::AlreadyConfigured),
+            FirstUse::MustTypePhrase => return Err(KeyError::NotNewInstallation),
+        }
+        let (root, phrase) = RootKey::generate()?;
+        let begun = BegunKey { phrase: phrase.expose().to_string(), positions: positions.to_vec() };
+        *lock(&self.pending) = Some(Box::new(Pending { phrase, root, store_dir, positions }));
+        Ok(begun)
     }
 
-    /// Confere as 3 respostas e, certas, grava a chave pendente no keyring.
+    /// Confere as 3 respostas e, certas, grava a chave pendente no keyring. Compara sem tirar o
+    /// `Pending` (uma palavra errada o mantém); gravar, com sucesso ou não, o descarta, porque a
+    /// frase anotada pode já não corresponder ao que o keyring guarda.
     pub(crate) fn confirm(
         &self,
-        _store: &dyn SecretStore,
-        _data_dir: &Path,
-        _answers: &[String],
+        store: &dyn SecretStore,
+        data_dir: &Path,
+        answers: &[String],
     ) -> Result<(), KeyError> {
-        Ok(())
+        let mut pending = lock(&self.pending);
+        let current = pending.as_ref().ok_or(KeyError::NoPendingKey)?;
+        let asked: Vec<&str> = current.positions.iter().map(|p| current.phrase.words().nth(p - 1).unwrap_or("")).collect();
+        let right = answers.len() == asked.len() && answers.iter().zip(&asked).all(|(a, w)| same_word(a, w));
+        if !right {
+            return Err(KeyError::WrongWords);
+        }
+        let saved = save_generated(store, data_dir, &current.store_dir, &current.root, &KEY_LOCK);
+        *pending = None;
+        saved
     }
 
     /// Descarta a chave pendente.
-    pub(crate) fn cancel(&self) {}
+    pub(crate) fn cancel(&self) {
+        *lock(&self.pending) = None;
+    }
 
-    /// Grava a chave de uma frase digitada, só se ela abre os backups da pasta.
+    /// Grava a chave de uma frase digitada, só se ela abre os backups da pasta (e só quando esta
+    /// instalação precisa digitar a frase). Falha não mexe no `Pending`; sucesso o descarta.
     pub(crate) async fn restore(
         &self,
-        _store: &dyn SecretStore,
-        _data_dir: &Path,
-        _store_dir: &str,
-        _phrase: &str,
+        store: &dyn SecretStore,
+        data_dir: &Path,
+        store_dir: &str,
+        phrase: &str,
     ) -> Result<(), KeyError> {
+        let store_dir = absolute_dir(store_dir)?;
+        match first_use(store, data_dir, &store_dir)? {
+            FirstUse::MustTypePhrase => {}
+            FirstUse::Ready => return Err(KeyError::AlreadyConfigured),
+            FirstUse::MayGenerate => return Err(KeyError::NoBackupsToCheck),
+        }
+        let root = RootKey::from_phrase(phrase)?;
+        save_typed(store, &store_dir, &root, &KEY_LOCK).await?;
+        *lock(&self.pending) = None;
         Ok(())
     }
 }

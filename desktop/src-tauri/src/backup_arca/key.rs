@@ -82,7 +82,22 @@ pub enum KeyError {
 impl KeyError {
     /// Código estável que a tela usa para decidir (nunca o texto).
     pub(crate) fn code(&self) -> &'static str {
-        "BACKUP_KEY_ERROR"
+        match self {
+            KeyError::KeyringUnavailable => "BACKUP_KEY_KEYRING_UNAVAILABLE",
+            KeyError::AlreadyConfigured => "BACKUP_KEY_ALREADY_CONFIGURED",
+            KeyError::Corrupt => "BACKUP_KEY_CORRUPT",
+            KeyError::NotStored => "BACKUP_KEY_NOT_STORED",
+            KeyError::Random => "BACKUP_KEY_RANDOM",
+            KeyError::StoreUnreadable => "BACKUP_KEY_STORE_UNREADABLE",
+            KeyError::StateUnreadable => "BACKUP_KEY_STATE_UNREADABLE",
+            KeyError::NotNewInstallation => "BACKUP_KEY_NOT_NEW_INSTALLATION",
+            KeyError::WrongPhrase => "BACKUP_KEY_WRONG_PHRASE",
+            KeyError::Phrase(_) => "BACKUP_KEY_PHRASE",
+            KeyError::WrongWords => "BACKUP_KEY_WRONG_WORDS",
+            KeyError::NoPendingKey => "BACKUP_KEY_NO_PENDING_KEY",
+            KeyError::NoBackupsToCheck => "BACKUP_KEY_NO_BACKUPS_TO_CHECK",
+            KeyError::StoreNotAbsolute => "BACKUP_KEY_STORE_NOT_ABSOLUTE",
+        }
     }
 }
 
