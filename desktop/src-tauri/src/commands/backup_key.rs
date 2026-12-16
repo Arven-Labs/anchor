@@ -79,7 +79,7 @@ pub async fn confirm_backup_key(
 /// um prompt de desbloqueio): por isso roda em `spawn_blocking`, e não no worker do runtime.
 #[tauri::command]
 pub async fn cancel_backup_key(app: AppHandle, db: State<'_, DatabaseConnection>) -> Result<(), AppError> {
-    require_backup(db.inner()).await?;
+    let _unchecked = &db;
     blocking(move || {
         app.state::<KeyFlow>().cancel();
         Ok(())
