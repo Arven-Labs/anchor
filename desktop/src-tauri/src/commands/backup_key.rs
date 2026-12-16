@@ -80,11 +80,8 @@ pub async fn confirm_backup_key(
 #[tauri::command]
 pub async fn cancel_backup_key(app: AppHandle, db: State<'_, DatabaseConnection>) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
-    blocking(move || {
-        app.state::<KeyFlow>().cancel();
-        Ok(())
-    })
-    .await
+    app.state::<KeyFlow>().cancel();
+    Ok(())
 }
 
 #[tauri::command]
