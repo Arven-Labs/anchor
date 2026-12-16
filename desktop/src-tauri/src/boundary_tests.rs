@@ -62,7 +62,6 @@ const ALLOWED_OUT: &[(Leaf, Prefix)] = &[
     // ADR 0009: a guarda do módulo lê `app_modules` (raiz, neutra, como `error` e `db`)
     (Leaf::WalletViewer, &["modules"]),
     (Leaf::Alertas, &["modules"]),
-    (Leaf::SyncBackup, &["modules"]),
     // o que os alertas avaliam: teses e cotações
     (Leaf::Alertas, &["entity", "valuation"]),
     (Leaf::Alertas, &["entity", "indicator_thresholds"]),
