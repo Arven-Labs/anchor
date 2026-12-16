@@ -46,6 +46,8 @@ pub(super) struct Fake {
     pub(super) get_error: Mutex<Option<keyring::Error>>,
     pub(super) writes: Mutex<Vec<Vec<u8>>>,
     pub(super) stores_something_else: bool,
+    /// Guarda um byte a menos que o recebido (entrada de tamanho errado, `Corrupt` na releitura).
+    pub(super) stores_truncated: bool,
     /// Vira o `get_error` quando o `set_secret` roda: grava e falha só na leitura de volta.
     pub(super) get_error_after_write: Mutex<Option<keyring::Error>>,
 }
@@ -87,6 +89,9 @@ impl SecretStore for Fake {
         let mut stored = secret.to_vec();
         if self.stores_something_else {
             stored[0] ^= 1;
+        }
+        if self.stores_truncated {
+            stored.pop();
         }
         *self.secret.lock().expect("lock secret") = Some(stored);
         if let Some(error) = self.get_error_after_write.lock().expect("lock error after write").take() {
@@ -508,6 +513,17 @@ async fn a_typed_phrase_written_but_not_readable_back_is_reported_as_possibly_st
     let outcome = save_typed(&store, &dirs.store, &root(7), &lock).await;
     assert_eq!(store.writes(), vec![vec![7u8; 32]], "premise: the key reached the keyring");
     assert_eq!(outcome, Err(KeyError::StoredUnverified));
+}
+
+// 19e
+#[test]
+fn a_key_that_reads_back_with_the_wrong_length_is_corrupt_not_unverified() {
+    // Depois do `set`, só a leitura que FALHA vira `StoredUnverified`; entrada de tamanho errado é `Corrupt`.
+    let dirs = Dirs::new();
+    let store = Fake { stores_truncated: true, ..Fake::default() };
+    let lock = Mutex::new(());
+    assert_eq!(save_generated(&store, &dirs.data, &dirs.store, &root(7), &lock), Err(KeyError::Corrupt));
+    assert_eq!(store.writes().len(), 1, "premise: the key reached the keyring");
 }
 
 // 19d

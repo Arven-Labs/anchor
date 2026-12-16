@@ -102,6 +102,11 @@ pub async fn restore_backup_key(
 
 #[cfg(test)]
 mod tests {
+    use super::require_backup;
+    use crate::error::AppError;
+    use crate::modules::{is_enabled, set_enabled, Module};
+    use crate::test_support::memory_db;
+
     // Lê os arquivos REAIS do crate: a prova é de texto (que o registro existe), não de execução.
     const LIB: &str = include_str!("../lib.rs");
     const THIS_FILE: &str = include_str!("backup_key.rs");
@@ -172,6 +177,20 @@ mod tests {
         let mut expected: Vec<String> = COMMANDS.iter().map(|name| name.to_string()).collect();
         expected.sort();
         assert_eq!(declared, expected, "um comando novo aqui pede registro e entrada em COMMANDS");
+    }
+
+    #[tokio::test]
+    async fn the_guard_looks_at_the_backup_module_and_nothing_else() {
+        let db = memory_db().await;
+        // Premissa: um módulo que vem LIGADO por padrão está ligado; uma guarda que olhasse outro módulo deixaria passar.
+        assert!(is_enabled(&db, Module::Alertas).await.unwrap(), "premissa: alertas vem ligado");
+        assert!(!is_enabled(&db, Module::Backup).await.unwrap(), "premissa: o backup vem desligado");
+        match require_backup(&db).await {
+            Err(AppError::ModuleDisabled(id)) => assert_eq!(id, "backup"),
+            other => panic!("com o backup desligado esperava ModuleDisabled(\"backup\"), veio {other:?}"),
+        }
+        set_enabled(&db, Module::Backup, true).await.unwrap();
+        require_backup(&db).await.expect("ligado o backup, a guarda deixa passar");
     }
 
     #[test]
