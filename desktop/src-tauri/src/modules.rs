@@ -95,7 +95,7 @@ pub static CATALOG: [ModuleInfo; 8] = [
         module: Module::Backup,
         id: "backup",
         core: false,
-        available: false,
+        available: true,
         on_by_default: false,
         requires: &[],
     },
@@ -272,7 +272,8 @@ pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool)
     get_modules(db).await
 }
 
-/// Quem já usava o app antes dos módulos: tudo ligado e sem onboarding. O wallet viewer mantém o que
+/// Quem já usava o app antes dos módulos: tudo ligado e sem onboarding, **menos o backup**, que nasceu
+/// depois e começa desligado como numa instalação nova. O wallet viewer mantém o que
 /// tinha na tabela antiga (`wallet_viewer_settings`; sem linha, desligado). Chamado só por
 /// `db::migrate`, no run em que a tabela `app_modules` nasce num banco que já tinha dados.
 /// Lê a tabela antiga só se ela ainda existir: uma migration futura que a renomeie ou apague não
@@ -298,7 +299,7 @@ pub(crate) async fn seed_existing_install(db: &DatabaseConnection) -> Result<(),
     };
     let wanted: Vec<Module> = CATALOG
         .iter()
-        .filter(|info| info.available && (info.module != Module::WalletViewer || wallet_was_on))
+        .filter(|info| info.available && info.module != Module::Backup && (info.module != Module::WalletViewer || wallet_was_on))
         .map(|info| info.module)
         .collect();
     write_all(db, &wanted).await

@@ -1,14 +1,23 @@
 // ADR 0012 (P44 f) — comandos Tauri da chave do backup. Camada fina sobre `backup_arca::key_flow`:
-// resolvem o `data_dir` e o keyring do sistema e repassam. **Ainda não estão registrados** no
-// `generate_handler!` nem o `KeyFlow` no `.manage` (entram no PR da tela): sem chamador, não
-// expõem IPC. Os trechos síncronos do keyring rodam em `spawn_blocking`, como o `wallet_viewer`.
+// resolvem o `data_dir` e o keyring do sistema e repassam. Registrados no `generate_handler!`, com o
+// `KeyFlow` no `.manage`, e **guardados pelo módulo `backup`** (ADR 0009): desligado, nenhum dos 5 faz
+// nada, nem toca o keyring. Os trechos síncronos do keyring rodam em `spawn_blocking`, como o
+// `wallet_viewer`; **exceção:** `restore` é `async` (espera a trava da chave) e lê o keyring no worker
+// do runtime, limite aberto no PENDING P44 (f).
 use std::path::PathBuf;
 
-use tauri::{AppHandle, Manager};
+use sea_orm::DatabaseConnection;
+use tauri::{AppHandle, Manager, State};
 
 use crate::backup_arca::key::{KeyError, KeyringStore};
 use crate::backup_arca::key_flow::{self, BegunKey, KeyFlow, KeyStatus};
 use crate::error::AppError;
+
+/// ADR 0009: com o módulo Backup desligado nenhum dos 5 comandos faz nada. A guarda fica no comando
+/// (a borda), como `require_alerts`, e é a PRIMEIRA instrução de cada um (o vigia de `boundary_tests.rs` confere).
+async fn require_backup(db: &DatabaseConnection) -> Result<(), AppError> {
+    crate::modules::require_enabled(db, crate::modules::Module::Backup).await
+}
 
 impl From<KeyError> for AppError {
     fn from(err: KeyError) -> AppError {
@@ -34,31 +43,58 @@ where
 }
 
 #[tauri::command]
-pub async fn backup_key_status(app: AppHandle, store_dir: String) -> Result<KeyStatus, AppError> {
+pub async fn backup_key_status(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+    store_dir: String,
+) -> Result<KeyStatus, AppError> {
+    require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
     blocking(move || key_flow::status(&KeyringStore, &data, &store_dir)).await
 }
 
 #[tauri::command]
-pub async fn begin_backup_key(app: AppHandle, store_dir: String) -> Result<BegunKey, AppError> {
+pub async fn begin_backup_key(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+    store_dir: String,
+) -> Result<BegunKey, AppError> {
+    require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
     blocking(move || app.state::<KeyFlow>().begin(&KeyringStore, &data, &store_dir)).await
 }
 
 #[tauri::command]
-pub async fn confirm_backup_key(app: AppHandle, answers: Vec<String>) -> Result<(), AppError> {
+pub async fn confirm_backup_key(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+    answers: Vec<String>,
+) -> Result<(), AppError> {
+    require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
     blocking(move || app.state::<KeyFlow>().confirm(&KeyringStore, &data, &answers)).await
 }
 
+/// `cancel` pega a mesma trava que `confirm` segura durante a escrita no keyring (que pode esperar
+/// um prompt de desbloqueio): por isso roda em `spawn_blocking`, e não no worker do runtime.
 #[tauri::command]
-pub async fn cancel_backup_key(app: AppHandle) -> Result<(), AppError> {
-    app.state::<KeyFlow>().cancel();
-    Ok(())
+pub async fn cancel_backup_key(app: AppHandle, db: State<'_, DatabaseConnection>) -> Result<(), AppError> {
+    require_backup(db.inner()).await?;
+    blocking(move || {
+        app.state::<KeyFlow>().cancel();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn restore_backup_key(app: AppHandle, store_dir: String, phrase: String) -> Result<(), AppError> {
+pub async fn restore_backup_key(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+    store_dir: String,
+    phrase: String,
+) -> Result<(), AppError> {
+    require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
     app.state::<KeyFlow>().restore(&KeyringStore, &data, &store_dir, &phrase).await?;
     Ok(())

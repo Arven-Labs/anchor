@@ -7,7 +7,7 @@ import { byId, createWorkspace, sql, storedModules, textOf, waitForStart } from 
 // depois do primeiro esvazia `app_modules` e recarrega a janela para ver a tela outra vez.
 
 const WORKSPACE = "E2E Onboarding";
-const DEFAULTS = "alertas=1,financas=1,importacao=1,wallet_viewer=0";
+const DEFAULTS = "alertas=1,backup=0,financas=1,importacao=1,wallet_viewer=0";
 const box = (id) => byId(`onboarding-module-${id}`);
 // Os casos depois do 1º não dependem do Workspace que ele cria: a migration já deixa um ("Meu Workspace") em todo banco.
 const workspaceButton = () => {
@@ -62,6 +62,8 @@ describe("Anchor — onboarding dos módulos na primeira abertura", () => {
     const notice = await textOf(byId("onboarding-wallet-notice"));
     expect(notice).toContain("public RPC providers");
     expect(notice).toContain("Esplora");
+    expect(await box("backup").isSelected()).toBe(false);
+    expect(await box("backup").isEnabled()).toBe(true);
     expect(await box("sync").isSelected()).toBe(false);
     expect(await box("sync").isEnabled()).toBe(false);
   });
@@ -84,7 +86,7 @@ describe("Anchor — onboarding dos módulos na primeira abertura", () => {
     await byId("onboarding-continue").click();
 
     await openWorkspace();
-    expect(storedModules()).toBe("alertas=0,financas=1,importacao=1,wallet_viewer=0");
+    expect(storedModules()).toBe("alertas=0,backup=0,financas=1,importacao=1,wallet_viewer=0");
     // Premissa: as outras abas já renderizaram; só então a ausência da aba Alerts diz algo.
     await byId("nav-portfolio").waitForDisplayed({ timeout: 10_000 });
     await byId("nav-finances").waitForDisplayed({ timeout: 10_000 });
@@ -111,7 +113,7 @@ describe("Anchor — onboarding dos módulos na primeira abertura", () => {
     await byId("onboarding-continue").click();
 
     await openWorkspace();
-    expect(storedModules()).toBe("alertas=1,financas=1,importacao=1,wallet_viewer=1");
+    expect(storedModules()).toBe("alertas=1,backup=0,financas=1,importacao=1,wallet_viewer=1");
     await byId("nav-wallets").waitForDisplayed({ timeout: 20_000 });
     await byId("nav-alerts").waitForDisplayed({ timeout: 10_000 });
   });

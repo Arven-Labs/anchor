@@ -16,5 +16,9 @@ export const COPY: Record<ModuleId, { title: string; description: string }> = {
     description:
       "A read-only view of public wallet addresses (Ethereum and Base) and Bitcoin extended keys. Never signs anything.",
   },
+  backup: {
+    title: "Encrypted backup",
+    description: "Back up this Workspace to a folder you choose, encrypted with a key only you hold.",
+  },
   sync: { title: "Sync", description: "Keep your data in step across your devices." },
 };
