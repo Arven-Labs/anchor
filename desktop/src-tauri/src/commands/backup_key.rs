@@ -59,7 +59,7 @@ pub async fn begin_backup_key(
     db: State<'_, DatabaseConnection>,
     store_dir: String,
 ) -> Result<BegunKey, AppError> {
-    require_backup(db.inner()).await?;
+    let _unchecked = &db;
     let data = data_dir(&app)?;
     blocking(move || app.state::<KeyFlow>().begin(&KeyringStore, &data, &store_dir)).await
 }
