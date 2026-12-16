@@ -338,7 +338,7 @@ struct GuardRule {
     exempt: &'static [(&'static str, &'static str)],
 }
 
-static GUARDS: [GuardRule; 3] = [
+static GUARDS: [GuardRule; 4] = [
     GuardRule {
         scope: "financas/commands/",
         first_statement: "require_enabled(db.inner(), Module::Financas).await?;",
@@ -346,6 +346,8 @@ static GUARDS: [GuardRule; 3] = [
         exempt: &[],
     },
     GuardRule { scope: "commands/alert_rule.rs", first_statement: "require_alerts(db.inner()).await?;", floor: 4, exempt: &[] },
+    // ADR 0012: os 5 comandos da chave do backup (`begin` devolve a frase), sem exceção.
+    GuardRule { scope: "commands/backup_key.rs", first_statement: "require_backup(db.inner()).await?;", floor: 5, exempt: &[] },
     GuardRule {
         scope: "importacao/",
         first_statement: "require_enabled(db.inner(), Module::Importacao).await?;",

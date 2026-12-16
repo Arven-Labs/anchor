@@ -63,3 +63,86 @@ pub async fn restore_backup_key(app: AppHandle, store_dir: String, phrase: Strin
     app.state::<KeyFlow>().restore(&KeyringStore, &data, &store_dir, &phrase).await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    // Lê os arquivos REAIS do crate: a prova é de texto (que o registro existe), não de execução.
+    const LIB: &str = include_str!("../lib.rs");
+    const THIS_FILE: &str = include_str!("backup_key.rs");
+    const COMMANDS: [&str; 5] =
+        ["backup_key_status", "begin_backup_key", "confirm_backup_key", "cancel_backup_key", "restore_backup_key"];
+
+    fn without_line_comments(source: &str) -> String {
+        source.lines().map(|line| line.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n")
+    }
+
+    /// Os itens de `generate_handler![ ... ]`, um por vírgula, sem espaço e sem comentário de linha.
+    fn handler_items(lib: &str) -> Vec<String> {
+        let code = without_line_comments(lib);
+        let open = code.find("generate_handler![").expect("o lib.rs tem o generate_handler!") + "generate_handler!".len();
+        let mut depth = 0usize;
+        let mut end = None;
+        for (offset, c) in code[open..].char_indices() {
+            match c {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(open + offset);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let end = end.expect("o generate_handler! fecha");
+        code[open + 1..end]
+            .split(',')
+            .map(|item| item.split_whitespace().collect::<String>())
+            .filter(|item| !item.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn the_five_key_commands_are_registered_and_the_flow_state_is_managed() {
+        let items = handler_items(LIB);
+        let missing: Vec<&str> = COMMANDS
+            .iter()
+            .copied()
+            .filter(|name| !items.contains(&format!("commands::backup_key::{name}")))
+            .collect();
+        assert!(missing.is_empty(), "fora do generate_handler!: {missing:?}");
+        let code = without_line_comments(LIB);
+        assert!(
+            code.lines().any(|line| line.contains(".manage(") && line.contains("KeyFlow")),
+            "o KeyFlow não está no .manage"
+        );
+    }
+
+    #[test]
+    fn this_file_declares_exactly_the_five_commands() {
+        let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
+        // Partido em dois pedaços: o vigia de guardas (`boundary_tests.rs`) conta o texto do atributo no arquivo inteiro.
+        let attribute = concat!("#[tauri", "::command]");
+        let mut declared: Vec<String> = production
+            .match_indices(attribute)
+            .map(|(at, _)| {
+                let after = &production[at..];
+                let name_at = after.find("fn ").expect("um fn depois do atributo") + "fn ".len();
+                after[name_at..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect()
+            })
+            .collect();
+        declared.sort();
+        let mut expected: Vec<String> = COMMANDS.iter().map(|name| name.to_string()).collect();
+        expected.sort();
+        assert_eq!(declared, expected, "um comando novo aqui pede registro e entrada em COMMANDS");
+    }
+
+    #[test]
+    fn the_handler_reader_finds_a_known_command_and_ignores_comments() {
+        // Controle: um comando que se SABE registrado tem de aparecer, ou o leitor está cego.
+        assert!(handler_items(LIB).contains(&"commands::backup::export_workspace_backup".to_string()));
+        let synthetic = "fn run() { tauri::generate_handler![\n    commands::a::one,\n    // commands::a::two,\n    commands::a::three,\n] }";
+        assert_eq!(handler_items(synthetic), ["commands::a::one", "commands::a::three"]);
+    }
+}

@@ -25,6 +25,7 @@ pub enum Module {
     Importacao,
     Alertas,
     WalletViewer,
+    Backup,
     Sync,
 }
 
@@ -87,6 +88,14 @@ pub static CATALOG: [ModuleInfo; 7] = [
         id: "wallet_viewer",
         core: false,
         available: true,
+        on_by_default: false,
+        requires: &[],
+    },
+    ModuleInfo {
+        module: Module::Backup,
+        id: "backup",
+        core: false,
+        available: false,
         on_by_default: false,
         requires: &[],
     },
@@ -367,6 +376,7 @@ mod tests {
                 ("importacao", false, true, vec!["carteira", "financas"]),
                 ("alertas", false, true, vec!["teses"]),
                 ("wallet_viewer", false, true, vec![]),
+                ("backup", false, true, vec![]),
                 ("sync", false, false, vec![]),
             ]
         );
@@ -414,8 +424,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_choice_is_always_stored_as_the_same_four_rows() {
-        let expected = ["alertas", "financas", "importacao", "wallet_viewer"];
+    async fn the_choice_is_always_stored_as_the_same_five_rows() {
+        let expected = ["alertas", "backup", "financas", "importacao", "wallet_viewer"];
         let db = memory_db().await;
         onboard(&db, &[Module::Importacao]).await.unwrap();
         assert_eq!(stored_ids(&db).await, expected, "depois do onboarding");
@@ -662,6 +672,31 @@ mod tests {
             Err(AppError::ModuleDisabled(id)) => assert_eq!(id, "sync"),
             other => panic!("o sync é indisponível: esperava ModuleDisabled, veio {other:?}"),
         }
+        match require_enabled(&db, Module::Backup).await {
+            Err(AppError::ModuleDisabled(id)) => assert_eq!(id, "backup"),
+            other => panic!("o backup vem desligado: esperava ModuleDisabled, veio {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_backup_module_is_off_until_it_is_turned_on_and_only_it_changes() {
+        let db = memory_db().await;
+        // Premissa: o módulo existe, é opcional e está disponível; senão "desligado" seria por indisponível.
+        let info = super::info(Module::Backup);
+        assert!(!info.core && info.available, "o backup é opcional e disponível");
+        assert!(!is_enabled(&db, Module::Backup).await.unwrap(), "o padrão do backup é desligado");
+        let before = enabled_ids(&get_modules(&db).await.unwrap());
+        let states = set_enabled(&db, Module::Backup, true).await.unwrap();
+        assert!(is_enabled(&db, Module::Backup).await.unwrap(), "ligar pelo Settings liga");
+        let mut with_backup = before.clone();
+        with_backup.push("backup");
+        let mut after = enabled_ids(&states);
+        after.sort_unstable();
+        with_backup.sort_unstable();
+        assert_eq!(after, with_backup, "ligar o backup não mexe nos outros módulos");
+        require_enabled(&db, Module::Backup).await.expect("ligado, a guarda deixa passar");
+        let states = set_enabled(&db, Module::Backup, false).await.unwrap();
+        assert!(!enabled_ids(&states).contains(&"backup"), "desligar desliga");
     }
 
     #[test]
