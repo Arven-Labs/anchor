@@ -299,7 +299,7 @@ pub(crate) async fn seed_existing_install(db: &DatabaseConnection) -> Result<(),
     };
     let wanted: Vec<Module> = CATALOG
         .iter()
-        .filter(|info| info.available && info.module != Module::Backup && (info.module != Module::WalletViewer || wallet_was_on))
+        .filter(|info| info.available && (info.module != Module::WalletViewer || wallet_was_on))
         .map(|info| info.module)
         .collect();
     write_all(db, &wanted).await
