@@ -18,7 +18,7 @@ export const COPY: Record<ModuleId, { title: string; description: string }> = {
   },
   backup: {
     title: "Encrypted backup",
-    description: "Back up this Workspace to a folder you choose, encrypted with a key only you hold.",
+    description: "Back up all your Anchor data to a folder you choose, encrypted with a key only you hold.",
   },
   sync: { title: "Sync", description: "Keep your data in step across your devices." },
 };
