@@ -1,5 +1,5 @@
 //! Chave do backup cifrado (ADR 0012, P44 f). Sem tela: quem chama este arquivo é `key_flow.rs`
-//! (e, por ele, os comandos de `commands/backup_key.rs`, ainda não registrados). O
+//! (e, por ele, os comandos de `commands/backup_key.rs`, registrados e guardados pelo módulo `backup`). O
 //! `allow(dead_code)` está no módulo pai.
 //!
 //! O desenho, em uma frase: `K` é uma chave aleatória só do anchor, guardada no keyring; a frase

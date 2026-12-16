@@ -2,7 +2,7 @@
 //!
 //! Núcleo sem rede e sem tela: `backup` fotografa `data_dir` (a cópia consistente do banco mais
 //! as pastas de anexo) numa loja em pasta (`DiskStore`), cifrada pelo arca. Só a chave tem comandos
-//! Tauri (`commands/backup_key.rs`, ainda não registrados); `backup` e `restore_to` não têm
+//! Tauri (`commands/backup_key.rs`, registrados e guardados pelo módulo `backup`); `backup` e `restore_to` não têm
 //! chamador, por isso o `allow(dead_code)`.
 //!
 //! O que ele recusa em vez de seguir: banco acima do teto de um arquivo do arca (o snapshot grava
