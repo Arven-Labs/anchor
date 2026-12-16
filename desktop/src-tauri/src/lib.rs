@@ -205,7 +205,6 @@ pub fn run() {
             commands::backup_key::begin_backup_key,
             commands::backup_key::confirm_backup_key,
             commands::backup_key::cancel_backup_key,
-            commands::backup_key::restore_backup_key,
             commands::workspace_file::export_workspace_file,
             commands::workspace_file::import_workspace_file,
             commands::backup::import_workspace_backup,
