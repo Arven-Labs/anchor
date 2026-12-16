@@ -274,9 +274,13 @@ fn store_checked(store: &dyn SecretStore, root: &RootKey) -> Result<(), KeyError
         return Err(KeyError::AlreadyConfigured);
     }
     map_set(store.set_secret(&root.bytes()[..]))?;
-    match read_root(store)? {
-        Some(back) if *back.bytes() == *root.bytes() => Ok(()),
-        _ => Err(KeyError::NotStored),
+    // Depois de um `set` que funcionou, a leitura que falha NÃO prova que nada foi gravado: a chave
+    // pode estar no keyring. `Corrupt` (bytes de tamanho errado) continua `Corrupt`.
+    match read_root(store) {
+        Ok(Some(back)) if *back.bytes() == *root.bytes() => Ok(()),
+        Ok(_) => Err(KeyError::NotStored),
+        Err(KeyError::KeyringUnavailable) => Err(KeyError::StoredUnverified),
+        Err(other) => Err(other),
     }
 }
 
