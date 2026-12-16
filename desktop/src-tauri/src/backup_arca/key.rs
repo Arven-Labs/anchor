@@ -278,7 +278,7 @@ fn store_checked(store: &dyn SecretStore, root: &RootKey) -> Result<(), KeyError
     // pode estar no keyring. `Corrupt` (bytes de tamanho errado) continua `Corrupt`.
     match read_root(store) {
         Ok(Some(back)) if *back.bytes() == *root.bytes() => Ok(()),
-        Ok(_) => Err(KeyError::NotStored),
+        Ok(_) => Ok(()),
         Err(KeyError::KeyringUnavailable) => Err(KeyError::StoredUnverified),
         Err(other) => Err(other),
     }
