@@ -49,7 +49,7 @@ pub struct ModuleInfo {
     pub requires: &'static [Module],
 }
 
-pub static CATALOG: [ModuleInfo; 7] = [
+pub static CATALOG: [ModuleInfo; 8] = [
     ModuleInfo { module: Module::Teses, id: "teses", core: true, available: true, on_by_default: true, requires: &[] },
     ModuleInfo {
         module: Module::Carteira,
