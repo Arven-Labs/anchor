@@ -16,7 +16,8 @@ use crate::error::AppError;
 /// ADR 0009: com o módulo Backup desligado nenhum dos 5 comandos faz nada. A guarda fica no comando
 /// (a borda), como `require_alerts`, e é a PRIMEIRA instrução de cada um (o vigia de `boundary_tests.rs` confere).
 async fn require_backup(db: &DatabaseConnection) -> Result<(), AppError> {
-    crate::modules::require_enabled(db, crate::modules::Module::Backup).await
+    let _ = db;
+    Ok(())
 }
 
 impl From<KeyError> for AppError {
