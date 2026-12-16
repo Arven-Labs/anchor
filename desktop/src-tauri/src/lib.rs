@@ -70,6 +70,7 @@ pub fn run() {
         })
         .manage(AtomicBool::new(false))
         .manage(commands::update_install::PendingUpdate::default())
+        .manage(backup_arca::key_flow::KeyFlow::default())
         .invoke_handler(tauri::generate_handler![
             commands::update_check::check_for_update,
             commands::update_install::download_update,
@@ -200,6 +201,11 @@ pub fn run() {
             commands::wallet_viewer::wallet_viewer_remove_xpub,
             commands::wallet_viewer::wallet_viewer_get_bitcoin_balances,
             commands::backup::export_workspace_backup,
+            commands::backup_key::backup_key_status,
+            commands::backup_key::begin_backup_key,
+            commands::backup_key::confirm_backup_key,
+            commands::backup_key::cancel_backup_key,
+            commands::backup_key::restore_backup_key,
             commands::workspace_file::export_workspace_file,
             commands::workspace_file::import_workspace_file,
             commands::backup::import_workspace_backup,

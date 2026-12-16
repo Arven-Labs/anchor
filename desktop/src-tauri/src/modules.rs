@@ -25,6 +25,7 @@ pub enum Module {
     Importacao,
     Alertas,
     WalletViewer,
+    Backup,
     Sync,
 }
 
@@ -48,7 +49,7 @@ pub struct ModuleInfo {
     pub requires: &'static [Module],
 }
 
-pub static CATALOG: [ModuleInfo; 7] = [
+pub static CATALOG: [ModuleInfo; 8] = [
     ModuleInfo { module: Module::Teses, id: "teses", core: true, available: true, on_by_default: true, requires: &[] },
     ModuleInfo {
         module: Module::Carteira,
@@ -85,6 +86,14 @@ pub static CATALOG: [ModuleInfo; 7] = [
     ModuleInfo {
         module: Module::WalletViewer,
         id: "wallet_viewer",
+        core: false,
+        available: true,
+        on_by_default: false,
+        requires: &[],
+    },
+    ModuleInfo {
+        module: Module::Backup,
+        id: "backup",
         core: false,
         available: true,
         on_by_default: false,
@@ -263,7 +272,8 @@ pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool)
     get_modules(db).await
 }
 
-/// Quem já usava o app antes dos módulos: tudo ligado e sem onboarding. O wallet viewer mantém o que
+/// Quem já usava o app antes dos módulos: tudo ligado e sem onboarding, **menos o backup**, que nasceu
+/// depois e começa desligado como numa instalação nova. O wallet viewer mantém o que
 /// tinha na tabela antiga (`wallet_viewer_settings`; sem linha, desligado). Chamado só por
 /// `db::migrate`, no run em que a tabela `app_modules` nasce num banco que já tinha dados.
 /// Lê a tabela antiga só se ela ainda existir: uma migration futura que a renomeie ou apague não
@@ -289,7 +299,7 @@ pub(crate) async fn seed_existing_install(db: &DatabaseConnection) -> Result<(),
     };
     let wanted: Vec<Module> = CATALOG
         .iter()
-        .filter(|info| info.available && (info.module != Module::WalletViewer || wallet_was_on))
+        .filter(|info| info.available && info.module != Module::Backup && (info.module != Module::WalletViewer || wallet_was_on))
         .map(|info| info.module)
         .collect();
     write_all(db, &wanted).await
@@ -367,6 +377,7 @@ mod tests {
                 ("importacao", false, true, vec!["carteira", "financas"]),
                 ("alertas", false, true, vec!["teses"]),
                 ("wallet_viewer", false, true, vec![]),
+                ("backup", false, true, vec![]),
                 ("sync", false, false, vec![]),
             ]
         );
@@ -414,8 +425,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_choice_is_always_stored_as_the_same_four_rows() {
-        let expected = ["alertas", "financas", "importacao", "wallet_viewer"];
+    async fn the_choice_is_always_stored_as_the_same_five_rows() {
+        let expected = ["alertas", "backup", "financas", "importacao", "wallet_viewer"];
         let db = memory_db().await;
         onboard(&db, &[Module::Importacao]).await.unwrap();
         assert_eq!(stored_ids(&db).await, expected, "depois do onboarding");
@@ -662,6 +673,31 @@ mod tests {
             Err(AppError::ModuleDisabled(id)) => assert_eq!(id, "sync"),
             other => panic!("o sync é indisponível: esperava ModuleDisabled, veio {other:?}"),
         }
+        match require_enabled(&db, Module::Backup).await {
+            Err(AppError::ModuleDisabled(id)) => assert_eq!(id, "backup"),
+            other => panic!("o backup vem desligado: esperava ModuleDisabled, veio {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_backup_module_is_off_until_it_is_turned_on_and_only_it_changes() {
+        let db = memory_db().await;
+        // Premissa: o módulo existe, é opcional e está disponível; senão "desligado" seria por indisponível.
+        let info = super::info(Module::Backup);
+        assert!(!info.core && info.available, "o backup é opcional e disponível");
+        assert!(!is_enabled(&db, Module::Backup).await.unwrap(), "o padrão do backup é desligado");
+        let before = enabled_ids(&get_modules(&db).await.unwrap());
+        let states = set_enabled(&db, Module::Backup, true).await.unwrap();
+        assert!(is_enabled(&db, Module::Backup).await.unwrap(), "ligar pelo Settings liga");
+        let mut with_backup = before.clone();
+        with_backup.push("backup");
+        let mut after = enabled_ids(&states);
+        after.sort_unstable();
+        with_backup.sort_unstable();
+        assert_eq!(after, with_backup, "ligar o backup não mexe nos outros módulos");
+        require_enabled(&db, Module::Backup).await.expect("ligado, a guarda deixa passar");
+        let states = set_enabled(&db, Module::Backup, false).await.unwrap();
+        assert!(!enabled_ids(&states).contains(&"backup"), "desligar desliga");
     }
 
     #[test]

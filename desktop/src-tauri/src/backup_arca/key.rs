@@ -1,5 +1,5 @@
 //! Chave do backup cifrado (ADR 0012, P44 f). Sem tela: quem chama este arquivo é `key_flow.rs`
-//! (e, por ele, os comandos de `commands/backup_key.rs`, ainda não registrados). O
+//! (e, por ele, os comandos de `commands/backup_key.rs`, registrados e guardados pelo módulo `backup`). O
 //! `allow(dead_code)` está no módulo pai.
 //!
 //! O desenho, em uma frase: `K` é uma chave aleatória só do anchor, guardada no keyring; a frase
@@ -58,6 +58,10 @@ pub enum KeyError {
     Corrupt,
     #[error("the backup key was not stored")]
     NotStored,
+    /// A chave FOI gravada no keyring, mas a leitura de volta falhou: ela pode estar guardada. A tela
+    /// nunca diz "nada foi criado" nem manda jogar a frase fora neste caso.
+    #[error("the backup key was saved, but reading it back failed")]
+    StoredUnverified,
     #[error("the system could not produce random bytes")]
     Random,
     #[error("the backup folder could not be inspected")]
@@ -88,6 +92,7 @@ impl KeyError {
             KeyError::AlreadyConfigured => "BACKUP_KEY_ALREADY_CONFIGURED",
             KeyError::Corrupt => "BACKUP_KEY_CORRUPT",
             KeyError::NotStored => "BACKUP_KEY_NOT_STORED",
+            KeyError::StoredUnverified => "BACKUP_KEY_STORED_UNVERIFIED",
             KeyError::Random => "BACKUP_KEY_RANDOM",
             KeyError::StoreUnreadable => "BACKUP_KEY_STORE_UNREADABLE",
             KeyError::StateUnreadable => "BACKUP_KEY_STATE_UNREADABLE",
@@ -269,9 +274,13 @@ fn store_checked(store: &dyn SecretStore, root: &RootKey) -> Result<(), KeyError
         return Err(KeyError::AlreadyConfigured);
     }
     map_set(store.set_secret(&root.bytes()[..]))?;
-    match read_root(store)? {
-        Some(back) if *back.bytes() == *root.bytes() => Ok(()),
-        _ => Err(KeyError::NotStored),
+    // Depois de um `set` que funcionou, a leitura que falha NÃO prova que nada foi gravado: a chave
+    // pode estar no keyring. `Corrupt` (bytes de tamanho errado) continua `Corrupt`.
+    match read_root(store) {
+        Ok(Some(back)) if *back.bytes() == *root.bytes() => Ok(()),
+        Ok(_) => Err(KeyError::NotStored),
+        Err(KeyError::KeyringUnavailable) => Err(KeyError::StoredUnverified),
+        Err(other) => Err(other),
     }
 }
 

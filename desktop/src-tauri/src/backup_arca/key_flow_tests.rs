@@ -218,6 +218,21 @@ fn a_key_that_does_not_read_back_drops_the_pending() {
     assert_eq!(flow.confirm(&store, &dirs.data, &right_answers(&begun)), Err(KeyError::NoPendingKey));
 }
 
+// 9b
+#[test]
+fn a_key_written_but_not_readable_back_says_so_and_the_status_afterwards_is_ready() {
+    let dirs = Dirs::new();
+    let store = Fake::failing_to_read_back();
+    let flow = KeyFlow::default();
+    let begun = begin_fixed(&flow, &store, &dirs);
+    let outcome = flow.confirm(&store, &dirs.data, &right_answers(&begun));
+    assert_eq!(store.writes().len(), 1, "premise: the key reached the keyring");
+    assert_eq!(outcome, Err(KeyError::StoredUnverified));
+    // O `Pending` foi gasto (a chave está no keyring); a tela reconsulta o status e vê que ela existe.
+    assert_eq!(flow.confirm(&store, &dirs.data, &right_answers(&begun)), Err(KeyError::NoPendingKey));
+    assert_eq!(status(&store, &dirs.data, dir(&dirs.store)), Ok(KeyStatus::Ready));
+}
+
 // 10
 #[test]
 fn cancel_drops_the_pending() {
@@ -349,11 +364,16 @@ async fn an_empty_or_relative_backup_folder_is_refused_everywhere_it_is_taken() 
 #[test]
 fn every_key_error_reaches_the_screen_with_its_own_code_and_text() {
     let phrase_error = RootKey::from_phrase("abandon").expect_err("one word is not a phrase");
-    let cases: [(KeyError, &str, &str); 14] = [
+    let cases: [(KeyError, &str, &str); 15] = [
         (KeyError::KeyringUnavailable, "BACKUP_KEY_KEYRING_UNAVAILABLE", "the system keyring could not be read or written"),
         (KeyError::AlreadyConfigured, "BACKUP_KEY_ALREADY_CONFIGURED", "a backup key is already stored"),
         (KeyError::Corrupt, "BACKUP_KEY_CORRUPT", "the stored backup key is damaged"),
         (KeyError::NotStored, "BACKUP_KEY_NOT_STORED", "the backup key was not stored"),
+        (
+            KeyError::StoredUnverified,
+            "BACKUP_KEY_STORED_UNVERIFIED",
+            "the backup key was saved, but reading it back failed",
+        ),
         (KeyError::Random, "BACKUP_KEY_RANDOM", "the system could not produce random bytes"),
         (KeyError::StoreUnreadable, "BACKUP_KEY_STORE_UNREADABLE", "the backup folder could not be inspected"),
         (KeyError::StateUnreadable, "BACKUP_KEY_STATE_UNREADABLE", "the data folder could not be inspected"),

@@ -20,6 +20,7 @@ function setModules({ alertas, financas, importacao }) {
   row("financas", financas);
   row("importacao", importacao);
   row("wallet_viewer", false);
+  row("backup", false);
 }
 
 // A janela perde o estado do React ao recarregar: volta à escolha de Workspace.
@@ -74,7 +75,7 @@ describe("Anchor — módulos desligados escondem o que o backend recusa", () =>
   it("com o padrão dos módulos, tudo aparece como antes (controle)", async () => {
     await enterWorkspace(WORKSPACE);
     // Premissa do controle: o que o onboarding gravou é o padrão do catálogo (tudo ligado, menos o wallet viewer).
-    expect(storedModules()).toBe("alertas=1,financas=1,importacao=1,wallet_viewer=0");
+    expect(storedModules()).toBe("alertas=1,backup=0,financas=1,importacao=1,wallet_viewer=0");
     seedLossScenario(WORKSPACE);
     const ivvb = sql("SELECT id FROM assets WHERE ticker = 'IVVB11'");
     const portfolio = sql("SELECT id FROM portfolio WHERE name = 'Main'");

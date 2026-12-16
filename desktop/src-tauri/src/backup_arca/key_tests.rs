@@ -46,9 +46,19 @@ pub(super) struct Fake {
     pub(super) get_error: Mutex<Option<keyring::Error>>,
     pub(super) writes: Mutex<Vec<Vec<u8>>>,
     pub(super) stores_something_else: bool,
+    /// Guarda um byte a menos que o recebido (entrada de tamanho errado, `Corrupt` na releitura).
+    pub(super) stores_truncated: bool,
+    /// Vira o `get_error` quando o `set_secret` roda: grava e falha só na leitura de volta.
+    pub(super) get_error_after_write: Mutex<Option<keyring::Error>>,
 }
 
 impl Fake {
+    /// Grava a chave e falha na primeira leitura depois da gravação (o keyring caiu no meio).
+    pub(super) fn failing_to_read_back() -> Fake {
+        let error = keyring::Error::NoStorageAccess(Box::new(std::io::Error::other("locked after write")));
+        Fake { get_error_after_write: Mutex::new(Some(error)), ..Fake::default() }
+    }
+
     pub(super) fn with_secret(bytes: &[u8]) -> Fake {
         Fake { secret: Mutex::new(Some(bytes.to_vec())), ..Fake::default() }
     }
@@ -80,7 +90,13 @@ impl SecretStore for Fake {
         if self.stores_something_else {
             stored[0] ^= 1;
         }
+        if self.stores_truncated {
+            stored.pop();
+        }
         *self.secret.lock().expect("lock secret") = Some(stored);
+        if let Some(error) = self.get_error_after_write.lock().expect("lock error after write").take() {
+            *self.get_error.lock().expect("lock error") = Some(error);
+        }
         Ok(())
     }
 }
@@ -472,6 +488,52 @@ async fn a_typed_phrase_is_stored_only_when_it_opens_the_backups() {
     let right = Fake::default();
     assert_eq!(save_typed(&right, &dirs.store, &root(7), &lock).await, Ok(()));
     assert_eq!(right.writes(), vec![vec![7u8; 32]]);
+}
+
+// 19b
+#[test]
+fn a_generated_key_written_but_not_readable_back_is_reported_as_possibly_stored() {
+    let dirs = Dirs::new();
+    let store = Fake::failing_to_read_back();
+    let lock = Mutex::new(());
+    // Premissa: o fake grava de verdade; sem isso o teste passaria também com "nada foi gravado".
+    let outcome = save_generated(&store, &dirs.data, &dirs.store, &root(7), &lock);
+    assert_eq!(store.writes(), vec![vec![7u8; 32]], "premise: the key reached the keyring");
+    assert_eq!(store.secret(), Some(vec![7u8; 32]), "premise: the keyring holds it");
+    assert_eq!(outcome, Err(KeyError::StoredUnverified));
+}
+
+// 19c
+#[tokio::test]
+async fn a_typed_phrase_written_but_not_readable_back_is_reported_as_possibly_stored() {
+    let dirs = Dirs::new();
+    make_backup(&dirs, &derived(7)).await;
+    let store = Fake::failing_to_read_back();
+    let lock = Mutex::new(());
+    let outcome = save_typed(&store, &dirs.store, &root(7), &lock).await;
+    assert_eq!(store.writes(), vec![vec![7u8; 32]], "premise: the key reached the keyring");
+    assert_eq!(outcome, Err(KeyError::StoredUnverified));
+}
+
+// 19e
+#[test]
+fn a_key_that_reads_back_with_the_wrong_length_is_corrupt_not_unverified() {
+    // Depois do `set`, só a leitura que FALHA vira `StoredUnverified`; entrada de tamanho errado é `Corrupt`.
+    let dirs = Dirs::new();
+    let store = Fake { stores_truncated: true, ..Fake::default() };
+    let lock = Mutex::new(());
+    assert_eq!(save_generated(&store, &dirs.data, &dirs.store, &root(7), &lock), Err(KeyError::Corrupt));
+    assert_eq!(store.writes().len(), 1, "premise: the key reached the keyring");
+}
+
+// 19d
+#[test]
+fn a_key_that_reads_back_as_nothing_after_the_write_is_still_not_stored() {
+    // O `StoredUnverified` é só para a leitura que FALHA; "gravou e voltou outra coisa" continua `NotStored` (teste 16).
+    let dirs = Dirs::new();
+    let store = Fake { stores_something_else: true, ..Fake::default() };
+    let lock = Mutex::new(());
+    assert_eq!(save_generated(&store, &dirs.data, &dirs.store, &root(7), &lock), Err(KeyError::NotStored));
 }
 
 // 20

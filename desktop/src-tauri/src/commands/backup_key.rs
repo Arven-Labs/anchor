@@ -1,14 +1,23 @@
 // ADR 0012 (P44 f) — comandos Tauri da chave do backup. Camada fina sobre `backup_arca::key_flow`:
-// resolvem o `data_dir` e o keyring do sistema e repassam. **Ainda não estão registrados** no
-// `generate_handler!` nem o `KeyFlow` no `.manage` (entram no PR da tela): sem chamador, não
-// expõem IPC. Os trechos síncronos do keyring rodam em `spawn_blocking`, como o `wallet_viewer`.
+// resolvem o `data_dir` e o keyring do sistema e repassam. Registrados no `generate_handler!`, com o
+// `KeyFlow` no `.manage`, e **guardados pelo módulo `backup`** (ADR 0009): desligado, nenhum dos 5 faz
+// nada, nem toca o keyring. Os trechos síncronos do keyring rodam em `spawn_blocking`, como o
+// `wallet_viewer`; **exceção:** `restore` é `async` (espera a trava da chave) e lê o keyring no worker
+// do runtime, limite aberto no PENDING P44 (f).
 use std::path::PathBuf;
 
-use tauri::{AppHandle, Manager};
+use sea_orm::DatabaseConnection;
+use tauri::{AppHandle, Manager, State};
 
 use crate::backup_arca::key::{KeyError, KeyringStore};
 use crate::backup_arca::key_flow::{self, BegunKey, KeyFlow, KeyStatus};
 use crate::error::AppError;
+
+/// ADR 0009: com o módulo Backup desligado nenhum dos 5 comandos faz nada. A guarda fica no comando
+/// (a borda), como `require_alerts`, e é a PRIMEIRA instrução de cada um (o vigia de `boundary_tests.rs` confere).
+async fn require_backup(db: &DatabaseConnection) -> Result<(), AppError> {
+    crate::modules::require_enabled(db, crate::modules::Module::Backup).await
+}
 
 impl From<KeyError> for AppError {
     fn from(err: KeyError) -> AppError {
@@ -34,32 +43,161 @@ where
 }
 
 #[tauri::command]
-pub async fn backup_key_status(app: AppHandle, store_dir: String) -> Result<KeyStatus, AppError> {
+pub async fn backup_key_status(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+    store_dir: String,
+) -> Result<KeyStatus, AppError> {
+    require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
     blocking(move || key_flow::status(&KeyringStore, &data, &store_dir)).await
 }
 
 #[tauri::command]
-pub async fn begin_backup_key(app: AppHandle, store_dir: String) -> Result<BegunKey, AppError> {
+pub async fn begin_backup_key(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+    store_dir: String,
+) -> Result<BegunKey, AppError> {
+    require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
     blocking(move || app.state::<KeyFlow>().begin(&KeyringStore, &data, &store_dir)).await
 }
 
 #[tauri::command]
-pub async fn confirm_backup_key(app: AppHandle, answers: Vec<String>) -> Result<(), AppError> {
+pub async fn confirm_backup_key(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+    answers: Vec<String>,
+) -> Result<(), AppError> {
+    require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
     blocking(move || app.state::<KeyFlow>().confirm(&KeyringStore, &data, &answers)).await
 }
 
+/// `cancel` pega a mesma trava que `confirm` segura durante a escrita no keyring (que pode esperar
+/// um prompt de desbloqueio): por isso roda em `spawn_blocking`, e não no worker do runtime.
 #[tauri::command]
-pub async fn cancel_backup_key(app: AppHandle) -> Result<(), AppError> {
-    app.state::<KeyFlow>().cancel();
-    Ok(())
+pub async fn cancel_backup_key(app: AppHandle, db: State<'_, DatabaseConnection>) -> Result<(), AppError> {
+    require_backup(db.inner()).await?;
+    blocking(move || {
+        app.state::<KeyFlow>().cancel();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn restore_backup_key(app: AppHandle, store_dir: String, phrase: String) -> Result<(), AppError> {
+pub async fn restore_backup_key(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+    store_dir: String,
+    phrase: String,
+) -> Result<(), AppError> {
+    require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
     app.state::<KeyFlow>().restore(&KeyringStore, &data, &store_dir, &phrase).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::require_backup;
+    use crate::error::AppError;
+    use crate::modules::{is_enabled, set_enabled, Module};
+    use crate::test_support::memory_db;
+
+    // Lê os arquivos REAIS do crate: a prova é de texto (que o registro existe), não de execução.
+    const LIB: &str = include_str!("../lib.rs");
+    const THIS_FILE: &str = include_str!("backup_key.rs");
+    const COMMANDS: [&str; 5] =
+        ["backup_key_status", "begin_backup_key", "confirm_backup_key", "cancel_backup_key", "restore_backup_key"];
+
+    fn without_line_comments(source: &str) -> String {
+        source.lines().map(|line| line.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n")
+    }
+
+    /// Os itens de `generate_handler![ ... ]`, um por vírgula, sem espaço e sem comentário de linha.
+    fn handler_items(lib: &str) -> Vec<String> {
+        let code = without_line_comments(lib);
+        let open = code.find("generate_handler![").expect("o lib.rs tem o generate_handler!") + "generate_handler!".len();
+        let mut depth = 0usize;
+        let mut end = None;
+        for (offset, c) in code[open..].char_indices() {
+            match c {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(open + offset);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let end = end.expect("o generate_handler! fecha");
+        code[open + 1..end]
+            .split(',')
+            .map(|item| item.split_whitespace().collect::<String>())
+            .filter(|item| !item.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn the_five_key_commands_are_registered_and_the_flow_state_is_managed() {
+        let items = handler_items(LIB);
+        let missing: Vec<&str> = COMMANDS
+            .iter()
+            .copied()
+            .filter(|name| !items.contains(&format!("commands::backup_key::{name}")))
+            .collect();
+        assert!(missing.is_empty(), "fora do generate_handler!: {missing:?}");
+        let code = without_line_comments(LIB);
+        assert!(
+            code.lines().any(|line| line.contains(".manage(") && line.contains("KeyFlow")),
+            "o KeyFlow não está no .manage"
+        );
+    }
+
+    #[test]
+    fn this_file_declares_exactly_the_five_commands() {
+        let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
+        // Partido em dois pedaços: o vigia de guardas (`boundary_tests.rs`) conta o texto do atributo no arquivo inteiro.
+        let attribute = concat!("#[tauri", "::command]");
+        let mut declared: Vec<String> = production
+            .match_indices(attribute)
+            .map(|(at, _)| {
+                let after = &production[at..];
+                let name_at = after.find("fn ").expect("um fn depois do atributo") + "fn ".len();
+                after[name_at..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect()
+            })
+            .collect();
+        declared.sort();
+        let mut expected: Vec<String> = COMMANDS.iter().map(|name| name.to_string()).collect();
+        expected.sort();
+        assert_eq!(declared, expected, "um comando novo aqui pede registro e entrada em COMMANDS");
+    }
+
+    #[tokio::test]
+    async fn the_guard_looks_at_the_backup_module_and_nothing_else() {
+        let db = memory_db().await;
+        // Premissa: um módulo que vem LIGADO por padrão está ligado; uma guarda que olhasse outro módulo deixaria passar.
+        assert!(is_enabled(&db, Module::Alertas).await.unwrap(), "premissa: alertas vem ligado");
+        assert!(!is_enabled(&db, Module::Backup).await.unwrap(), "premissa: o backup vem desligado");
+        match require_backup(&db).await {
+            Err(AppError::ModuleDisabled(id)) => assert_eq!(id, "backup"),
+            other => panic!("com o backup desligado esperava ModuleDisabled(\"backup\"), veio {other:?}"),
+        }
+        set_enabled(&db, Module::Backup, true).await.unwrap();
+        require_backup(&db).await.expect("ligado o backup, a guarda deixa passar");
+    }
+
+    #[test]
+    fn the_handler_reader_finds_a_known_command_and_ignores_comments() {
+        // Controle: um comando que se SABE registrado tem de aparecer, ou o leitor está cego.
+        assert!(handler_items(LIB).contains(&"commands::backup::export_workspace_backup".to_string()));
+        let synthetic = "fn run() { tauri::generate_handler![\n    commands::a::one,\n    // commands::a::two,\n    commands::a::three,\n] }";
+        assert_eq!(handler_items(synthetic), ["commands::a::one", "commands::a::three"]);
+    }
 }

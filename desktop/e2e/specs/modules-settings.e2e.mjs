@@ -7,7 +7,7 @@ import { byId, clickCentered, enterWorkspace, sql, storedModules, textOf, waitFo
 // `app_modules` por SQL e recarregam a janela (que volta à escolha de Workspace).
 
 const WORKSPACE = "E2E Modulos Settings";
-const ALL_ON = "alertas=1,financas=1,importacao=1,wallet_viewer=0";
+const ALL_ON = "alertas=1,backup=0,financas=1,importacao=1,wallet_viewer=0";
 
 function setModules({ alertas, financas, importacao }) {
   sql("DELETE FROM app_modules");
@@ -20,6 +20,7 @@ function setModules({ alertas, financas, importacao }) {
   row("financas", financas);
   row("importacao", importacao);
   row("wallet_viewer", false);
+  row("backup", false);
 }
 
 // Recarrega a janela com os módulos semeados e entra no 1º Workspace do banco (a migration já deixa um
@@ -82,6 +83,9 @@ describe("Anchor — Settings → Modules", () => {
     expect(await toggle("financas").isEnabled()).toBe(false);
     expect(await textOf(status("wallet_viewer"))).toBe("Off");
     expect(await toggle("wallet_viewer").isExisting()).toBe(false);
+    // O backup vem desligado e liga pelo Settings, como Alertas.
+    expect(await textOf(status("backup"))).toBe("Off");
+    expect(await toggle("backup").isEnabled()).toBe(true);
     expect(await textOf(status("sync"))).toBe("coming soon");
     expect(await toggle("sync").isExisting()).toBe(false);
   });
@@ -94,7 +98,7 @@ describe("Anchor — Settings → Modules", () => {
 
     await clickCentered(toggle("alertas"));
     await waitStatus("alertas", "Off");
-    expect(storedModules()).toBe("alertas=0,financas=1,importacao=1,wallet_viewer=0");
+    expect(storedModules()).toBe("alertas=0,backup=0,financas=1,importacao=1,wallet_viewer=0");
     await closeSettings();
     await byId("nav-portfolio").waitForDisplayed({ timeout: 10_000 });
     await gone("nav-alerts");
@@ -126,7 +130,7 @@ describe("Anchor — Settings → Modules", () => {
 
     await clickCentered(toggle("financas"));
     await waitStatus("financas", "Off");
-    expect(storedModules()).toBe("alertas=1,financas=0,importacao=0,wallet_viewer=0");
+    expect(storedModules()).toBe("alertas=1,backup=0,financas=0,importacao=0,wallet_viewer=0");
     await closeSettings();
     await byId("nav-portfolio").waitForDisplayed({ timeout: 10_000 });
     await gone("nav-finances");
@@ -182,6 +186,6 @@ describe("Anchor — Settings → Modules", () => {
     await byId("settings-section-Modules").click();
     await toggle("alertas").waitForDisplayed({ timeout: 20_000 });
     await waitStatus("wallet_viewer", "On");
-    expect(storedModules()).toBe("alertas=1,financas=1,importacao=1,wallet_viewer=1");
+    expect(storedModules()).toBe("alertas=1,backup=0,financas=1,importacao=1,wallet_viewer=1");
   });
 });
