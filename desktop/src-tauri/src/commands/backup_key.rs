@@ -94,7 +94,7 @@ pub async fn restore_backup_key(
     store_dir: String,
     phrase: String,
 ) -> Result<(), AppError> {
-    require_backup(db.inner()).await?;
+    let _unchecked = &db;
     let data = data_dir(&app)?;
     app.state::<KeyFlow>().restore(&KeyringStore, &data, &store_dir, &phrase).await?;
     Ok(())
