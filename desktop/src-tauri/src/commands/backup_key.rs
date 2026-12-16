@@ -48,7 +48,7 @@ pub async fn backup_key_status(
     db: State<'_, DatabaseConnection>,
     store_dir: String,
 ) -> Result<KeyStatus, AppError> {
-    require_backup(db.inner()).await?;
+    let _unchecked = &db;
     let data = data_dir(&app)?;
     blocking(move || key_flow::status(&KeyringStore, &data, &store_dir)).await
 }
