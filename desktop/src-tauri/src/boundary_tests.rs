@@ -35,6 +35,7 @@ const OWNED: &[(Leaf, Prefix)] = &[
     (Leaf::SyncBackup, &["sync_snapshot_cipher"]),
     (Leaf::SyncBackup, &["workspace_file"]),
     (Leaf::SyncBackup, &["commands", "backup"]),
+    (Leaf::SyncBackup, &["commands", "backup_key"]),
     (Leaf::SyncBackup, &["commands", "storage_settings"]),
     (Leaf::SyncBackup, &["commands", "sync_registry"]),
     (Leaf::SyncBackup, &["commands", "truthid"]),

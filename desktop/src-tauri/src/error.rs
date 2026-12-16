@@ -67,6 +67,10 @@ pub enum AppError {
     /// (`alertas`, `wallet_viewer`...), para o front reagir sem ler texto.
     #[error("module '{0}' is turned off")]
     ModuleDisabled(String),
+    /// ADR 0012 — falha da chave do backup. Guarda o código e o texto já prontos (não o `KeyError`):
+    /// este arquivo é núcleo e não importa a folha `backup_arca`. A tela decide pelo `code`.
+    #[error("{message}")]
+    BackupKey { code: &'static str, message: String },
 }
 
 impl AppError {
@@ -97,6 +101,7 @@ impl AppError {
             AppError::UpdateRejected(_) => "UPDATE_REJECTED",
             AppError::Device(_) => "DEVICE_ERROR",
             AppError::ModuleDisabled(_) => "MODULE_DISABLED",
+            AppError::BackupKey { code, .. } => *code,
         }
     }
 }

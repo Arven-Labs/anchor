@@ -1,5 +1,6 @@
-//! Chave do backup cifrado (ADR 0012, P44 f). Sem tela e sem comando Tauri: ninguém chama este
-//! arquivo ainda (o `allow(dead_code)` está no módulo pai).
+//! Chave do backup cifrado (ADR 0012, P44 f). Sem tela: quem chama este arquivo é `key_flow.rs`
+//! (e, por ele, os comandos de `commands/backup_key.rs`, ainda não registrados). O
+//! `allow(dead_code)` está no módulo pai.
 //!
 //! O desenho, em uma frase: `K` é uma chave aleatória só do anchor, guardada no keyring; a frase
 //! de 24 palavras escreve `K`; o arca recebe `backup_key(K)` (HKDF com o domínio
@@ -69,10 +70,40 @@ pub enum KeyError {
     WrongPhrase,
     #[error("recovery phrase refused: {0}")]
     Phrase(PhraseError),
+    #[error("the words do not match the recovery phrase")]
+    WrongWords,
+    #[error("there is no new backup key waiting for confirmation")]
+    NoPendingKey,
+    #[error("there are no backups in this folder to check the recovery phrase against")]
+    NoBackupsToCheck,
+    #[error("the backup folder path must be absolute")]
+    StoreNotAbsolute,
+}
+
+impl KeyError {
+    /// Código estável que a tela usa para decidir (nunca o texto).
+    pub(crate) fn code(&self) -> &'static str {
+        match self {
+            KeyError::KeyringUnavailable => "BACKUP_KEY_KEYRING_UNAVAILABLE",
+            KeyError::AlreadyConfigured => "BACKUP_KEY_ALREADY_CONFIGURED",
+            KeyError::Corrupt => "BACKUP_KEY_CORRUPT",
+            KeyError::NotStored => "BACKUP_KEY_NOT_STORED",
+            KeyError::Random => "BACKUP_KEY_RANDOM",
+            KeyError::StoreUnreadable => "BACKUP_KEY_STORE_UNREADABLE",
+            KeyError::StateUnreadable => "BACKUP_KEY_STATE_UNREADABLE",
+            KeyError::NotNewInstallation => "BACKUP_KEY_NOT_NEW_INSTALLATION",
+            KeyError::WrongPhrase => "BACKUP_KEY_WRONG_PHRASE",
+            KeyError::Phrase(_) => "BACKUP_KEY_PHRASE",
+            KeyError::WrongWords => "BACKUP_KEY_WRONG_WORDS",
+            KeyError::NoPendingKey => "BACKUP_KEY_NO_PENDING_KEY",
+            KeyError::NoBackupsToCheck => "BACKUP_KEY_NO_BACKUPS_TO_CHECK",
+            KeyError::StoreNotAbsolute => "BACKUP_KEY_STORE_NOT_ABSOLUTE",
+        }
+    }
 }
 
 /// O cofre do sistema, na forma que o `keyring` o devolve (a tradução dos erros é `map_get`).
-pub(crate) trait SecretStore {
+pub(crate) trait SecretStore: Sync {
     fn get_secret(&self) -> Result<Vec<u8>, keyring::Error>;
     fn set_secret(&self, secret: &[u8]) -> Result<(), keyring::Error>;
 }
