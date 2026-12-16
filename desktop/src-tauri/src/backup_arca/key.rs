@@ -58,6 +58,10 @@ pub enum KeyError {
     Corrupt,
     #[error("the backup key was not stored")]
     NotStored,
+    /// A chave FOI gravada no keyring, mas a leitura de volta falhou: ela pode estar guardada. A tela
+    /// nunca diz "nada foi criado" nem manda jogar a frase fora neste caso.
+    #[error("the backup key was saved, but reading it back failed")]
+    StoredUnverified,
     #[error("the system could not produce random bytes")]
     Random,
     #[error("the backup folder could not be inspected")]
@@ -88,6 +92,7 @@ impl KeyError {
             KeyError::AlreadyConfigured => "BACKUP_KEY_ALREADY_CONFIGURED",
             KeyError::Corrupt => "BACKUP_KEY_CORRUPT",
             KeyError::NotStored => "BACKUP_KEY_NOT_STORED",
+            KeyError::StoredUnverified => "BACKUP_KEY_STORED_UNVERIFIED",
             KeyError::Random => "BACKUP_KEY_RANDOM",
             KeyError::StoreUnreadable => "BACKUP_KEY_STORE_UNREADABLE",
             KeyError::StateUnreadable => "BACKUP_KEY_STATE_UNREADABLE",
