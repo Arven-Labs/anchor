@@ -96,7 +96,7 @@ pub static CATALOG: [ModuleInfo; 8] = [
         id: "backup",
         core: false,
         available: true,
-        on_by_default: false,
+        on_by_default: true,
         requires: &[],
     },
     ModuleInfo {
