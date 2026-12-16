@@ -70,7 +70,6 @@ pub fn run() {
         })
         .manage(AtomicBool::new(false))
         .manage(commands::update_install::PendingUpdate::default())
-        .manage(backup_arca::key_flow::KeyFlow::default())
         .invoke_handler(tauri::generate_handler![
             commands::update_check::check_for_update,
             commands::update_install::download_update,
