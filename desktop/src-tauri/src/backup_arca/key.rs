@@ -279,8 +279,7 @@ fn store_checked(store: &dyn SecretStore, root: &RootKey) -> Result<(), KeyError
     match read_root(store) {
         Ok(Some(back)) if *back.bytes() == *root.bytes() => Ok(()),
         Ok(_) => Err(KeyError::NotStored),
-        Err(KeyError::KeyringUnavailable) => Err(KeyError::StoredUnverified),
-        Err(other) => Err(other),
+        Err(_) => Err(KeyError::StoredUnverified),
     }
 }
 
