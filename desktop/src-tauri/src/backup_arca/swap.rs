@@ -573,7 +573,7 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
             true
         }
         None => {
-            if !path_exists(db_path)? || sha256_file(db_path)? != marker.db_sha256 {
+            if !path_exists(db_path)? {
                 return Err(BackupError::SwapApplyFailed);
             }
             false
