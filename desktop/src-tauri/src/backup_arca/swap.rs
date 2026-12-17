@@ -487,7 +487,7 @@ pub(crate) async fn prepare_swap(
     let restored_id = Hash32(report.id.hash);
     let (expected_state, state_after) = match accepted {
         None => (None, Some(restored_id)),
-        Some(state) if descends => (Some(state.last_accepted), Some(restored_id)),
+        Some(state) if descends => (Some(state.last_accepted), None),
         Some(state) => (Some(state.last_accepted), None),
     };
     let marker = SwapMarker {
