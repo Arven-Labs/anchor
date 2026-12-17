@@ -79,6 +79,7 @@ function BackupKeySection() {
   const [answers, setAnswers] = useState(["", "", ""]);
   const [phraseInput, setPhraseInput] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  const [clearing, setClearing] = useState(false);
   const pendingRef = useRef(false);
   const aliveRef = useRef(true);
 
@@ -194,10 +195,13 @@ function BackupKeySection() {
       // (módulo desligado, pasta de dados, pânico no worker): nesse caso o `Pending` ainda vive, então
       // o cancel é tentado antes de sair da etapa (com o módulo desligado ele é recusado, limite do PENDING).
       if (keyError.code !== "BACKUP_KEY_WRONG_WORDS") {
+        setClearing(true);
         try {
           await invoke("cancel_backup_key");
         } catch {
           // limite registrado: com o módulo desligado o Pending fica até o app fechar
+        } finally {
+          setClearing(false);
         }
         pendingRef.current = false;
         setBegun(null);
@@ -338,7 +342,7 @@ function BackupKeySection() {
               <Button
                 type="button"
                 data-testid="backup-key-confirm-submit"
-                disabled={confirmMutation.isPending || cancelMutation.isPending}
+                disabled={confirmMutation.isPending || cancelMutation.isPending || clearing}
                 onClick={() => void handleConfirm()}
               >
                 {confirmMutation.isPending ? "Confirming..." : "Confirm"}
@@ -347,7 +351,7 @@ function BackupKeySection() {
                 type="button"
                 variant="outline"
                 data-testid="backup-key-cancel"
-                disabled={confirmMutation.isPending || cancelMutation.isPending}
+                disabled={confirmMutation.isPending || cancelMutation.isPending || clearing}
                 onClick={() => void handleCancel()}
               >
                 Cancel

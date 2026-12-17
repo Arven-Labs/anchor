@@ -152,7 +152,7 @@ async function errorText() {
     const sectionText = await browser.execute(
       () => document.querySelector('[data-testid="backup-key-section"]')?.innerText ?? "",
     );
-    expect(sectionText).not.toContain(words.join(" "));
+    expect(sectionText.replace(/\s+/g, " ")).not.toContain(words.join(" "));
   });
 });
 

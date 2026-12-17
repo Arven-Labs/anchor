@@ -101,7 +101,14 @@ jobs:
           # coleção default existe antes de os testes rodarem.
           xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
             printf "e2e-ci\n" | gnome-keyring-daemon --unlock --components=secrets
-            collection=$(gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets --method org.freedesktop.Secret.Service.ReadAlias default)
+            collection=""
+            for _ in $(seq 1 50); do
+              collection=$(gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets --method org.freedesktop.Secret.Service.ReadAlias default 2>/dev/null || true)
+              case "$collection" in
+                *"collection/"*) break ;;
+              esac
+              sleep 0.2
+            done
             case "$collection" in
               *"collection/"*) ;;
               *) echo "no default keyring collection: $collection"; exit 1 ;;
