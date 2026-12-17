@@ -202,9 +202,6 @@ async fn a_prepared_swap_replaces_the_database_and_attachments_and_cleans_up() {
     crate::test_support::workspace(&s.db, "AfterBackup").await;
     put(&s.data, "asset_attachments/1/later.pdf", b"L");
     put(&s.data, "thesis_attachments/2/b.png", b"B");
-    for suffix in ["-journal", "-wal", "-shm"] {
-        fs::write(sidecar(&db_path(&s), suffix), b"old sidecar").expect("write sidecar");
-    }
 
     let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
 
@@ -215,10 +212,19 @@ async fn a_prepared_swap_replaces_the_database_and_attachments_and_cleans_up() {
         "premise: prepare does not touch the live database"
     );
     assert!(s.data.join("asset_attachments/1/later.pdf").exists(), "premise: prepare does not touch live attachments");
+    // os sidecars só entram depois de preparar (abrir o banco vivo com um `-journal` falso o SQLite
+    // consome) e a ausência deles depois do swap é conferida antes de abrir o banco restaurado
+    for suffix in ["-journal", "-wal", "-shm"] {
+        fs::write(sidecar(&db_path(&s), suffix), b"old sidecar").expect("write sidecar");
+        assert!(sidecar(&db_path(&s), suffix).is_file(), "premise: sidecar {suffix} exists before the swap");
+    }
 
     let applied = apply_pending_swap(&s.data, &db_path(&s));
 
     assert_eq!(applied, Ok(Some(SwapApplied { restored_id: Hash32(tip.hash) })), "{applied:?}");
+    for suffix in ["-journal", "-wal", "-shm"] {
+        assert!(!sidecar(&db_path(&s), suffix).exists(), "sidecar {suffix} is removed");
+    }
     let restored_db = connect_file_db(&db_path(&s)).await;
     let names = workspace_names(&restored_db).await;
     restored_db.close().await.expect("close restored db");
@@ -227,9 +233,6 @@ async fn a_prepared_swap_replaces_the_database_and_attachments_and_cleans_up() {
     assert_eq!(fs::read(s.data.join("asset_attachments/1/a.pdf")).expect("restored attachment"), b"A");
     assert!(!s.data.join("asset_attachments/1/later.pdf").exists(), "the attachment made after the backup is gone");
     assert!(!s.data.join("thesis_attachments").exists(), "a folder absent from the backup is gone");
-    for suffix in ["-journal", "-wal", "-shm"] {
-        assert!(!sidecar(&db_path(&s), suffix).exists(), "sidecar {suffix} is removed");
-    }
     assert!(!swap_dir(&s).exists(), "the staging folder and marker are gone");
     assert_eq!(
         DeviceState::load(&state_path_in(&s.data)).expect("load state"),
