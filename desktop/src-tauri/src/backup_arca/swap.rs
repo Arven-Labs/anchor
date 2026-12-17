@@ -1,0 +1,524 @@
+//! Troca do `anchor.db` vivo pelo backup restaurado (P44 (j), B3): a restauração acontece numa
+//! pasta de preparo, o SQLite restaurado é validado e migrado como entrada NÃO confiável e só
+//! então um marcador atômico é gravado. Na próxima abertura do app (`db::connect`, antes de abrir
+//! o banco) `apply_pending_swap` troca o banco e os anexos, grava o `DeviceState` da versão
+//! restaurada e remove o marcador.
+//!
+//! Por que marcador em vez de trocar na hora: a conexão do sea-orm é clonada para tarefas de
+//! fundo e comandos; trocar o arquivo embaixo de um pool aberto é corrida. Com o marcador a troca
+//! roda quando ainda não há conexão aberta.
+//!
+//! A decisão do `DeviceState` (avançar para a versão restaurada ou manter o estado atual) é
+//! tomada no preparo, quando a loja e a chave estão abertas, e fica gravada no marcador. Regra:
+//! sem estado, grava a versão restaurada; com estado, só avança se a versão restaurada é a
+//! aceita ou desce dela — restaurar uma versão mais antiga escolhida pela pessoa não faz o
+//! `last_accepted` regredir. O estado só é gravado depois da troca concluída; o `adopt` do
+//! `backup` segue a mesma regra (o estado novo só depois do snapshot dar certo, o antigo fica
+//! até o último passo).
+//!
+//! Queda no meio: enquanto o marcador existe, a pasta `restored/` tem de existir e o banco vivo
+//! (ou o preparado, quando ainda está em `restored/`) tem de bater com o SHA-256 validado no
+//! marcador — um preparo apagado ou trocado é recusado, não tratado como "já feito". Os passos
+//! são idempotentes pela presença dos arquivos; o marcador só é removido no fim (commit), e a
+//! limpeza de `old/`/`restored/` ocorre depois dele (sobra pós-commit é apagada na abertura
+//! seguinte). O banco antigo e as pastas de anexo antigas ficam em `old/` até o sucesso.
+//!
+//! Limites conhecidos: a trava é só do processo (duas instâncias do app não são cobertas);
+//! `SQLITE_DBCONFIG_DEFENSIVE` não é exposto pelo `sea-orm`/`sqlx-sqlite` sem dependência direta
+//! (fica `trusted_schema=OFF` na validação e no pool de produção); um schema forjado com
+//! `seaql_migrations` conhecido passa a validação (o sha do arca não prova origem); `db_path`
+//! fora de `data_dir` (`ANCHOR_DB_PATH`) usa cópia+rename no volume do destino.
+#![allow(dead_code)]
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use arca_core::manifest::Hash32;
+use arca_core::object::ObjectId;
+use arca_core::state::DeviceState;
+use arca_core::VaultKey;
+use migration::{MigrationName, MigratorTrait};
+use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::{
+    check_state_folder, make_private_dir, resolve_path, restore_to_inner, state_path_in, BackupError, BusyGuard,
+    RestoreReport, COPY_FILE,
+};
+
+/// Pasta de preparo da troca dentro de `data_dir`; a versão do layout está no nome.
+pub(crate) const SWAP_DIR: &str = "anchor-backup-swap-v1";
+pub(super) const SWAP_RESTORED: &str = "restored";
+pub(super) const SWAP_MARKER: &str = "pending.json";
+pub(super) const SWAP_OLD: &str = "old";
+const MARKER_VERSION: u8 = 1;
+const MAX_MARKER_BYTES: u64 = 4096;
+const OLD_DB_NAME: &str = "anchor.db";
+
+/// O que a troca que deu certo diz (o id da versão restaurada).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwapApplied {
+    pub restored_id: Hash32,
+}
+
+/// O marcador que autoriza a troca na próxima abertura. `expected_state` é o `last_accepted`
+/// que existia no preparo (para não sobrescrever um estado que outra operação avançou depois);
+/// `state_after` é o novo `last_accepted` a gravar, ou `None` para manter o estado atual.
+/// `db_sha256` é o hash do arquivo já validado e migrado: o `apply` prova que está colocando o
+/// mesmo banco (ou que ele já está no lugar numa retomada) e não um preparo trocado/apagado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwapMarker {
+    version: u8,
+    restored_id: Hash32,
+    db_sha256: Hash32,
+    expected_state: Option<Hash32>,
+    state_after: Option<Hash32>,
+    asset_attachments: bool,
+    thesis_attachments: bool,
+}
+
+/// A pasta de preparo some em qualquer saída que não chegue ao marcador (erro, pânico). Depois
+/// do marcador gravado, `keep` desarma o `Drop`: a pasta é do `apply_pending_swap`.
+struct SwapStaging(Option<PathBuf>);
+
+impl SwapStaging {
+    fn new(dir: PathBuf) -> Self {
+        SwapStaging(Some(dir))
+    }
+
+    fn keep(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for SwapStaging {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
+fn path_exists(path: &Path) -> Result<bool, BackupError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(BackupError::SwapApplyFailed),
+    }
+}
+
+fn sha256_file(path: &Path) -> Result<Hash32, BackupError> {
+    let mut file = fs::File::open(path).map_err(|_| BackupError::SwapApplyFailed)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|_| BackupError::SwapApplyFailed)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(Hash32(hasher.finalize().into()))
+}
+
+/// Move um arquivo para `to`, apagando um `to` que já exista. `rename` cobre o caso comum (mesmo
+/// volume, atômico); se ele falhar (outro volume, `EXDEV` no Unix; destino existente no Windows)
+/// copia para um temporário ao lado do destino, troca e apaga a origem.
+fn move_file(from: &Path, to: &Path) -> Result<(), BackupError> {
+    match fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(_) => copy_replace_file(from, to),
+    }
+}
+
+fn copy_replace_file(from: &Path, to: &Path) -> Result<(), BackupError> {
+    let parent = to.parent().ok_or(BackupError::SwapApplyFailed)?;
+    let tmp = parent.join(".anchor-swap-copy.tmp");
+    let _ = fs::remove_file(&tmp);
+    fs::copy(from, &tmp).map_err(|_| BackupError::SwapApplyFailed)?;
+    if path_exists(to)? {
+        fs::remove_file(to).map_err(|_| BackupError::SwapApplyFailed)?;
+    }
+    if fs::rename(&tmp, to).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return Err(BackupError::SwapApplyFailed);
+    }
+    fs::remove_file(from).map_err(|_| BackupError::SwapApplyFailed)?;
+    Ok(())
+}
+
+/// A pasta de preparo e as pastas de anexo vivem as duas dentro de `data_dir`: `rename` basta.
+fn move_dir(from: &Path, to: &Path) -> Result<(), BackupError> {
+    fs::rename(from, to).map_err(|_| BackupError::SwapApplyFailed)
+}
+
+fn sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {
+    let mut name = db_path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Leva os sidecars (`-journal`, `-wal`, `-shm`) do banco vivo para junto da cópia antiga em
+/// `old/` antes de qualquer escrita no banco novo (ADR 0011, item 7): um diário quente é do
+/// banco antigo, não pode ser aplicado ao novo nem se perder se a retomada precisar do antigo.
+fn preserve_sidecars(db_path: &Path, old: &Path) -> Result<(), BackupError> {
+    for suffix in ["-journal", "-wal", "-shm"] {
+        let source = sidecar_path(db_path, suffix);
+        if !path_exists(&source)? {
+            continue;
+        }
+        let meta = fs::symlink_metadata(&source).map_err(|_| BackupError::SwapApplyFailed)?;
+        if !meta.is_file() {
+            return Err(BackupError::SwapApplyFailed);
+        }
+        let dest = old.join(format!("{OLD_DB_NAME}{suffix}"));
+        if path_exists(&dest)? {
+            fs::remove_file(&source).map_err(|_| BackupError::SwapApplyFailed)?;
+        } else {
+            move_file(&source, &dest)?;
+        }
+    }
+    Ok(())
+}
+
+fn ensure_old_dir(old: &Path) -> Result<(), BackupError> {
+    match fs::symlink_metadata(old) {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(_) => Err(BackupError::SwapApplyFailed),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            make_private_dir(old).map_err(|_| BackupError::SwapApplyFailed)
+        }
+        Err(_) => Err(BackupError::SwapApplyFailed),
+    }
+}
+
+fn remove_dir_if_exists(path: &Path) -> Result<(), BackupError> {
+    match fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(BackupError::SwapApplyFailed),
+    }
+}
+
+fn write_marker(path: &Path, marker: &SwapMarker) -> Result<(), BackupError> {
+    let json = serde_json::to_vec(marker).map_err(|_| BackupError::SwapApplyFailed)?;
+    let tmp = path.with_file_name("pending.json.tmp");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp).map_err(|_| BackupError::SwapApplyFailed)?;
+    file.write_all(&json).map_err(|_| BackupError::SwapApplyFailed)?;
+    file.sync_all().map_err(|_| BackupError::SwapApplyFailed)?;
+    drop(file);
+    fs::rename(&tmp, path).map_err(|_| BackupError::SwapApplyFailed)
+}
+
+fn read_marker(path: &Path) -> Result<Option<SwapMarker>, BackupError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(BackupError::SwapMarkerUnreadable),
+    };
+    if !meta.is_file() || meta.len() > MAX_MARKER_BYTES {
+        return Err(BackupError::SwapMarkerUnreadable);
+    }
+    let bytes = fs::read(path).map_err(|_| BackupError::SwapMarkerUnreadable)?;
+    let marker: SwapMarker = serde_json::from_slice(&bytes).map_err(|_| BackupError::SwapMarkerUnreadable)?;
+    if marker.version != MARKER_VERSION {
+        return Err(BackupError::SwapMarkerUnreadable);
+    }
+    Ok(Some(marker))
+}
+
+fn staged_folder_present(path: &Path) -> Result<bool, BackupError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(BackupError::SwapApplyFailed),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(BackupError::SwapApplyFailed),
+    }
+}
+
+/// `PRAGMA integrity_check` tem de devolver exatamente uma linha `"ok"`.
+async fn check_integrity(db: &DatabaseConnection) -> Result<(), BackupError> {
+    let rows = db
+        .query_all_raw(Statement::from_string(DbBackend::Sqlite, "PRAGMA integrity_check".to_owned()))
+        .await
+        .map_err(|_| BackupError::RestoredDatabaseInvalid)?;
+    if rows.len() != 1 {
+        return Err(BackupError::RestoredDatabaseInvalid);
+    }
+    let row = rows.first().ok_or(BackupError::RestoredDatabaseInvalid)?;
+    let integrity: String = row.try_get("", "integrity_check").map_err(|_| BackupError::RestoredDatabaseInvalid)?;
+    if integrity != "ok" {
+        return Err(BackupError::RestoredDatabaseInvalid);
+    }
+    Ok(())
+}
+
+/// As versões em `seaql_migrations` formam um PREFIXO EXATO, sem buraco e sem duplicata, da
+/// lista de `Migrator::migrations()` (na ordem dela): versão desconhecida/mais nova recusa como
+/// `RestoredDatabaseTooNew`; buraco, duplicata ou lista vazia recusa como inválida. Com
+/// `require_all`, exige o prefixo inteiro (o banco já passou por todas as migrations do app).
+async fn check_migrations(db: &DatabaseConnection, require_all: bool) -> Result<(), BackupError> {
+    let rows = db
+        .query_all_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT version FROM seaql_migrations".to_owned(),
+        ))
+        .await
+        .map_err(|_| BackupError::RestoredDatabaseInvalid)?;
+    if rows.is_empty() {
+        return Err(BackupError::RestoredDatabaseInvalid);
+    }
+    let known: Vec<String> =
+        migration::Migrator::migrations().iter().map(|migration| migration.name().to_owned()).collect();
+    let mut seen = vec![false; known.len()];
+    for row in rows {
+        let version: String = row.try_get("", "version").map_err(|_| BackupError::RestoredDatabaseInvalid)?;
+        let Some(position) = known.iter().position(|name| name == &version) else {
+            return Err(BackupError::RestoredDatabaseTooNew);
+        };
+        if seen[position] {
+            return Err(BackupError::RestoredDatabaseInvalid);
+        }
+        seen[position] = true;
+    }
+    let last = seen.iter().rposition(|present| *present).map_or(0, |position| position + 1);
+    if (0..last).any(|position| !seen[position]) {
+        return Err(BackupError::RestoredDatabaseInvalid);
+    }
+    if require_all && last != known.len() {
+        return Err(BackupError::RestoredDatabaseInvalid);
+    }
+    Ok(())
+}
+
+/// Valida o SQLite restaurado como entrada não confiável e aplica as migrations pendentes NESTA
+/// cópia de preparo, antes de qualquer troca do banco vivo. A conexão é fechada antes de
+/// devolver (no Windows um handle aberto impede o `rename`) e todo o pool usa
+/// `trusted_schema=OFF` (para que um schema/trigger hostil não ganhe execução no `migrate`).
+/// Devolve o SHA-256 do arquivo fechado, que vai para o marcador.
+pub(super) async fn validate_restored_database(path: &Path) -> Result<Hash32, BackupError> {
+    let meta = fs::symlink_metadata(path).map_err(|_| BackupError::RestoredDatabaseInvalid)?;
+    if !meta.is_file() {
+        return Err(BackupError::RestoredDatabaseInvalid);
+    }
+    let url = format!("sqlite://{}?mode=rw", path.display());
+    let db = Database::connect(crate::db::sqlite_connect_options(url))
+        .await
+        .map_err(|_| BackupError::RestoredDatabaseInvalid)?;
+    let result = async {
+        check_integrity(&db).await?;
+        check_migrations(&db, false).await?;
+        crate::db::migrate(&db).await.map_err(|_| BackupError::RestoredDatabaseInvalid)?;
+        check_integrity(&db).await?;
+        check_migrations(&db, true).await
+    }
+    .await;
+    let _ = db.close().await;
+    result?;
+    sha256_file(path)
+}
+
+/// Restaura a versão escolhida (`id` ou a única ponta) na pasta de preparo de `data_dir`,
+/// valida o SQLite restaurado, aplica as migrations pendentes na cópia de preparo e grava o
+/// marcador da troca. O banco vivo e os anexos vivos não são tocados aqui. Recusa com
+/// `SwapPending` se já há uma troca esperando a abertura do app.
+pub(crate) async fn prepare_swap(
+    store_dir: &Path,
+    key: &VaultKey,
+    id: Option<ObjectId>,
+    data_dir: &Path,
+) -> Result<RestoreReport, BackupError> {
+    if !data_dir.is_absolute() {
+        return Err(BackupError::TargetNotAbsolute);
+    }
+    let _busy = BusyGuard::acquire(data_dir)?;
+    let state_path = state_path_in(data_dir);
+    check_state_folder(&state_path)?;
+    let swap_dir = data_dir.join(SWAP_DIR);
+    let marker_path = swap_dir.join(SWAP_MARKER);
+    match fs::symlink_metadata(&swap_dir) {
+        Ok(meta) if meta.is_dir() => {
+            if path_exists(&marker_path)? {
+                return Err(BackupError::SwapPending);
+            }
+            // sobra de um preparo que caiu antes do marcador: não é um pedido válido
+            fs::remove_dir_all(&swap_dir).map_err(|_| BackupError::SwapApplyFailed)?;
+        }
+        Ok(_) => return Err(BackupError::SwapApplyFailed),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Err(BackupError::SwapApplyFailed),
+    }
+    make_private_dir(&swap_dir).map_err(|_| BackupError::SwapApplyFailed)?;
+    let staging = SwapStaging::new(swap_dir.clone());
+    let target = swap_dir.join(SWAP_RESTORED);
+    let (report, accepted, descends) = restore_to_inner(store_dir, key, &target, id, Some(&state_path)).await?;
+    let target_meta = fs::symlink_metadata(&target).map_err(|_| BackupError::SwapApplyFailed)?;
+    if !target_meta.is_dir() {
+        return Err(BackupError::SwapApplyFailed);
+    }
+    let db_sha256 = validate_restored_database(&target.join(COPY_FILE)).await?;
+    let restored_id = Hash32(report.id.hash);
+    let (expected_state, state_after) = match accepted {
+        None => (None, Some(restored_id)),
+        Some(state) if descends => (Some(state.last_accepted), Some(restored_id)),
+        Some(state) => (Some(state.last_accepted), None),
+    };
+    let marker = SwapMarker {
+        version: MARKER_VERSION,
+        restored_id,
+        db_sha256,
+        expected_state,
+        state_after,
+        asset_attachments: staged_folder_present(&target.join("asset_attachments"))?,
+        thesis_attachments: staged_folder_present(&target.join("thesis_attachments"))?,
+    };
+    write_marker(&marker_path, &marker)?;
+    staging.keep();
+    Ok(report)
+}
+
+/// Remove sobra pós-commit da pasta de preparo (marcador já não existe). Nunca segue link.
+fn cleanup_orphan_swap_dir(swap_dir: &Path) {
+    if let Ok(meta) = fs::symlink_metadata(swap_dir) {
+        if meta.is_dir() {
+            let _ = fs::remove_dir_all(swap_dir);
+        }
+    }
+}
+
+/// Aplica, na abertura do app, a troca pedida pelo marcador. `Ok(None)` sem marcador; `Ok(Some)`
+/// com a troca concluída; erro deixa o marcador e as cópias antigas para a próxima abertura
+/// (passos idempotentes) — nenhum passo destrutivo roda antes de validar o estado, os caminhos
+/// e o SHA-256 do banco validado. Deve ser chamado antes de qualquer conexão abrir o banco.
+pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Option<SwapApplied>, BackupError> {
+    let swap_dir = data_dir.join(SWAP_DIR);
+    let marker_path = swap_dir.join(SWAP_MARKER);
+    match fs::symlink_metadata(&swap_dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        // link ou arquivo no lugar da pasta de preparo: não segue, recusa
+        _ => return Err(BackupError::SwapMarkerUnreadable),
+    }
+    let Some(marker) = read_marker(&marker_path)? else {
+        cleanup_orphan_swap_dir(&swap_dir);
+        return Ok(None);
+    };
+    let _busy = BusyGuard::acquire(data_dir)?;
+    let real_db = resolve_path(db_path);
+    if real_db.starts_with(resolve_path(&swap_dir)) {
+        return Err(BackupError::SwapApplyFailed);
+    }
+    let state_path = state_path_in(data_dir);
+    check_state_folder(&state_path)?;
+    // o estado é lido antes de tocar no banco vivo: arquivo corrompido recusa sem trocar nada
+    let current = DeviceState::load(&state_path).map_err(|_| BackupError::StateUnreadable)?;
+    let save_state = match marker.state_after {
+        Some(target) => match current {
+            None => Some(target),
+            Some(state) if state.last_accepted == target => None,
+            Some(state) if Some(state.last_accepted) == marker.expected_state => Some(target),
+            // o estado avançou depois do preparo: não regride nem sobrescreve
+            Some(_) => None,
+        },
+        None => None,
+    };
+    let restored = swap_dir.join(SWAP_RESTORED);
+    let restored_meta = fs::symlink_metadata(&restored).map_err(|_| BackupError::SwapApplyFailed)?;
+    if !restored_meta.is_dir() {
+        return Err(BackupError::SwapApplyFailed);
+    }
+    let old = swap_dir.join(SWAP_OLD);
+    ensure_old_dir(&old)?;
+
+    // banco: preserva o vivo (e os sidecars) em old/ uma vez e põe o restaurado validado
+    let staged_db = restored.join(COPY_FILE);
+    if path_exists(&staged_db)? {
+        let meta = fs::symlink_metadata(&staged_db).map_err(|_| BackupError::SwapApplyFailed)?;
+        if !meta.is_file() {
+            return Err(BackupError::SwapApplyFailed);
+        }
+        if sha256_file(&staged_db)? != marker.db_sha256 {
+            return Err(BackupError::SwapApplyFailed);
+        }
+        let old_db = old.join(OLD_DB_NAME);
+        if !path_exists(&old_db)? && path_exists(db_path)? {
+            move_file(db_path, &old_db)?;
+        }
+        preserve_sidecars(db_path, &old)?;
+        move_file(&staged_db, db_path)?;
+    } else {
+        // retomada: o banco validado tem de ser o que já está no lugar
+        if !path_exists(db_path)? || sha256_file(db_path)? != marker.db_sha256 {
+            return Err(BackupError::SwapApplyFailed);
+        }
+    }
+
+    // anexos: backup é a verdade; pasta que o backup não tem sai para old/ (não fica órfã)
+    let folders = [
+        ("asset_attachments", marker.asset_attachments),
+        ("thesis_attachments", marker.thesis_attachments),
+    ];
+    for (folder, in_backup) in folders {
+        let staged = restored.join(folder);
+        let live = data_dir.join(folder);
+        let old_folder = old.join(folder);
+        if in_backup {
+            let staged_meta = match fs::symlink_metadata(&staged) {
+                Ok(meta) => Some(meta),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(_) => return Err(BackupError::SwapApplyFailed),
+            };
+            match staged_meta {
+                Some(meta) => {
+                    if !meta.is_dir() {
+                        return Err(BackupError::SwapApplyFailed);
+                    }
+                    if path_exists(&old_folder)? {
+                        if path_exists(&live)? {
+                            return Err(BackupError::SwapApplyFailed);
+                        }
+                    } else if path_exists(&live)? {
+                        move_dir(&live, &old_folder)?;
+                    }
+                    move_dir(&staged, &live)?;
+                }
+                None => {
+                    // retomada: a pasta restaurada já foi colocada; tem de estar no vivo
+                    if !path_exists(&live)? {
+                        return Err(BackupError::SwapApplyFailed);
+                    }
+                }
+            }
+        } else if path_exists(&live)? && !path_exists(&old_folder)? {
+            move_dir(&live, &old_folder)?;
+        }
+    }
+
+    // B3: o estado vai para a versão restaurada só agora, com a troca concluída (e sob a trava)
+    if let Some(target) = save_state {
+        DeviceState { key_epoch: 0, last_accepted: target }
+            .save(&state_path)
+            .map_err(|_| BackupError::SwapApplyFailed)?;
+    }
+
+    // commit: remove o marcador e só então apaga as cópias antigas e o preparo
+    match fs::remove_file(&marker_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Err(BackupError::SwapApplyFailed),
+    }
+    let _ = remove_dir_if_exists(&restored);
+    let _ = remove_dir_if_exists(&old);
+    cleanup_orphan_swap_dir(&swap_dir);
+    Ok(Some(SwapApplied { restored_id: marker.restored_id }))
+}

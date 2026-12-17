@@ -26,7 +26,7 @@ use std::sync::{Mutex, OnceLock};
 
 use arca_core::disk::DiskStore;
 use arca_core::engine::{Engine, EngineError, Roots, Snapshot};
-use arca_core::manifest::{Class, FileEntry, Manifest};
+use arca_core::manifest::{Class, FileEntry, Hash32, Manifest};
 use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::scan::{Skipped, MAX_FILE_BYTES};
 use arca_core::state::DeviceState;
@@ -59,7 +59,7 @@ pub enum BackupError {
     DatabaseChangedDuringBackup,
     #[error("the backup store already has backups that this installation has not accepted")]
     StoreHasOtherBackups,
-    #[error("the backup store does not match the state of this installation; adopt it to go on")]
+    #[error("the backup store does not match the state of this installation")]
     StoreStateMismatch,
     #[error("a folder in the data folder could not be read")]
     DataFolderUnreadable,
@@ -100,6 +100,17 @@ pub enum BackupError {
     TargetNotPlain,
     #[error("the state file of this installation could not be read")]
     StateUnreadable,
+    // troca do banco vivo (P44 (j), B3)
+    #[error("a restore is already waiting for the app to restart")]
+    SwapPending,
+    #[error("the restored database is damaged or is not an Anchor database")]
+    RestoredDatabaseInvalid,
+    #[error("the restored database was made by a newer version of Anchor")]
+    RestoredDatabaseTooNew,
+    #[error("the pending restore could not be read")]
+    SwapMarkerUnreadable,
+    #[error("the pending restore could not be applied")]
+    SwapApplyFailed,
 }
 
 /// O que um backup que deu certo diz. Sem nome de arquivo: o nome original de um anexo antigo
@@ -271,8 +282,9 @@ async fn check_store_is_ours(
 }
 
 /// Erro do arca sobre a loja ou o estado: o que diz "a loja não bate com o estado desta
-/// instalação" (volta no tempo, estado corrompido, pontas que divergem, época mais nova) tem
-/// saída (`adopt`); o resto é só "não consegui usar a loja".
+/// instalação" (volta no tempo, estado corrompido, pontas que divergem, época mais nova). O
+/// `adopt` só resolve quando o snapshot sem estado consegue ler a loja; loja de outra chave ou
+/// com duas pontas não tem saída hoje (limites no PENDING P44). O resto é só "não consegui usar a loja".
 fn store_error(error: EngineError) -> BackupError {
     match error {
         EngineError::Rollback
@@ -289,16 +301,6 @@ fn snapshot_error(error: EngineError) -> BackupError {
         BackupError::DataFolderUnreadable
     } else {
         store_error(error)
-    }
-}
-
-/// `adopt`: esta instalação passa a aceitar a loja como está. Esquece o estado (o caminho que o
-/// próprio arca documenta para trocar de armazenamento de propósito); o snapshot grava um novo.
-fn forget_state(state_path: &Path) -> Result<(), BackupError> {
-    match fs::remove_file(state_path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(_) => Err(BackupError::Store),
     }
 }
 
@@ -334,8 +336,10 @@ pub(crate) async fn backup(
     let store = DiskStore::open(store_dir).map_err(|_| BackupError::Store)?;
     let engine = Engine::new(store, EpochKeys::derive(key, 0), DEVICE)
         .map_err(|_| BackupError::Store)?
-        .with_state(state_path)
         .with_scan_filter(Class::Vault, accept_in_backup);
+    // `adopt` roda o snapshot sem o estado (para não ser barrado pelo guard do arca) e grava o
+    // `DeviceState` novo só depois do sucesso; o estado antigo fica até o último passo.
+    let engine = if adopt { engine } else { engine.with_state(state_path) };
     // 1ª checagem: barata, recusa antes de gastar a cópia de um banco grande
     check_store_is_ours(&engine, state_path, adopt).await?;
 
@@ -348,24 +352,26 @@ pub(crate) async fn backup(
     // pode ter gravado na loja nesse intervalo. A janela que sobra (entre esta leitura e a trava
     // do estado dentro do snapshot) só o arca fecha, com uma API de "pai esperado".
     check_store_is_ours(&engine, state_path, adopt).await?;
-    if adopt {
-        forget_state(state_path)?;
-    }
 
     let roots = Roots { vault: Some(data_dir.to_path_buf()), ..Roots::default() };
     let snapshot = engine.snapshot(&roots, now_ms).await.map_err(snapshot_error)?;
-    let (new_blobs, unchanged, skipped) = match snapshot {
-        Snapshot::Created { manifest, new_blobs, skipped, .. } => {
+    let (new_blobs, unchanged, skipped, tip_id) = match snapshot {
+        Snapshot::Created { id, manifest, new_blobs, skipped } => {
             check_database_entry(&manifest, copy_sha)?;
-            (new_blobs, false, skipped)
+            (new_blobs, false, skipped, id)
         }
         Snapshot::Unchanged { head, skipped } => {
             let heads = engine.heads().await.map_err(|_| BackupError::Store)?;
             let tip = heads.tips.iter().find(|tip| tip.id == head).ok_or(BackupError::Store)?;
             check_database_entry(&tip.manifest, copy_sha)?;
-            (0, true, skipped)
+            (0, true, skipped, head)
         }
     };
+    if adopt {
+        DeviceState { key_epoch: 0, last_accepted: Hash32(tip_id.hash) }
+            .save(state_path)
+            .map_err(|_| BackupError::Store)?;
+    }
 
     let warnings = attachment_warnings(&skipped);
     let mut reasons: Vec<&'static str> = warnings.iter().map(|item| item.reason).collect();
@@ -578,9 +584,11 @@ pub(crate) async fn list_backups(store_dir: &Path, key: &VaultKey) -> Result<Bac
 
 /// Restaura uma versão do backup em `target` (inexistente ou vazia, caminho absoluto, fora da
 /// loja). Sem `id`: só vale se há uma ponta, nenhuma versão ilegível e a ponta tem o banco.
-/// `state_path` (só sem `id`): se o arquivo de estado existe, a ponta tem de ser a que esta
-/// instalação aceitou ou ter essa entre os ancestrais; a loja que perdeu o manifest mais novo
-/// não passa. Com `id` a pessoa escolheu pela lista (inclusive uma versão mais velha).
+/// `state_path`: o arquivo de estado é lido sempre que informado (estado ilegível recusa com
+/// `StateUnreadable`; com `id` ele é lido só para a ancestralidade devolvida a
+/// `restore_to_inner`/`swap`). Sem `id`, se o arquivo de estado existe, a ponta tem de ser a
+/// que esta instalação aceitou ou ter essa entre os ancestrais; a loja que perdeu o manifest
+/// mais novo não passa. Com `id` a pessoa escolheu pela lista (inclusive uma versão mais velha).
 ///
 /// **Nunca passe `id` sem a pessoa ter escolhido uma versão:** o "mais recente" é `None`. Um
 /// `Some(lista[0].id)` pula a regra do estado, a de versões ilegíveis e a de várias pontas.
@@ -588,8 +596,8 @@ pub(crate) async fn list_backups(store_dir: &Path, key: &VaultKey) -> Result<Bac
 /// **O `anchor.db` restaurado é entrada não confiável.** O sha que o arca confere prova que os
 /// bytes são os que o autor do manifest declarou, não que vieram do `VACUUM INTO` deste app:
 /// quem tem a mesma `VaultKey` em outro contexto (P44 (f), aberto) sela um manifest válido com
-/// um SQLite arbitrário. Quem o abrir (o PR que trocar o banco vivo) faz `integrity_check`,
-/// confere `schema_version` e usa o modo defensivo (`trusted_schema=OFF`).
+/// um SQLite arbitrário. Quem o abre para trocar o banco vivo (`swap::prepare_swap`) valida
+/// `integrity_check`, `seaql_migrations` e usa `mode=ro` + `trusted_schema=OFF`.
 ///
 /// Limites conhecidos: o alvo dentro de `data_dir` não é recusado (o `backup` seguinte apagaria
 /// `anchor-backup-v1/`); gêmeos de fusão não aparecem na lista; um ancestral que não abre some
@@ -601,6 +609,18 @@ pub(crate) async fn restore_to(
     id: Option<ObjectId>,
     state_path: Option<&Path>,
 ) -> Result<RestoreReport, BackupError> {
+    restore_to_inner(store_dir, key, target, id, state_path).await.map(|(report, _, _)| report)
+}
+
+/// `restore_to` mais o estado lido e se a versão escolhida é a aceita ou desce dela (o `swap`
+/// usa isso para decidir o `DeviceState` depois da troca do banco vivo).
+pub(crate) async fn restore_to_inner(
+    store_dir: &Path,
+    key: &VaultKey,
+    target: &Path,
+    id: Option<ObjectId>,
+    state_path: Option<&Path>,
+) -> Result<(RestoreReport, Option<DeviceState>, bool), BackupError> {
     if !target.is_absolute() {
         return Err(BackupError::TargetNotAbsolute);
     }
@@ -636,15 +656,14 @@ pub(crate) async fn restore_to(
             }
         }
     };
-    if id.is_none() {
-        if let Some(state_path) = state_path {
-            let accepted = DeviceState::load(state_path).map_err(|_| BackupError::StateUnreadable)?;
-            if let Some(state) = accepted {
-                if !is_accepted_or_descends(&loaded.versions, chosen, state.last_accepted.0) {
-                    return Err(BackupError::NotTheAcceptedBackup);
-                }
-            }
-        }
+    let accepted = match state_path {
+        Some(state_path) => DeviceState::load(state_path).map_err(|_| BackupError::StateUnreadable)?,
+        None => None,
+    };
+    let descends = accepted
+        .is_some_and(|state| is_accepted_or_descends(&loaded.versions, chosen, state.last_accepted.0));
+    if id.is_none() && accepted.is_some() && !descends {
+        return Err(BackupError::NotTheAcceptedBackup);
     }
     if has_unknown_files(&chosen.manifest) {
         return Err(BackupError::BackupHasUnknownFiles);
@@ -656,21 +675,27 @@ pub(crate) async fn restore_to(
     // o caminho resolvido (o mesmo que foi conferido contra a loja), não o que a pessoa digitou
     let roots = Roots { vault: Some(target_real), ..Roots::default() };
     let restored = engine.restore(&chosen.id, &roots).await.map_err(restore_error)?;
-    Ok(RestoreReport {
+    let report = RestoreReport {
         id: chosen.id,
         created_at: chosen.manifest.created_at,
         counter: chosen.manifest.counter,
         files: restored.files,
         skipped_attachments: restored.skipped,
-    })
+    };
+    Ok((report, accepted, descends))
 }
+
+pub(crate) use swap::{apply_pending_swap, prepare_swap, SwapApplied};
 
 pub(crate) mod key;
 pub(crate) mod key_flow;
+pub(crate) mod swap;
 
 #[cfg(test)]
 mod key_flow_tests;
 #[cfg(test)]
 mod key_tests;
+#[cfg(test)]
+mod swap_tests;
 #[cfg(test)]
 mod tests;

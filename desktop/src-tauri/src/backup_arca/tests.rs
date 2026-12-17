@@ -21,11 +21,11 @@ use super::{
 };
 use crate::storage::is_attachment_file_path;
 
-struct Setup {
-    root: PathBuf,
-    data: PathBuf,
-    store: PathBuf,
-    db: DatabaseConnection,
+pub(super) struct Setup {
+    pub(super) root: PathBuf,
+    pub(super) data: PathBuf,
+    pub(super) store: PathBuf,
+    pub(super) db: DatabaseConnection,
 }
 
 impl Drop for Setup {
@@ -34,12 +34,12 @@ impl Drop for Setup {
     }
 }
 
-fn key() -> VaultKey {
+pub(super) fn key() -> VaultKey {
     VaultKey::from_bytes([7u8; 32])
 }
 
 /// `data_name` é o nome da pasta de dados (um teste usa um nome com aspa simples).
-async fn setup(data_name: &str) -> Setup {
+pub(super) async fn setup(data_name: &str) -> Setup {
     let root = std::env::temp_dir().join(format!("anchor_arca_test_{:08x}", OsRng.next_u32()));
     let data = root.join(data_name);
     fs::create_dir_all(&data).expect("create data dir");
@@ -51,17 +51,17 @@ async fn setup(data_name: &str) -> Setup {
     Setup { root, data, store, db }
 }
 
-fn put(data: &Path, relative: &str, bytes: &[u8]) {
+pub(super) fn put(data: &Path, relative: &str, bytes: &[u8]) {
     let path = data.join(relative);
     fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
     fs::write(path, bytes).expect("write file");
 }
 
-async fn run(s: &Setup, adopt: bool) -> Result<BackupReport, BackupError> {
+pub(super) async fn run(s: &Setup, adopt: bool) -> Result<BackupReport, BackupError> {
     run_with_state(s, &state_path_in(&s.data), adopt).await
 }
 
-async fn run_with_state(s: &Setup, state: &Path, adopt: bool) -> Result<BackupReport, BackupError> {
+pub(super) async fn run_with_state(s: &Setup, state: &Path, adopt: bool) -> Result<BackupReport, BackupError> {
     backup(&s.db, &s.data, &s.store, state, &key(), 1_000, adopt).await
 }
 
@@ -542,7 +542,7 @@ async fn restore(s: &Setup, id: Option<ObjectId>, state: Option<&Path>) -> Resul
 }
 
 /// Os ids das pontas da loja (pelo `Engine` do arca).
-async fn tips_of(store: &Path) -> Vec<ObjectId> {
+pub(super) async fn tips_of(store: &Path) -> Vec<ObjectId> {
     reader(store).heads().await.expect("read heads").tips.iter().map(|tip| tip.id).collect()
 }
 
