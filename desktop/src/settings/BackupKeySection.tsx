@@ -729,7 +729,7 @@ function BackupKeySection() {
                 {selectedRestore !== null ? (
                   <div className="flex flex-col gap-3 rounded-md border p-3" data-testid="backup-restore-confirm">
                     <p className="text-sm">
-                      {`Restore the backup from ${formatBackupDate(selectedRestore.created_at)}? This replaces all current data and attachments in Anchor. Anchor will restart to apply it. If you close Anchor before restarting, the restore will be applied the next time you open it. Changes you make before then will be lost.`}
+                      {`Restore the backup from ${formatBackupDate(selectedRestore.created_at)}? This replaces all current data and attachments in Anchor. Anchor will restart to apply it. If you close Anchor before restarting, the restore is cancelled. Changes you make before then will be lost.`}
                     </p>
                     <div className="flex gap-2">
                       <Button
