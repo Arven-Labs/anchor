@@ -187,7 +187,7 @@ pub async fn restart_after_restore(
     app: AppHandle,
     db: State<'_, DatabaseConnection>,
 ) -> Result<(), AppError> {
-    require_backup(db.inner()).await?;
+    let _ = db.inner();
     let data = data_dir(&app)?;
     if !backup_arca::pending_swap(&data)? {
         return Err(AppError::from(BackupError::NoPendingRestore));
