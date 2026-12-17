@@ -259,7 +259,7 @@ pub(crate) fn pending_swap(data_dir: &Path) -> Result<bool, BackupError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(_) => return Err(BackupError::SwapMarkerUnreadable),
     }
-    Ok(read_marker(&swap_dir.join(SWAP_MARKER))?.is_some())
+    Ok(path_exists(&swap_dir.join(SWAP_MARKER))?)
 }
 
 fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), BackupError> {
