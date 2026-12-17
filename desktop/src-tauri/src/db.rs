@@ -72,10 +72,19 @@ pub(crate) async fn has_table(db: &DatabaseConnection, name: &'static str) -> Re
     Ok(row.is_some())
 }
 
+/// Opções do SQLite do pool de produção: `trusted_schema=OFF` em TODAS as conexões (o pragma
+/// resolve por conexão; um `execute` único só valeria para a primeira). Vale para o banco
+/// restaurado tratado como entrada não confiável (P44 (j)) e não atrapalha migrations nem DDL.
+pub(crate) fn sqlite_connect_options(url: String) -> sea_orm::ConnectOptions {
+    let mut options = sea_orm::ConnectOptions::new(url);
+    options.map_sqlx_sqlite_opts(|sqlite| sqlite.pragma("trusted_schema", "OFF"));
+    options
+}
+
 pub async fn connect(app: &tauri::AppHandle) -> Result<DatabaseConnection, DbErr> {
     let path = resolve_database_path(app);
     let url = format!("sqlite://{}?mode=rwc", path.display());
-    let db = Database::connect(url).await?;
+    let db = Database::connect(sqlite_connect_options(url)).await?;
     migrate(&db).await?;
     Ok(db)
 }
@@ -103,5 +112,21 @@ mod tests {
             found >= (3, 54, 0),
             "SQLite embutido {version}: o RUSTSEC-2026-0459 só está corrigido a partir da 3.54 (libsqlite3-sys >= 0.39.0)"
         );
+    }
+
+    /// `trusted_schema` é por conexão: o pragma dos `sqlite_connect_options` tem de valer na
+    /// conexão de produção (o `execute_unprepared` de uma vez só não cobriria o pool).
+    #[tokio::test]
+    async fn the_production_connection_turns_trusted_schema_off() {
+        let db = Database::connect(super::sqlite_connect_options("sqlite::memory:".to_owned()))
+            .await
+            .expect("connect to in-memory sqlite");
+        let row = db
+            .query_one_raw(Statement::from_string(DbBackend::Sqlite, "PRAGMA trusted_schema".to_owned()))
+            .await
+            .expect("query PRAGMA trusted_schema")
+            .expect("PRAGMA trusted_schema returns a row");
+        let value: i64 = row.try_get("", "trusted_schema").expect("trusted_schema is an integer");
+        assert_eq!(value, 0, "trusted_schema has to be OFF on the production connection");
     }
 }
