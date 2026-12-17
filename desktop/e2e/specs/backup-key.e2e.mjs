@@ -7,9 +7,12 @@ import { byId, clickCentered, enterWorkspace, textOf, waitForText } from "./help
 // P44 (f), PR B (ADR 0012) — a tela da chave do backup cifrado em Settings → Backup. Só aparece com o
 // módulo `backup` ligado. O keyring é o verdadeiro do sistema (o CI sobe um Secret Service no
 // `dbus-run-session`); por isso o spec assume um keyring sem a chave `anchor`/`backup-key-v1` (um
-// runner novo a cada execução). O app data dir do Linux é `$XDG_DATA_HOME/com.masterlxz.anchor` (ou
-// `~/.local/share/com.masterlxz.anchor`), e é onde mora `anchor-backup-state/`.
+// runner novo a cada execução). O `wdio.conf.mjs` isola `XDG_DATA_HOME` num diretório temporário por
+// worker: `anchor-backup-state/` mora em `$XDG_DATA_HOME/com.masterlxz.anchor`, nunca no home real.
 const WORKSPACE = "E2E Backup Key";
+// O keyring é o real (CI sobe um Secret Service descartável no `dbus-run-session`): fora do CI o
+// spec é pulado, para não gravar uma chave de teste no keyring da máquina de quem desenvolve.
+const disposableKeyring = process.env.ANCHOR_E2E_DISPOSABLE_KEYRING === "1";
 const dataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
 const appDataDir = path.join(dataHome, "com.masterlxz.anchor");
 const stateDir = path.join(appDataDir, "anchor-backup-state");
@@ -44,7 +47,7 @@ async function errorText() {
   return textOf(byId("backup-key-error"));
 }
 
-describe("Anchor — chave do backup cifrado", () => {
+(disposableKeyring ? describe : describe.skip)("Anchor — chave do backup cifrado", () => {
   after(() => {
     fs.rmSync(stateDir, { recursive: true, force: true });
     for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
@@ -123,8 +126,8 @@ describe("Anchor — chave do backup cifrado", () => {
     expect(words).toHaveLength(24);
     await clickCentered(byId("backup-key-wrote-phrase"));
 
-    const answerIds = await $$('[data-testid^="backup-key-answer-"]').then(async (els) =>
-      Promise.all(els.map((el) => el.getAttribute("data-testid"))),
+    const answerIds = await Promise.all(
+      (await elementsOf('[data-testid^="backup-key-answer-"]')).map((el) => el.getAttribute("data-testid")),
     );
     expect(answerIds).toHaveLength(3);
     const positions = answerIds.map((id) => Number(id.replace("backup-key-answer-", "")));
@@ -146,14 +149,21 @@ describe("Anchor — chave do backup cifrado", () => {
     expect(await textOf(ready)).toContain("stored on this computer");
     expect(await byId("backup-key-phrase").isExisting()).toBe(false);
     expect(await byId("backup-key-wrote-phrase").isExisting()).toBe(false);
-    expect((await textOf(byId("backup-key-section"))).includes(words.join(" "))).toBe(false);
+    const sectionText = await browser.execute(
+      () => document.querySelector('[data-testid="backup-key-section"]')?.innerText ?? "",
+    );
+    expect(sectionText).not.toContain(words.join(" "));
   });
 });
+
+async function elementsOf(selector) {
+  return Array.from(await $$(selector));
+}
 
 async function readPhrase() {
   const phrase = byId("backup-key-phrase");
   await phrase.waitForDisplayed({ timeout: 25_000 });
-  const items = await $$('[data-testid="backup-key-phrase"] li');
-  const words = await Promise.all(Array.from(items).map((item) => textOf(item)));
+  const items = await elementsOf('[data-testid="backup-key-phrase"] li');
+  const words = await Promise.all(items.map((item) => textOf(item)));
   return words.map((word) => word.trim()).filter(Boolean);
 }

@@ -56,8 +56,17 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_KEY_STORED_UNVERIFIED":
       return "The key was saved, but Anchor could not read it back. Keep your recovery phrase: the key may be stored.";
     default:
-      return error.message;
+      return "Anchor could not finish the backup key step. Try again.";
   }
+}
+
+function asAppError(error: unknown): AppError {
+  if (typeof error === "object" && error !== null) {
+    const code = (error as { code?: unknown }).code;
+    const message = (error as { message?: unknown }).message;
+    if (typeof code === "string" && typeof message === "string") return { code, message };
+  }
+  return { code: "", message: "" };
 }
 
 function BackupKeySection() {
@@ -71,19 +80,17 @@ function BackupKeySection() {
   const [phraseInput, setPhraseInput] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
   const pendingRef = useRef(false);
-
-  useEffect(() => {
-    pendingRef.current = begun !== null;
-  }, [begun]);
+  const aliveRef = useRef(true);
 
   // Ao desmontar com uma frase pendente, descarta o `Pending` no Rust. `catch` silencioso: com o
   // módulo desligado o `cancel` é recusado (limite registrado no PENDING/P44 f) e a tela já sumiu.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
       if (pendingRef.current) void invoke("cancel_backup_key").catch(() => {});
-    },
-    [],
-  );
+    };
+  }, []);
 
   const statusQuery = useQuery<KeyStatus, AppError>({
     queryKey: ["backup-key-status", chosenFolder],
@@ -110,6 +117,7 @@ function BackupKeySection() {
   });
 
   function clearFlow() {
+    pendingRef.current = false;
     setBegun(null);
     setConfirming(false);
     setAnswers(["", "", ""]);
@@ -119,7 +127,6 @@ function BackupKeySection() {
   }
 
   function chooseFolder(folder: string | null) {
-    if (begun !== null) void invoke("cancel_backup_key").catch(() => {});
     clearFlow();
     setChosenFolder(folder);
     void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
@@ -138,8 +145,8 @@ function BackupKeySection() {
         setFolderInput(picked);
         chooseFolder(picked);
       }
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : String(error));
+    } catch {
+      setActionError("Anchor could not open the folder picker. Type the folder path instead.");
     }
   }
 
@@ -148,11 +155,17 @@ function BackupKeySection() {
     setActionError(null);
     try {
       const data = await beginMutation.mutateAsync(chosenFolder);
+      if (!aliveRef.current) {
+        void invoke("cancel_backup_key").catch(() => {});
+        return;
+      }
+      pendingRef.current = true;
       setBegun(data);
       setConfirming(false);
       setAnswers(["", "", ""]);
     } catch (error) {
-      const keyError = error as AppError;
+      if (!aliveRef.current) return;
+      const keyError = asAppError(error);
       setActionError(errorText("begin", keyError));
       if (
         keyError.code === "BACKUP_KEY_ALREADY_CONFIGURED" ||
@@ -170,14 +183,23 @@ function BackupKeySection() {
     setActionError(null);
     try {
       await confirmMutation.mutateAsync(answers);
+      pendingRef.current = false;
       setBegun(null);
       setConfirming(false);
       setAnswers(["", "", ""]);
     } catch (error) {
-      const keyError = error as AppError;
+      const keyError = asAppError(error);
       setActionError(errorText("confirm", keyError));
-      // Só `WrongWords` mantém o `Pending` no Rust; qualquer outra falha de gravação já o descartou.
+      // Só `WrongWords` mantém o `Pending` no Rust. Uma falha pode vir antes de `KeyFlow::confirm`
+      // (módulo desligado, pasta de dados, pânico no worker): nesse caso o `Pending` ainda vive, então
+      // o cancel é tentado antes de sair da etapa (com o módulo desligado ele é recusado, limite do PENDING).
       if (keyError.code !== "BACKUP_KEY_WRONG_WORDS") {
+        try {
+          await invoke("cancel_backup_key");
+        } catch {
+          // limite registrado: com o módulo desligado o Pending fica até o app fechar
+        }
+        pendingRef.current = false;
         setBegun(null);
         setConfirming(false);
         setAnswers(["", "", ""]);
@@ -192,15 +214,16 @@ function BackupKeySection() {
     setActionError(null);
     try {
       await cancelMutation.mutateAsync(undefined);
-    } catch (error) {
-      setActionError(errorText("cancel", error as AppError));
-    } finally {
-      cancelMutation.reset();
+      pendingRef.current = false;
       setBegun(null);
       setConfirming(false);
       setAnswers(["", "", ""]);
       setIsNewFolder(false);
       void queryClient.invalidateQueries({ queryKey: ["backup-key-status", chosenFolder] });
+    } catch (error) {
+      setActionError(errorText("cancel", asAppError(error)));
+    } finally {
+      cancelMutation.reset();
     }
   }
 
@@ -212,7 +235,15 @@ function BackupKeySection() {
       await restoreMutation.mutateAsync({ storeDir: chosenFolder, phrase });
       setPhraseInput("");
     } catch (error) {
-      setActionError(errorText("restore", error as AppError));
+      const keyError = asAppError(error);
+      setActionError(errorText("restore", keyError));
+      // Só erro de digitação da frase justifica mantê-la no campo; os demais limpam o texto digitado.
+      if (
+        keyError.code !== "BACKUP_KEY_WRONG_PHRASE" &&
+        keyError.code !== "BACKUP_KEY_PHRASE"
+      ) {
+        setPhraseInput("");
+      }
     } finally {
       restoreMutation.reset();
       void queryClient.invalidateQueries({ queryKey: ["backup-key-status", chosenFolder] });
@@ -225,7 +256,8 @@ function BackupKeySection() {
   }
 
   const shownError =
-    actionError ?? (statusQuery.isError ? errorText("status", statusQuery.error) : null);
+    actionError ??
+    (statusQuery.isError ? errorText("status", asAppError(statusQuery.error)) : null);
 
   return (
     <div className="flex flex-col gap-4" data-testid="backup-key-section">
@@ -306,7 +338,7 @@ function BackupKeySection() {
               <Button
                 type="button"
                 data-testid="backup-key-confirm-submit"
-                disabled={confirmMutation.isPending}
+                disabled={confirmMutation.isPending || cancelMutation.isPending}
                 onClick={() => void handleConfirm()}
               >
                 {confirmMutation.isPending ? "Confirming..." : "Confirm"}
@@ -315,7 +347,7 @@ function BackupKeySection() {
                 type="button"
                 variant="outline"
                 data-testid="backup-key-cancel"
-                disabled={cancelMutation.isPending}
+                disabled={confirmMutation.isPending || cancelMutation.isPending}
                 onClick={() => void handleCancel()}
               >
                 Cancel
@@ -342,6 +374,7 @@ function BackupKeySection() {
               <Button
                 type="button"
                 data-testid="backup-key-wrote-phrase"
+                disabled={cancelMutation.isPending}
                 onClick={() => {
                   setActionError(null);
                   setConfirming(true);

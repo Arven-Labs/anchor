@@ -21,6 +21,10 @@ const artifactsDir = path.resolve(here, "artifacts");
 // de ambiente, o app), então cada um ter o próprio diretório não atrapalha.
 const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), "anchor-e2e-"));
 process.env.ANCHOR_DB_PATH = path.join(dbDir, "anchor.db");
+// O app data dir (estado do backup, anexos) também fica num diretório descartável por worker: o
+// spec da chave grava `anchor-backup-state/` e não pode tocar o `~/.local/share` real de quem roda o E2E.
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "anchor-e2e-data-"));
+process.env.XDG_DATA_HOME = dataDir;
 // A ingestão diária buscaria na rede ao abrir o app e seguraria o trinco das
 // coletas; os testes disparam as próprias.
 process.env.ANCHOR_DISABLE_INGESTION = "1";

@@ -93,11 +93,19 @@ jobs:
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
           WEBKIT_DISABLE_COMPOSITING_MODE: "1"
+          ANCHOR_E2E_DISPOSABLE_KEYRING: "1"
         run: |
-          # Secret Service real (gnome-keyring com senha vazia) na mesma sessão D-Bus do app: a tela
-          # da chave do backup (ADR 0012) exercita o keyring de verdade, não um falso.
-          xvfb-run -a dbus-run-session -- bash -c '
-            eval "$(printf "" | gnome-keyring-daemon --unlock --components=secrets)"
+          # Secret Service real (gnome-keyring com senha descartável) na mesma sessão D-Bus do app: a
+          # tela da chave do backup (ADR 0012) exercita o keyring de verdade, não um falso. O daemon
+          # só desbloqueia/cria a keyring de login com senha não vazia; o ReadAlias confere que a
+          # coleção default existe antes de os testes rodarem.
+          xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
+            printf "e2e-ci\n" | gnome-keyring-daemon --unlock --components=secrets
+            collection=$(gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets --method org.freedesktop.Secret.Service.ReadAlias default)
+            case "$collection" in
+              *"collection/"*) ;;
+              *) echo "no default keyring collection: $collection"; exit 1 ;;
+            esac
             npm test
           '
 
