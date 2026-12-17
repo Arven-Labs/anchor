@@ -82,6 +82,8 @@ pub enum KeyError {
     NoBackupsToCheck,
     #[error("the backup folder path must be absolute")]
     StoreNotAbsolute,
+    #[error("no backup key is stored on this computer")]
+    NotConfigured,
 }
 
 impl KeyError {
@@ -103,6 +105,7 @@ impl KeyError {
             KeyError::NoPendingKey => "BACKUP_KEY_NO_PENDING_KEY",
             KeyError::NoBackupsToCheck => "BACKUP_KEY_NO_BACKUPS_TO_CHECK",
             KeyError::StoreNotAbsolute => "BACKUP_KEY_STORE_NOT_ABSOLUTE",
+            KeyError::NotConfigured => "BACKUP_KEY_NOT_CONFIGURED",
         }
     }
 }
@@ -262,6 +265,12 @@ pub(crate) fn first_use(
 /// A chave de backup (já derivada), se houver chave guardada.
 pub(crate) fn load(store: &dyn SecretStore) -> Result<Option<VaultKey>, KeyError> {
     Ok(read_root(store)?.map(|root| backup_key(&root)))
+}
+
+/// A chave de backup para os comandos que exigem uma chave já configurada: sem entrada no
+/// keyring é `NotConfigured`, nunca um `unwrap` nem "ausente = gere outra".
+pub(crate) fn load_required(store: &dyn SecretStore) -> Result<VaultKey, KeyError> {
+    load(store)?.ok_or(KeyError::NotConfigured)
 }
 
 fn lock_for(lock: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {

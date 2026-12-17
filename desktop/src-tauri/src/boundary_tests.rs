@@ -35,6 +35,7 @@ const OWNED: &[(Leaf, Prefix)] = &[
     (Leaf::SyncBackup, &["sync_snapshot_cipher"]),
     (Leaf::SyncBackup, &["workspace_file"]),
     (Leaf::SyncBackup, &["commands", "backup"]),
+    (Leaf::SyncBackup, &["commands", "backup_arca"]),
     (Leaf::SyncBackup, &["commands", "backup_key"]),
     (Leaf::SyncBackup, &["commands", "storage_settings"]),
     (Leaf::SyncBackup, &["commands", "sync_registry"]),
@@ -339,7 +340,7 @@ struct GuardRule {
     exempt: &'static [(&'static str, &'static str)],
 }
 
-static GUARDS: [GuardRule; 4] = [
+static GUARDS: [GuardRule; 5] = [
     GuardRule {
         scope: "financas/commands/",
         first_statement: "require_enabled(db.inner(), Module::Financas).await?;",
@@ -349,6 +350,8 @@ static GUARDS: [GuardRule; 4] = [
     GuardRule { scope: "commands/alert_rule.rs", first_statement: "require_alerts(db.inner()).await?;", floor: 4, exempt: &[] },
     // ADR 0012: os 5 comandos da chave do backup (`begin` devolve a frase), sem exceção.
     GuardRule { scope: "commands/backup_key.rs", first_statement: "require_backup(db.inner()).await?;", floor: 5, exempt: &[] },
+    // P44: os 5 comandos do backup cifrado/restauração, sem exceção.
+    GuardRule { scope: "commands/backup_arca.rs", first_statement: "require_backup(db.inner()).await?;", floor: 5, exempt: &[] },
     GuardRule {
         scope: "importacao/",
         first_statement: "require_enabled(db.inner(), Module::Importacao).await?;",

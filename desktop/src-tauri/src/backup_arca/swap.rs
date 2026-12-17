@@ -49,8 +49,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    check_state_folder, make_private_dir, resolve_path, restore_to_inner, state_path_in, BackupError, BusyGuard,
-    RestoreReport, COPY_FILE,
+    check_state_folder, check_store_location, make_private_dir, resolve_path, restore_to_inner, state_path_in,
+    BackupError, BusyGuard, RestoreReport, COPY_FILE,
 };
 
 /// Pasta de preparo da troca dentro de `data_dir`; a versão do layout está no nome.
@@ -245,6 +245,21 @@ fn read_marker(path: &Path) -> Result<Option<SwapMarker>, BackupError> {
         return Err(BackupError::SwapMarkerUnreadable);
     }
     Ok(Some(marker))
+}
+
+/// Há uma troca preparada esperando a próxima abertura? Lê e valida o marcador (`read_marker`),
+/// não só a existência: pasta de preparo que não é diretório, ou marcador ilegível/direção/versão
+/// errada, é erro (fail-closed), nunca "não há troca". Pasta órfã sem marcador é `false` (o
+/// `apply_pending_swap` a limpa). Usado pelo backup, pelo prompt de reinício e pelo `restart`.
+pub(crate) fn pending_swap(data_dir: &Path) -> Result<bool, BackupError> {
+    let swap_dir = data_dir.join(SWAP_DIR);
+    match fs::symlink_metadata(&swap_dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(BackupError::SwapMarkerUnreadable),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(BackupError::SwapMarkerUnreadable),
+    }
+    Ok(read_marker(&swap_dir.join(SWAP_MARKER))?.is_some())
 }
 
 fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), BackupError> {
@@ -453,6 +468,7 @@ pub(crate) async fn prepare_swap(
     if !data_dir.is_absolute() {
         return Err(BackupError::TargetNotAbsolute);
     }
+    check_store_location(data_dir, Some(db_path), store_dir)?;
     let _busy = BusyGuard::acquire(data_dir)?;
     let state_path = state_path_in(data_dir);
     check_state_folder(&state_path)?;
@@ -465,10 +481,11 @@ pub(crate) async fn prepare_swap(
     let db_path_text = real_db.to_str().ok_or(BackupError::SwapApplyFailed)?.to_owned();
     match fs::symlink_metadata(&swap_dir) {
         Ok(meta) if meta.is_dir() => {
-            if path_exists(&marker_path)? {
+            if pending_swap(data_dir)? {
                 return Err(BackupError::SwapPending);
             }
-            // sobra de um preparo que caiu antes do marcador: não é um pedido válido
+            // `pending_swap` devolveu `Ok(false)`: a pasta de preparo está órfã, sem marcador. Sobra de
+            // um preparo que caiu antes do marcador não é um pedido válido.
             fs::remove_dir_all(&swap_dir).map_err(|_| BackupError::SwapApplyFailed)?;
         }
         Ok(_) => return Err(BackupError::SwapApplyFailed),
