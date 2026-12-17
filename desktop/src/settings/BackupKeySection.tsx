@@ -184,7 +184,6 @@ function BackupKeySection() {
     try {
       await confirmMutation.mutateAsync(answers);
       pendingRef.current = false;
-      setBegun(null);
       setConfirming(false);
       setAnswers(["", "", ""]);
     } catch (error) {
