@@ -371,7 +371,7 @@ fn check_database_entry(manifest: &Manifest, copy_sha: [u8; 32]) -> Result<(), B
 }
 
 fn paths_overlap(a: &Path, b: &Path) -> bool {
-    a == b || a.starts_with(b) || b.starts_with(a)
+    a == b || a.starts_with(b)
 }
 
 /// A pasta da loja precisa ser absoluta e não pode ser igual, ancestral nem descendente de
