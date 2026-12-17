@@ -15,9 +15,11 @@ use arca_core::{EpochKeys, VaultKey};
 use rand::{rngs::OsRng, RngCore};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
 
+use super::swap::{SWAP_DIR, SWAP_MARKER};
 use super::{
-    attachment_warnings, backup, check_db_copy_len, list_backups, resolve_path, restore_to, state_path_in, BackupError,
-    BackupList, BackupReport, BackupVersion, BusyGuard, RestoreReport, COPY_DIR, COPY_FILE, STATE_DIR,
+    attachment_warnings, backup, check_db_copy_len, check_store_location, list_backups, pending_swap, prepare_swap,
+    resolve_path, restore_to, state_path_in, BackupError, BackupList, BackupReport, BackupVersion, BusyGuard,
+    RestoreReport, COPY_DIR, COPY_FILE, STATE_DIR,
 };
 use crate::storage::is_attachment_file_path;
 
@@ -62,7 +64,8 @@ pub(super) async fn run(s: &Setup, adopt: bool) -> Result<BackupReport, BackupEr
 }
 
 pub(super) async fn run_with_state(s: &Setup, state: &Path, adopt: bool) -> Result<BackupReport, BackupError> {
-    backup(&s.db, &s.data, &s.store, state, &key(), 1_000, adopt).await
+    let db_path = s.data.join("anchor.db");
+    backup(&s.db, &s.data, &db_path, &s.store, state, &key(), 1_000, adopt).await
 }
 
 fn reader(store: &Path) -> Engine<DiskStore> {
@@ -499,9 +502,12 @@ async fn two_spellings_of_the_same_folder_are_one_folder_for_the_lock() {
 
     let state = state_path_in(&s.data);
     let vault_key = key();
+    let db_path = s.data.join("anchor.db");
 
-    let (one, two) =
-        tokio::join!(run(&s, false), backup(&s.db, &other_spelling, &s.store, &state, &vault_key, 1_000, false));
+    let (one, two) = tokio::join!(
+        run(&s, false),
+        backup(&s.db, &other_spelling, &db_path, &s.store, &state, &vault_key, 1_000, false)
+    );
 
     assert!(one.is_ok(), "{one:?}");
     assert_eq!(two, Err(BackupError::Busy));
@@ -596,7 +602,8 @@ async fn make_fork(s: &Setup) -> (ObjectId, ObjectId) {
     let first = run(s, false).await;
     assert!(first.is_ok(), "premise: {first:?}");
     put(&s.data, "asset_attachments/1/c.pdf", b"C");
-    let second = backup(&s.db, &s.data, &copy, &s.root.join("state-b.json"), &key(), 2_000, true).await;
+    let db_path = s.data.join("anchor.db");
+    let second = backup(&s.db, &s.data, &db_path, &copy, &s.root.join("state-b.json"), &key(), 2_000, true).await;
     assert!(second.is_ok(), "premise: {second:?}");
     let line_a = tips_of(&s.store).await;
     let line_b = tips_of(&copy).await;
@@ -1199,10 +1206,11 @@ async fn the_list_is_ordered_by_the_counter_not_by_the_declared_date() {
     let s = setup("data").await;
     put(&s.data, "asset_attachments/1/a.pdf", b"A");
     let state = state_path_in(&s.data);
-    let one = backup(&s.db, &s.data, &s.store, &state, &key(), 5_000, false).await;
+    let db_path = s.data.join("anchor.db");
+    let one = backup(&s.db, &s.data, &db_path, &s.store, &state, &key(), 5_000, false).await;
     assert!(one.is_ok(), "premise: {one:?}");
     put(&s.data, "asset_attachments/1/b.pdf", b"B");
-    let two = backup(&s.db, &s.data, &s.store, &state, &key(), 1_000, false).await;
+    let two = backup(&s.db, &s.data, &db_path, &s.store, &state, &key(), 1_000, false).await;
     assert!(two.is_ok(), "premise: {two:?}");
 
     let listed = list_backups(&s.store, &key()).await;
@@ -1224,4 +1232,187 @@ async fn a_restore_is_refused_while_this_process_holds_the_folder() {
 
     assert_eq!(result, Err(BackupError::TargetBusy));
     assert!(!restored_dir(&s).exists());
+}
+
+// ---------------------------------------------------------------------------------------------
+// P44 (ponta a ponta): localização da loja, troca pendente e códigos de erro
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn store_location_must_be_absolute_and_disjoint_from_data_and_live_db() {
+    let s = setup("data").await;
+    let db_path = s.data.join("anchor.db");
+    let inside = s.data.join("store-inside");
+    let lookalike = s.root.join("store-lookalike");
+    let cases: [(&Path, Result<(), BackupError>); 7] = [
+        (Path::new(""), Err(BackupError::StoreNotAbsolute)),
+        (Path::new("relative/store"), Err(BackupError::StoreNotAbsolute)),
+        (&s.data, Err(BackupError::StoreOverlapsData)),
+        (&inside, Err(BackupError::StoreOverlapsData)),
+        (&s.root, Err(BackupError::StoreOverlapsData)),
+        (&s.store, Ok(())),
+        (&lookalike, Ok(())),
+    ];
+    let mut wrong = Vec::new();
+    for (store, expected) in cases {
+        let got = check_store_location(&s.data, Some(&db_path), store);
+        if got != expected {
+            wrong.push(format!("{store:?}: expected {expected:?}, got {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // banco vivo fora de data_dir (ANCHOR_DB_PATH): loja que é ancestral da pasta do banco é recusada
+    let data2 = s.root.join("data2");
+    fs::create_dir_all(&data2).expect("create second data dir");
+    let db_dir = s.root.join("dbdir");
+    fs::create_dir_all(&db_dir).expect("create db dir");
+    let db2 = db_dir.join("anchor.db");
+    let store2 = s.root.join("store2");
+    let mut wrong = Vec::new();
+    let cases: [(&Path, Result<(), BackupError>); 2] = [
+        (&db_dir, Err(BackupError::StoreOverlapsData)),
+        (&store2, Ok(())),
+    ];
+    for (store, expected) in cases {
+        let got = check_store_location(&data2, Some(&db2), store);
+        if got != expected {
+            wrong.push(format!("{store:?}: expected {expected:?}, got {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn store_location_through_a_link_to_the_data_folder_is_refused() {
+    let s = setup("data").await;
+    let db_path = s.data.join("anchor.db");
+    let link = s.root.join("link-to-data");
+    std::os::unix::fs::symlink(&s.data, &link).expect("make the link");
+
+    assert_eq!(
+        check_store_location(&s.data, Some(&db_path), &link.join("store")),
+        Err(BackupError::StoreOverlapsData)
+    );
+}
+
+#[tokio::test]
+async fn backup_and_prepare_swap_refuse_a_store_overlapping_the_data_folder() {
+    let s = setup("data").await;
+    let db_path = s.data.join("anchor.db");
+    let inside = s.data.join("store-inside");
+    let state = state_path_in(&s.data);
+
+    let copied = backup(&s.db, &s.data, &db_path, &inside, &state, &key(), 1_000, false).await;
+    let prepared = prepare_swap(&inside, &key(), None, &s.data, &db_path).await;
+
+    assert_eq!(copied, Err(BackupError::StoreOverlapsData));
+    assert_eq!(prepared, Err(BackupError::StoreOverlapsData));
+    assert!(!inside.exists(), "nothing was created inside the data folder");
+    assert!(!s.data.join(SWAP_DIR).exists(), "the preparation folder was not created");
+}
+
+#[tokio::test]
+async fn backup_is_refused_while_a_swap_is_pending_without_touching_the_leftover_copy() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let db_path = s.data.join("anchor.db");
+    let tip = tips_of(&s.store).await[0];
+    let prepared = prepare_swap(&s.store, &key(), Some(tip), &s.data, &db_path).await;
+    assert!(prepared.is_ok(), "premise: {prepared:?}");
+    assert_eq!(pending_swap(&s.data), Ok(true));
+    let leftover = s.data.join(COPY_DIR).join("leftover.bin");
+    fs::create_dir_all(leftover.parent().expect("parent")).expect("create leftover dir");
+    fs::write(&leftover, b"keep").expect("write leftover");
+
+    let result = run(&s, false).await;
+
+    assert_eq!(result, Err(BackupError::SwapPending));
+    assert!(leftover.is_file(), "refused before remove_leftover_copy");
+    assert!(s.data.join(SWAP_DIR).join(SWAP_MARKER).is_file(), "the pending marker is intact");
+
+    // marcador corrompido: recusa fechado (erro próprio), não "não há troca"
+    fs::write(s.data.join(SWAP_DIR).join(SWAP_MARKER), b"not json").expect("corrupt marker");
+    assert_eq!(pending_swap(&s.data), Err(BackupError::SwapMarkerUnreadable));
+    assert_eq!(run(&s, false).await, Err(BackupError::SwapMarkerUnreadable));
+    assert!(leftover.is_file(), "refused before remove_leftover_copy even with a corrupt marker");
+}
+
+#[tokio::test]
+async fn pending_swap_accepts_only_a_directory_with_a_readable_marker() {
+    let s = setup("data").await;
+    assert_eq!(pending_swap(&s.data), Ok(false), "no preparation folder");
+    fs::create_dir_all(s.data.join(SWAP_DIR)).expect("create orphan preparation dir");
+    assert_eq!(pending_swap(&s.data), Ok(false), "orphan folder without marker");
+    fs::create_dir_all(s.data.join(SWAP_DIR).join(SWAP_MARKER)).expect("create marker directory");
+    assert_eq!(pending_swap(&s.data), Err(BackupError::SwapMarkerUnreadable), "marker is a directory");
+    fs::remove_dir_all(s.data.join(SWAP_DIR)).expect("remove preparation dir");
+    fs::write(s.data.join(SWAP_DIR), b"not a directory").expect("write file as preparation path");
+    assert_eq!(pending_swap(&s.data), Err(BackupError::SwapMarkerUnreadable), "preparation path is a file");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pending_swap_refuses_a_preparation_folder_that_is_a_link() {
+    let s = setup("data").await;
+    let elsewhere = s.root.join("elsewhere");
+    fs::create_dir_all(&elsewhere).expect("create target dir");
+    std::os::unix::fs::symlink(&elsewhere, s.data.join(SWAP_DIR)).expect("link preparation folder");
+
+    assert_eq!(pending_swap(&s.data), Err(BackupError::SwapMarkerUnreadable));
+}
+
+#[test]
+fn backup_error_codes_are_stable_and_unique() {
+    use std::collections::BTreeSet;
+    let all = [
+        (BackupError::Busy, "BACKUP_BUSY"),
+        (BackupError::DatabaseTooLarge, "BACKUP_DATABASE_TOO_LARGE"),
+        (BackupError::DatabaseCopy, "BACKUP_DATABASE_COPY"),
+        (BackupError::DatabaseChangedDuringBackup, "BACKUP_DATABASE_CHANGED_DURING_BACKUP"),
+        (BackupError::StoreHasOtherBackups, "BACKUP_STORE_HAS_OTHER_BACKUPS"),
+        (BackupError::StoreStateMismatch, "BACKUP_STORE_STATE_MISMATCH"),
+        (BackupError::DataFolderUnreadable, "BACKUP_DATA_FOLDER_UNREADABLE"),
+        (BackupError::DatabaseMissingFromBackup, "BACKUP_DATABASE_MISSING_FROM_BACKUP"),
+        (BackupError::Store, "BACKUP_STORE"),
+        (BackupError::NoBackup, "BACKUP_NO_BACKUP"),
+        (BackupError::BackupsUnreadable, "BACKUP_BACKUPS_UNREADABLE"),
+        (BackupError::SeveralTips, "BACKUP_SEVERAL_TIPS"),
+        (BackupError::UnknownVersion, "BACKUP_UNKNOWN_VERSION"),
+        (BackupError::BackupWithoutDatabase, "BACKUP_WITHOUT_DATABASE"),
+        (BackupError::BackupHasUnknownFiles, "BACKUP_HAS_UNKNOWN_FILES"),
+        (BackupError::TargetNotEmpty, "BACKUP_TARGET_NOT_EMPTY"),
+        (BackupError::TargetNotWritable, "BACKUP_TARGET_NOT_WRITABLE"),
+        (BackupError::TargetInsideStore, "BACKUP_TARGET_INSIDE_STORE"),
+        (BackupError::TargetNotAbsolute, "BACKUP_TARGET_NOT_ABSOLUTE"),
+        (BackupError::BackupDamaged, "BACKUP_DAMAGED"),
+        (BackupError::StoreFromOtherKeyOrVersion, "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION"),
+        (BackupError::NotTheAcceptedBackup, "BACKUP_NOT_THE_ACCEPTED_BACKUP"),
+        (BackupError::TargetBusy, "BACKUP_TARGET_BUSY"),
+        (BackupError::TargetNotPlain, "BACKUP_TARGET_NOT_PLAIN"),
+        (BackupError::StateUnreadable, "BACKUP_STATE_UNREADABLE"),
+        (BackupError::SwapPending, "BACKUP_SWAP_PENDING"),
+        (BackupError::RestoredDatabaseInvalid, "BACKUP_RESTORED_DATABASE_INVALID"),
+        (BackupError::RestoredDatabaseTooNew, "BACKUP_RESTORED_DATABASE_TOO_NEW"),
+        (BackupError::SwapMarkerUnreadable, "BACKUP_SWAP_MARKER_UNREADABLE"),
+        (BackupError::SwapApplyFailed, "BACKUP_SWAP_APPLY_FAILED"),
+        (BackupError::StoreNotAbsolute, "BACKUP_STORE_NOT_ABSOLUTE"),
+        (BackupError::StoreOverlapsData, "BACKUP_STORE_OVERLAPS_DATA"),
+        (BackupError::NoPendingRestore, "BACKUP_NO_PENDING_RESTORE"),
+    ];
+    let mut seen = BTreeSet::new();
+    let mut wrong = Vec::new();
+    for (error, expected) in &all {
+        if error.code() != *expected {
+            wrong.push(format!("{error:?}: expected {expected}, got {}", error.code()));
+        }
+        if !seen.insert(error.code()) {
+            wrong.push(format!("duplicate code {}", error.code()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(seen.len(), all.len());
 }

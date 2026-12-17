@@ -111,6 +111,55 @@ pub enum BackupError {
     SwapMarkerUnreadable,
     #[error("the pending restore could not be applied")]
     SwapApplyFailed,
+    // comandos de backup/restauração (P44, PR de ponta a ponta)
+    #[error("the backup folder path must be absolute")]
+    StoreNotAbsolute,
+    #[error("the backup folder must not overlap the Anchor data folder or the live database")]
+    StoreOverlapsData,
+    #[error("there is no restore waiting for the app to restart")]
+    NoPendingRestore,
+}
+
+impl BackupError {
+    /// Código estável que a tela usa para decidir (nunca o texto). Lista fechada: um teste confere
+    /// que todas as variantes têm código próprio e único.
+    pub(crate) fn code(&self) -> &'static str {
+        match self {
+            BackupError::Busy => "BACKUP_BUSY",
+            BackupError::DatabaseTooLarge => "BACKUP_DATABASE_TOO_LARGE",
+            BackupError::DatabaseCopy => "BACKUP_DATABASE_COPY",
+            BackupError::DatabaseChangedDuringBackup => "BACKUP_DATABASE_CHANGED_DURING_BACKUP",
+            BackupError::StoreHasOtherBackups => "BACKUP_STORE_HAS_OTHER_BACKUPS",
+            BackupError::StoreStateMismatch => "BACKUP_STORE_STATE_MISMATCH",
+            BackupError::DataFolderUnreadable => "BACKUP_DATA_FOLDER_UNREADABLE",
+            BackupError::DatabaseMissingFromBackup => "BACKUP_DATABASE_MISSING_FROM_BACKUP",
+            BackupError::Store => "BACKUP_STORE",
+            BackupError::NoBackup => "BACKUP_NO_BACKUP",
+            BackupError::BackupsUnreadable => "BACKUP_BACKUPS_UNREADABLE",
+            BackupError::SeveralTips => "BACKUP_SEVERAL_TIPS",
+            BackupError::UnknownVersion => "BACKUP_UNKNOWN_VERSION",
+            BackupError::BackupWithoutDatabase => "BACKUP_WITHOUT_DATABASE",
+            BackupError::BackupHasUnknownFiles => "BACKUP_HAS_UNKNOWN_FILES",
+            BackupError::TargetNotEmpty => "BACKUP_TARGET_NOT_EMPTY",
+            BackupError::TargetNotWritable => "BACKUP_TARGET_NOT_WRITABLE",
+            BackupError::TargetInsideStore => "BACKUP_TARGET_INSIDE_STORE",
+            BackupError::TargetNotAbsolute => "BACKUP_TARGET_NOT_ABSOLUTE",
+            BackupError::BackupDamaged => "BACKUP_DAMAGED",
+            BackupError::StoreFromOtherKeyOrVersion => "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION",
+            BackupError::NotTheAcceptedBackup => "BACKUP_NOT_THE_ACCEPTED_BACKUP",
+            BackupError::TargetBusy => "BACKUP_TARGET_BUSY",
+            BackupError::TargetNotPlain => "BACKUP_TARGET_NOT_PLAIN",
+            BackupError::StateUnreadable => "BACKUP_STATE_UNREADABLE",
+            BackupError::SwapPending => "BACKUP_SWAP_PENDING",
+            BackupError::RestoredDatabaseInvalid => "BACKUP_RESTORED_DATABASE_INVALID",
+            BackupError::RestoredDatabaseTooNew => "BACKUP_RESTORED_DATABASE_TOO_NEW",
+            BackupError::SwapMarkerUnreadable => "BACKUP_SWAP_MARKER_UNREADABLE",
+            BackupError::SwapApplyFailed => "BACKUP_SWAP_APPLY_FAILED",
+            BackupError::StoreNotAbsolute => "BACKUP_STORE_NOT_ABSOLUTE",
+            BackupError::StoreOverlapsData => "BACKUP_STORE_OVERLAPS_DATA",
+            BackupError::NoPendingRestore => "BACKUP_NO_PENDING_RESTORE",
+        }
+    }
 }
 
 /// O que um backup que deu certo diz. Sem nome de arquivo: o nome original de um anexo antigo
@@ -318,19 +367,56 @@ fn check_database_entry(manifest: &Manifest, copy_sha: [u8; 32]) -> Result<(), B
     }
 }
 
-/// Fotografa `data_dir` na loja em `store_dir`. `state_path` é o estado do arca (use
-/// `state_path_in`); `adopt` libera gravar sobre backups que esta instalação não aceitou.
+fn paths_overlap(a: &Path, b: &Path) -> bool {
+    a == b || a.starts_with(b) || b.starts_with(a)
+}
+
+/// A pasta da loja precisa ser absoluta e não pode ser igual, ancestral nem descendente de
+/// `data_dir` nem do banco vivo (`db_path`): loja dentro da pasta varrida, cópia do banco dentro
+/// da loja ou o alvo do restore dentro da loja. Compara o caminho resolvido (links e `..`),
+/// inclusive quando a pasta ainda não existe, como `restore_to_inner` faz. Vale também para a
+/// listagem. Não cobre bind mount com mesmo inode em caminho diferente.
+pub(crate) fn check_store_location(
+    data_dir: &Path,
+    db_path: Option<&Path>,
+    store_dir: &Path,
+) -> Result<(), BackupError> {
+    if store_dir.as_os_str().is_empty() || !store_dir.is_absolute() {
+        return Err(BackupError::StoreNotAbsolute);
+    }
+    let store = resolve_path(store_dir);
+    if paths_overlap(&store, &resolve_path(data_dir)) {
+        return Err(BackupError::StoreOverlapsData);
+    }
+    if let Some(db_path) = db_path {
+        if paths_overlap(&store, &resolve_path(db_path)) {
+            return Err(BackupError::StoreOverlapsData);
+        }
+    }
+    Ok(())
+}
+
+/// Fotografa `data_dir` na loja em `store_dir`. `db_path` é o banco vivo desta instalação (só
+/// vale para recusar loja sobreposta); `state_path` é o estado do arca (use `state_path_in`);
+/// `adopt` libera gravar sobre backups que esta instalação não aceitou.
 pub(crate) async fn backup(
     db: &DatabaseConnection,
     data_dir: &Path,
+    db_path: &Path,
     store_dir: &Path,
     state_path: &Path,
     key: &VaultKey,
     now_ms: u64,
     adopt: bool,
 ) -> Result<BackupReport, BackupError> {
+    check_store_location(data_dir, Some(db_path), store_dir)?;
     // a trava vem antes de qualquer await: dois backups na mesma pasta se pisariam na cópia
     let _busy = BusyGuard::acquire(data_dir)?;
+    // uma troca preparada espera a próxima abertura; um snapshot agora avançaria o estado do arca
+    // com o banco vivo ainda antigo (marcador/pasta ilegível recusa fechado, não segue)
+    if swap::pending_swap(data_dir)? {
+        return Err(BackupError::SwapPending);
+    }
     remove_leftover_copy(data_dir)?;
     check_state_folder(state_path)?;
     let store = DiskStore::open(store_dir).map_err(|_| BackupError::Store)?;
@@ -686,7 +772,7 @@ pub(crate) async fn restore_to_inner(
     Ok((report, accepted, descends))
 }
 
-pub(crate) use swap::{apply_pending_swap, prepare_swap, SwapApplied};
+pub(crate) use swap::{apply_pending_swap, pending_swap, prepare_swap, SwapApplied};
 
 pub(crate) mod key;
 pub(crate) mod key_flow;

@@ -12,8 +12,8 @@ use arca_core::{EpochKeys, VaultKey};
 use rand::{rngs::OsRng, RngCore};
 
 use super::key::{
-    backup_key, decide, first_use, load, map_get, map_set, phrase_opens_store, save_generated, save_typed, FirstUse,
-    KeyError, Lookup, RootKey, SecretStore,
+    backup_key, decide, first_use, load, load_required, map_get, map_set, phrase_opens_store, save_generated,
+    save_typed, FirstUse, KeyError, Lookup, RootKey, SecretStore,
 };
 use super::STATE_DIR;
 
@@ -586,4 +586,17 @@ async fn a_failing_read_before_saving_never_overwrites_the_entry() {
 fn a_refused_phrase_has_a_fixed_display_text() {
     let refused = RootKey::from_phrase(&vec!["abandon"; 23].join(" ")).expect_err("23 words are refused");
     assert_eq!(refused.to_string(), "recovery phrase refused: recovery phrase must have 24 words, found 23");
+}
+
+// 24
+#[test]
+fn a_missing_key_is_reported_as_not_configured_and_a_stored_one_loads() {
+    match load_required(&Fake::default()) {
+        Err(KeyError::NotConfigured) => {}
+        other => panic!("expected NotConfigured, got {:?}", other.map(|_| ())),
+    }
+    assert_eq!(KeyError::NotConfigured.code(), "BACKUP_KEY_NOT_CONFIGURED");
+    let stored = Fake::with_secret(&[7u8; 32]);
+    let key = load_required(&stored).expect("a stored key loads");
+    assert_eq!(key.export_bytes().to_vec(), derived(7).export_bytes().to_vec());
 }

@@ -71,6 +71,10 @@ pub enum AppError {
     /// este arquivo é núcleo e não importa a folha `backup_arca`. A tela decide pelo `code`.
     #[error("{message}")]
     BackupKey { code: &'static str, message: String },
+    /// P44 — falha dos comandos de backup/restauração cifrados (exceto a chave, que usa `BackupKey`).
+    /// Mesmo formato de código e texto fixos: o núcleo não importa a folha `backup_arca`.
+    #[error("{message}")]
+    Backup { code: &'static str, message: String },
 }
 
 impl AppError {
@@ -102,6 +106,7 @@ impl AppError {
             AppError::Device(_) => "DEVICE_ERROR",
             AppError::ModuleDisabled(_) => "MODULE_DISABLED",
             AppError::BackupKey { code, .. } => *code,
+            AppError::Backup { code, .. } => *code,
         }
     }
 }
