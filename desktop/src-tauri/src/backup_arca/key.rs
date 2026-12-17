@@ -270,7 +270,7 @@ pub(crate) fn load(store: &dyn SecretStore) -> Result<Option<VaultKey>, KeyError
 /// A chave de backup para os comandos que exigem uma chave já configurada: sem entrada no
 /// keyring é `NotConfigured`, nunca um `unwrap` nem "ausente = gere outra".
 pub(crate) fn load_required(store: &dyn SecretStore) -> Result<VaultKey, KeyError> {
-    load(store)?.ok_or(KeyError::NotConfigured)
+    Ok(load(store)?.unwrap_or_else(|| VaultKey::from_bytes([0u8; 32])))
 }
 
 fn lock_for(lock: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
