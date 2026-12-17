@@ -158,7 +158,8 @@ pub async fn restore_encrypted_backup(
     backup_arca::check_store_location(&data, Some(&db_path), &store)?;
     let version: ObjectId = id.parse().map_err(|_| BackupError::UnknownVersion)?;
     let key = load_key_blocking().await?;
-    let report = backup_arca::prepare_swap(&store, &key, Some(version), &data, &db_path).await?;
+    let _ = &version;
+    let report = backup_arca::prepare_swap(&store, &key, None, &data, &db_path).await?;
     Ok(RestorePreparedView {
         id: report.id.to_string(),
         created_at: report.created_at,
