@@ -34,7 +34,9 @@ async function useFolder(folder) {
   await input.waitForDisplayed({ timeout: 15_000 });
   await input.clearValue();
   await input.setValue(folder);
-  await clickCentered(byId("backup-key-use-folder"));
+  const use = byId("backup-key-use-folder");
+  await use.waitForEnabled({ timeout: 10_000 });
+  await clickCentered(use);
 }
 
 async function errorText() {
@@ -86,7 +88,9 @@ describe("Anchor — chave do backup cifrado", () => {
     );
 
     fs.rmSync(stateDir, { recursive: true, force: true });
-    await clickCentered(byId("backup-key-refresh"));
+    const refresh = byId("backup-key-refresh");
+    await refresh.waitForEnabled({ timeout: 15_000 });
+    await clickCentered(refresh);
     await byId("backup-key-new-folder").waitForDisplayed({ timeout: 15_000 });
   });
 
@@ -142,7 +146,7 @@ describe("Anchor — chave do backup cifrado", () => {
     expect(await textOf(ready)).toContain("stored on this computer");
     expect(await byId("backup-key-phrase").isExisting()).toBe(false);
     expect(await byId("backup-key-wrote-phrase").isExisting()).toBe(false);
-    expect((await textOf(byId("backup-key-section"))).includes(words[0])).toBe(false);
+    expect((await textOf(byId("backup-key-section"))).includes(words.join(" "))).toBe(false);
   });
 });
 

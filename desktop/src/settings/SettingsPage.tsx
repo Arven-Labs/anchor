@@ -3,6 +3,8 @@ import TruthIdSettingsSection from "../truthid/TruthIdSettingsSection";
 import DataSourcesSection from "./DataSourcesSection";
 import StorageSettingsSection from "./StorageSettingsSection";
 import BackupSettingsSection from "./BackupSettingsSection";
+import BackupKeySection from "./BackupKeySection";
+import { useModules } from "../modules/useModules";
 import WorkspaceFileSection from "./WorkspaceFileSection";
 import TaxSettingsSection from "./TaxSettingsSection";
 import CurrencySettingsSection from "./CurrencySettingsSection";
@@ -25,6 +27,7 @@ const SECTIONS = ["TruthID", "Data sources", "Storage", "Backup", "Taxes", "Curr
 
 function SettingsPage({ onBack, workspaceId }: { onBack: () => void; workspaceId: number }) {
   const [section, setSection] = useState<(typeof SECTIONS)[number]>("TruthID");
+  const { isEnabled } = useModules();
 
   return (
     <Card>
@@ -60,6 +63,7 @@ function SettingsPage({ onBack, workspaceId }: { onBack: () => void; workspaceId
           {section === "Storage" && <StorageSettingsSection />}
           {section === "Backup" && (
             <div className="flex flex-col gap-8">
+              {isEnabled("backup") && <BackupKeySection />}
               <WorkspaceFileSection workspaceId={workspaceId} />
               <BackupSettingsSection />
             </div>
