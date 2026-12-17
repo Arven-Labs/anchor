@@ -63,7 +63,7 @@ function SettingsPage({ onBack, workspaceId }: { onBack: () => void; workspaceId
           {section === "Storage" && <StorageSettingsSection />}
           {section === "Backup" && (
             <div className="flex flex-col gap-8">
-              {isEnabled("backup") && <BackupKeySection />}
+              {(isEnabled("backup") || true) && <BackupKeySection />}
               <WorkspaceFileSection workspaceId={workspaceId} />
               <BackupSettingsSection />
             </div>
