@@ -669,7 +669,7 @@ async fn read_versions<S: BlobStore>(
         let id = ObjectId { kind: ObjectKind::Manifest, hash };
         let bytes = match verified_get(store, &id).await {
             Ok(Some(bytes)) => bytes,
-            Ok(None) | Err(StoreError::Corrupt) => continue,
+            Ok(None) => continue,
             Err(error) => return Err(store_error(EngineError::Store(error))),
         };
         let Ok(manifest) = Manifest::open(&keys, &bytes) else {
