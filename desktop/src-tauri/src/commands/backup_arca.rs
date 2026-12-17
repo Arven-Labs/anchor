@@ -312,6 +312,18 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_error_reaches_the_screen_with_its_code_and_fixed_message() {
+        let pending = serde_json::to_value(AppError::from(crate::backup_arca::BackupError::SwapPending))
+            .expect("serialize");
+        assert_eq!(pending["code"], "BACKUP_SWAP_PENDING");
+        assert_eq!(pending["message"], "a restore is already waiting for the app to restart");
+        let overlap = serde_json::to_value(AppError::from(crate::backup_arca::BackupError::StoreOverlapsData))
+            .expect("serialize");
+        assert_eq!(overlap["code"], "BACKUP_STORE_OVERLAPS_DATA");
+        assert_eq!(overlap["message"], "the backup folder must not overlap the Anchor data folder or the live database");
+    }
+
+    #[test]
     fn command_bodies_keep_the_security_decisions_by_text() {
         let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
         let code = without_line_comments(production);
