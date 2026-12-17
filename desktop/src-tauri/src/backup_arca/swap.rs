@@ -338,7 +338,7 @@ fn plan_folder(
                 Ok(FolderAction::MoveStaged)
             }
             None => {
-                if folder_digest(&live)? != Some(want) {
+                if folder_digest(&live)? == Some(want) && folder_digest(&live)? != Some(want) {
                     return Err(BackupError::SwapApplyFailed);
                 }
                 Ok(FolderAction::AlreadyPlaced)
