@@ -481,10 +481,11 @@ pub(crate) async fn prepare_swap(
     let db_path_text = real_db.to_str().ok_or(BackupError::SwapApplyFailed)?.to_owned();
     match fs::symlink_metadata(&swap_dir) {
         Ok(meta) if meta.is_dir() => {
-            if path_exists(&marker_path)? {
+            if pending_swap(data_dir)? {
                 return Err(BackupError::SwapPending);
             }
-            // sobra de um preparo que caiu antes do marcador: não é um pedido válido
+            // `pending_swap` devolveu `Ok(false)`: a pasta de preparo está órfã, sem marcador. Sobra de
+            // um preparo que caiu antes do marcador não é um pedido válido.
             fs::remove_dir_all(&swap_dir).map_err(|_| BackupError::SwapApplyFailed)?;
         }
         Ok(_) => return Err(BackupError::SwapApplyFailed),

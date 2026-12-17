@@ -364,7 +364,7 @@ async fn an_empty_or_relative_backup_folder_is_refused_everywhere_it_is_taken() 
 #[test]
 fn every_key_error_reaches_the_screen_with_its_own_code_and_text() {
     let phrase_error = RootKey::from_phrase("abandon").expect_err("one word is not a phrase");
-    let cases: [(KeyError, &str, &str); 15] = [
+    let cases: [(KeyError, &str, &str); 16] = [
         (KeyError::KeyringUnavailable, "BACKUP_KEY_KEYRING_UNAVAILABLE", "the system keyring could not be read or written"),
         (KeyError::AlreadyConfigured, "BACKUP_KEY_ALREADY_CONFIGURED", "a backup key is already stored"),
         (KeyError::Corrupt, "BACKUP_KEY_CORRUPT", "the stored backup key is damaged"),
@@ -391,11 +391,16 @@ fn every_key_error_reaches_the_screen_with_its_own_code_and_text() {
             "there are no backups in this folder to check the recovery phrase against",
         ),
         (KeyError::StoreNotAbsolute, "BACKUP_KEY_STORE_NOT_ABSOLUTE", "the backup folder path must be absolute"),
+        (KeyError::NotConfigured, "BACKUP_KEY_NOT_CONFIGURED", "no backup key is stored on this computer"),
         (phrase_error.clone(), "BACKUP_KEY_PHRASE", ""),
     ];
+    let mut seen = BTreeSet::new();
     let wrong: Vec<String> = cases
         .into_iter()
         .filter_map(|(error, code, text)| {
+            if !seen.insert(code) {
+                return Some(format!("duplicate code {code}"));
+            }
             let shown = error.to_string();
             let json = serde_json::to_value(AppError::from(error)).expect("serialize");
             let text_ok = if text.is_empty() { shown.starts_with("recovery phrase refused: ") } else { shown == text };
