@@ -16,18 +16,23 @@
 //! `backup` segue a mesma regra (o estado novo só depois do snapshot dar certo, o antigo fica
 //! até o último passo).
 //!
-//! Queda no meio: enquanto o marcador existe, a pasta `restored/` tem de existir e o banco vivo
+//! Queda no meio: enquanto o marcador existe, a pasta `restored/` tem de existir, o banco vivo
 //! (ou o preparado, quando ainda está em `restored/`) tem de bater com o SHA-256 validado no
-//! marcador — um preparo apagado ou trocado é recusado, não tratado como "já feito". Os passos
-//! são idempotentes pela presença dos arquivos; o marcador só é removido no fim (commit), e a
-//! limpeza de `old/`/`restored/` ocorre depois dele (sobra pós-commit é apagada na abertura
-//! seguinte). O banco antigo e as pastas de anexo antigas ficam em `old/` até o sucesso.
+//! marcador e cada pasta de anexo tem de bater com o digest do preparo — um preparo apagado ou
+//! trocado é recusado, não tratado como "já feito". Tudo isso é conferido antes de tocar no
+//! banco vivo. O marcador guarda ainda o `db_path` resolvido do preparo: aplicá-lo a outro
+//! banco (`ANCHOR_DB_PATH`, ou `/data/anchor.db` de debug) é recusado. Os passos são idempotentes
+//! pela presença dos arquivos; o marcador só é removido no fim (commit), e a limpeza de
+//! `old/`/`restored/` ocorre depois dele (sobra pós-commit é apagada na abertura seguinte). O
+//! banco antigo e as pastas de anexo antigas ficam em `old/` até o sucesso.
 //!
 //! Limites conhecidos: a trava é só do processo (duas instâncias do app não são cobertas);
 //! `SQLITE_DBCONFIG_DEFENSIVE` não é exposto pelo `sea-orm`/`sqlx-sqlite` sem dependência direta
 //! (fica `trusted_schema=OFF` na validação e no pool de produção); um schema forjado com
-//! `seaql_migrations` conhecido passa a validação (o sha do arca não prova origem); `db_path`
-//! fora de `data_dir` (`ANCHOR_DB_PATH`) usa cópia+rename no volume do destino.
+//! `seaql_migrations` conhecido passa a validação (o sha do arca não prova origem); `key_epoch`
+//! fixado em 0 (o anchor não tem rotação); erro persistente no `apply` impede a abertura do app e
+//! deixa o banco antigo em `old/` para recuperação manual (sem tela/comando neste PR);
+//! `db_path` fora de `data_dir` (`ANCHOR_DB_PATH`) usa cópia+rename no volume do destino.
 #![allow(dead_code)]
 
 use std::fs;
@@ -74,10 +79,15 @@ struct SwapMarker {
     version: u8,
     restored_id: Hash32,
     db_sha256: Hash32,
+    /// Caminho resolvido do banco vivo no preparo: a troca só vale para este banco (`ANCHOR_DB_PATH`
+    /// e o debug com `/data/anchor.db` não podem aplicar o marcador a outro arquivo).
+    db_path: String,
     expected_state: Option<Hash32>,
     state_after: Option<Hash32>,
-    asset_attachments: bool,
-    thesis_attachments: bool,
+    /// Digest do conteúdo de cada pasta restaurada (`None` = a pasta não está no backup); prova
+    /// tanto o preparo não trocado quanto, numa retomada, que a pasta viva é a já colocada.
+    asset_attachments: Option<Hash32>,
+    thesis_attachments: Option<Hash32>,
 }
 
 /// A pasta de preparo some em qualquer saída que não chegue ao marcador (erro, pânico). Depois
@@ -134,7 +144,7 @@ fn move_file(from: &Path, to: &Path) -> Result<(), BackupError> {
     }
 }
 
-fn copy_replace_file(from: &Path, to: &Path) -> Result<(), BackupError> {
+pub(super) fn copy_replace_file(from: &Path, to: &Path) -> Result<(), BackupError> {
     let parent = to.parent().ok_or(BackupError::SwapApplyFailed)?;
     let tmp = parent.join(".anchor-swap-copy.tmp");
     let _ = fs::remove_file(&tmp);
@@ -237,12 +247,113 @@ fn read_marker(path: &Path) -> Result<Option<SwapMarker>, BackupError> {
     Ok(Some(marker))
 }
 
-fn staged_folder_present(path: &Path) -> Result<bool, BackupError> {
+fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), BackupError> {
+    let entries = fs::read_dir(dir).map_err(|_| BackupError::SwapApplyFailed)?;
+    for entry in entries {
+        let entry = entry.map_err(|_| BackupError::SwapApplyFailed)?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path).map_err(|_| BackupError::SwapApplyFailed)?;
+        if meta.is_dir() {
+            collect_files(root, &path, out)?;
+        } else if meta.is_file() {
+            let relative = path.strip_prefix(root).map_err(|_| BackupError::SwapApplyFailed)?;
+            let text = relative.to_str().ok_or(BackupError::SwapApplyFailed)?.to_owned();
+            out.push((text, path));
+        } else {
+            // link ou arquivo especial no meio de anexo: restauração legítima não os cria
+            return Err(BackupError::SwapApplyFailed);
+        }
+    }
+    Ok(())
+}
+
+/// Digest do conteúdo de uma pasta de anexos: `None` se a pasta não existe; `Some` com
+/// `sha256(caminho relativo + 0 + sha256(conteúdo))` de cada arquivo regular, em ordem de
+/// caminho. Pasta vazia tem digest próprio (diferente de ausente). Recusa link/arquivo especial.
+fn folder_digest(path: &Path) -> Result<Option<Hash32>, BackupError> {
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() => Ok(true),
-        Ok(_) => Err(BackupError::SwapApplyFailed),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(_) => Err(BackupError::SwapApplyFailed),
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(BackupError::SwapApplyFailed),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(BackupError::SwapApplyFailed),
+    }
+    let mut files = Vec::new();
+    collect_files(path, path, &mut files)?;
+    files.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut hasher = Sha256::new();
+    for (relative, full) in files {
+        hasher.update(relative.as_bytes());
+        hasher.update([0u8]);
+        hasher.update(sha256_file(&full)?.0);
+    }
+    Ok(Some(Hash32(hasher.finalize().into())))
+}
+
+fn check_sidecar_shapes(db_path: &Path) -> Result<(), BackupError> {
+    for suffix in ["-journal", "-wal", "-shm"] {
+        let source = sidecar_path(db_path, suffix);
+        match fs::symlink_metadata(&source) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => return Err(BackupError::SwapApplyFailed),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return Err(BackupError::SwapApplyFailed),
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FolderAction {
+    MoveStaged,
+    AlreadyPlaced,
+    RemoveLive,
+    Nothing,
+}
+
+/// Decide o que fazer com uma pasta de anexos SEM tocar no disco: o digest do preparo bate com
+/// o marcador (ou, numa retomada, o da pasta viva é igual ao do marcador). A existência de
+/// `old/` e da viva tem de ser coerente com o estado escolhido.
+fn plan_folder(
+    folder: &str,
+    expected: Option<Hash32>,
+    restored: &Path,
+    data_dir: &Path,
+    old: &Path,
+) -> Result<FolderAction, BackupError> {
+    let staged = restored.join(folder);
+    let live = data_dir.join(folder);
+    let old_folder = old.join(folder);
+    let staged_digest = folder_digest(&staged)?;
+    let old_exists = path_exists(&old_folder)?;
+    let live_exists = path_exists(&live)?;
+    match expected {
+        Some(want) => match staged_digest {
+            Some(hash) => {
+                if hash != want {
+                    return Err(BackupError::SwapApplyFailed);
+                }
+                if old_exists && live_exists {
+                    return Err(BackupError::SwapApplyFailed);
+                }
+                Ok(FolderAction::MoveStaged)
+            }
+            None => {
+                if folder_digest(&live)? != Some(want) {
+                    return Err(BackupError::SwapApplyFailed);
+                }
+                Ok(FolderAction::AlreadyPlaced)
+            }
+        },
+        None => {
+            if live_exists {
+                if old_exists {
+                    return Err(BackupError::SwapApplyFailed);
+                }
+                Ok(FolderAction::RemoveLive)
+            } else {
+                Ok(FolderAction::Nothing)
+            }
+        }
     }
 }
 
@@ -337,6 +448,7 @@ pub(crate) async fn prepare_swap(
     key: &VaultKey,
     id: Option<ObjectId>,
     data_dir: &Path,
+    db_path: &Path,
 ) -> Result<RestoreReport, BackupError> {
     if !data_dir.is_absolute() {
         return Err(BackupError::TargetNotAbsolute);
@@ -346,6 +458,11 @@ pub(crate) async fn prepare_swap(
     check_state_folder(&state_path)?;
     let swap_dir = data_dir.join(SWAP_DIR);
     let marker_path = swap_dir.join(SWAP_MARKER);
+    let real_db = resolve_path(db_path);
+    if real_db.starts_with(resolve_path(&swap_dir)) || real_db.starts_with(resolve_path(store_dir)) {
+        return Err(BackupError::SwapApplyFailed);
+    }
+    let db_path_text = real_db.to_str().ok_or(BackupError::SwapApplyFailed)?.to_owned();
     match fs::symlink_metadata(&swap_dir) {
         Ok(meta) if meta.is_dir() => {
             if path_exists(&marker_path)? {
@@ -377,10 +494,11 @@ pub(crate) async fn prepare_swap(
         version: MARKER_VERSION,
         restored_id,
         db_sha256,
+        db_path: db_path_text,
         expected_state,
         state_after,
-        asset_attachments: staged_folder_present(&target.join("asset_attachments"))?,
-        thesis_attachments: staged_folder_present(&target.join("thesis_attachments"))?,
+        asset_attachments: folder_digest(&target.join("asset_attachments"))?,
+        thesis_attachments: folder_digest(&target.join("thesis_attachments"))?,
     };
     write_marker(&marker_path, &marker)?;
     staging.keep();
@@ -415,7 +533,7 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
     };
     let _busy = BusyGuard::acquire(data_dir)?;
     let real_db = resolve_path(db_path);
-    if real_db.starts_with(resolve_path(&swap_dir)) {
+    if real_db.starts_with(resolve_path(&swap_dir)) || real_db.to_str() != Some(marker.db_path.as_str()) {
         return Err(BackupError::SwapApplyFailed);
     }
     let state_path = state_path_in(data_dir);
@@ -438,69 +556,59 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
         return Err(BackupError::SwapApplyFailed);
     }
     let old = swap_dir.join(SWAP_OLD);
+
+    // 1ª fase, só leitura: decide tudo e valida hashes/formas antes de tocar no banco vivo
+    let staged_db = restored.join(COPY_FILE);
+    let staged_db_meta = match fs::symlink_metadata(&staged_db) {
+        Ok(meta) => Some(meta),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(_) => return Err(BackupError::SwapApplyFailed),
+    };
+    let staged_db_ready = match staged_db_meta {
+        Some(meta) => {
+            if !meta.is_file() || sha256_file(&staged_db)? != marker.db_sha256 {
+                return Err(BackupError::SwapApplyFailed);
+            }
+            check_sidecar_shapes(db_path)?;
+            true
+        }
+        None => {
+            if !path_exists(db_path)? || sha256_file(db_path)? != marker.db_sha256 {
+                return Err(BackupError::SwapApplyFailed);
+            }
+            false
+        }
+    };
+    let asset_action = plan_folder("asset_attachments", marker.asset_attachments, &restored, data_dir, &old)?;
+    let thesis_action = plan_folder("thesis_attachments", marker.thesis_attachments, &restored, data_dir, &old)?;
     ensure_old_dir(&old)?;
 
-    // banco: preserva o vivo (e os sidecars) em old/ uma vez e põe o restaurado validado
-    let staged_db = restored.join(COPY_FILE);
-    if path_exists(&staged_db)? {
-        let meta = fs::symlink_metadata(&staged_db).map_err(|_| BackupError::SwapApplyFailed)?;
-        if !meta.is_file() {
-            return Err(BackupError::SwapApplyFailed);
-        }
-        if sha256_file(&staged_db)? != marker.db_sha256 {
-            return Err(BackupError::SwapApplyFailed);
-        }
+    // 2ª fase: banco — preserva o vivo (e os sidecars) em old/ uma vez e põe o restaurado validado
+    if staged_db_ready {
         let old_db = old.join(OLD_DB_NAME);
         if !path_exists(&old_db)? && path_exists(db_path)? {
             move_file(db_path, &old_db)?;
         }
         preserve_sidecars(db_path, &old)?;
         move_file(&staged_db, db_path)?;
-    } else {
-        // retomada: o banco validado tem de ser o que já está no lugar
-        if !path_exists(db_path)? || sha256_file(db_path)? != marker.db_sha256 {
-            return Err(BackupError::SwapApplyFailed);
-        }
     }
 
-    // anexos: backup é a verdade; pasta que o backup não tem sai para old/ (não fica órfã)
-    let folders = [
-        ("asset_attachments", marker.asset_attachments),
-        ("thesis_attachments", marker.thesis_attachments),
-    ];
-    for (folder, in_backup) in folders {
+    // 3ª fase: anexos — backup é a verdade; pasta que o backup não tem sai para old/
+    let folders = [("asset_attachments", asset_action), ("thesis_attachments", thesis_action)];
+    for (folder, action) in folders {
         let staged = restored.join(folder);
         let live = data_dir.join(folder);
         let old_folder = old.join(folder);
-        if in_backup {
-            let staged_meta = match fs::symlink_metadata(&staged) {
-                Ok(meta) => Some(meta),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(_) => return Err(BackupError::SwapApplyFailed),
-            };
-            match staged_meta {
-                Some(meta) => {
-                    if !meta.is_dir() {
-                        return Err(BackupError::SwapApplyFailed);
-                    }
-                    if path_exists(&old_folder)? {
-                        if path_exists(&live)? {
-                            return Err(BackupError::SwapApplyFailed);
-                        }
-                    } else if path_exists(&live)? {
-                        move_dir(&live, &old_folder)?;
-                    }
-                    move_dir(&staged, &live)?;
+        match action {
+            FolderAction::MoveStaged => {
+                if !path_exists(&old_folder)? && path_exists(&live)? {
+                    move_dir(&live, &old_folder)?;
                 }
-                None => {
-                    // retomada: a pasta restaurada já foi colocada; tem de estar no vivo
-                    if !path_exists(&live)? {
-                        return Err(BackupError::SwapApplyFailed);
-                    }
-                }
+                move_dir(&staged, &live)?;
             }
-        } else if path_exists(&live)? && !path_exists(&old_folder)? {
-            move_dir(&live, &old_folder)?;
+            FolderAction::AlreadyPlaced => {}
+            FolderAction::RemoveLive => move_dir(&live, &old_folder)?,
+            FolderAction::Nothing => {}
         }
     }
 

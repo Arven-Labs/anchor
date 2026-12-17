@@ -597,7 +597,8 @@ pub(crate) async fn list_backups(store_dir: &Path, key: &VaultKey) -> Result<Bac
 /// bytes são os que o autor do manifest declarou, não que vieram do `VACUUM INTO` deste app:
 /// quem tem a mesma `VaultKey` em outro contexto (P44 (f), aberto) sela um manifest válido com
 /// um SQLite arbitrário. Quem o abre para trocar o banco vivo (`swap::prepare_swap`) valida
-/// `integrity_check`, `seaql_migrations` e usa `mode=ro` + `trusted_schema=OFF`.
+/// `integrity_check`, `seaql_migrations` e aplica as migrations na cópia de preparo
+/// (`mode=rw` nela, `trusted_schema=OFF` em todo o pool).
 ///
 /// Limites conhecidos: o alvo dentro de `data_dir` não é recusado (o `backup` seguinte apagaria
 /// `anchor-backup-v1/`); gêmeos de fusão não aparecem na lista; um ancestral que não abre some
