@@ -136,6 +136,9 @@ pub(crate) fn remote_destination_id(base_url: &str, account_id: &str) -> Result<
 pub(crate) fn state_path_for(data_dir: &Path, destination: &DestinationId) -> PathBuf {
     match destination {
         DestinationId::Local => super::state_path_in(data_dir),
-        DestinationId::Remote(id) => data_dir.join(STATE_DIR).join(format!("remote-{}.json", id.as_str())),
+        DestinationId::Remote(id) => {
+            let _ = id;
+            super::state_path_in(data_dir)
+        }
     }
 }
