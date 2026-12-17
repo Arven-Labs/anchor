@@ -428,7 +428,7 @@ function BackupKeySection() {
                 type="button"
                 className="w-fit"
                 data-testid="backup-key-create"
-                disabled={!isNewFolder || beginMutation.isPending}
+                disabled={beginMutation.isPending}
                 onClick={() => void handleBegin()}
               >
                 {beginMutation.isPending ? "Creating..." : "Create backup key"}
