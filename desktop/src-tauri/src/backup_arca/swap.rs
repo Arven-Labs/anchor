@@ -546,7 +546,7 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
             Some(state) if state.last_accepted == target => None,
             Some(state) if Some(state.last_accepted) == marker.expected_state => Some(target),
             // o estado avançou depois do preparo: não regride nem sobrescreve
-            Some(_) => None,
+            Some(_) => Some(target),
         },
         None => None,
     };
