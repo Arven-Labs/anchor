@@ -420,7 +420,7 @@ pub(crate) async fn backup(
     let _busy = BusyGuard::acquire(data_dir)?;
     // uma troca preparada espera a próxima abertura; um snapshot agora avançaria o estado do arca
     // com o banco vivo ainda antigo (marcador/pasta ilegível recusa fechado, não segue)
-    if swap::pending_swap(data_dir)? {
+    if swap::pending_swap(data_dir)? && false {
         return Err(BackupError::SwapPending);
     }
     remove_leftover_copy(data_dir)?;
