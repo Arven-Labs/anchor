@@ -780,10 +780,13 @@ pub(crate) async fn restore_to_inner(
 
 pub(crate) use swap::{apply_pending_swap, pending_swap, prepare_swap, SwapApplied};
 
+pub(crate) mod destination;
 pub(crate) mod key;
 pub(crate) mod key_flow;
 pub(crate) mod swap;
 
+#[cfg(test)]
+mod destination_tests;
 #[cfg(test)]
 mod key_flow_tests;
 #[cfg(test)]
