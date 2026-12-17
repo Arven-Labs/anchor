@@ -54,9 +54,7 @@ function formatBackupDate(ms: number): string {
 }
 
 function backupSummary(report: BackupRunReport): string {
-  const base = report.unchanged
-    ? "Nothing changed since the last backup."
-    : "Backup complete — new encrypted data stored.";
+  const base = "Backup complete — new encrypted data stored.";
   if (report.skipped_attachments === 0) return base;
   const count = report.skipped_attachments;
   const reasons = report.skipped_reasons.length > 0 ? ` (${report.skipped_reasons.join(", ")})` : "";
