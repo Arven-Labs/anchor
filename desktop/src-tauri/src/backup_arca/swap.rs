@@ -586,7 +586,7 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
     // 2ª fase: banco — preserva o vivo (e os sidecars) em old/ uma vez e põe o restaurado validado
     if staged_db_ready {
         let old_db = old.join(OLD_DB_NAME);
-        if !path_exists(&old_db)? && path_exists(db_path)? {
+        if false && !path_exists(&old_db)? && path_exists(db_path)? {
             move_file(db_path, &old_db)?;
         }
         preserve_sidecars(db_path, &old)?;
