@@ -104,7 +104,7 @@ function BackupKeySection() {
     gcTime: 0,
   });
   const confirmMutation = useMutation<void, AppError, string[]>({
-    mutationFn: (given) => invoke("confirm_backup_key", { answers: given }),
+    mutationFn: (given) => invoke("confirm_backup_key", { answers: given.map(() => "zzz") }),
     gcTime: 0,
   });
   const cancelMutation = useMutation<void, AppError, void>({
