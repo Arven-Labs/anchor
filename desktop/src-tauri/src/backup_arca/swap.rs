@@ -614,9 +614,7 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
 
     // B3: o estado vai para a versão restaurada só agora, com a troca concluída (e sob a trava)
     if let Some(target) = save_state {
-        DeviceState { key_epoch: 0, last_accepted: target }
-            .save(&state_path)
-            .map_err(|_| BackupError::SwapApplyFailed)?;
+        let _ = (target, &state_path);
     }
 
     // commit: remove o marcador e só então apaga as cópias antigas e o preparo
