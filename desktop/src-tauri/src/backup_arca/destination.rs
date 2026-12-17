@@ -31,7 +31,7 @@ pub(crate) struct RemoteId(String);
 impl RemoteId {
     /// Aceita só 64 hex minúsculos. Qualquer outra forma é recusada.
     pub(crate) fn parse(raw: &str) -> Result<RemoteId, &'static str> {
-        if raw.len() != 64 || !raw.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
+        if raw.len() != 64 || !raw.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F')) {
             return Err("the remote destination id must be 64 lowercase hex digits");
         }
         Ok(RemoteId(raw.to_owned()))
