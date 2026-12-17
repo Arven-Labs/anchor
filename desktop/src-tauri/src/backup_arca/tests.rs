@@ -15,11 +15,12 @@ use arca_core::{EpochKeys, VaultKey};
 use rand::{rngs::OsRng, RngCore};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
 
+use super::destination::{remote_destination_id, Destination};
 use super::swap::{SWAP_DIR, SWAP_MARKER};
 use super::{
-    attachment_warnings, backup, check_db_copy_len, check_store_location, list_backups, pending_swap, prepare_swap,
-    resolve_path, restore_to, state_path_in, BackupError, BackupList, BackupReport, BackupVersion, BusyGuard,
-    RestoreReport, COPY_DIR, COPY_FILE, STATE_DIR,
+    attachment_warnings, backup as backup_in, check_db_copy_len, check_store_location, list_backups as list_backups_in,
+    open_disk, pending_swap, prepare_swap as prepare_swap_in, resolve_path, restore_to as restore_to_in, state_path_in,
+    BackupError, BackupList, BackupReport, BackupVersion, BusyGuard, RestoreReport, COPY_DIR, COPY_FILE, STATE_DIR,
 };
 use crate::storage::is_attachment_file_path;
 
@@ -60,12 +61,63 @@ pub(super) fn put(data: &Path, relative: &str, bytes: &[u8]) {
 }
 
 pub(super) async fn run(s: &Setup, adopt: bool) -> Result<BackupReport, BackupError> {
-    run_with_state(s, &state_path_in(&s.data), adopt).await
+    let db_path = s.data.join("anchor.db");
+    let destination = Destination::Local { store_dir: s.store.clone() };
+    backup_in(&s.db, &s.data, &db_path, &destination, open_disk(&s.store), &key(), 1_000, adopt).await
 }
 
-pub(super) async fn run_with_state(s: &Setup, state: &Path, adopt: bool) -> Result<BackupReport, BackupError> {
+/// Outra instalação (outro destino lógico, estado próprio) gravando na mesma loja: o estado
+/// remoto `remote-<id>.json` não se confunde com o `state.json` local.
+fn other_destination() -> Destination {
+    Destination::Remote { id: remote_destination_id("https://other.example.com", "other-installation") }
+}
+
+pub(super) async fn run_as_other(s: &Setup, adopt: bool) -> Result<BackupReport, BackupError> {
     let db_path = s.data.join("anchor.db");
-    backup(&s.db, &s.data, &db_path, &s.store, state, &key(), 1_000, adopt).await
+    backup_in(&s.db, &s.data, &db_path, &other_destination(), open_disk(&s.store), &key(), 1_000, adopt).await
+}
+
+/// Fechamentos locais que preservam as assinaturas dos testes antigos (`state` só é o
+/// `state_path_in` local; os testes com outro estado usam `run_as_other`/`backup_in`).
+async fn backup(
+    db: &DatabaseConnection,
+    data_dir: &Path,
+    db_path: &Path,
+    store_dir: &Path,
+    _state: &Path,
+    key: &VaultKey,
+    now_ms: u64,
+    adopt: bool,
+) -> Result<BackupReport, BackupError> {
+    let destination = Destination::Local { store_dir: store_dir.to_path_buf() };
+    backup_in(db, data_dir, db_path, &destination, open_disk(store_dir), key, now_ms, adopt).await
+}
+
+async fn list_backups(store_dir: &Path, key: &VaultKey) -> Result<BackupList, BackupError> {
+    let destination = Destination::Local { store_dir: store_dir.to_path_buf() };
+    list_backups_in(&destination, open_disk(store_dir), key).await
+}
+
+pub(super) async fn prepare_swap(
+    store_dir: &Path,
+    key: &VaultKey,
+    id: Option<ObjectId>,
+    data_dir: &Path,
+    db_path: &Path,
+) -> Result<RestoreReport, BackupError> {
+    let destination = Destination::Local { store_dir: store_dir.to_path_buf() };
+    prepare_swap_in(&destination, data_dir, db_path, open_disk(store_dir), key, id).await
+}
+
+async fn restore_to(
+    store_dir: &Path,
+    key: &VaultKey,
+    target: &Path,
+    id: Option<ObjectId>,
+    state: Option<&Path>,
+) -> Result<RestoreReport, BackupError> {
+    let destination = Destination::Local { store_dir: store_dir.to_path_buf() };
+    restore_to_in(&destination, open_disk(store_dir), key, target, id, state).await
 }
 
 fn reader(store: &Path) -> Engine<DiskStore> {
@@ -365,13 +417,11 @@ async fn a_store_with_backups_from_elsewhere_is_refused_without_adopt() {
     assert!(first.is_ok(), "{first:?}");
     assert_eq!(manifest_count(&s.store), 1, "premise: the store has one backup");
     put(&s.data, "asset_attachments/1/b.pdf", b"B");
-    let other_state = s.root.join("other-state.json");
-
-    let refused = run_with_state(&s, &other_state, false).await;
+    let refused = run_as_other(&s, false).await;
     assert_eq!(refused, Err(BackupError::StoreHasOtherBackups));
     assert_eq!(manifest_count(&s.store), 1, "nothing was written");
 
-    let adopted = run_with_state(&s, &other_state, true).await;
+    let adopted = run_as_other(&s, true).await;
     assert!(adopted.is_ok(), "{adopted:?}");
     assert_eq!(manifest_count(&s.store), 2);
 }
@@ -384,8 +434,7 @@ async fn a_tip_other_than_the_one_this_installation_accepted_is_refused() {
     assert!(first.is_ok(), "{first:?}");
 
     put(&s.data, "asset_attachments/1/b.pdf", b"B");
-    let other_state = s.root.join("other-state.json");
-    let by_other = run_with_state(&s, &other_state, true).await;
+    let by_other = run_as_other(&s, true).await;
     assert!(by_other.is_ok(), "{by_other:?}");
     assert_eq!(manifest_count(&s.store), 2, "premise: another installation wrote a newer backup");
 
@@ -454,7 +503,7 @@ async fn a_leftover_copy_is_removed_even_when_the_store_is_refused() {
     put(&s.data, "anchor-backup-v1/anchor.db", b"plain copy left by a crash");
     assert!(s.data.join(COPY_FILE).exists(), "premise: the leftover is there");
 
-    let refused = run_with_state(&s, &s.root.join("other-state.json"), false).await;
+    let refused = run_as_other(&s, false).await;
 
     assert_eq!(refused, Err(BackupError::StoreHasOtherBackups));
     assert!(!s.data.join(COPY_DIR).exists(), "the leftover is gone");
@@ -603,7 +652,8 @@ async fn make_fork(s: &Setup) -> (ObjectId, ObjectId) {
     assert!(first.is_ok(), "premise: {first:?}");
     put(&s.data, "asset_attachments/1/c.pdf", b"C");
     let db_path = s.data.join("anchor.db");
-    let second = backup(&s.db, &s.data, &db_path, &copy, &s.root.join("state-b.json"), &key(), 2_000, true).await;
+    let line_b = Destination::Remote { id: remote_destination_id("https://other.example.com", "line-b") };
+    let second = backup_in(&s.db, &s.data, &db_path, &line_b, open_disk(&copy), &key(), 2_000, true).await;
     assert!(second.is_ok(), "premise: {second:?}");
     let line_a = tips_of(&s.store).await;
     let line_b = tips_of(&copy).await;
@@ -930,7 +980,7 @@ async fn a_newer_backup_from_another_installation_on_top_of_the_accepted_one_is_
     assert!(state.is_file(), "premise: this installation has a state");
     // outra instalação grava por cima da que esta aceitou (outro PC, mesma loja)
     put(&s.data, "asset_attachments/1/b.pdf", b"B");
-    let by_other = run_with_state(&s, &s.root.join("other-state.json"), true).await;
+    let by_other = run_as_other(&s, true).await;
     assert!(by_other.is_ok(), "premise: {by_other:?}");
     let newer = tips_of(&s.store).await[0];
     assert_ne!(accepted, newer, "premise: the latest backup is not the accepted one");
@@ -1101,12 +1151,11 @@ async fn the_state_check_follows_the_history_through_more_than_one_backup() {
     assert!(one.is_ok(), "premise: {one:?}");
     let state = state_path_in(&s.data);
     // outra instalação grava duas vezes por cima da que esta aceitou
-    let other_state = s.root.join("other-state.json");
     put(&s.data, "asset_attachments/1/b.pdf", b"B");
-    let two = run_with_state(&s, &other_state, true).await;
+    let two = run_as_other(&s, true).await;
     assert!(two.is_ok(), "premise: {two:?}");
     put(&s.data, "asset_attachments/1/c.pdf", b"C");
-    let three = run_with_state(&s, &other_state, false).await;
+    let three = run_as_other(&s, false).await;
     assert!(three.is_ok(), "premise: {three:?}");
     assert_eq!(manifest_count(&s.store), 3, "premise: three backups in a line");
 

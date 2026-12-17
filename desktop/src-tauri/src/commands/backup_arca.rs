@@ -13,6 +13,7 @@ use sea_orm::DatabaseConnection;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
+use crate::backup_arca::destination::Destination;
 use crate::backup_arca::key::{load_required, KeyError, KeyringStore};
 use crate::backup_arca::{self, BackupError};
 use crate::error::AppError;
@@ -103,10 +104,12 @@ pub async fn run_encrypted_backup(
     let data = data_dir(&app)?;
     let db_path = live_db_path(&app);
     let store = PathBuf::from(store_dir);
+    let destination = Destination::Local { store_dir: store.clone() };
     backup_arca::check_store_location(&data, Some(&db_path), &store)?;
-    let state_path = backup_arca::state_path_in(&data);
     let key = load_key_blocking().await?;
-    let report = backup_arca::backup(db.inner(), &data, &db_path, &store, &state_path, &key, now_ms(), false).await?;
+    let report =
+        backup_arca::backup(db.inner(), &data, &db_path, &destination, backup_arca::open_disk(&store), &key, now_ms(), false)
+            .await?;
     Ok(BackupRunView {
         new_blobs: report.new_blobs,
         unchanged: report.unchanged,
@@ -125,9 +128,10 @@ pub async fn list_encrypted_backups(
     let data = data_dir(&app)?;
     let db_path = live_db_path(&app);
     let store = PathBuf::from(store_dir);
+    let destination = Destination::Local { store_dir: store.clone() };
     backup_arca::check_store_location(&data, Some(&db_path), &store)?;
     let key = load_key_blocking().await?;
-    let list = backup_arca::list_backups(&store, &key).await?;
+    let list = backup_arca::list_backups(&destination, backup_arca::open_disk(&store), &key).await?;
     Ok(BackupListView {
         versions: list
             .versions
@@ -155,10 +159,11 @@ pub async fn restore_encrypted_backup(
     let data = data_dir(&app)?;
     let db_path = live_db_path(&app);
     let store = PathBuf::from(store_dir);
+    let destination = Destination::Local { store_dir: store.clone() };
     backup_arca::check_store_location(&data, Some(&db_path), &store)?;
     let version: ObjectId = id.parse().map_err(|_| BackupError::UnknownVersion)?;
     let key = load_key_blocking().await?;
-    let report = backup_arca::prepare_swap(&store, &key, Some(version), &data, &db_path).await?;
+    let report = backup_arca::prepare_swap(&destination, &data, &db_path, backup_arca::open_disk(&store), &key, Some(version)).await?;
     Ok(RestorePreparedView {
         id: report.id.to_string(),
         created_at: report.created_at,
@@ -334,14 +339,17 @@ mod tests {
             tail[..end].to_string()
         };
         let backup = slice("pub async fn run_encrypted_backup", Some("pub async fn list_encrypted_backups"));
-        assert!(backup.contains("&key, now_ms(), false).await?"), "o backup nunca deve passar adopt=true");
+        assert!(
+            backup.contains("backup_arca::open_disk(&store), &key, now_ms(), false)"),
+            "o backup nunca deve passar adopt=true"
+        );
         let restore = slice("pub async fn restore_encrypted_backup", Some("pub async fn encrypted_restore_pending"));
         assert!(
             restore.contains("let version: ObjectId = id.parse().map_err(|_| BackupError::UnknownVersion)?;"),
             "o restore deve parsear o id escolhido"
         );
         assert!(
-            restore.contains("prepare_swap(&store, &key, Some(version), &data, &db_path)"),
+            restore.contains("prepare_swap(&destination, &data, &db_path, backup_arca::open_disk(&store), &key, Some(version))"),
             "o restore deve passar a versão escolhida explicitamente (nunca None)"
         );
         let restart = slice("pub async fn restart_after_restore", None);

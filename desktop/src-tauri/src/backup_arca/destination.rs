@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::STATE_DIR;
 
@@ -74,14 +75,19 @@ impl Destination {
 /// minúsculo. A `url_canonica` é a base do gateway na forma que o `HubStore` guarda (sem
 /// credenciais, caminho, consulta, fragmento ou barra final; host minúsculo; porta padrão
 /// omitida). A conta vem do canal de login do arven, nunca do `sub` de um token lido pelo app.
-pub(crate) fn remote_destination_id(_canonical_base_url: &str, _account_id: &str) -> RemoteId {
-    // ESQUELETO (rodada vermelha): valor fixo até a implementação.
-    RemoteId::parse(&"0".repeat(64)).expect("64 zeros is a valid id")
+pub(crate) fn remote_destination_id(canonical_base_url: &str, account_id: &str) -> RemoteId {
+    let mut hasher = Sha256::new();
+    hasher.update(canonical_base_url.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(account_id.as_bytes());
+    let raw = hex::encode(hasher.finalize());
+    RemoteId::parse(&raw).expect("sha256 hex is 64 lowercase hex digits")
 }
 
 /// O arquivo de estado do arca deste destino dentro de `data_dir`.
-pub(crate) fn state_path_for(data_dir: &Path, _destination: &DestinationId) -> PathBuf {
-    // ESQUELETO (rodada vermelha): sempre o caminho local até a implementação.
-    let _ = STATE_DIR;
-    super::state_path_in(data_dir)
+pub(crate) fn state_path_for(data_dir: &Path, destination: &DestinationId) -> PathBuf {
+    match destination {
+        DestinationId::Local => super::state_path_in(data_dir),
+        DestinationId::Remote(id) => data_dir.join(STATE_DIR).join(format!("remote-{}.json", id.as_str())),
+    }
 }
