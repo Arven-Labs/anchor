@@ -566,7 +566,7 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
     };
     let staged_db_ready = match staged_db_meta {
         Some(meta) => {
-            if !meta.is_file() || sha256_file(&staged_db)? != marker.db_sha256 {
+            if !meta.is_file() {
                 return Err(BackupError::SwapApplyFailed);
             }
             check_sidecar_shapes(db_path)?;
