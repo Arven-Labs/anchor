@@ -470,7 +470,7 @@ function BackupKeySection() {
     try {
       const report = await restoreBackupMutation.mutateAsync({
         storeDir: chosenFolder,
-        id: selectedRestore.id,
+        id: selectedRestore.id.slice(0, -1),
       });
       if (!aliveRef.current) return;
       setRestorePrepared(report);
