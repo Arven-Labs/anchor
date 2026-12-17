@@ -47,15 +47,23 @@ fn the_remote_destination_id_canonicalizes_the_url_and_refuses_unsafe_input() {
             other => wrong.push(format!("{url}: expected the canonical id, got {other:?}")),
         }
     }
-    // Loopback aceita http (como o HubStore); canonicaliza a porta e a barra final.
+    // Loopback aceita http (como o HubStore); canonicaliza a porta e a barra final. `localhost`
+    // exato, IPv4 e IPv6 entre colchetes; um nome que só começa como loopback é recusado abaixo.
     let local = remote_destination_id("http://127.0.0.1:8080/", "account-a").expect("loopback http");
     let local_bare = remote_destination_id("http://127.0.0.1:8080", "account-a").expect("loopback http");
     if local != local_bare {
         wrong.push(format!("loopback http did not canonicalize: {local:?} / {local_bare:?}"));
     }
+    for url in ["http://localhost/", "http://localhost", "http://[::1]:8080/", "http://[::1]:8080"] {
+        if let Err(error) = remote_destination_id(url, "account-a") {
+            wrong.push(format!("{url}: loopback http was refused: {error:?}"));
+        }
+    }
     let bad_urls = [
         ("ftp scheme", "ftp://hub.example.com"),
         ("plain http off loopback", "http://hub.example.com"),
+        ("localhost lookalike", "http://localhost.evil.com"),
+        ("loopback lookalike", "http://127.0.0.1.evil.com"),
         ("credentials", "https://user:password@hub.example.com"),
         ("path", "https://hub.example.com/arca/v1"),
         ("query", "https://hub.example.com/?x=1"),
