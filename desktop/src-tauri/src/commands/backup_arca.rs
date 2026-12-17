@@ -106,7 +106,7 @@ pub async fn run_encrypted_backup(
     backup_arca::check_store_location(&data, Some(&db_path), &store)?;
     let state_path = backup_arca::state_path_in(&data);
     let key = load_key_blocking().await?;
-    let report = backup_arca::backup(db.inner(), &data, &db_path, &store, &state_path, &key, now_ms(), false).await?;
+    let report = backup_arca::backup(db.inner(), &data, &db_path, &store, &state_path, &key, now_ms(), true).await?;
     Ok(BackupRunView {
         new_blobs: report.new_blobs,
         unchanged: report.unchanged,
