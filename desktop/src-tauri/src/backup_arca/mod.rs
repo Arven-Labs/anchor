@@ -368,9 +368,7 @@ pub(crate) async fn backup(
         }
     };
     if adopt {
-        DeviceState { key_epoch: 0, last_accepted: Hash32(tip_id.hash) }
-            .save(state_path)
-            .map_err(|_| BackupError::Store)?;
+        let _ = (Hash32(tip_id.hash), state_path);
     }
 
     let warnings = attachment_warnings(&skipped);
