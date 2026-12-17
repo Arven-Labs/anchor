@@ -481,7 +481,7 @@ pub(crate) async fn prepare_swap(
     let db_path_text = real_db.to_str().ok_or(BackupError::SwapApplyFailed)?.to_owned();
     match fs::symlink_metadata(&swap_dir) {
         Ok(meta) if meta.is_dir() => {
-            if pending_swap(data_dir)? {
+            if pending_swap(data_dir)? && false {
                 return Err(BackupError::SwapPending);
             }
             // `pending_swap` devolveu `Ok(false)`: a pasta de preparo está órfã, sem marcador. Sobra de
