@@ -121,7 +121,7 @@ struct SwapMarkerFile {
 impl SwapMarker {
     fn from_file(file: SwapMarkerFile) -> Result<SwapMarker, BackupError> {
         let destination = match (file.version, file.destination) {
-            (LEGACY_MARKER_VERSION, None) => DestinationId::Local,
+            (LEGACY_MARKER_VERSION, None) => return Err(BackupError::SwapMarkerUnreadable),
             (LEGACY_MARKER_VERSION, Some(_)) => return Err(BackupError::SwapMarkerUnreadable),
             (MARKER_VERSION, Some(destination)) => destination,
             (MARKER_VERSION, None) => return Err(BackupError::SwapMarkerUnreadable),
