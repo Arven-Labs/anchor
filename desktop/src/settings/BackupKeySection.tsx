@@ -56,7 +56,7 @@ function formatBackupDate(ms: number): string {
 function backupSummary(report: BackupRunReport): string {
   const base = report.unchanged
     ? "Nothing changed since the last backup."
-    : `Backup complete — ${report.new_blobs} new ${report.new_blobs === 1 ? "file" : "files"} stored.`;
+    : "Backup complete — new encrypted data stored.";
   if (report.skipped_attachments === 0) return base;
   const count = report.skipped_attachments;
   const reasons = report.skipped_reasons.length > 0 ? ` (${report.skipped_reasons.join(", ")})` : "";
@@ -78,7 +78,7 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_KEY_STORE_NOT_ABSOLUTE":
       return "The backup folder must be a full path.";
     case "BACKUP_KEY_NOT_CONFIGURED":
-      return "This computer has no backup key yet. Create one or enter your recovery phrase above first.";
+      return "This computer has no backup key yet. Check the folder again to create a key or enter your recovery phrase.";
     case "BACKUP_KEY_ALREADY_CONFIGURED":
       if (command === "restore") return "This computer already has a backup key, so the phrase was not needed.";
       return "A backup key is already stored on this computer.";
@@ -109,7 +109,7 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_STORE_NOT_PLAIN":
       return "The backup folder path must not contain `..`.";
     case "BACKUP_STORE_OVERLAPS_DATA":
-      return "The backup folder must not be Anchor's data folder or contain it. Choose another folder.";
+      return "The backup folder must not be inside, equal to, or contain Anchor's data folder or the live database. Choose another folder.";
     case "BACKUP_BUSY":
       return "Another backup or restore is already running. Wait for it to finish and try again.";
     case "BACKUP_DATABASE_TOO_LARGE":
@@ -119,7 +119,7 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_DATABASE_CHANGED_DURING_BACKUP":
       return "The database changed while it was being backed up. Try again.";
     case "BACKUP_STORE_HAS_OTHER_BACKUPS":
-      return "This folder already has backups from another computer or installation. Choose a new empty folder or the folder this computer already backs up to.";
+      return "This folder already has backups from another computer or installation. Choose the folder this computer already backs up to; if this is the first backup, choose a new empty folder.";
     case "BACKUP_STORE_STATE_MISMATCH":
       return "This computer's backup state does not match the backups in this folder. Check that you chose the right folder.";
     case "BACKUP_DATA_FOLDER_UNREADABLE":
@@ -127,7 +127,7 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_DATABASE_MISSING_FROM_BACKUP":
       return "The backup did not include the database copy. Try again.";
     case "BACKUP_STORE":
-      return "Anchor could not use the backup folder. Check that it exists and that you can write to it.";
+      return "Anchor could not use the backup folder or its backup state. Check the folder and the Anchor data folder.";
     case "BACKUP_NO_BACKUP":
       return "This folder has no backups yet.";
     case "BACKUP_BACKUPS_UNREADABLE":
@@ -135,7 +135,7 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_SEVERAL_TIPS":
       return "This folder has more than one latest backup. Choose a version in the list.";
     case "BACKUP_UNKNOWN_VERSION":
-      return "That backup version is not in this folder anymore. Check the folder again and choose again.";
+      return "That backup version is not in this folder anymore.";
     case "BACKUP_WITHOUT_DATABASE":
       return "That backup does not include a database and cannot be restored.";
     case "BACKUP_HAS_UNKNOWN_FILES":
@@ -145,7 +145,7 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_TARGET_INSIDE_STORE":
     case "BACKUP_TARGET_NOT_ABSOLUTE":
     case "BACKUP_TARGET_NOT_PLAIN":
-      return "Anchor could not prepare the restore folder. Check that it is writable and try again.";
+      return "Anchor could not prepare the restore folder.";
     case "BACKUP_DAMAGED":
       return "The backup data is damaged or missing from the folder.";
     case "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION":
@@ -163,9 +163,9 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_RESTORED_DATABASE_TOO_NEW":
       return "The database in this backup was made by a newer version of Anchor. Update Anchor and try again.";
     case "BACKUP_SWAP_MARKER_UNREADABLE":
-      return "Anchor could not read the pending restore. Close and reopen Anchor.";
+      return "Anchor could not read the pending restore. Do not close Anchor; the pending restore files must be repaired first.";
     case "BACKUP_SWAP_APPLY_FAILED":
-      return "Anchor could not prepare the restore. Close and reopen Anchor and try again.";
+      return "Anchor could not prepare the restore. Check the backup folder and try again.";
     case "BACKUP_NO_PENDING_RESTORE":
       return "There is no restore waiting to be applied.";
     default:
@@ -273,6 +273,20 @@ function BackupKeySection() {
     mutationFn: () => invoke("restart_after_restore"),
     gcTime: 0,
   });
+
+  // Se a lista falhar porque a chave sumiu do keyring, o status `ready` estava velho: refaz para a
+  // tela oferecer criar chave / digitar frase em vez de insistir em "Back up now".
+  useEffect(() => {
+    if (!listQuery.isError || chosenFolder === null) return;
+    const code = asAppError(listQuery.error).code;
+    if (
+      code === "BACKUP_KEY_NOT_CONFIGURED" ||
+      code === "BACKUP_KEY_CORRUPT" ||
+      code === "BACKUP_KEY_KEYRING_UNAVAILABLE"
+    ) {
+      void queryClient.invalidateQueries({ queryKey: ["backup-key-status", chosenFolder] });
+    }
+  }, [listQuery.isError, listQuery.error, chosenFolder, queryClient]);
 
   function clearFlow() {
     pendingRef.current = false;
@@ -415,6 +429,16 @@ function BackupKeySection() {
     }
   }
 
+  function refetchStatusIfKeyLost(code: string) {
+    if (
+      code === "BACKUP_KEY_NOT_CONFIGURED" ||
+      code === "BACKUP_KEY_CORRUPT" ||
+      code === "BACKUP_KEY_KEYRING_UNAVAILABLE"
+    ) {
+      void queryClient.invalidateQueries({ queryKey: ["backup-key-status", chosenFolder] });
+    }
+  }
+
   async function handleBackup() {
     if (chosenFolder === null) return;
     setActionError(null);
@@ -428,6 +452,7 @@ function BackupKeySection() {
       if (!aliveRef.current) return;
       const backupError = asAppError(error);
       setActionError(errorText("backup", backupError));
+      refetchStatusIfKeyLost(backupError.code);
       if (
         backupError.code === "BACKUP_SWAP_PENDING" ||
         backupError.code === "BACKUP_SWAP_MARKER_UNREADABLE"
@@ -455,7 +480,13 @@ function BackupKeySection() {
       void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
     } catch (error) {
       if (!aliveRef.current) return;
-      setActionError(errorText("restore_backup", asAppError(error)));
+      const restoreError = asAppError(error);
+      setActionError(errorText("restore_backup", restoreError));
+      refetchStatusIfKeyLost(restoreError.code);
+      if (restoreError.code === "BACKUP_UNKNOWN_VERSION") {
+        setSelectedRestore(null);
+        void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+      }
       void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
     } finally {
       restoreBackupMutation.reset();
@@ -478,6 +509,7 @@ function BackupKeySection() {
         if (!aliveRef.current) return;
         setRestarting(false);
         setActionError(errorText("restart", asAppError(error)));
+        void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
       })
       .finally(() => {
         restartMutation.reset();
@@ -486,16 +518,16 @@ function BackupKeySection() {
 
   function refreshStatus() {
     setActionError(null);
-    void statusQuery.refetch();
+    if (chosenFolder !== null) void statusQuery.refetch();
     void pendingQuery.refetch();
     void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
   }
 
   const shownError =
     actionError ??
-    (statusQuery.isError ? errorText("status", asAppError(statusQuery.error)) : null) ??
     (pendingQuery.isError ? errorText("pending", asAppError(pendingQuery.error)) : null) ??
-    (listQuery.isError ? errorText("list", asAppError(listQuery.error)) : null);
+    (statusQuery.isError ? errorText("status", asAppError(statusQuery.error)) : null) ??
+    (ready && listQuery.isError ? errorText("list", asAppError(listQuery.error)) : null);
 
   return (
     <div className="flex flex-col gap-4" data-testid="backup-key-section">
@@ -537,12 +569,13 @@ function BackupKeySection() {
               autoComplete="off"
               spellCheck={false}
               autoCorrect="off"
+              disabled={restoreBackupMutation.isPending}
             />
             <Button
               type="button"
               variant="outline"
               data-testid="backup-key-choose-folder"
-              disabled={beginMutation.isPending}
+              disabled={beginMutation.isPending || restoreBackupMutation.isPending}
               onClick={() => void chooseFromDialog()}
             >
               Choose folder...
@@ -551,7 +584,7 @@ function BackupKeySection() {
               type="button"
               variant="outline"
               data-testid="backup-key-use-folder"
-              disabled={folderInput.trim() === ""}
+              disabled={folderInput.trim() === "" || restoreBackupMutation.isPending}
               onClick={applyFolder}
             >
               Use this folder
@@ -665,6 +698,7 @@ function BackupKeySection() {
               <p className="text-sm" data-testid="backup-key-ready">
                 Your backup key is stored on this computer.
               </p>
+              {pendingResolved && (
               <div className="flex flex-col gap-3 border-t pt-4" data-testid="encrypted-backup-actions">
                 <div>
                   <h4 className="text-sm font-medium">Back up now</h4>
@@ -701,7 +735,7 @@ function BackupKeySection() {
                       <Button
                         type="button"
                         data-testid="backup-restore-confirm-submit"
-                        disabled={restoreBackupMutation.isPending}
+                        disabled={restoreBackupMutation.isPending || !pendingResolved}
                         onClick={() => void handleRestoreBackup()}
                       >
                         {restoreBackupMutation.isPending ? "Preparing restore..." : "Restore and continue"}
@@ -742,7 +776,7 @@ function BackupKeySection() {
                                 data-testid="backup-version-row"
                               >
                                 <span>
-                                  {`${formatBackupDate(version.created_at)}${version.is_tip ? " (latest)" : ""}`}
+                                  {`${formatBackupDate(version.created_at)} (#${version.counter})${version.is_tip ? " (latest)" : ""}`}
                                 </span>
                                 <Button
                                   type="button"
@@ -766,6 +800,7 @@ function BackupKeySection() {
                   </div>
                 )}
               </div>
+              )}
             </>
           )}
           {statusQuery.data === "may_generate" && (

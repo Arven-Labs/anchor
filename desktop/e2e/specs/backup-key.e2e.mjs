@@ -72,7 +72,8 @@ async function errorText() {
     await byId("backup-key-section").waitForDisplayed({ timeout: 20_000 });
     await byId("backup-key-folder").waitForDisplayed({ timeout: 10_000 });
     expect(await byId("backup-key-choose-folder").isExisting()).toBe(true);
-    // Sem pasta escolhida nenhum comando roda: não há estado de chave na tela.
+    // Sem pasta escolhida nenhum comando da chave/backup roda; a checagem de restore pendente
+    // (sem pasta) já pode ter rodado e não mostra erro.
     expect(await byId("backup-key-error").isExisting()).toBe(false);
   });
 
@@ -158,7 +159,9 @@ async function errorText() {
     expect(sectionText.replace(/\s+/g, " ")).not.toContain(words.join(" "));
   });
 
-  it("faz backup, lista a versão e prepara o restore deixando o reinício pendente", async () => {
+  // Reusa a chave gravada no caso anterior (o keyring é o real e descartável do CI, sem comando
+  // para apagar a entrada); por isso este caso mora no mesmo spec e depois da criação da chave.
+  it("reusa a chave criada acima: faz backup, lista a versão e prepara o restore deixando o reinício pendente", async () => {
     await openSettingsSection("Backup");
     // Em debug/ANCHOR_DB_PATH o app_data_dir pode não existir ainda; o backup não o cria às
     // escondidas (o scan do arca recusa raiz ausente de propósito), então o teste o prepara.
@@ -173,8 +176,8 @@ async function errorText() {
     await report.waitForDisplayed({ timeout: 60_000 });
     await waitForText(
       report,
-      (text) => text.includes("Backup complete") && text.includes("new file"),
-      "o backup deveria dizer que gravou arquivo novo",
+      (text) => text.includes("Backup complete"),
+      "o backup deveria dizer que terminou",
     );
     await byId("backup-version-row").waitForDisplayed({ timeout: 20_000 });
 
@@ -199,12 +202,19 @@ async function errorText() {
     const promptText = await textOf(byId("backup-restart-prompt"));
     expect(promptText).toContain("Restart Anchor");
     expect(promptText).toContain("If you close Anchor without restarting");
+    expect(promptText).toContain("Changes you make before then will be lost");
     expect(await byId("backup-restart-now").isExisting()).toBe(true);
-    // O preparo existe no disco e o marcador guarda o mesmo banco vivo resolvido pelo setup
-    // (`resolve_database_path`, aqui o ANCHOR_DB_PATH do E2E). O E2E não clica em reiniciar.
+    // Com o pedido pendente o formulário de pasta/backup some, para não parecer que ainda se faz backup.
+    expect(await byId("backup-key-folder").isExisting()).toBe(false);
+    // O preparo existe no disco (banco restaurado validado) e o marcador guarda o mesmo banco vivo
+    // resolvido pelo setup (`resolve_database_path`, aqui o ANCHOR_DB_PATH do E2E). O E2E não clica
+    // em reiniciar: a aplicação da troca é coberta pelos testes Rust de `swap`.
     const markerPath = path.join(swapDir, "pending.json");
     expect(fs.existsSync(markerPath)).toBe(true);
     const marker = JSON.parse(fs.readFileSync(markerPath, "utf8"));
+    expect(marker.version).toBe(1);
+    expect(typeof marker.restored_id).toBe("string");
+    expect(fs.existsSync(path.join(swapDir, "restored", "anchor-backup-v1", "anchor.db"))).toBe(true);
     const dbPath = process.env.ANCHOR_DB_PATH;
     expect(typeof dbPath).toBe("string");
     expect(marker.db_path).toBe(fs.realpathSync(dbPath));
