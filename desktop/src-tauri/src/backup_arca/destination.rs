@@ -126,7 +126,6 @@ pub(crate) fn remote_destination_id(base_url: &str, account_id: &str) -> Result<
     let canonical = url.as_str().trim_end_matches('/');
     let mut hasher = Sha256::new();
     hasher.update(canonical.as_bytes());
-    hasher.update([0u8]);
     hasher.update(account_id.as_bytes());
     let raw = hex::encode(hasher.finalize());
     Ok(RemoteId::parse(&raw).expect("sha256 hex is 64 lowercase hex digits"))
