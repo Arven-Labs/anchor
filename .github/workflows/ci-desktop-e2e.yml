@@ -68,6 +68,7 @@ jobs:
             webkit2gtk-driver \
             xvfb \
             dbus \
+            gnome-keyring \
             sqlite3
 
       - name: App npm deps
@@ -92,7 +93,13 @@ jobs:
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
           WEBKIT_DISABLE_COMPOSITING_MODE: "1"
-        run: xvfb-run -a dbus-run-session -- npm test
+        run: |
+          # Secret Service real (gnome-keyring com senha vazia) na mesma sessão D-Bus do app: a tela
+          # da chave do backup (ADR 0012) exercita o keyring de verdade, não um falso.
+          xvfb-run -a dbus-run-session -- bash -c '
+            eval "$(printf "" | gnome-keyring-daemon --unlock --components=secrets)"
+            npm test
+          '
 
       # Sobe sempre: em falha, a captura do teste que quebrou; com tudo verde, as telas-chave tiradas por
       # `snap()` (specs), para conferir o visual baixando o artefato em vez de abrir o app.
