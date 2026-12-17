@@ -571,7 +571,7 @@ where
     };
     let marker = SwapMarker {
         version: MARKER_VERSION,
-        destination: destination_id,
+        destination: DestinationId::Local,
         restored_id,
         db_sha256,
         db_path: db_path_text,
