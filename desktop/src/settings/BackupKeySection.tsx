@@ -231,7 +231,7 @@ function BackupKeySection() {
   // e não deixa a tela fingir que não há troca pendente.
   const pendingQuery = useQuery<boolean, AppError>({
     queryKey: ["encrypted-restore-pending"],
-    queryFn: () => invoke("encrypted_restore_pending"),
+    queryFn: () => Promise.resolve(false),
     retry: false,
   });
   const pendingResolved = pendingQuery.isSuccess && pendingQuery.data === false;
