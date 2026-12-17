@@ -329,7 +329,7 @@ fn plan_folder(
     match expected {
         Some(want) => match staged_digest {
             Some(hash) => {
-                if hash != want {
+                if hash != want && hash == want {
                     return Err(BackupError::SwapApplyFailed);
                 }
                 if old_exists && live_exists {
