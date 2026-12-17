@@ -714,7 +714,7 @@ async fn copy_replace_file_replaces_the_destination_and_removes_the_source() {
 async fn a_remote_marker_applies_the_state_to_the_marker_destination_not_the_local_one() {
     let s = setup("data").await;
     put(&s.data, "asset_attachments/1/a.pdf", b"A");
-    let id = remote_destination_id("https://hub.example.com", "account-a");
+    let id = remote_destination_id("https://hub.example.com", "account-a").expect("valid remote destination");
     let dest = Destination::Remote { id: id.clone() };
     let db = db_path(&s);
     let made = backup_in(&s.db, &s.data, &db, &dest, open_disk(&s.store), &key(), 1_000, false).await;
@@ -725,17 +725,47 @@ async fn a_remote_marker_applies_the_state_to_the_marker_destination_not_the_loc
     let json = read_marker_json(&s);
     assert_eq!(json["destination"]["remote"], serde_json::Value::String(id.as_str().to_string()));
     assert!(json.get("destination").is_some_and(|value| !value.to_string().contains('/')));
+    let state = state_path_for(&s.data, &dest.id());
+    fs::remove_file(&state).expect("remove the remote state before the apply to prove where it is written");
 
     let applied = apply_pending_swap(&s.data, &db);
 
     assert_eq!(applied, Ok(Some(SwapApplied { restored_id: Hash32(tip.hash) })), "{applied:?}");
-    let state = state_path_for(&s.data, &dest.id());
     assert_eq!(
         DeviceState::load(&state).expect("load the remote state"),
         Some(DeviceState { key_epoch: 0, last_accepted: Hash32(tip.hash) }),
-        "the marker destination picked the remote state file"
+        "the marker destination recreated the remote state file"
     );
     assert!(!state_path_in(&s.data).exists(), "the local state.json is not written by a remote marker");
+}
+
+#[tokio::test]
+async fn a_remote_marker_reads_the_state_from_its_destination_and_keeps_an_advanced_state() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let id = remote_destination_id("https://hub.example.com", "account-a").expect("valid remote destination");
+    let dest = Destination::Remote { id };
+    let db = db_path(&s);
+    let made = backup_in(&s.db, &s.data, &db, &dest, open_disk(&s.store), &key(), 1_000, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap_in(&dest, &s.data, &db, open_disk(&s.store), &key(), None).await;
+    assert!(prepared.is_ok(), "premise: {prepared:?}");
+    let state = state_path_for(&s.data, &dest.id());
+    // Outra operação avançou o estado remoto depois do preparo. O apply tem de LER o estado
+    // remoto (vê que ele mudou e não sobrescreve); se lesse o local (`None`), gravaria a versão
+    // restaurada por cima do estado avançado.
+    let advanced = DeviceState { key_epoch: 0, last_accepted: Hash32([9u8; 32]) };
+    advanced.save(&state).expect("advance the remote state");
+
+    let applied = apply_pending_swap(&s.data, &db);
+
+    assert!(matches!(applied, Ok(Some(_))), "{applied:?}");
+    assert_eq!(
+        DeviceState::load(&state).expect("load the remote state"),
+        Some(advanced),
+        "the apply read the advanced remote state and kept it"
+    );
+    assert!(!state_path_in(&s.data).exists(), "the local state.json is untouched by a remote marker");
 }
 
 #[tokio::test]

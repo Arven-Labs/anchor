@@ -101,7 +101,8 @@ struct SwapMarker {
 }
 
 /// A leitura aceita o v1 sem `destination` (tratado como local) e o v2 com o campo obrigatório;
-/// qualquer outra combinação é `SwapMarkerUnreadable`, sem adivinhar destino.
+/// qualquer outra combinação é `SwapMarkerUnreadable`, sem adivinhar destino. (Em v1,
+/// `"destination": null` cai em `None` como o campo ausente; em v2, `null` é `None` e recusa.)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SwapMarkerFile {

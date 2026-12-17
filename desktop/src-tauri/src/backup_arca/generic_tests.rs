@@ -13,7 +13,7 @@ use arca_core::store::{BlobStore, Capabilities, StoreError};
 
 use super::destination::{remote_destination_id, state_path_for, Destination};
 use super::tests::{key, put, setup};
-use super::{backup, list_backups, open_disk, prepare_swap, restore_to_inner, state_path_in, BackupError};
+use super::{backup, list_backups, open_disk, prepare_swap, restore_to_inner, state_path_in, BackupError, BackupList};
 
 #[derive(Clone, Default)]
 struct FakeStore {
@@ -47,6 +47,10 @@ impl FakeStore {
 
     fn fail_get_for(&self, id: ObjectId, error: StoreError) {
         self.inner.lock().expect("lock fake").get_error = Some((Some(id), error));
+    }
+
+    fn clear_get_error(&self) {
+        self.inner.lock().expect("lock fake").get_error = None;
     }
 
     fn hide_from_list(&self, id: ObjectId) {
@@ -113,7 +117,9 @@ impl BlobStore for FakeStore {
 }
 
 fn remote(account: &str) -> Destination {
-    Destination::Remote { id: remote_destination_id("https://hub.example.com", account) }
+    Destination::Remote {
+        id: remote_destination_id("https://hub.example.com", account).expect("valid remote destination"),
+    }
 }
 
 #[tokio::test]
@@ -171,15 +177,50 @@ async fn a_failing_remote_list_or_ancestor_read_is_an_error_not_an_empty_or_trun
     // em `read_versions` falha. Antes, o `let Ok(...) else continue` transformava isso em lista
     // truncada e restore sem ancestralidade.
     store.hide_from_list(first_manifest);
-    store.fail_get_for(first_manifest, StoreError::Unavailable(io::ErrorKind::TimedOut));
-    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
-    assert_eq!(listed, Err(BackupError::Store), "ancestor read failure must not truncate the list");
-
     let state = state_path_for(&s.data, &dest.id());
-    let target = s.root.join("restored-with-failing-ancestor");
-    let restored = restore_to_inner(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &target, None, Some(&state)).await;
-    assert_eq!(restored, Err(BackupError::Store), "ancestor read failure must not restore a truncated history");
-    assert!(!target.exists(), "the target folder is not created");
+    let mut ancestor_wrong = Vec::new();
+    for (name, error) in [
+        ("get unavailable", StoreError::Unavailable(io::ErrorKind::TimedOut)),
+        ("get quota", StoreError::QuotaExceeded),
+    ] {
+        store.fail_get_for(first_manifest, error);
+        let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
+        if listed != Err(BackupError::Store) {
+            ancestor_wrong.push(format!("{name}: list gave {listed:?}"));
+        }
+        let target = s.root.join(format!("restored-{name}"));
+        let restored =
+            restore_to_inner(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &target, None, Some(&state)).await;
+        if restored != Err(BackupError::Store) {
+            ancestor_wrong.push(format!("{name}: restore gave {restored:?}"));
+        }
+        if target.exists() {
+            ancestor_wrong.push(format!("{name}: the target folder was created"));
+        }
+    }
+    assert!(ancestor_wrong.is_empty(), "{ancestor_wrong:#?}");
+
+    // Controle: um ancestral CORROMPIDO (hash não bate / não abre) é pulado como antes; só a
+    // ponta visível fica na lista. Assim o ramo `Corrupt => continue` não vira "erro propaga".
+    store.clear_get_error();
+    store.fail_get_for(first_manifest, StoreError::Corrupt);
+    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
+    assert!(listed.is_ok(), "a corrupt ancestor must not fail the list: {listed:?}");
+    assert_eq!(listed.unwrap().versions.len(), 1, "only the visible tip is listed");
+}
+
+#[tokio::test]
+async fn an_empty_remote_store_lists_nothing_and_has_no_backup_to_restore() {
+    let s = setup("data").await;
+    let store = FakeStore::new();
+    let dest = remote("account-empty");
+
+    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
+    assert_eq!(listed, Ok(BackupList { versions: Vec::new(), unreadable: 0 }));
+    let target = s.root.join("restored-empty-remote");
+    let restored = restore_to_inner(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &target, None, None).await;
+    assert_eq!(restored, Err(BackupError::NoBackup));
+    assert!(!target.exists(), "an empty remote store creates nothing");
 }
 
 #[tokio::test]

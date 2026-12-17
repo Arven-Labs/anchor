@@ -5,9 +5,9 @@
 //! as pastas de anexo) numa loja de um `BlobStore` (nesta fatia `DiskStore` na pasta local; o
 //! `HubStore` remoto entra na fatia (ii)), cifrada pelo arca. O estado do dispositivo é por destino
 //! (`destination::state_path_for`): o local continua em `anchor-backup-state/state.json` e o remoto
-//! usa `remote-<id>.json`. Só a chave tem comandos Tauri (`commands/backup_key.rs`, registrados e
-//! guardados pelo módulo `backup`); `backup` e `restore_to` não têm chamador, por isso o
-//! `allow(dead_code)`.
+//! usa `remote-<id>.json`. Os comandos Tauri ficam em `commands/backup_arca.rs`
+//! (`backup`/`list_backups`/`prepare_swap`) e `commands/backup_key.rs` (registrados e guardados pelo
+//! módulo `backup`); `restore_to` só é chamado pelos testes, por isso o `allow(dead_code)`.
 //!
 //! O que ele recusa em vez de seguir: banco acima do teto de um arquivo do arca (o snapshot grava
 //! o manifest ANTES de devolver `skipped`, então a checagem de tamanho vem antes); loja que já
@@ -328,9 +328,9 @@ async fn sha256_of(path: PathBuf) -> Result<[u8; 32], BackupError> {
     .map_err(|_| BackupError::DatabaseCopy)
 }
 
-/// A loja tem backups? Então só segue se esta instalação os aceitou: o estado local existe e a
-/// ponta é a que ele guarda. Sem estado, ou com outra ponta, outra instalação gravou ali (ou a
-/// pessoa reinstalou), e um snapshot de banco novo cobriria o histórico bom. `adopt` libera.
+/// A loja tem backups? Então só segue se esta instalação os aceitou: o estado deste destino
+/// existe e a ponta é a que ele guarda. Sem estado, ou com outra ponta, outra instalação gravou
+/// ali (ou a pessoa reinstalou), e um snapshot de banco novo cobriria o histórico bom. `adopt` libera.
 async fn check_store_is_ours<S: BlobStore>(
     engine: &Engine<S>,
     state_path: &Path,
@@ -736,8 +736,10 @@ where
 /// (`mode=rw` nela, `trusted_schema=OFF` em todo o pool).
 ///
 /// Limites conhecidos: o alvo dentro de `data_dir` não é recusado (o `backup` seguinte apagaria
-/// `anchor-backup-v1/`); gêmeos de fusão não aparecem na lista; um ancestral que não abre some
-/// da lista sem ser contado; `DiskStore::open` cria `blob/` numa loja que só tinha `manifest/`.
+/// `anchor-backup-v1/`); gêmeos de fusão não aparecem na lista; um ancestral ausente/corrompido/que
+/// não decifra some da lista sem ser contado (erro de armazenamento — `Unavailable`/`QuotaExceeded`
+/// — agora falha a lista e a restauração inteira, também no local); `DiskStore::open` cria `blob/`
+/// numa loja que só tinha `manifest/`.
 pub(crate) async fn restore_to<S, F>(
     destination: &Destination,
     open_store: F,

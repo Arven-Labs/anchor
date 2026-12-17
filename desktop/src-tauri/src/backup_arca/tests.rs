@@ -69,7 +69,10 @@ pub(super) async fn run(s: &Setup, adopt: bool) -> Result<BackupReport, BackupEr
 /// Outra instalação (outro destino lógico, estado próprio) gravando na mesma loja: o estado
 /// remoto `remote-<id>.json` não se confunde com o `state.json` local.
 fn other_destination() -> Destination {
-    Destination::Remote { id: remote_destination_id("https://other.example.com", "other-installation") }
+    Destination::Remote {
+        id: remote_destination_id("https://other.example.com", "other-installation")
+            .expect("valid other destination"),
+    }
 }
 
 pub(super) async fn run_as_other(s: &Setup, adopt: bool) -> Result<BackupReport, BackupError> {
@@ -77,14 +80,13 @@ pub(super) async fn run_as_other(s: &Setup, adopt: bool) -> Result<BackupReport,
     backup_in(&s.db, &s.data, &db_path, &other_destination(), open_disk(&s.store), &key(), 1_000, adopt).await
 }
 
-/// Fechamentos locais que preservam as assinaturas dos testes antigos (`state` só é o
+/// Fechamentos locais que preservam as assinaturas dos testes antigos (o estado é sempre o
 /// `state_path_in` local; os testes com outro estado usam `run_as_other`/`backup_in`).
 async fn backup(
     db: &DatabaseConnection,
     data_dir: &Path,
     db_path: &Path,
     store_dir: &Path,
-    _state: &Path,
     key: &VaultKey,
     now_ms: u64,
     adopt: bool,
@@ -549,13 +551,12 @@ async fn two_spellings_of_the_same_folder_are_one_folder_for_the_lock() {
     let s = setup("data").await;
     let other_spelling = s.root.join("data").join("..").join("data");
 
-    let state = state_path_in(&s.data);
     let vault_key = key();
     let db_path = s.data.join("anchor.db");
 
     let (one, two) = tokio::join!(
         run(&s, false),
-        backup(&s.db, &other_spelling, &db_path, &s.store, &state, &vault_key, 1_000, false)
+        backup(&s.db, &other_spelling, &db_path, &s.store, &vault_key, 1_000, false)
     );
 
     assert!(one.is_ok(), "{one:?}");
@@ -652,7 +653,8 @@ async fn make_fork(s: &Setup) -> (ObjectId, ObjectId) {
     assert!(first.is_ok(), "premise: {first:?}");
     put(&s.data, "asset_attachments/1/c.pdf", b"C");
     let db_path = s.data.join("anchor.db");
-    let line_b = Destination::Remote { id: remote_destination_id("https://other.example.com", "line-b") };
+    let line_b =
+        Destination::Remote { id: remote_destination_id("https://other.example.com", "line-b").expect("line b") };
     let second = backup_in(&s.db, &s.data, &db_path, &line_b, open_disk(&copy), &key(), 2_000, true).await;
     assert!(second.is_ok(), "premise: {second:?}");
     let line_a = tips_of(&s.store).await;
@@ -1254,12 +1256,11 @@ async fn a_target_with_a_parent_component_is_refused() {
 async fn the_list_is_ordered_by_the_counter_not_by_the_declared_date() {
     let s = setup("data").await;
     put(&s.data, "asset_attachments/1/a.pdf", b"A");
-    let state = state_path_in(&s.data);
     let db_path = s.data.join("anchor.db");
-    let one = backup(&s.db, &s.data, &db_path, &s.store, &state, &key(), 5_000, false).await;
+    let one = backup(&s.db, &s.data, &db_path, &s.store, &key(), 5_000, false).await;
     assert!(one.is_ok(), "premise: {one:?}");
     put(&s.data, "asset_attachments/1/b.pdf", b"B");
-    let two = backup(&s.db, &s.data, &db_path, &s.store, &state, &key(), 1_000, false).await;
+    let two = backup(&s.db, &s.data, &db_path, &s.store, &key(), 1_000, false).await;
     assert!(two.is_ok(), "premise: {two:?}");
 
     let listed = list_backups(&s.store, &key()).await;
@@ -1364,9 +1365,8 @@ async fn backup_and_prepare_swap_refuse_a_store_overlapping_the_data_folder() {
     let s = setup("data").await;
     let db_path = s.data.join("anchor.db");
     let inside = s.data.join("store-inside");
-    let state = state_path_in(&s.data);
 
-    let copied = backup(&s.db, &s.data, &db_path, &inside, &state, &key(), 1_000, false).await;
+    let copied = backup(&s.db, &s.data, &db_path, &inside, &key(), 1_000, false).await;
     let prepared = prepare_swap(&inside, &key(), None, &s.data, &db_path).await;
 
     assert_eq!(copied, Err(BackupError::StoreOverlapsData));
@@ -1378,7 +1378,7 @@ async fn backup_and_prepare_swap_refuse_a_store_overlapping_the_data_folder() {
     // backup e pelo prepare_swap (não só pelo helper).
     let outside_dir = s.root.join("outside-db");
     let outside_db = outside_dir.join("anchor.db");
-    let copied = backup(&s.db, &s.data, &outside_db, &outside_dir, &state, &key(), 1_000, false).await;
+    let copied = backup(&s.db, &s.data, &outside_db, &outside_dir, &key(), 1_000, false).await;
     let prepared = prepare_swap(&outside_dir, &key(), None, &s.data, &outside_db).await;
     assert_eq!(copied, Err(BackupError::StoreOverlapsData));
     assert_eq!(prepared, Err(BackupError::StoreOverlapsData));

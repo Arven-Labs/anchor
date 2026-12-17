@@ -3,7 +3,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use super::destination::{remote_destination_id, state_path_for, Destination, DestinationId, RemoteId};
+use super::destination::{
+    remote_destination_id, state_path_for, Destination, DestinationError, DestinationId, RemoteId,
+};
 use super::key::has_state;
 use super::state_path_in;
 use super::STATE_DIR;
@@ -23,17 +25,82 @@ fn data_dir(name: &str) -> PathBuf {
 fn a_remote_destination_id_is_the_sha256_of_canonical_url_and_account() {
     // Vetor calculado fora do Rust com `hashlib.sha256` (Python) sobre
     // "https://hub.example.com\0" + conta (sem barra final).
-    let id = remote_destination_id("https://hub.example.com", "0192f0c4-8a00-7000-8000-000000000001");
+    let id = remote_destination_id("https://hub.example.com", "0192f0c4-8a00-7000-8000-000000000001")
+        .expect("valid destination");
     assert_eq!(id.as_str(), "4af3a58187b191053fd9f71b1581e15b80ef9a0ef7861c70500045c3159127bb");
+}
+
+#[test]
+fn the_remote_destination_id_canonicalizes_the_url_and_refuses_unsafe_input() {
+    // Equivalentes canônicos da mesma base: host maiúsculo, porta padrão e barra final.
+    let base = remote_destination_id("https://hub.example.com", "account-a").expect("valid");
+    let variants = [
+        "https://Hub.Example.com",
+        "https://hub.example.com:443",
+        "https://hub.example.com/",
+        "https://HUB.EXAMPLE.COM:443/",
+    ];
+    let mut wrong = Vec::new();
+    for url in variants {
+        match remote_destination_id(url, "account-a") {
+            Ok(id) if id == base => {}
+            other => wrong.push(format!("{url}: expected the canonical id, got {other:?}")),
+        }
+    }
+    // Loopback aceita http (como o HubStore); canonicaliza a porta e a barra final.
+    let local = remote_destination_id("http://127.0.0.1:8080/", "account-a").expect("loopback http");
+    let local_bare = remote_destination_id("http://127.0.0.1:8080", "account-a").expect("loopback http");
+    if local != local_bare {
+        wrong.push(format!("loopback http did not canonicalize: {local:?} / {local_bare:?}"));
+    }
+    let bad_urls = [
+        ("ftp scheme", "ftp://hub.example.com"),
+        ("plain http off loopback", "http://hub.example.com"),
+        ("credentials", "https://user:password@hub.example.com"),
+        ("path", "https://hub.example.com/arca/v1"),
+        ("query", "https://hub.example.com/?x=1"),
+        ("fragment", "https://hub.example.com/#x"),
+        ("not a url", "not a url"),
+        ("empty", ""),
+    ];
+    let refused: Vec<&str> = bad_urls
+        .iter()
+        .filter(|(_, url)| remote_destination_id(url, "account-a").is_ok())
+        .map(|(name, _)| *name)
+        .collect();
+    if !refused.is_empty() {
+        wrong.push(format!("accepted invalid urls: {refused:?}"));
+    }
+    let bad_accounts = [
+        ("empty", ""),
+        ("space", "account a"),
+        ("nul", "account\0a"),
+        ("newline", "account\na"),
+    ];
+    let refused_accounts: Vec<&str> = bad_accounts
+        .iter()
+        .filter(|(_, account)| remote_destination_id("https://hub.example.com", account).is_ok())
+        .map(|(name, _)| *name)
+        .collect();
+    if !refused_accounts.is_empty() {
+        wrong.push(format!("accepted invalid accounts: {refused_accounts:?}"));
+    }
+    if remote_destination_id("http://hub.example.com", "account-a") != Err(DestinationError::InsecureUrl) {
+        wrong.push("plain http off loopback must be InsecureUrl".to_string());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
 fn the_destination_id_separates_url_from_account_and_uses_lowercase_hex() {
     let same_url_other_account =
-        remote_destination_id("https://hub.example.com", "0192f0c4-8a00-7000-8000-000000000002");
+        remote_destination_id("https://hub.example.com", "0192f0c4-8a00-7000-8000-000000000002")
+            .expect("valid destination");
     let other_url_same_account =
-        remote_destination_id("https://other.example.com", "0192f0c4-8a00-7000-8000-000000000001");
-    let base = remote_destination_id("https://hub.example.com", "0192f0c4-8a00-7000-8000-000000000001");
+        remote_destination_id("https://other.example.com", "0192f0c4-8a00-7000-8000-000000000001")
+            .expect("valid destination");
+    let base = remote_destination_id("https://hub.example.com", "0192f0c4-8a00-7000-8000-000000000001")
+        .expect("valid destination");
     let wrong: Vec<&str> = [
         ("same account, other url", other_url_same_account.as_str()),
         ("same url, other account", same_url_other_account.as_str()),
@@ -91,7 +158,8 @@ fn a_remote_id_refuses_traversal_wrong_length_and_uppercase() {
 #[test]
 fn each_destination_has_its_own_state_file_and_local_keeps_the_old_one() {
     let data = data_dir("paths");
-    let id = remote_destination_id("https://hub.example.com", "0192f0c4-8a00-7000-8000-000000000001");
+    let id = remote_destination_id("https://hub.example.com", "0192f0c4-8a00-7000-8000-000000000001")
+        .expect("valid destination");
     let local = Destination::Local { store_dir: data.join("store") };
     assert_eq!(local.id(), DestinationId::Local);
     assert_eq!(state_path_for(&data, &local.id()), state_path_in(&data));
@@ -100,7 +168,13 @@ fn each_destination_has_its_own_state_file_and_local_keeps_the_old_one() {
         data.join(STATE_DIR).join(format!("remote-{}.json", id.as_str()))
     );
     let remote = Destination::Remote { id };
-    assert_eq!(remote.id(), DestinationId::Remote(remote_destination_id("https://hub.example.com", "0192f0c4-8a00-7000-8000-000000000001")));
+    assert_eq!(
+        remote.id(),
+        DestinationId::Remote(
+            remote_destination_id("https://hub.example.com", "0192f0c4-8a00-7000-8000-000000000001")
+                .expect("valid destination")
+        )
+    );
     assert_eq!(local.local_store_dir(), Some(data.join("store").as_path()));
     assert_eq!(remote.local_store_dir(), None);
     let _ = fs::remove_dir_all(&data);
@@ -114,7 +188,8 @@ fn a_state_file_of_a_remote_destination_also_counts_as_this_installation_having_
     let data = data_dir("has_state");
     let state_dir = data.join(STATE_DIR);
     fs::create_dir_all(&state_dir).expect("create state dir");
-    let id = remote_destination_id("https://hub.example.com", "0192f0c4-8a00-7000-8000-000000000001");
+    let id = remote_destination_id("https://hub.example.com", "0192f0c4-8a00-7000-8000-000000000001")
+        .expect("valid destination");
     fs::write(state_dir.join(format!("remote-{}.json", id.as_str())), b"{}").expect("write remote state");
     assert_eq!(has_state(&data), Ok(true));
     assert!(!state_path_in(&data).exists(), "premise: no local state.json");
