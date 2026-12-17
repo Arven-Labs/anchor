@@ -1,0 +1,169 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { $$, browser, expect } from "@wdio/globals";
+import { byId, clickCentered, enterWorkspace, textOf, waitForText } from "./helpers.mjs";
+
+// P44 (f), PR B (ADR 0012) — a tela da chave do backup cifrado em Settings → Backup. Só aparece com o
+// módulo `backup` ligado. O keyring é o verdadeiro do sistema (o CI sobe um Secret Service no
+// `dbus-run-session`); por isso o spec assume um keyring sem a chave `anchor`/`backup-key-v1` (um
+// runner novo a cada execução). O `wdio.conf.mjs` isola `XDG_DATA_HOME` num diretório temporário por
+// worker: `anchor-backup-state/` mora em `$XDG_DATA_HOME/com.masterlxz.anchor`, nunca no home real.
+const WORKSPACE = "E2E Backup Key";
+// O keyring é o real (CI sobe um Secret Service descartável no `dbus-run-session`): fora do CI o
+// spec é pulado, para não gravar uma chave de teste no keyring da máquina de quem desenvolve.
+const disposableKeyring = process.env.ANCHOR_E2E_DISPOSABLE_KEYRING === "1";
+const dataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
+const appDataDir = path.join(dataHome, "com.masterlxz.anchor");
+const stateDir = path.join(appDataDir, "anchor-backup-state");
+const tempDirs = [];
+
+function tempFolder() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "anchor-e2e-backup-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+async function openSettingsSection(name) {
+  if (!(await byId("settings-back").isExisting())) {
+    await byId("open-settings").click();
+    await byId("settings-back").waitForDisplayed({ timeout: 20_000 });
+  }
+  await byId(`settings-section-${name}`).click();
+}
+
+async function useFolder(folder) {
+  const input = byId("backup-key-folder");
+  await input.waitForDisplayed({ timeout: 15_000 });
+  await input.clearValue();
+  await input.setValue(folder);
+  const use = byId("backup-key-use-folder");
+  await use.waitForEnabled({ timeout: 10_000 });
+  await clickCentered(use);
+}
+
+async function errorText() {
+  await byId("backup-key-error").waitForDisplayed({ timeout: 15_000 });
+  return textOf(byId("backup-key-error"));
+}
+
+(disposableKeyring ? describe : describe.skip)("Anchor — chave do backup cifrado", () => {
+  after(() => {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+    for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("com o módulo backup desligado a seção não aparece; ligado, aparece sem pasta escolhida", async () => {
+    await enterWorkspace(WORKSPACE);
+    await openSettingsSection("Backup");
+    // Premissa: a seção Backup sempre tem o arquivo de Workspace; só a chave é condicionada ao módulo.
+    await byId("workspace-file-section").waitForDisplayed({ timeout: 15_000 });
+    expect(await byId("backup-key-section").isExisting()).toBe(false);
+
+    await byId("settings-section-Modules").click();
+    await byId("module-toggle-backup").waitForDisplayed({ timeout: 20_000 });
+    await clickCentered(byId("module-toggle-backup"));
+    await waitForText(byId("module-status-backup"), (text) => text === "On", "o módulo backup deveria ligar");
+
+    await byId("settings-section-Backup").click();
+    await byId("backup-key-section").waitForDisplayed({ timeout: 20_000 });
+    await byId("backup-key-folder").waitForDisplayed({ timeout: 10_000 });
+    expect(await byId("backup-key-choose-folder").isExisting()).toBe(true);
+    // Sem pasta escolhida nenhum comando roda: não há estado de chave na tela.
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+  });
+
+  it("com estado local e sem backups pede a frase e recusa; sem estado volta a pedir chave nova", async () => {
+    await openSettingsSection("Backup");
+    // Premissa: o módulo continua ligado nesta sessão.
+    await byId("backup-key-section").waitForDisplayed({ timeout: 20_000 });
+    fs.mkdirSync(stateDir, { recursive: true });
+    const folder = tempFolder();
+    await useFolder(folder);
+
+    await byId("backup-key-restore-phrase").waitForDisplayed({ timeout: 20_000 });
+    await byId("backup-key-restore-phrase").setValue("abandon");
+    await clickCentered(byId("backup-key-restore-submit"));
+    await waitForText(
+      byId("backup-key-error"),
+      (text) => text.includes("no backups to check the phrase against"),
+      "pasta sem manifest deveria recusar a frase com NoBackupsToCheck",
+    );
+
+    fs.rmSync(stateDir, { recursive: true, force: true });
+    const refresh = byId("backup-key-refresh");
+    await refresh.waitForEnabled({ timeout: 15_000 });
+    await clickCentered(refresh);
+    await byId("backup-key-new-folder").waitForDisplayed({ timeout: 15_000 });
+  });
+
+  it("recusa caminho relativo, exige a confirmação de pasta nova, cancela e recria, e grava a chave só com as palavras certas", async () => {
+    await useFolder("relative/folder");
+    expect(await errorText()).toContain("full path");
+
+    const folder = tempFolder();
+    await useFolder(folder);
+    const checkbox = byId("backup-key-new-folder");
+    await checkbox.waitForDisplayed({ timeout: 15_000 });
+    const create = byId("backup-key-create");
+    expect(await create.isEnabled()).toBe(false);
+    await clickCentered(checkbox);
+    await create.waitForEnabled({ timeout: 10_000 });
+
+    // 1ª frase: ler e cancelar; o pendente some e a tela volta a oferecer chave nova.
+    await clickCentered(create);
+    const firstWords = await readPhrase();
+    expect(firstWords).toHaveLength(24);
+    await clickCentered(byId("backup-key-cancel"));
+    await checkbox.waitForDisplayed({ timeout: 15_000 });
+    expect(await byId("backup-key-phrase").isExisting()).toBe(false);
+
+    // 2ª frase: confirmar com palavra errada mantém o pendente; com as certas grava a chave.
+    await clickCentered(checkbox);
+    await create.waitForEnabled({ timeout: 10_000 });
+    await clickCentered(create);
+    const words = await readPhrase();
+    expect(words).toHaveLength(24);
+    await clickCentered(byId("backup-key-wrote-phrase"));
+
+    const answerIds = await Promise.all(
+      (await elementsOf('[data-testid^="backup-key-answer-"]')).map((el) => el.getAttribute("data-testid")),
+    );
+    expect(answerIds).toHaveLength(3);
+    const positions = answerIds.map((id) => Number(id.replace("backup-key-answer-", "")));
+    expect(positions.every((p) => p >= 1 && p <= 24)).toBe(true);
+
+    const firstPosition = positions[0];
+    await byId(`backup-key-answer-${firstPosition}`).setValue("zzznotaword");
+    await byId(`backup-key-answer-${positions[1]}`).setValue(words[positions[1] - 1]);
+    await byId(`backup-key-answer-${positions[2]}`).setValue(words[positions[2] - 1]);
+    await clickCentered(byId("backup-key-confirm-submit"));
+    expect(await errorText()).toContain("do not match the recovery phrase");
+    // O pendente continua: a etapa de confirmação segue na tela.
+    await byId(`backup-key-answer-${firstPosition}`).waitForDisplayed({ timeout: 10_000 });
+
+    await byId(`backup-key-answer-${firstPosition}`).setValue(words[firstPosition - 1]);
+    await clickCentered(byId("backup-key-confirm-submit"));
+    const ready = byId("backup-key-ready");
+    await ready.waitForDisplayed({ timeout: 25_000 });
+    expect(await textOf(ready)).toContain("stored on this computer");
+    expect(await byId("backup-key-phrase").isExisting()).toBe(false);
+    expect(await byId("backup-key-wrote-phrase").isExisting()).toBe(false);
+    const sectionText = await browser.execute(
+      () => document.querySelector('[data-testid="backup-key-section"]')?.innerText ?? "",
+    );
+    expect(sectionText.replace(/\s+/g, " ")).not.toContain(words.join(" "));
+  });
+});
+
+async function elementsOf(selector) {
+  return Array.from(await $$(selector));
+}
+
+async function readPhrase() {
+  const phrase = byId("backup-key-phrase");
+  await phrase.waitForDisplayed({ timeout: 25_000 });
+  const items = await elementsOf('[data-testid="backup-key-phrase"] li');
+  const words = await Promise.all(items.map((item) => textOf(item)));
+  return words.map((word) => word.trim()).filter(Boolean);
+}
