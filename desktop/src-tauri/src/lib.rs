@@ -218,7 +218,6 @@ pub fn run() {
             commands::backup_arca::list_encrypted_backups,
             commands::backup_arca::restore_encrypted_backup,
             commands::backup_arca::encrypted_restore_pending,
-            commands::backup_arca::restart_after_restore,
             commands::workspace_file::export_workspace_file,
             commands::workspace_file::import_workspace_file,
             commands::backup::import_workspace_backup,
