@@ -1,9 +1,13 @@
-//! Backup cifrado do banco e dos anexos sobre o `arca-core` (Fase 5, ADR 0011, opção A).
+//! Backup cifrado do banco e dos anexos sobre o `arca-core` (Fase 5, ADR 0011, opção A; ADR 0013
+//! para o destino remoto).
 //!
 //! Núcleo sem rede e sem tela: `backup` fotografa `data_dir` (a cópia consistente do banco mais
-//! as pastas de anexo) numa loja em pasta (`DiskStore`), cifrada pelo arca. Só a chave tem comandos
-//! Tauri (`commands/backup_key.rs`, registrados e guardados pelo módulo `backup`); `backup` e `restore_to` não têm
-//! chamador, por isso o `allow(dead_code)`.
+//! as pastas de anexo) numa loja de um `BlobStore` (nesta fatia `DiskStore` na pasta local; o
+//! `HubStore` remoto entra na fatia (ii)), cifrada pelo arca. O estado do dispositivo é por destino
+//! (`destination::state_path_for`): o local continua em `anchor-backup-state/state.json` e o remoto
+//! usa `remote-<id>.json`. Os comandos Tauri ficam em `commands/backup_arca.rs`
+//! (`backup`/`list_backups`/`prepare_swap`) e `commands/backup_key.rs` (registrados e guardados pelo
+//! módulo `backup`); `restore_to` só é chamado pelos testes, por isso o `allow(dead_code)`.
 //!
 //! O que ele recusa em vez de seguir: banco acima do teto de um arquivo do arca (o snapshot grava
 //! o manifest ANTES de devolver `skipped`, então a checagem de tamanho vem antes); loja que já
@@ -30,12 +34,13 @@ use arca_core::manifest::{Class, FileEntry, Hash32, Manifest};
 use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::scan::{Skipped, MAX_FILE_BYTES};
 use arca_core::state::DeviceState;
-use arca_core::store::{verified_get, StoreError};
+use arca_core::store::{verified_get, BlobStore, StoreError};
 use arca_core::{EpochKeys, VaultKey};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
 use sha2::{Digest, Sha256};
 
 use crate::storage::{is_attachment_file_path, ATTACHMENT_FOLDERS};
+use destination::{state_path_for, Destination};
 
 /// Nome do dispositivo gravado no manifest (cifrado). Fixo desde o 1º backup (formato).
 pub(crate) const DEVICE: &str = "anchor-desktop";
@@ -179,9 +184,21 @@ pub struct BackupReport {
     pub skipped_reasons: Vec<&'static str>,
 }
 
-/// Onde mora o arquivo de estado do arca para este `data_dir`.
+/// Onde mora o arquivo de estado do arca para este `data_dir` (destino local; o remoto usa
+/// `destination::state_path_for`).
 pub(crate) fn state_path_in(data_dir: &Path) -> PathBuf {
     data_dir.join(STATE_DIR).join("state.json")
+}
+
+/// Abre a loja em pasta (`DiskStore`) quando o chamador a pede. O fechamento roda dentro do
+/// `backup`/`list_backups`/`restore_to_inner`/`prepare_swap` depois das checagens baratas: uma
+/// recusa (sobreposição, troca pendente, pasta sem `manifest/`) não cria `blob/` numa pasta que
+/// não existia. O destino remoto abre pelo provedor na fatia (ii).
+pub(crate) fn open_disk(
+    store_dir: &Path,
+) -> impl FnOnce() -> Result<DiskStore, BackupError> + Send + 'static {
+    let store_dir = store_dir.to_path_buf();
+    move || DiskStore::open(&store_dir).map_err(|_| BackupError::Store)
 }
 
 /// A cópia do banco cabe num arquivo do arca? (`<= MAX_FILE_BYTES`). Pura.
@@ -311,11 +328,11 @@ async fn sha256_of(path: PathBuf) -> Result<[u8; 32], BackupError> {
     .map_err(|_| BackupError::DatabaseCopy)
 }
 
-/// A loja tem backups? Então só segue se esta instalação os aceitou: o estado local existe e a
-/// ponta é a que ele guarda. Sem estado, ou com outra ponta, outra instalação gravou ali (ou a
-/// pessoa reinstalou), e um snapshot de banco novo cobriria o histórico bom. `adopt` libera.
-async fn check_store_is_ours(
-    engine: &Engine<DiskStore>,
+/// A loja tem backups? Então só segue se esta instalação os aceitou: o estado deste destino
+/// existe e a ponta é a que ele guarda. Sem estado, ou com outra ponta, outra instalação gravou
+/// ali (ou a pessoa reinstalou), e um snapshot de banco novo cobriria o histórico bom. `adopt` libera.
+async fn check_store_is_ours<S: BlobStore>(
+    engine: &Engine<S>,
     state_path: &Path,
     adopt: bool,
 ) -> Result<(), BackupError> {
@@ -402,20 +419,27 @@ pub(crate) fn check_store_location(
     Ok(())
 }
 
-/// Fotografa `data_dir` na loja em `store_dir`. `db_path` é o banco vivo desta instalação (só
-/// vale para recusar loja sobreposta); `state_path` é o estado do arca (use `state_path_in`);
-/// `adopt` libera gravar sobre backups que esta instalação não aceitou.
-pub(crate) async fn backup(
+/// Fotografa `data_dir` na loja do destino. `destination` fornece o estado (por destino; local
+/// mantém `state.json`) e, no local, a pasta para recusar loja sobreposta; `open_store` só é
+/// chamado depois das checagens baratas (uma recusa não cria `blob/` numa pasta nova). `adopt`
+/// libera gravar sobre backups que esta instalação não aceitou.
+pub(crate) async fn backup<S, F>(
     db: &DatabaseConnection,
     data_dir: &Path,
     db_path: &Path,
-    store_dir: &Path,
-    state_path: &Path,
+    destination: &Destination,
+    open_store: F,
     key: &VaultKey,
     now_ms: u64,
     adopt: bool,
-) -> Result<BackupReport, BackupError> {
-    check_store_location(data_dir, Some(db_path), store_dir)?;
+) -> Result<BackupReport, BackupError>
+where
+    S: BlobStore + Clone + Send + Sync,
+    F: FnOnce() -> Result<S, BackupError> + Send,
+{
+    if let Some(store_dir) = destination.local_store_dir() {
+        check_store_location(data_dir, Some(db_path), store_dir)?;
+    }
     // a trava vem antes de qualquer await: dois backups na mesma pasta se pisariam na cópia
     let _busy = BusyGuard::acquire(data_dir)?;
     // uma troca preparada espera a próxima abertura; um snapshot agora avançaria o estado do arca
@@ -423,17 +447,17 @@ pub(crate) async fn backup(
     if swap::pending_swap(data_dir)? {
         return Err(BackupError::SwapPending);
     }
+    let state_path = state_path_for(data_dir, &destination.id());
     remove_leftover_copy(data_dir)?;
-    check_state_folder(state_path)?;
-    let store = DiskStore::open(store_dir).map_err(|_| BackupError::Store)?;
-    let engine = Engine::new(store, EpochKeys::derive(key, 0), DEVICE)
+    check_state_folder(&state_path)?;
+    let engine = Engine::new(open_store()?, EpochKeys::derive(key, 0), DEVICE)
         .map_err(|_| BackupError::Store)?
         .with_scan_filter(Class::Vault, accept_in_backup);
     // `adopt` roda o snapshot sem o estado (para não ser barrado pelo guard do arca) e grava o
     // `DeviceState` novo só depois do sucesso; o estado antigo fica até o último passo.
-    let engine = if adopt { engine } else { engine.with_state(state_path) };
+    let engine = if adopt { engine } else { engine.with_state(state_path.as_path()) };
     // 1ª checagem: barata, recusa antes de gastar a cópia de um banco grande
-    check_store_is_ours(&engine, state_path, adopt).await?;
+    check_store_is_ours(&engine, &state_path, adopt).await?;
 
     let (_plain_copy, copy) = make_database_copy(db, data_dir).await?;
     let copy_len = fs::metadata(&copy).map_err(|_| BackupError::DatabaseCopy)?.len();
@@ -443,7 +467,7 @@ pub(crate) async fn backup(
     // 2ª checagem, colada no snapshot: a cópia leva segundos num banco grande, e outra instalação
     // pode ter gravado na loja nesse intervalo. A janela que sobra (entre esta leitura e a trava
     // do estado dentro do snapshot) só o arca fecha, com uma API de "pai esperado".
-    check_store_is_ours(&engine, state_path, adopt).await?;
+    check_store_is_ours(&engine, &state_path, adopt).await?;
 
     let roots = Roots { vault: Some(data_dir.to_path_buf()), ..Roots::default() };
     let snapshot = engine.snapshot(&roots, now_ms).await.map_err(snapshot_error)?;
@@ -461,7 +485,7 @@ pub(crate) async fn backup(
     };
     if adopt {
         DeviceState { key_epoch: 0, last_accepted: Hash32(tip_id.hash) }
-            .save(state_path)
+            .save(&state_path)
             .map_err(|_| BackupError::Store)?;
     }
 
@@ -613,16 +637,21 @@ fn resolve_path(path: &Path) -> PathBuf {
     }
 }
 
-fn open_engine(store_dir: &Path, key: &VaultKey) -> Result<Engine<DiskStore>, BackupError> {
-    let store = DiskStore::open(store_dir).map_err(|_| BackupError::Store)?;
+fn open_engine<S: BlobStore>(store: S, key: &VaultKey) -> Result<Engine<S>, BackupError> {
     Ok(Engine::new(store, EpochKeys::derive(key, 0), DEVICE)
         .map_err(|_| BackupError::Store)?
         .with_entry_filter(Class::Vault, accept_entry))
 }
 
 /// As pontas da loja e os ancestrais delas (por `base_version` e `merged_from`), abertos pela
-/// API pública do arca. Ancestral que não abre ou não está na loja só encerra aquele ramo.
-async fn read_versions(engine: &Engine<DiskStore>, store_dir: &Path, key: &VaultKey) -> Result<Loaded, BackupError> {
+/// API pública do arca. Ancestral ausente, corrompido ou que não decifra só encerra aquele ramo;
+/// erro de armazenamento (`Unavailable`, `QuotaExceeded`, ...) é erro (no remoto, falha de rede
+/// não pode truncar a lista nem a ancestralidade em silêncio).
+async fn read_versions<S: BlobStore>(
+    engine: &Engine<S>,
+    store: &S,
+    key: &VaultKey,
+) -> Result<Loaded, BackupError> {
     let heads = engine.heads().await.map_err(heads_error)?;
     let rejected = heads.rejected.len();
     let mut versions: Vec<Version> = heads
@@ -630,7 +659,6 @@ async fn read_versions(engine: &Engine<DiskStore>, store_dir: &Path, key: &Vault
         .into_iter()
         .map(|head| Version { id: head.id, manifest: head.manifest, is_tip: true })
         .collect();
-    let store = DiskStore::open(store_dir).map_err(|_| BackupError::Store)?;
     let keys = EpochKeys::derive(key, 0);
     let mut seen: HashSet<[u8; 32]> = versions.iter().map(|version| version.id.hash).collect();
     let mut pending: Vec<[u8; 32]> = versions.iter().flat_map(|version| parents_of(&version.manifest)).collect();
@@ -639,8 +667,10 @@ async fn read_versions(engine: &Engine<DiskStore>, store_dir: &Path, key: &Vault
             continue;
         }
         let id = ObjectId { kind: ObjectKind::Manifest, hash };
-        let Ok(Some(bytes)) = verified_get(&store, &id).await else {
-            continue;
+        let bytes = match verified_get(store, &id).await {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) | Err(StoreError::Corrupt) => continue,
+            Err(error) => return Err(store_error(EngineError::Store(error))),
         };
         let Ok(manifest) = Manifest::open(&keys, &bytes) else {
             continue;
@@ -651,14 +681,27 @@ async fn read_versions(engine: &Engine<DiskStore>, store_dir: &Path, key: &Vault
     Ok(Loaded { versions, rejected })
 }
 
-/// Lista as versões do backup em `store_dir` (pontas e ancestrais por `base_version`), da mais
-/// nova para a mais velha. Uma pasta sem loja devolve lista vazia e não cria nada.
-pub(crate) async fn list_backups(store_dir: &Path, key: &VaultKey) -> Result<BackupList, BackupError> {
-    if !store_dir.join(MANIFEST_DIR).is_dir() {
-        return Ok(BackupList { versions: Vec::new(), unreadable: 0 });
+/// Lista as versões do backup em `destination` (pontas e ancestrais por `base_version`), da mais
+/// nova para a mais velha. No destino local, uma pasta sem loja devolve lista vazia e não cria
+/// nada (a sonda roda antes de `open_store`); no remoto, loja vazia devolve lista vazia e falha de
+/// inspeção é erro, nunca lista vazia.
+pub(crate) async fn list_backups<S, F>(
+    destination: &Destination,
+    open_store: F,
+    key: &VaultKey,
+) -> Result<BackupList, BackupError>
+where
+    S: BlobStore + Clone + Send + Sync,
+    F: FnOnce() -> Result<S, BackupError> + Send,
+{
+    if let Some(store_dir) = destination.local_store_dir() {
+        if !store_dir.join(MANIFEST_DIR).is_dir() {
+            return Ok(BackupList { versions: Vec::new(), unreadable: 0 });
+        }
     }
-    let engine = open_engine(store_dir, key)?;
-    let loaded = read_versions(&engine, store_dir, key).await?;
+    let store = open_store()?;
+    let engine = open_engine(store.clone(), key)?;
+    let loaded = read_versions(&engine, &store, key).await?;
     let mut versions: Vec<BackupVersion> = loaded
         .versions
         .iter()
@@ -693,27 +736,40 @@ pub(crate) async fn list_backups(store_dir: &Path, key: &VaultKey) -> Result<Bac
 /// (`mode=rw` nela, `trusted_schema=OFF` em todo o pool).
 ///
 /// Limites conhecidos: o alvo dentro de `data_dir` não é recusado (o `backup` seguinte apagaria
-/// `anchor-backup-v1/`); gêmeos de fusão não aparecem na lista; um ancestral que não abre some
-/// da lista sem ser contado; `DiskStore::open` cria `blob/` numa loja que só tinha `manifest/`.
-pub(crate) async fn restore_to(
-    store_dir: &Path,
+/// `anchor-backup-v1/`); gêmeos de fusão não aparecem na lista; um ancestral ausente/corrompido/que
+/// não decifra some da lista sem ser contado (erro de armazenamento — `Unavailable`/`QuotaExceeded`
+/// — agora falha a lista e a restauração inteira, também no local); `DiskStore::open` cria `blob/`
+/// numa loja que só tinha `manifest/`.
+pub(crate) async fn restore_to<S, F>(
+    destination: &Destination,
+    open_store: F,
     key: &VaultKey,
     target: &Path,
     id: Option<ObjectId>,
     state_path: Option<&Path>,
-) -> Result<RestoreReport, BackupError> {
-    restore_to_inner(store_dir, key, target, id, state_path).await.map(|(report, _, _)| report)
+) -> Result<RestoreReport, BackupError>
+where
+    S: BlobStore + Clone + Send + Sync,
+    F: FnOnce() -> Result<S, BackupError> + Send,
+{
+    restore_to_inner(destination, open_store, key, target, id, state_path).await.map(|(report, _, _)| report)
 }
 
 /// `restore_to` mais o estado lido e se a versão escolhida é a aceita ou desce dela (o `swap`
-/// usa isso para decidir o `DeviceState` depois da troca do banco vivo).
-pub(crate) async fn restore_to_inner(
-    store_dir: &Path,
+/// usa isso para decidir o `DeviceState` depois da troca do banco vivo). O `state_path` vem do
+/// destino (`destination::state_path_for`); `None` não consulta estado.
+pub(crate) async fn restore_to_inner<S, F>(
+    destination: &Destination,
+    open_store: F,
     key: &VaultKey,
     target: &Path,
     id: Option<ObjectId>,
     state_path: Option<&Path>,
-) -> Result<(RestoreReport, Option<DeviceState>, bool), BackupError> {
+) -> Result<(RestoreReport, Option<DeviceState>, bool), BackupError>
+where
+    S: BlobStore + Clone + Send + Sync,
+    F: FnOnce() -> Result<S, BackupError> + Send,
+{
     if !target.is_absolute() {
         return Err(BackupError::TargetNotAbsolute);
     }
@@ -721,17 +777,24 @@ pub(crate) async fn restore_to_inner(
         return Err(BackupError::TargetNotPlain);
     }
     let target_real = resolve_path(target);
-    if target_real.starts_with(resolve_path(store_dir)) {
-        return Err(BackupError::TargetInsideStore);
+    if let Some(store_dir) = destination.local_store_dir() {
+        if target_real.starts_with(resolve_path(store_dir)) {
+            return Err(BackupError::TargetInsideStore);
+        }
     }
     // a trava vem antes de qualquer await: duas restaurações na mesma pasta se pisariam
     let _busy = BusyGuard::acquire(&target_real).map_err(|_| BackupError::TargetBusy)?;
-    if !store_dir.join(MANIFEST_DIR).is_dir() {
-        return Err(BackupError::NoBackup);
+    // No destino local, pasta sem `manifest/` é `NoBackup` antes de abrir (não cria `blob/`); no
+    // remoto, abrir e listar é o que diz (lista vazia = `NoBackup`; erro de inspeção propaga).
+    if let Some(store_dir) = destination.local_store_dir() {
+        if !store_dir.join(MANIFEST_DIR).is_dir() {
+            return Err(BackupError::NoBackup);
+        }
     }
 
-    let engine = open_engine(store_dir, key)?;
-    let loaded = read_versions(&engine, store_dir, key).await?;
+    let store = open_store()?;
+    let engine = open_engine(store.clone(), key)?;
+    let loaded = read_versions(&engine, &store, key).await?;
     if loaded.versions.is_empty() {
         return Err(if loaded.rejected > 0 { BackupError::BackupsUnreadable } else { BackupError::NoBackup });
     }
@@ -780,10 +843,15 @@ pub(crate) async fn restore_to_inner(
 
 pub(crate) use swap::{apply_pending_swap, pending_swap, prepare_swap, SwapApplied};
 
+pub(crate) mod destination;
 pub(crate) mod key;
 pub(crate) mod key_flow;
 pub(crate) mod swap;
 
+#[cfg(test)]
+mod destination_tests;
+#[cfg(test)]
+mod generic_tests;
 #[cfg(test)]
 mod key_flow_tests;
 #[cfg(test)]

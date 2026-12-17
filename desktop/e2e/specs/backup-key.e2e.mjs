@@ -212,7 +212,8 @@ async function errorText() {
     const markerPath = path.join(swapDir, "pending.json");
     expect(fs.existsSync(markerPath)).toBe(true);
     const marker = JSON.parse(fs.readFileSync(markerPath, "utf8"));
-    expect(marker.version).toBe(1);
+    expect(marker.version).toBe(2);
+    expect(marker.destination).toBe("local");
     expect(typeof marker.restored_id).toBe("string");
     expect(fs.existsSync(path.join(swapDir, "restored", "anchor-backup-v1", "anchor.db"))).toBe(true);
     const dbPath = process.env.ANCHOR_DB_PATH;

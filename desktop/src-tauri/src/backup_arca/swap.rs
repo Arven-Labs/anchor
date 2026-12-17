@@ -2,7 +2,9 @@
 //! pasta de preparo, o SQLite restaurado é validado e migrado como entrada NÃO confiável e só
 //! então um marcador atômico é gravado. Na próxima abertura do app (`lib.rs`, antes de
 //! `db::connect` abrir o banco) `apply_pending_swap` troca o banco e os anexos, grava o
-//! `DeviceState` da versão restaurada e remove o marcador.
+//! `DeviceState` da versão restaurada e remove o marcador. O marcador (v2, ADR 0013) grava a
+//! identidade do destino (local ou remoto) e o `apply` resolve o estado por ela; um marcador v1
+//! sem o campo é lido como destino local.
 //!
 //! Por que marcador em vez de trocar na hora: a conexão do sea-orm é clonada para tarefas de
 //! fundo e comandos; trocar o arquivo embaixo de um pool aberto é corrida. Com o marcador a troca
@@ -42,15 +44,17 @@ use std::path::{Path, PathBuf};
 use arca_core::manifest::Hash32;
 use arca_core::object::ObjectId;
 use arca_core::state::DeviceState;
+use arca_core::store::BlobStore;
 use arca_core::VaultKey;
 use migration::{MigrationName, MigratorTrait};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::destination::{state_path_for, Destination, DestinationId};
 use super::{
-    check_state_folder, check_store_location, make_private_dir, resolve_path, restore_to_inner, state_path_in,
-    BackupError, BusyGuard, RestoreReport, COPY_FILE,
+    check_state_folder, check_store_location, make_private_dir, resolve_path, restore_to_inner, BackupError, BusyGuard,
+    RestoreReport, COPY_FILE,
 };
 
 /// Pasta de preparo da troca dentro de `data_dir`; a versão do layout está no nome.
@@ -58,7 +62,10 @@ pub(crate) const SWAP_DIR: &str = "anchor-backup-swap-v1";
 pub(super) const SWAP_RESTORED: &str = "restored";
 pub(super) const SWAP_MARKER: &str = "pending.json";
 pub(super) const SWAP_OLD: &str = "old";
-const MARKER_VERSION: u8 = 1;
+/// Versão gravada: 2 (ADR 0013) acrescentou `destination`. O v1 (sem o campo) ainda é lido como
+/// destino local, porque o local era o único destino antes do ADR.
+const MARKER_VERSION: u8 = 2;
+const LEGACY_MARKER_VERSION: u8 = 1;
 const MAX_MARKER_BYTES: u64 = 4096;
 const OLD_DB_NAME: &str = "anchor.db";
 
@@ -73,10 +80,13 @@ pub struct SwapApplied {
 /// `state_after` é o novo `last_accepted` a gravar, ou `None` para manter o estado atual.
 /// `db_sha256` é o hash do arquivo já validado e migrado: o `apply` prova que está colocando o
 /// mesmo banco (ou que ele já está no lugar numa retomada) e não um preparo trocado/apagado.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SwapMarker {
     version: u8,
+    /// Identidade do destino (nunca um caminho de pasta): o `apply` resolve o estado por ela sem
+    /// depender da config, e trocar de destino com uma troca pendente não aplica no estado errado.
+    destination: DestinationId,
     restored_id: Hash32,
     db_sha256: Hash32,
     /// Caminho resolvido do banco vivo no preparo: a troca só vale para este banco (`ANCHOR_DB_PATH`
@@ -88,6 +98,47 @@ struct SwapMarker {
     /// tanto o preparo não trocado quanto, numa retomada, que a pasta viva é a já colocada.
     asset_attachments: Option<Hash32>,
     thesis_attachments: Option<Hash32>,
+}
+
+/// A leitura aceita o v1 sem `destination` (tratado como local) e o v2 com o campo obrigatório;
+/// qualquer outra combinação é `SwapMarkerUnreadable`, sem adivinhar destino. (Em v1,
+/// `"destination": null` cai em `None` como o campo ausente; em v2, `null` é `None` e recusa.)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwapMarkerFile {
+    version: u8,
+    #[serde(default)]
+    destination: Option<DestinationId>,
+    restored_id: Hash32,
+    db_sha256: Hash32,
+    db_path: String,
+    expected_state: Option<Hash32>,
+    state_after: Option<Hash32>,
+    asset_attachments: Option<Hash32>,
+    thesis_attachments: Option<Hash32>,
+}
+
+impl SwapMarker {
+    fn from_file(file: SwapMarkerFile) -> Result<SwapMarker, BackupError> {
+        let destination = match (file.version, file.destination) {
+            (LEGACY_MARKER_VERSION, None) => DestinationId::Local,
+            (LEGACY_MARKER_VERSION, Some(_)) => return Err(BackupError::SwapMarkerUnreadable),
+            (MARKER_VERSION, Some(destination)) => destination,
+            (MARKER_VERSION, None) => return Err(BackupError::SwapMarkerUnreadable),
+            _ => return Err(BackupError::SwapMarkerUnreadable),
+        };
+        Ok(SwapMarker {
+            version: MARKER_VERSION,
+            destination,
+            restored_id: file.restored_id,
+            db_sha256: file.db_sha256,
+            db_path: file.db_path,
+            expected_state: file.expected_state,
+            state_after: file.state_after,
+            asset_attachments: file.asset_attachments,
+            thesis_attachments: file.thesis_attachments,
+        })
+    }
 }
 
 /// A pasta de preparo some em qualquer saída que não chegue ao marcador (erro, pânico). Depois
@@ -240,11 +291,8 @@ fn read_marker(path: &Path) -> Result<Option<SwapMarker>, BackupError> {
         return Err(BackupError::SwapMarkerUnreadable);
     }
     let bytes = fs::read(path).map_err(|_| BackupError::SwapMarkerUnreadable)?;
-    let marker: SwapMarker = serde_json::from_slice(&bytes).map_err(|_| BackupError::SwapMarkerUnreadable)?;
-    if marker.version != MARKER_VERSION {
-        return Err(BackupError::SwapMarkerUnreadable);
-    }
-    Ok(Some(marker))
+    let file: SwapMarkerFile = serde_json::from_slice(&bytes).map_err(|_| BackupError::SwapMarkerUnreadable)?;
+    Ok(Some(SwapMarker::from_file(file)?))
 }
 
 /// Há uma troca preparada esperando a próxima abertura? Lê e valida o marcador (`read_marker`),
@@ -458,25 +506,38 @@ pub(super) async fn validate_restored_database(path: &Path) -> Result<Hash32, Ba
 /// valida o SQLite restaurado, aplica as migrations pendentes na cópia de preparo e grava o
 /// marcador da troca. O banco vivo e os anexos vivos não são tocados aqui. Recusa com
 /// `SwapPending` se já há uma troca esperando a abertura do app.
-pub(crate) async fn prepare_swap(
-    store_dir: &Path,
-    key: &VaultKey,
-    id: Option<ObjectId>,
+pub(crate) async fn prepare_swap<S, F>(
+    destination: &Destination,
     data_dir: &Path,
     db_path: &Path,
-) -> Result<RestoreReport, BackupError> {
+    open_store: F,
+    key: &VaultKey,
+    id: Option<ObjectId>,
+) -> Result<RestoreReport, BackupError>
+where
+    S: BlobStore + Clone + Send + Sync,
+    F: FnOnce() -> Result<S, BackupError> + Send,
+{
     if !data_dir.is_absolute() {
         return Err(BackupError::TargetNotAbsolute);
     }
-    check_store_location(data_dir, Some(db_path), store_dir)?;
+    if let Some(store_dir) = destination.local_store_dir() {
+        check_store_location(data_dir, Some(db_path), store_dir)?;
+    }
     let _busy = BusyGuard::acquire(data_dir)?;
-    let state_path = state_path_in(data_dir);
+    let destination_id = destination.id();
+    let state_path = state_path_for(data_dir, &destination_id);
     check_state_folder(&state_path)?;
     let swap_dir = data_dir.join(SWAP_DIR);
     let marker_path = swap_dir.join(SWAP_MARKER);
     let real_db = resolve_path(db_path);
-    if real_db.starts_with(resolve_path(&swap_dir)) || real_db.starts_with(resolve_path(store_dir)) {
+    if real_db.starts_with(resolve_path(&swap_dir)) {
         return Err(BackupError::SwapApplyFailed);
+    }
+    if let Some(store_dir) = destination.local_store_dir() {
+        if real_db.starts_with(resolve_path(store_dir)) {
+            return Err(BackupError::SwapApplyFailed);
+        }
     }
     let db_path_text = real_db.to_str().ok_or(BackupError::SwapApplyFailed)?.to_owned();
     match fs::symlink_metadata(&swap_dir) {
@@ -495,7 +556,8 @@ pub(crate) async fn prepare_swap(
     make_private_dir(&swap_dir).map_err(|_| BackupError::SwapApplyFailed)?;
     let staging = SwapStaging::new(swap_dir.clone());
     let target = swap_dir.join(SWAP_RESTORED);
-    let (report, accepted, descends) = restore_to_inner(store_dir, key, &target, id, Some(&state_path)).await?;
+    let (report, accepted, descends) =
+        restore_to_inner(destination, open_store, key, &target, id, Some(&state_path)).await?;
     let target_meta = fs::symlink_metadata(&target).map_err(|_| BackupError::SwapApplyFailed)?;
     if !target_meta.is_dir() {
         return Err(BackupError::SwapApplyFailed);
@@ -509,6 +571,7 @@ pub(crate) async fn prepare_swap(
     };
     let marker = SwapMarker {
         version: MARKER_VERSION,
+        destination: destination_id,
         restored_id,
         db_sha256,
         db_path: db_path_text,
@@ -553,7 +616,7 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
     if real_db.starts_with(resolve_path(&swap_dir)) || real_db.to_str() != Some(marker.db_path.as_str()) {
         return Err(BackupError::SwapApplyFailed);
     }
-    let state_path = state_path_in(data_dir);
+    let state_path = state_path_for(data_dir, &marker.destination);
     check_state_folder(&state_path)?;
     // o estado é lido antes de tocar no banco vivo: arquivo corrompido recusa sem trocar nada
     let current = DeviceState::load(&state_path).map_err(|_| BackupError::StateUnreadable)?;

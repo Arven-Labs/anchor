@@ -15,9 +15,11 @@ use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statemen
 use super::swap::{
     copy_replace_file, validate_restored_database, SWAP_DIR, SWAP_MARKER, SWAP_OLD, SWAP_RESTORED,
 };
-use super::tests::{key, put, run, run_with_state, setup, tips_of, Setup};
+use super::destination::{remote_destination_id, state_path_for, Destination};
+use super::tests::{key, prepare_swap, put, run, run_as_other, setup, tips_of, Setup};
 use super::{
-    apply_pending_swap, prepare_swap, state_path_in, BackupError, COPY_FILE, STATE_DIR, SwapApplied,
+    apply_pending_swap, backup as backup_in, open_disk, pending_swap, prepare_swap as prepare_swap_in, state_path_in,
+    BackupError, COPY_FILE, STATE_DIR, SwapApplied,
 };
 
 fn accept_copy(relative: &str) -> bool {
@@ -34,6 +36,11 @@ fn swap_dir(s: &Setup) -> PathBuf {
 
 fn marker_path(s: &Setup) -> PathBuf {
     swap_dir(s).join(SWAP_MARKER)
+}
+
+fn read_marker_json(s: &Setup) -> serde_json::Value {
+    let text = fs::read_to_string(marker_path(s)).expect("read the marker");
+    serde_json::from_str(&text).expect("marker json")
 }
 
 fn sidecar(db: &Path, suffix: &str) -> PathBuf {
@@ -512,9 +519,8 @@ async fn an_adopt_that_succeeds_saves_the_state_for_the_new_tip() {
     assert!(first.is_ok(), "premise: {first:?}");
     let first_tip = tips_of(&s.store).await[0];
     let state = state_path_in(&s.data);
-    let other_state = s.root.join("other-state.json");
     put(&s.data, "asset_attachments/1/b.pdf", b"B");
-    let by_other = run_with_state(&s, &other_state, true).await;
+    let by_other = run_as_other(&s, true).await;
     assert!(by_other.is_ok(), "{by_other:?}");
     let other_tip = tips_of(&s.store).await[0];
     assert_ne!(other_tip, first_tip, "premise: another installation wrote a newer backup");
@@ -545,9 +551,8 @@ async fn a_swap_to_a_newer_version_descending_from_the_accepted_one_advances_the
     let one = run(&s, false).await;
     assert!(one.is_ok(), "premise: {one:?}");
     let first = tips_of(&s.store).await[0];
-    let other_state = s.root.join("other-state.json");
     put(&s.data, "asset_attachments/1/b.pdf", b"B");
-    let by_other = run_with_state(&s, &other_state, true).await;
+    let by_other = run_as_other(&s, true).await;
     assert!(by_other.is_ok(), "premise: {by_other:?}");
     let second = tips_of(&s.store).await[0];
     assert_ne!(first, second, "premise: a newer tip descends from the accepted one");
@@ -706,6 +711,137 @@ async fn copy_replace_file_replaces_the_destination_and_removes_the_source() {
 }
 
 #[tokio::test]
+async fn a_remote_marker_applies_the_state_to_the_marker_destination_not_the_local_one() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let id = remote_destination_id("https://hub.example.com", "account-a").expect("valid remote destination");
+    let dest = Destination::Remote { id: id.clone() };
+    let db = db_path(&s);
+    let made = backup_in(&s.db, &s.data, &db, &dest, open_disk(&s.store), &key(), 1_000, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let tip = tips_of(&s.store).await[0];
+    let prepared = prepare_swap_in(&dest, &s.data, &db, open_disk(&s.store), &key(), None).await;
+    assert!(prepared.is_ok(), "premise: {prepared:?}");
+    let json = read_marker_json(&s);
+    assert_eq!(json["destination"]["remote"], serde_json::Value::String(id.as_str().to_string()));
+    assert!(json.get("destination").is_some_and(|value| !value.to_string().contains('/')));
+    let state = state_path_for(&s.data, &dest.id());
+    fs::remove_file(&state).expect("remove the remote state before the apply to prove where it is written");
+
+    let applied = apply_pending_swap(&s.data, &db);
+
+    assert_eq!(applied, Ok(Some(SwapApplied { restored_id: Hash32(tip.hash) })), "{applied:?}");
+    assert_eq!(
+        DeviceState::load(&state).expect("load the remote state"),
+        Some(DeviceState { key_epoch: 0, last_accepted: Hash32(tip.hash) }),
+        "the marker destination recreated the remote state file"
+    );
+    assert!(!state_path_in(&s.data).exists(), "the local state.json is not written by a remote marker");
+}
+
+#[tokio::test]
+async fn a_remote_marker_reads_the_state_from_its_destination_and_keeps_an_advanced_state() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let id = remote_destination_id("https://hub.example.com", "account-a").expect("valid remote destination");
+    let dest = Destination::Remote { id };
+    let db = db_path(&s);
+    let made = backup_in(&s.db, &s.data, &db, &dest, open_disk(&s.store), &key(), 1_000, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap_in(&dest, &s.data, &db, open_disk(&s.store), &key(), None).await;
+    assert!(prepared.is_ok(), "premise: {prepared:?}");
+    let state = state_path_for(&s.data, &dest.id());
+    // Outra operação avançou o estado remoto depois do preparo. O apply tem de LER o estado
+    // remoto (vê que ele mudou e não sobrescreve); se lesse o local (`None`), gravaria a versão
+    // restaurada por cima do estado avançado.
+    let advanced = DeviceState { key_epoch: 0, last_accepted: Hash32([9u8; 32]) };
+    advanced.save(&state).expect("advance the remote state");
+
+    let applied = apply_pending_swap(&s.data, &db);
+
+    assert!(matches!(applied, Ok(Some(_))), "{applied:?}");
+    assert_eq!(
+        DeviceState::load(&state).expect("load the remote state"),
+        Some(advanced),
+        "the apply read the advanced remote state and kept it"
+    );
+    assert!(!state_path_in(&s.data).exists(), "the local state.json is untouched by a remote marker");
+}
+
+#[tokio::test]
+async fn a_v1_marker_without_destination_is_applied_as_local() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let tip = tips_of(&s.store).await[0];
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "premise: {prepared:?}");
+    let state = state_path_in(&s.data);
+    fs::remove_file(&state).expect("simulate a local state that still has to be written by the apply");
+    let mut value = read_marker_json(&s);
+    assert_eq!(value["version"], serde_json::Value::from(2));
+    assert_eq!(value["destination"], serde_json::Value::from("local"));
+    let object = value.as_object_mut().expect("marker object");
+    object.remove("destination");
+    object.insert("version".to_string(), serde_json::Value::from(1));
+    fs::write(marker_path(&s), serde_json::to_vec(&value).expect("serialize v1 marker")).expect("write v1 marker");
+
+    let applied = apply_pending_swap(&s.data, &db_path(&s));
+
+    assert_eq!(applied, Ok(Some(SwapApplied { restored_id: Hash32(tip.hash) })), "{applied:?}");
+    assert_eq!(
+        DeviceState::load(&state).expect("load state"),
+        Some(DeviceState { key_epoch: 0, last_accepted: Hash32(tip.hash) }),
+        "a v1 marker is local and writes the local state"
+    );
+    assert!(!marker_path(&s).exists(), "the v1 marker was consumed");
+}
+
+#[tokio::test]
+async fn a_v2_marker_without_destination_or_with_a_bad_destination_is_refused() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "premise: {prepared:?}");
+    let valid = read_marker_json(&s);
+    let db = db_path(&s);
+    let mut cases: Vec<(&str, serde_json::Value)> = Vec::new();
+    let mut missing = valid.clone();
+    missing.as_object_mut().expect("object").remove("destination");
+    cases.push(("v2 without destination", missing));
+    let mut v1_with_destination = valid.clone();
+    v1_with_destination["version"] = serde_json::Value::from(1);
+    cases.push(("v1 with destination", v1_with_destination));
+    let mut traversal = valid.clone();
+    traversal["destination"] = serde_json::json!({"remote": "../state"});
+    cases.push(("remote id with traversal", traversal));
+    let mut uppercase = valid.clone();
+    uppercase["destination"] = serde_json::json!({"remote": "A".repeat(64)});
+    cases.push(("uppercase remote id", uppercase));
+    let mut unknown = valid.clone();
+    unknown["destination"] = serde_json::Value::from("elsewhere");
+    cases.push(("unknown destination kind", unknown));
+
+    let mut wrong = Vec::new();
+    for (name, value) in cases {
+        fs::write(marker_path(&s), serde_json::to_vec(&value).expect("serialize marker")).expect("write marker");
+        let pending = pending_swap(&s.data);
+        let applied = apply_pending_swap(&s.data, &db);
+        if pending != Err(BackupError::SwapMarkerUnreadable) {
+            wrong.push(format!("{name}: pending_swap gave {pending:?}"));
+        }
+        if applied != Err(BackupError::SwapMarkerUnreadable) {
+            wrong.push(format!("{name}: apply_pending_swap gave {applied:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(s.data.join("asset_attachments/1/a.pdf").exists(), "the live files are untouched");
+}
+
+#[tokio::test]
 async fn a_marker_with_a_wrong_version_is_refused() {
     let s = setup("data").await;
     put(&s.data, "asset_attachments/1/a.pdf", b"A");
@@ -714,8 +850,8 @@ async fn a_marker_with_a_wrong_version_is_refused() {
     let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
     assert!(prepared.is_ok(), "{prepared:?}");
     let text = fs::read_to_string(marker_path(&s)).expect("read the marker");
-    let changed = text.replace("\"version\":1", "\"version\":2");
-    assert_ne!(text, changed, "premise: the marker has version 1");
+    let changed = text.replace("\"version\":2", "\"version\":3");
+    assert_ne!(text, changed, "premise: the marker has version 2");
     fs::write(marker_path(&s), changed).expect("write the marker with a wrong version");
 
     let result = apply_pending_swap(&s.data, &db_path(&s));

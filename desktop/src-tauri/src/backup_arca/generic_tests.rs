@@ -1,0 +1,282 @@
+//! Testes do `backup_arca` genérico em `BlobStore` e do estado por destino (ADR 0013, fatia i),
+//! com um `BlobStore` falso em memória para o caminho remoto (sem rede).
+
+use std::collections::HashMap;
+use std::fs;
+use std::future::ready;
+use std::io;
+use std::sync::{Arc, Mutex};
+
+use arca_core::object::{ObjectId, ObjectKind};
+use arca_core::state::DeviceState;
+use arca_core::store::{BlobStore, Capabilities, StoreError};
+
+use super::destination::{remote_destination_id, state_path_for, Destination};
+use super::tests::{key, put, setup};
+use super::{backup, list_backups, open_disk, prepare_swap, restore_to_inner, state_path_in, BackupError, BackupList};
+
+#[derive(Clone, Default)]
+struct FakeStore {
+    inner: Arc<Mutex<FakeInner>>,
+}
+
+#[derive(Default)]
+struct FakeInner {
+    objects: HashMap<ObjectId, Vec<u8>>,
+    list_error: Option<StoreError>,
+    get_error: Option<(Option<ObjectId>, StoreError)>,
+    hidden: Vec<ObjectId>,
+}
+
+impl FakeStore {
+    fn new() -> FakeStore {
+        FakeStore::default()
+    }
+
+    fn manifest_ids(&self) -> Vec<ObjectId> {
+        let inner = self.inner.lock().expect("lock fake");
+        let mut ids: Vec<ObjectId> =
+            inner.objects.keys().copied().filter(|id| id.kind == ObjectKind::Manifest).collect();
+        ids.sort_by_key(|id| id.hash);
+        ids
+    }
+
+    fn set_list_error(&self, error: Option<StoreError>) {
+        self.inner.lock().expect("lock fake").list_error = error;
+    }
+
+    fn fail_get_for(&self, id: ObjectId, error: StoreError) {
+        self.inner.lock().expect("lock fake").get_error = Some((Some(id), error));
+    }
+
+    fn clear_get_error(&self) {
+        self.inner.lock().expect("lock fake").get_error = None;
+    }
+
+    fn hide_from_list(&self, id: ObjectId) {
+        self.inner.lock().expect("lock fake").hidden.push(id);
+    }
+}
+
+impl BlobStore for FakeStore {
+    fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl std::future::Future<Output = Result<(), StoreError>> + Send {
+        let result = if ObjectId::of(id.kind, bytes).hash != id.hash {
+            Err(StoreError::IdMismatch)
+        } else {
+            self.inner.lock().expect("lock fake").objects.insert(*id, bytes.to_vec());
+            Ok(())
+        };
+        ready(result)
+    }
+
+    fn get(
+        &self,
+        id: &ObjectId,
+    ) -> impl std::future::Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        let inner = self.inner.lock().expect("lock fake");
+        let result = match &inner.get_error {
+            Some((Some(failing), error)) if failing == id => Err(error.clone()),
+            Some((None, error)) => Err(error.clone()),
+            _ => Ok(inner.objects.get(id).cloned()),
+        };
+        ready(result)
+    }
+
+    fn has(&self, id: &ObjectId) -> impl std::future::Future<Output = Result<bool, StoreError>> + Send {
+        let inner = self.inner.lock().expect("lock fake");
+        let result = match &inner.get_error {
+            Some((Some(failing), error)) if failing == id => Err(error.clone()),
+            Some((None, error)) => Err(error.clone()),
+            _ => Ok(inner.objects.contains_key(id)),
+        };
+        ready(result)
+    }
+
+    fn list(&self, kind: ObjectKind) -> impl std::future::Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        let inner = self.inner.lock().expect("lock fake");
+        let result = match &inner.list_error {
+            Some(error) => Err(error.clone()),
+            None => Ok(inner
+                .objects
+                .keys()
+                .filter(|id| id.kind == kind && !inner.hidden.contains(id))
+                .copied()
+                .collect()),
+        };
+        ready(result)
+    }
+
+    fn delete(&self, id: &ObjectId) -> impl std::future::Future<Output = Result<(), StoreError>> + Send {
+        self.inner.lock().expect("lock fake").objects.remove(id);
+        ready(Ok(()))
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::new(true)
+    }
+}
+
+fn remote(account: &str) -> Destination {
+    Destination::Remote {
+        id: remote_destination_id("https://hub.example.com", account).expect("valid remote destination"),
+    }
+}
+
+#[tokio::test]
+async fn a_remote_backup_uses_its_own_state_file_and_leaves_the_local_one_alone() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let store = FakeStore::new();
+    let dest = remote("account-a");
+    let db_path = s.data.join("anchor.db");
+
+    let made = backup(&s.db, &s.data, &db_path, &dest, || Ok::<_, BackupError>(store.clone()), &key(), 1_000, false).await;
+
+    assert!(made.is_ok(), "{made:?}");
+    let state = state_path_for(&s.data, &dest.id());
+    assert!(state.is_file(), "the remote state file lives under the destination id");
+    assert!(!state_path_in(&s.data).exists(), "the local state.json is not touched");
+    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
+    assert!(listed.is_ok(), "{listed:?}");
+    assert_eq!(listed.unwrap().versions.len(), 1);
+}
+
+#[tokio::test]
+async fn a_failing_remote_list_or_ancestor_read_is_an_error_not_an_empty_or_truncated_list() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let store = FakeStore::new();
+    let dest = remote("account-a");
+    let db_path = s.data.join("anchor.db");
+    let first = backup(&s.db, &s.data, &db_path, &dest, || Ok::<_, BackupError>(store.clone()), &key(), 1_000, false).await;
+    assert!(first.is_ok(), "{first:?}");
+    let first_manifest = store.manifest_ids();
+    assert_eq!(first_manifest.len(), 1, "premise: one manifest after the first backup");
+    let first_manifest = first_manifest[0];
+
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+    let second = backup(&s.db, &s.data, &db_path, &dest, || Ok::<_, BackupError>(store.clone()), &key(), 2_000, false).await;
+    assert!(second.is_ok(), "{second:?}");
+    assert_eq!(store.manifest_ids().len(), 2, "premise: two manifests after the second backup");
+
+    let mut wrong = Vec::new();
+    for (name, error) in [
+        ("list unavailable", StoreError::Unavailable(io::ErrorKind::TimedOut)),
+        ("list quota", StoreError::QuotaExceeded),
+    ] {
+        store.set_list_error(Some(error));
+        let got = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
+        store.set_list_error(None);
+        if got != Err(BackupError::Store) {
+            wrong.push(format!("{name}: expected Err(Store), got {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // `heads()` continua vendo só a ponta (o ancestral some da listagem); a leitura do ancestral
+    // em `read_versions` falha. Antes, o `let Ok(...) else continue` transformava isso em lista
+    // truncada e restore sem ancestralidade.
+    store.hide_from_list(first_manifest);
+    let state = state_path_for(&s.data, &dest.id());
+    let mut ancestor_wrong = Vec::new();
+    for (name, error) in [
+        ("get unavailable", StoreError::Unavailable(io::ErrorKind::TimedOut)),
+        ("get quota", StoreError::QuotaExceeded),
+    ] {
+        store.fail_get_for(first_manifest, error);
+        let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
+        if listed != Err(BackupError::Store) {
+            ancestor_wrong.push(format!("{name}: list gave {listed:?}"));
+        }
+        let target = s.root.join(format!("restored-{name}"));
+        let restored =
+            restore_to_inner(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &target, None, Some(&state)).await;
+        if restored != Err(BackupError::Store) {
+            ancestor_wrong.push(format!("{name}: restore gave {restored:?}"));
+        }
+        if target.exists() {
+            ancestor_wrong.push(format!("{name}: the target folder was created"));
+        }
+    }
+    assert!(ancestor_wrong.is_empty(), "{ancestor_wrong:#?}");
+
+    // Controle: um ancestral CORROMPIDO (hash não bate / não abre) é pulado como antes; só a
+    // ponta visível fica na lista. Assim o ramo `Corrupt => continue` não vira "erro propaga".
+    store.clear_get_error();
+    store.fail_get_for(first_manifest, StoreError::Corrupt);
+    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
+    assert!(listed.is_ok(), "a corrupt ancestor must not fail the list: {listed:?}");
+    assert_eq!(listed.unwrap().versions.len(), 1, "only the visible tip is listed");
+}
+
+#[tokio::test]
+async fn an_empty_remote_store_lists_nothing_and_has_no_backup_to_restore() {
+    let s = setup("data").await;
+    let store = FakeStore::new();
+    let dest = remote("account-empty");
+
+    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
+    assert_eq!(listed, Ok(BackupList { versions: Vec::new(), unreadable: 0 }));
+    let target = s.root.join("restored-empty-remote");
+    let restored = restore_to_inner(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &target, None, None).await;
+    assert_eq!(restored, Err(BackupError::NoBackup));
+    assert!(!target.exists(), "an empty remote store creates nothing");
+}
+
+#[tokio::test]
+async fn states_of_two_destinations_do_not_satisfy_each_other() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let store = FakeStore::new();
+    let dest_a = remote("account-a");
+    let dest_b = remote("account-b");
+    let db_path = s.data.join("anchor.db");
+
+    let first = backup(&s.db, &s.data, &db_path, &dest_a, || Ok::<_, BackupError>(store.clone()), &key(), 1_000, false).await;
+    assert!(first.is_ok(), "{first:?}");
+    let state_a = state_path_for(&s.data, &dest_a.id());
+    let state_b = state_path_for(&s.data, &dest_b.id());
+    assert!(state_a.is_file(), "premise: destination A has its state");
+    assert!(!state_b.exists(), "premise: destination B has no state yet");
+
+    let refused = backup(&s.db, &s.data, &db_path, &dest_b, || Ok::<_, BackupError>(store.clone()), &key(), 2_000, false).await;
+    assert_eq!(refused, Err(BackupError::StoreHasOtherBackups), "B must not accept A's last_accepted");
+
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+    let adopted = backup(&s.db, &s.data, &db_path, &dest_b, || Ok::<_, BackupError>(store.clone()), &key(), 3_000, true).await;
+    assert!(adopted.is_ok(), "{adopted:?}");
+    assert!(state_b.is_file(), "destination B has its own state file now");
+    let saved_a = DeviceState::load(&state_a).expect("load A").expect("A state saved");
+    let saved_b = DeviceState::load(&state_b).expect("load B").expect("B state saved");
+    assert_ne!(saved_a, saved_b, "each destination keeps its own last_accepted");
+    assert!(!state_path_in(&s.data).exists(), "neither remote destination touches the local state.json");
+    assert_ne!(state_a, state_b);
+}
+
+#[tokio::test]
+async fn a_local_prepare_does_not_use_the_remote_state_of_the_same_store() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let dest = remote("account-a");
+    let db_path = s.data.join("anchor.db");
+    let first = backup(&s.db, &s.data, &db_path, &dest, open_disk(&s.store), &key(), 1_000, false).await;
+    assert!(first.is_ok(), "{first:?}");
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+    let second = backup(&s.db, &s.data, &db_path, &dest, open_disk(&s.store), &key(), 2_000, false).await;
+    assert!(second.is_ok(), "{second:?}");
+    let remote_state = state_path_for(&s.data, &dest.id());
+    assert!(remote_state.is_file(), "premise: the remote destination accepted the newest backup");
+    assert!(!state_path_in(&s.data).exists(), "premise: this installation has no local state");
+
+    // A loja volta no tempo (some o manifest mais novo). Um restore local sem estado aceita a
+    // ponta que restou; se ele lesse o estado remoto (que aponta para a versão sumida), recusaria
+    // com NotTheAcceptedBackup. O caminho do estado é o do destino local, não o remoto.
+    let listed = list_backups(&dest, open_disk(&s.store), &key()).await.expect("list versions");
+    let newest = listed.versions[0].id;
+    fs::remove_file(s.store.join("manifest").join(hex::encode(newest.hash))).expect("remove newest manifest");
+
+    let local = Destination::Local { store_dir: s.store.clone() };
+    let prepared = prepare_swap(&local, &s.data, &db_path, open_disk(&s.store), &key(), None).await;
+
+    assert!(prepared.is_ok(), "local restore must not consult the remote state: {prepared:?}");
+}
