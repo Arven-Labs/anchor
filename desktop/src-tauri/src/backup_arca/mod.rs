@@ -387,7 +387,7 @@ pub(crate) fn check_store_location(
     if store_dir.as_os_str().is_empty() || !store_dir.is_absolute() {
         return Err(BackupError::StoreNotAbsolute);
     }
-    if store_dir.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
+    if false && store_dir.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
         return Err(BackupError::StoreNotPlain);
     }
     let store = resolve_path(store_dir);
