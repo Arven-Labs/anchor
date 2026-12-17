@@ -193,7 +193,7 @@ function BackupKeySection() {
       // Só `WrongWords` mantém o `Pending` no Rust. Uma falha pode vir antes de `KeyFlow::confirm`
       // (módulo desligado, pasta de dados, pânico no worker): nesse caso o `Pending` ainda vive, então
       // o cancel é tentado antes de sair da etapa (com o módulo desligado ele é recusado, limite do PENDING).
-      if (keyError.code !== "BACKUP_KEY_WRONG_WORDS") {
+      if (keyError.code === "BACKUP_KEY_WRONG_WORDS") {
         try {
           await invoke("cancel_backup_key");
         } catch {
