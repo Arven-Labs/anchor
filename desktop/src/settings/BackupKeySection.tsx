@@ -49,7 +49,7 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_KEY_NO_PENDING_KEY":
       return "There is no new backup key waiting for confirmation. Start again.";
     case "BACKUP_KEY_NO_BACKUPS_TO_CHECK":
-      return "This folder has no backups to check the phrase against. Choose the folder where your backups are stored.";
+      return "This folder has no files to check the phrase against. Choose the folder where your backups are stored.";
     case "BACKUP_KEY_NOT_STORED":
       if (command === "confirm") return "The key was not saved. Start again to create a new key.";
       return "The backup key was not saved. Try again.";
