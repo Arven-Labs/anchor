@@ -486,7 +486,7 @@ pub(crate) async fn prepare_swap(
     let db_sha256 = validate_restored_database(&target.join(COPY_FILE)).await?;
     let restored_id = Hash32(report.id.hash);
     let (expected_state, state_after) = match accepted {
-        None => (None, Some(restored_id)),
+        None => (None, None),
         Some(state) if descends => (Some(state.last_accepted), Some(restored_id)),
         Some(state) => (Some(state.last_accepted), None),
     };
