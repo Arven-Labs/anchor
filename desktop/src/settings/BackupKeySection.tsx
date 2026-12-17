@@ -8,13 +8,60 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import Field from "../components/Field";
 
-// ADR 0012, P44 (f), PR B — a tela da chave do backup cifrado. Os 5 comandos já recusam tudo pelo
-// backend e pelo módulo `backup`; aqui só se decide o texto pelo `code` (nunca pela `message`) e se
-// evita guardar a frase no cache do React Query (`gcTime: 0` e `reset()` depois de cada chamada) ou
-// deixar o `Pending` no Rust quando a tela desmonta (limpeza com `ref`).
+// ADR 0012, P44 (f), PR B — a tela da chave do backup cifrado. P44 — PR 2 da ponta a ponta: com a
+// chave configurada, a mesma seção faz backup, lista as versões e prepara o restore (que só é
+// aplicado na próxima abertura, por `apply_pending_swap`). Os comandos já recusam tudo pelo backend
+// e pelo módulo `backup`; aqui só se decide o texto pelo `code` (nunca pela `message`), se evita
+// guardar a frase no cache do React Query (`gcTime: 0` e `reset()` depois de cada chamada) e se
+// evita deixar o `Pending` no Rust quando a tela desmonta (limpeza com `ref`).
 type KeyStatus = "ready" | "may_generate" | "must_type_phrase";
 type BegunKey = { phrase: string; positions: number[] };
-type KeyCommand = "status" | "begin" | "confirm" | "cancel" | "restore";
+type KeyCommand =
+  | "status"
+  | "begin"
+  | "confirm"
+  | "cancel"
+  | "restore"
+  | "backup"
+  | "list"
+  | "restore_backup"
+  | "pending"
+  | "restart";
+type BackupRunReport = {
+  new_blobs: number;
+  unchanged: boolean;
+  skipped_attachments: number;
+  skipped_reasons: string[];
+};
+type BackupVersion = {
+  id: string;
+  created_at: number;
+  counter: number;
+  has_database: boolean;
+  is_tip: boolean;
+};
+type BackupList = { versions: BackupVersion[]; unreadable: number };
+type RestorePrepared = {
+  id: string;
+  created_at: number;
+  counter: number;
+  files: number;
+  skipped_attachments: number;
+};
+
+function formatBackupDate(ms: number): string {
+  return new Date(ms).toLocaleString();
+}
+
+function backupSummary(report: BackupRunReport): string {
+  const base = report.unchanged
+    ? "Nothing changed since the last backup."
+    : `Backup complete — ${report.new_blobs} new ${report.new_blobs === 1 ? "file" : "files"} stored.`;
+  if (report.skipped_attachments === 0) return base;
+  const count = report.skipped_attachments;
+  const reasons = report.skipped_reasons.length > 0 ? ` (${report.skipped_reasons.join(", ")})` : "";
+  return `${base} ${count} attachment ${count === 1 ? "file was" : "files were"} left out of the backup${reasons}.`;
+}
 
 function errorText(command: KeyCommand, error: AppError): string {
   switch (error.code) {
@@ -30,6 +77,8 @@ function errorText(command: KeyCommand, error: AppError): string {
       return "Anchor could not inspect this backup folder. Check that it exists and that you can read it.";
     case "BACKUP_KEY_STORE_NOT_ABSOLUTE":
       return "The backup folder must be a full path.";
+    case "BACKUP_KEY_NOT_CONFIGURED":
+      return "This computer has no backup key yet. Create one or enter your recovery phrase above first.";
     case "BACKUP_KEY_ALREADY_CONFIGURED":
       if (command === "restore") return "This computer already has a backup key, so the phrase was not needed.";
       return "A backup key is already stored on this computer.";
@@ -55,7 +104,78 @@ function errorText(command: KeyCommand, error: AppError): string {
       return "The backup key was not saved. Try again.";
     case "BACKUP_KEY_STORED_UNVERIFIED":
       return "The key was saved, but Anchor could not read it back. Keep your recovery phrase: the key may be stored.";
+    case "BACKUP_STORE_NOT_ABSOLUTE":
+      return "The backup folder must be a full path.";
+    case "BACKUP_STORE_OVERLAPS_DATA":
+      return "The backup folder must not be Anchor's data folder or contain it. Choose another folder.";
+    case "BACKUP_BUSY":
+      return "Another backup or restore is already running. Wait for it to finish and try again.";
+    case "BACKUP_DATABASE_TOO_LARGE":
+      return "The database is larger than one backup file can hold.";
+    case "BACKUP_DATABASE_COPY":
+      return "Anchor could not copy the database for the backup. Try again.";
+    case "BACKUP_DATABASE_CHANGED_DURING_BACKUP":
+      return "The database changed while it was being backed up. Try again.";
+    case "BACKUP_STORE_HAS_OTHER_BACKUPS":
+      return "This folder already has backups from another computer or installation. Choose a new empty folder or the folder this computer already backs up to.";
+    case "BACKUP_STORE_STATE_MISMATCH":
+      return "This computer's backup state does not match the backups in this folder. Check that you chose the right folder.";
+    case "BACKUP_DATA_FOLDER_UNREADABLE":
+      return "Anchor could not read its data folder.";
+    case "BACKUP_DATABASE_MISSING_FROM_BACKUP":
+      return "The backup did not include the database copy. Try again.";
+    case "BACKUP_STORE":
+      return "Anchor could not use the backup folder. Check that it exists and that you can write to it.";
+    case "BACKUP_NO_BACKUP":
+      return "This folder has no backups yet.";
+    case "BACKUP_BACKUPS_UNREADABLE":
+      return "Some backups in this folder could not be read with the key on this computer.";
+    case "BACKUP_SEVERAL_TIPS":
+      return "This folder has more than one latest backup. Choose a version in the list.";
+    case "BACKUP_UNKNOWN_VERSION":
+      return "That backup version is not in this folder anymore. Check the folder again and choose again.";
+    case "BACKUP_WITHOUT_DATABASE":
+      return "That backup does not include a database and cannot be restored.";
+    case "BACKUP_HAS_UNKNOWN_FILES":
+      return "That backup contains files this version of Anchor does not know. Update Anchor and try again.";
+    case "BACKUP_TARGET_NOT_EMPTY":
+    case "BACKUP_TARGET_NOT_WRITABLE":
+    case "BACKUP_TARGET_INSIDE_STORE":
+    case "BACKUP_TARGET_NOT_ABSOLUTE":
+    case "BACKUP_TARGET_NOT_PLAIN":
+      return "Anchor could not prepare the restore folder. Check that it is writable and try again.";
+    case "BACKUP_DAMAGED":
+      return "The backup data is damaged or missing from the folder.";
+    case "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION":
+      return "This folder has backups from a different key or a newer version of Anchor.";
+    case "BACKUP_NOT_THE_ACCEPTED_BACKUP":
+      return "This backup is not part of the one this computer accepted.";
+    case "BACKUP_TARGET_BUSY":
+      return "Another restore is already using this folder.";
+    case "BACKUP_STATE_UNREADABLE":
+      return "Anchor could not read its backup state file.";
+    case "BACKUP_SWAP_PENDING":
+      return "A restore is already waiting for Anchor to restart. Restart Anchor to finish it.";
+    case "BACKUP_RESTORED_DATABASE_INVALID":
+      return "The database in this backup is damaged or is not an Anchor database.";
+    case "BACKUP_RESTORED_DATABASE_TOO_NEW":
+      return "The database in this backup was made by a newer version of Anchor. Update Anchor and try again.";
+    case "BACKUP_SWAP_MARKER_UNREADABLE":
+      return "Anchor could not read the pending restore. Close and reopen Anchor.";
+    case "BACKUP_SWAP_APPLY_FAILED":
+      return "Anchor could not prepare the restore. Close and reopen Anchor and try again.";
+    case "BACKUP_NO_PENDING_RESTORE":
+      return "There is no restore waiting to be applied.";
     default:
+      if (
+        command === "backup" ||
+        command === "list" ||
+        command === "restore_backup" ||
+        command === "pending" ||
+        command === "restart"
+      ) {
+        return "Anchor could not finish the backup step. Try again.";
+      }
       return "Anchor could not finish the backup key step. Try again.";
   }
 }
@@ -80,6 +200,10 @@ function BackupKeySection() {
   const [phraseInput, setPhraseInput] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
+  const [backupReport, setBackupReport] = useState<BackupRunReport | null>(null);
+  const [selectedRestore, setSelectedRestore] = useState<BackupVersion | null>(null);
+  const [restorePrepared, setRestorePrepared] = useState<RestorePrepared | null>(null);
+  const [restarting, setRestarting] = useState(false);
   const pendingRef = useRef(false);
   const aliveRef = useRef(true);
 
@@ -100,6 +224,25 @@ function BackupKeySection() {
     retry: false,
   });
 
+  // A troca preparada é da instalação, não da pasta escolhida: a checagem roda ao montar e é
+  // refeita depois de restaurar (ou de erro que possa ser `SwapPending`). Um erro aqui é mostrado
+  // e não deixa a tela fingir que não há troca pendente.
+  const pendingQuery = useQuery<boolean, AppError>({
+    queryKey: ["encrypted-restore-pending"],
+    queryFn: () => invoke("encrypted_restore_pending"),
+    retry: false,
+  });
+  const pendingResolved = pendingQuery.isSuccess && pendingQuery.data === false;
+  const restorePending = pendingQuery.isSuccess && pendingQuery.data === true;
+  const ready = statusQuery.isSuccess && statusQuery.data === "ready";
+
+  const listQuery = useQuery<BackupList, AppError>({
+    queryKey: ["encrypted-backups", chosenFolder],
+    queryFn: () => invoke("list_encrypted_backups", { storeDir: chosenFolder as string }),
+    enabled: chosenFolder !== null && ready && pendingResolved,
+    retry: false,
+  });
+
   const beginMutation = useMutation<BegunKey, AppError, string>({
     mutationFn: (storeDir) => invoke("begin_backup_key", { storeDir }),
     gcTime: 0,
@@ -116,6 +259,18 @@ function BackupKeySection() {
     mutationFn: ({ storeDir, phrase }) => invoke("restore_backup_key", { storeDir, phrase }),
     gcTime: 0,
   });
+  const backupMutation = useMutation<BackupRunReport, AppError, string>({
+    mutationFn: (storeDir) => invoke("run_encrypted_backup", { storeDir }),
+    gcTime: 0,
+  });
+  const restoreBackupMutation = useMutation<RestorePrepared, AppError, { storeDir: string; id: string }>({
+    mutationFn: ({ storeDir, id }) => invoke("restore_encrypted_backup", { storeDir, id }),
+    gcTime: 0,
+  });
+  const restartMutation = useMutation<void, AppError, void>({
+    mutationFn: () => invoke("restart_after_restore"),
+    gcTime: 0,
+  });
 
   function clearFlow() {
     pendingRef.current = false;
@@ -129,8 +284,12 @@ function BackupKeySection() {
 
   function chooseFolder(folder: string | null) {
     clearFlow();
+    setBackupReport(null);
+    setSelectedRestore(null);
+    setRestorePrepared(null);
     setChosenFolder(folder);
     void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
+    void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
   }
 
   function applyFolder() {
@@ -254,14 +413,87 @@ function BackupKeySection() {
     }
   }
 
+  async function handleBackup() {
+    if (chosenFolder === null) return;
+    setActionError(null);
+    setSelectedRestore(null);
+    try {
+      const report = await backupMutation.mutateAsync(chosenFolder);
+      if (!aliveRef.current) return;
+      setBackupReport(report);
+      void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+    } catch (error) {
+      if (!aliveRef.current) return;
+      const backupError = asAppError(error);
+      setActionError(errorText("backup", backupError));
+      if (
+        backupError.code === "BACKUP_SWAP_PENDING" ||
+        backupError.code === "BACKUP_SWAP_MARKER_UNREADABLE"
+      ) {
+        void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
+      }
+    } finally {
+      backupMutation.reset();
+    }
+  }
+
+  async function handleRestoreBackup() {
+    if (chosenFolder === null || selectedRestore === null) return;
+    setActionError(null);
+    try {
+      const report = await restoreBackupMutation.mutateAsync({
+        storeDir: chosenFolder,
+        id: selectedRestore.id,
+      });
+      if (!aliveRef.current) return;
+      setRestorePrepared(report);
+      setSelectedRestore(null);
+      setBackupReport(null);
+      void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
+      void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+    } catch (error) {
+      if (!aliveRef.current) return;
+      setActionError(errorText("restore_backup", asAppError(error)));
+      void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
+    } finally {
+      restoreBackupMutation.reset();
+    }
+  }
+
+  // O comando chamado no worker do Tauri só volta em erro: com sucesso o processo reinicia e a
+  // promise não resolve. Por isso a tela entra em "Restarting..." no clique e não espera a resposta
+  // para mudar de estado (só um `reject` reabilita o botão e mostra o erro).
+  function handleRestart() {
+    if (restarting || restartMutation.isPending) return;
+    setActionError(null);
+    setRestarting(true);
+    void restartMutation
+      .mutateAsync(undefined)
+      .then(() => {
+        if (aliveRef.current) setRestarting(false);
+      })
+      .catch((error) => {
+        if (!aliveRef.current) return;
+        setRestarting(false);
+        setActionError(errorText("restart", asAppError(error)));
+      })
+      .finally(() => {
+        restartMutation.reset();
+      });
+  }
+
   function refreshStatus() {
     setActionError(null);
     void statusQuery.refetch();
+    void pendingQuery.refetch();
+    void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
   }
 
   const shownError =
     actionError ??
-    (statusQuery.isError ? errorText("status", asAppError(statusQuery.error)) : null);
+    (statusQuery.isError ? errorText("status", asAppError(statusQuery.error)) : null) ??
+    (pendingQuery.isError ? errorText("pending", asAppError(pendingQuery.error)) : null) ??
+    (listQuery.isError ? errorText("list", asAppError(listQuery.error)) : null);
 
   return (
     <div className="flex flex-col gap-4" data-testid="backup-key-section">
@@ -273,7 +505,26 @@ function BackupKeySection() {
         </p>
       </div>
 
-      {begun === null && (
+      {restorePending && (
+        <div className="flex flex-col gap-3 rounded-md border p-3" data-testid="backup-restart-prompt">
+          <p className="text-sm">
+            {restorePrepared
+              ? `The backup from ${formatBackupDate(restorePrepared.created_at)} is ready. Restart Anchor to finish restoring it. If you close Anchor without restarting, the restore will be applied the next time you open it. Changes you make before then will be lost.`
+              : "A restore is ready to finish. Restart Anchor to apply it. If you close Anchor without restarting, the restore will be applied the next time you open it. Changes you make before then will be lost."}
+          </p>
+          <Button
+            type="button"
+            className="w-fit"
+            data-testid="backup-restart-now"
+            disabled={restarting || restartMutation.isPending}
+            onClick={handleRestart}
+          >
+            {restarting || restartMutation.isPending ? "Restarting..." : "Restart Anchor"}
+          </Button>
+        </div>
+      )}
+
+      {!restorePending && begun === null && (
         <Field label="Backup folder">
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
@@ -313,7 +564,7 @@ function BackupKeySection() {
         </p>
       )}
 
-      {begun !== null ? (
+      {!restorePending && (begun !== null ? (
         confirming ? (
           <div className="flex flex-col gap-3" data-testid="backup-key-confirm-step">
             <p className="text-sm">
@@ -408,9 +659,112 @@ function BackupKeySection() {
       ) : statusQuery.isSuccess ? (
         <div className="flex flex-col gap-3">
           {statusQuery.data === "ready" && (
-            <p className="text-sm" data-testid="backup-key-ready">
-              Your backup key is stored on this computer.
-            </p>
+            <>
+              <p className="text-sm" data-testid="backup-key-ready">
+                Your backup key is stored on this computer.
+              </p>
+              <div className="flex flex-col gap-3 border-t pt-4" data-testid="encrypted-backup-actions">
+                <div>
+                  <h4 className="text-sm font-medium">Back up now</h4>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Save an encrypted copy of your database and attachment folders to the backup
+                    folder above.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  className="w-fit"
+                  data-testid="backup-now"
+                  disabled={
+                    backupMutation.isPending ||
+                    restoreBackupMutation.isPending ||
+                    !pendingResolved ||
+                    selectedRestore !== null
+                  }
+                  onClick={() => void handleBackup()}
+                >
+                  {backupMutation.isPending ? "Backing up..." : "Back up now"}
+                </Button>
+                {backupReport && (
+                  <p className="text-sm text-muted-foreground" data-testid="backup-report">
+                    {backupSummary(backupReport)}
+                  </p>
+                )}
+                {selectedRestore !== null ? (
+                  <div className="flex flex-col gap-3 rounded-md border p-3" data-testid="backup-restore-confirm">
+                    <p className="text-sm">
+                      {`Restore the backup from ${formatBackupDate(selectedRestore.created_at)}? This replaces all current data and attachments in Anchor. Anchor will restart to apply it. If you close Anchor before restarting, the restore will be applied the next time you open it. Changes you make before then will be lost.`}
+                    </p>
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        data-testid="backup-restore-confirm-submit"
+                        disabled={restoreBackupMutation.isPending}
+                        onClick={() => void handleRestoreBackup()}
+                      >
+                        {restoreBackupMutation.isPending ? "Preparing restore..." : "Restore and continue"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        data-testid="backup-restore-cancel"
+                        disabled={restoreBackupMutation.isPending}
+                        onClick={() => setSelectedRestore(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    <h4 className="text-sm font-medium">Backup versions</h4>
+                    {listQuery.isPending ? (
+                      <p className="text-sm text-muted-foreground">Loading backups...</p>
+                    ) : listQuery.isSuccess ? (
+                      <>
+                        {listQuery.data.unreadable > 0 && (
+                          <p className="text-sm text-amber-600" data-testid="backup-unreadable-warning">
+                            {`${listQuery.data.unreadable} backup${listQuery.data.unreadable === 1 ? "" : "s"} could not be read with the key on this computer.`}
+                          </p>
+                        )}
+                        {listQuery.data.versions.length === 0 ? (
+                          <p className="text-sm text-muted-foreground" data-testid="backup-empty">
+                            No backups in this folder yet.
+                          </p>
+                        ) : (
+                          <ul className="flex flex-col gap-2">
+                            {listQuery.data.versions.map((version) => (
+                              <li
+                                key={version.id}
+                                className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm"
+                                data-testid="backup-version-row"
+                              >
+                                <span>
+                                  {`${formatBackupDate(version.created_at)}${version.is_tip ? " (latest)" : ""}`}
+                                </span>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  data-testid="backup-version-restore"
+                                  disabled={backupMutation.isPending || restoreBackupMutation.isPending}
+                                  onClick={() => {
+                                    setActionError(null);
+                                    setSelectedRestore(version);
+                                  }}
+                                >
+                                  Restore...
+                                </Button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            </>
           )}
           {statusQuery.data === "may_generate" && (
             <>
@@ -470,16 +824,16 @@ function BackupKeySection() {
             </>
           )}
         </div>
-      ) : null}
+      ) : null)}
 
-      {begun === null && chosenFolder !== null && (
+      {begun === null && (chosenFolder !== null || pendingQuery.isError) && (
         <Button
           type="button"
           variant="outline"
           size="sm"
           className="w-fit"
           data-testid="backup-key-refresh"
-          disabled={statusQuery.isFetching}
+          disabled={statusQuery.isFetching || pendingQuery.isFetching}
           onClick={refreshStatus}
         >
           Check folder again
