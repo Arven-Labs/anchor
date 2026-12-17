@@ -123,7 +123,7 @@ pub(crate) fn remote_destination_id(base_url: &str, account_id: &str) -> Result<
     if account_id.is_empty() || !account_id.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err(DestinationError::InvalidAccountId);
     }
-    let canonical = url.as_str().trim_end_matches('/');
+    let canonical = base_url;
     let mut hasher = Sha256::new();
     hasher.update(canonical.as_bytes());
     hasher.update([0u8]);
