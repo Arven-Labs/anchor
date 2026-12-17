@@ -533,7 +533,7 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
     };
     let _busy = BusyGuard::acquire(data_dir)?;
     let real_db = resolve_path(db_path);
-    if real_db.starts_with(resolve_path(&swap_dir)) || real_db.to_str() != Some(marker.db_path.as_str()) {
+    if real_db.starts_with(resolve_path(&swap_dir)) {
         return Err(BackupError::SwapApplyFailed);
     }
     let state_path = state_path_in(data_dir);
