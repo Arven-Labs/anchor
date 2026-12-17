@@ -29,7 +29,7 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_KEY_STORE_UNREADABLE":
       return "Anchor could not inspect this backup folder. Check that it exists and that you can read it.";
     case "BACKUP_KEY_STORE_NOT_ABSOLUTE":
-      return "The backup folder must be a full path.";
+      return "The backup folder path is not valid.";
     case "BACKUP_KEY_ALREADY_CONFIGURED":
       if (command === "restore") return "This computer already has a backup key, so the phrase was not needed.";
       return "A backup key is already stored on this computer.";
