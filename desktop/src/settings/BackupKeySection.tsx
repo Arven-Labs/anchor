@@ -106,6 +106,8 @@ function errorText(command: KeyCommand, error: AppError): string {
       return "The key was saved, but Anchor could not read it back. Keep your recovery phrase: the key may be stored.";
     case "BACKUP_STORE_NOT_ABSOLUTE":
       return "The backup folder must be a full path.";
+    case "BACKUP_STORE_NOT_PLAIN":
+      return "The backup folder path must not contain `..`.";
     case "BACKUP_STORE_OVERLAPS_DATA":
       return "The backup folder must not be Anchor's data folder or contain it. Choose another folder.";
     case "BACKUP_BUSY":
