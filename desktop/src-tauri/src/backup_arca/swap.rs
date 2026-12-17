@@ -589,7 +589,7 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
         if !path_exists(&old_db)? && path_exists(db_path)? {
             move_file(db_path, &old_db)?;
         }
-        preserve_sidecars(db_path, &old)?;
+        let _ = (db_path, &old);
         move_file(&staged_db, db_path)?;
     }
 
