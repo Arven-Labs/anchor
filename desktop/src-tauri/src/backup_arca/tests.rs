@@ -1244,9 +1244,11 @@ async fn store_location_must_be_absolute_and_disjoint_from_data_and_live_db() {
     let db_path = s.data.join("anchor.db");
     let inside = s.data.join("store-inside");
     let lookalike = s.root.join("store-lookalike");
-    let cases: [(&Path, Result<(), BackupError>); 7] = [
+    let dotdot = s.data.join("store").join("..").join("data");
+    let cases: [(&Path, Result<(), BackupError>); 8] = [
         (Path::new(""), Err(BackupError::StoreNotAbsolute)),
         (Path::new("relative/store"), Err(BackupError::StoreNotAbsolute)),
+        (&dotdot, Err(BackupError::StoreNotPlain)),
         (&s.data, Err(BackupError::StoreOverlapsData)),
         (&inside, Err(BackupError::StoreOverlapsData)),
         (&s.root, Err(BackupError::StoreOverlapsData)),
@@ -1270,8 +1272,9 @@ async fn store_location_must_be_absolute_and_disjoint_from_data_and_live_db() {
     let db2 = db_dir.join("anchor.db");
     let store2 = s.root.join("store2");
     let mut wrong = Vec::new();
-    let cases: [(&Path, Result<(), BackupError>); 2] = [
+    let cases: [(&Path, Result<(), BackupError>); 3] = [
         (&db_dir, Err(BackupError::StoreOverlapsData)),
+        (&db2, Err(BackupError::StoreOverlapsData)),
         (&store2, Ok(())),
     ];
     for (store, expected) in cases {
@@ -1290,11 +1293,21 @@ async fn store_location_through_a_link_to_the_data_folder_is_refused() {
     let db_path = s.data.join("anchor.db");
     let link = s.root.join("link-to-data");
     std::os::unix::fs::symlink(&s.data, &link).expect("make the link");
-
-    assert_eq!(
-        check_store_location(&s.data, Some(&db_path), &link.join("store")),
-        Err(BackupError::StoreOverlapsData)
-    );
+    let link_to_root = s.root.join("link-to-root");
+    std::os::unix::fs::symlink(&s.root, &link_to_root).expect("make the root link");
+    let mut wrong = Vec::new();
+    let cases: [(&Path, &Path, Result<(), BackupError>); 3] = [
+        (&s.data, &link.join("store"), Err(BackupError::StoreOverlapsData)),
+        (&s.data, &link_to_root.join("data").join("store"), Err(BackupError::StoreOverlapsData)),
+        (&link, &s.data.join("store"), Err(BackupError::StoreOverlapsData)),
+    ];
+    for (data, store, expected) in cases {
+        let got = check_store_location(data, Some(&db_path), store);
+        if got != expected {
+            wrong.push(format!("{store:?}: expected {expected:?}, got {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[tokio::test]
@@ -1311,6 +1324,16 @@ async fn backup_and_prepare_swap_refuse_a_store_overlapping_the_data_folder() {
     assert_eq!(prepared, Err(BackupError::StoreOverlapsData));
     assert!(!inside.exists(), "nothing was created inside the data folder");
     assert!(!s.data.join(SWAP_DIR).exists(), "the preparation folder was not created");
+
+    // banco vivo fora de data_dir: loja que é ancestral da pasta do banco é recusada também pelo
+    // backup e pelo prepare_swap (não só pelo helper).
+    let outside_dir = s.root.join("outside-db");
+    let outside_db = outside_dir.join("anchor.db");
+    let copied = backup(&s.db, &s.data, &outside_db, &outside_dir, &state, &key(), 1_000, false).await;
+    let prepared = prepare_swap(&outside_dir, &key(), None, &s.data, &outside_db).await;
+    assert_eq!(copied, Err(BackupError::StoreOverlapsData));
+    assert_eq!(prepared, Err(BackupError::StoreOverlapsData));
+    assert!(!outside_dir.exists());
 }
 
 #[tokio::test]
@@ -1365,6 +1388,19 @@ async fn pending_swap_refuses_a_preparation_folder_that_is_a_link() {
     assert_eq!(pending_swap(&s.data), Err(BackupError::SwapMarkerUnreadable));
 }
 
+#[tokio::test]
+async fn prepare_swap_refuses_a_corrupt_pending_marker_like_the_other_paths() {
+    let s = setup("data").await;
+    let db_path = s.data.join("anchor.db");
+    fs::create_dir_all(s.data.join(SWAP_DIR)).expect("create preparation folder");
+    fs::write(s.data.join(SWAP_DIR).join(SWAP_MARKER), b"not json").expect("write corrupt marker");
+
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path).await;
+
+    assert_eq!(prepared, Err(BackupError::SwapMarkerUnreadable));
+    assert!(s.data.join(SWAP_DIR).join(SWAP_MARKER).is_file(), "the corrupt marker is left for inspection");
+}
+
 #[test]
 fn backup_error_codes_are_stable_and_unique() {
     use std::collections::BTreeSet;
@@ -1400,6 +1436,7 @@ fn backup_error_codes_are_stable_and_unique() {
         (BackupError::SwapMarkerUnreadable, "BACKUP_SWAP_MARKER_UNREADABLE"),
         (BackupError::SwapApplyFailed, "BACKUP_SWAP_APPLY_FAILED"),
         (BackupError::StoreNotAbsolute, "BACKUP_STORE_NOT_ABSOLUTE"),
+        (BackupError::StoreNotPlain, "BACKUP_STORE_NOT_PLAIN"),
         (BackupError::StoreOverlapsData, "BACKUP_STORE_OVERLAPS_DATA"),
         (BackupError::NoPendingRestore, "BACKUP_NO_PENDING_RESTORE"),
     ];

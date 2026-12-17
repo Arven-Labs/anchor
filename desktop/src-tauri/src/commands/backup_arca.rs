@@ -31,13 +31,19 @@ impl From<BackupError> for AppError {
 }
 
 /// A mesma raiz que `commands/backup_key.rs` usa e que o `lib.rs` passa ao `apply_pending_swap`
-/// (em release é `app_data_dir()`). Falha vira `StateUnreadable`, nunca um erro de I/O solto.
+/// (em release é `app_data_dir()`, criado pelo `setup` via `db::resolve_database_path`). Falha vira
+/// `StateUnreadable`, nunca um erro de I/O solto. Em debug/`ANCHOR_DB_PATH` o `app_data_dir` pode
+/// não existir ainda; o comando não o cria em silêncio (o scan do arca recusa raiz ausente de
+/// propósito, para não mascarar volume desmontado): falha com `BACKUP_DATABASE_COPY` /
+/// `BACKUP_SWAP_APPLY_FAILED` até a pasta existir. O E2E prepara o `app_data_dir` no spec.
 fn data_dir(app: &AppHandle) -> Result<PathBuf, KeyError> {
     app.path().app_data_dir().map_err(|_| KeyError::StateUnreadable)
 }
 
 /// O banco vivo pelo mesmo resolvedor do `setup` (`lib.rs`): o marcador guarda este caminho
-/// resolvido e o `apply_pending_swap` recusa se ele mudar entre preparar e reiniciar.
+/// resolvido e o `apply_pending_swap` recusa se ele mudar entre preparar e reiniciar. Limite:
+/// `resolve_database_path` cria a pasta do banco em release/`ANCHOR_DB_PATH` (efeito colateral
+/// herdado; `list_encrypted_backups` só o chama para validar sobreposição de pasta).
 fn live_db_path(app: &AppHandle) -> PathBuf {
     crate::db::resolve_database_path(app)
 }
@@ -172,9 +178,10 @@ pub async fn encrypted_restore_pending(
     Ok(backup_arca::pending_swap(&data)?)
 }
 
-/// Só reinicia quando o marcador existe e é legível/validado (`pending_swap` lê com `read_marker`):
-/// um marcador corrompido ou uma pasta de preparo que não é diretório recusa sem reiniciar, em vez
-/// de levar o app à abertura seguinte (onde o `apply_pending_swap` recusaria).
+/// Só reinicia quando o marcador existe e é lido/válido (JSON e versão, via `read_marker` em
+/// `pending_swap`): um marcador corrompido ou uma pasta de preparo que não é diretório recusa sem
+/// reiniciar. Isso NÃO prova que o conteúdo do preparo (hash/anexos/`db_path`) aplicará: um erro
+/// persistente no `apply_pending_swap` da abertura seguinte é limite conhecido (PENDING P44).
 #[tauri::command]
 pub async fn restart_after_restore(
     app: AppHandle,
@@ -302,5 +309,35 @@ mod tests {
             tail[..end].contains("let db_path = live_db_path(&app);"),
             "a restauração precisa passar o caminho do banco vivo pelo mesmo resolvedor"
         );
+    }
+
+    #[test]
+    fn command_bodies_keep_the_security_decisions_by_text() {
+        let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
+        let code = without_line_comments(production);
+        let slice = |start: &str, end: Option<&str>| -> String {
+            let at = code.find(start).unwrap_or_else(|| panic!("missing {start}"));
+            let tail = &code[at..];
+            let end = end.and_then(|marker| tail.find(marker)).unwrap_or(tail.len());
+            tail[..end].to_string()
+        };
+        let backup = slice("pub async fn run_encrypted_backup", Some("pub async fn list_encrypted_backups"));
+        assert!(backup.contains("&key, now_ms(), false).await?"), "o backup nunca deve passar adopt=true");
+        let restore = slice("pub async fn restore_encrypted_backup", Some("pub async fn encrypted_restore_pending"));
+        assert!(
+            restore.contains("let version: ObjectId = id.parse().map_err(|_| BackupError::UnknownVersion)?;"),
+            "o restore deve parsear o id escolhido"
+        );
+        assert!(
+            restore.contains("prepare_swap(&store, &key, Some(version), &data, &db_path)"),
+            "o restore deve passar a versão escolhida explicitamente (nunca None)"
+        );
+        let restart = slice("pub async fn restart_after_restore", None);
+        assert!(restart.contains("if !backup_arca::pending_swap(&data)?"), "o restart deve ler o marcador");
+        assert!(
+            restart.contains("return Err(AppError::from(BackupError::NoPendingRestore));"),
+            "sem marcador o restart não pode reiniciar"
+        );
+        assert!(restart.contains("app.restart()"), "o restart deve chamar app.restart()");
     }
 }

@@ -114,6 +114,8 @@ pub enum BackupError {
     // comandos de backup/restauração (P44, PR de ponta a ponta)
     #[error("the backup folder path must be absolute")]
     StoreNotAbsolute,
+    #[error("the backup folder path must not contain `..`")]
+    StoreNotPlain,
     #[error("the backup folder must not overlap the Anchor data folder or the live database")]
     StoreOverlapsData,
     #[error("there is no restore waiting for the app to restart")]
@@ -156,6 +158,7 @@ impl BackupError {
             BackupError::SwapMarkerUnreadable => "BACKUP_SWAP_MARKER_UNREADABLE",
             BackupError::SwapApplyFailed => "BACKUP_SWAP_APPLY_FAILED",
             BackupError::StoreNotAbsolute => "BACKUP_STORE_NOT_ABSOLUTE",
+            BackupError::StoreNotPlain => "BACKUP_STORE_NOT_PLAIN",
             BackupError::StoreOverlapsData => "BACKUP_STORE_OVERLAPS_DATA",
             BackupError::NoPendingRestore => "BACKUP_NO_PENDING_RESTORE",
         }
@@ -383,6 +386,9 @@ pub(crate) fn check_store_location(
 ) -> Result<(), BackupError> {
     if store_dir.as_os_str().is_empty() || !store_dir.is_absolute() {
         return Err(BackupError::StoreNotAbsolute);
+    }
+    if store_dir.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
+        return Err(BackupError::StoreNotPlain);
     }
     let store = resolve_path(store_dir);
     if paths_overlap(&store, &resolve_path(data_dir)) {
