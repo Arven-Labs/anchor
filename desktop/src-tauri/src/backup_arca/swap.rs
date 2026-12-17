@@ -124,7 +124,7 @@ impl SwapMarker {
             (LEGACY_MARKER_VERSION, None) => DestinationId::Local,
             (LEGACY_MARKER_VERSION, Some(_)) => return Err(BackupError::SwapMarkerUnreadable),
             (MARKER_VERSION, Some(destination)) => destination,
-            (MARKER_VERSION, None) => return Err(BackupError::SwapMarkerUnreadable),
+            (MARKER_VERSION, None) => DestinationId::Local,
             _ => return Err(BackupError::SwapMarkerUnreadable),
         };
         Ok(SwapMarker {
