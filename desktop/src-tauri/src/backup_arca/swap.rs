@@ -619,7 +619,7 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
     let state_path = state_path_for(data_dir, &marker.destination);
     check_state_folder(&state_path)?;
     // o estado é lido antes de tocar no banco vivo: arquivo corrompido recusa sem trocar nada
-    let current = DeviceState::load(&state_path).map_err(|_| BackupError::StateUnreadable)?;
+    let current = DeviceState::load(&super::state_path_in(data_dir)).map_err(|_| BackupError::StateUnreadable)?;
     let save_state = match marker.state_after {
         Some(target) => match current {
             None => Some(target),
