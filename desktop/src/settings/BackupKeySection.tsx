@@ -218,7 +218,6 @@ function BackupKeySection() {
       setBegun(null);
       setConfirming(false);
       setAnswers(["", "", ""]);
-      setIsNewFolder(false);
       void queryClient.invalidateQueries({ queryKey: ["backup-key-status", chosenFolder] });
     } catch (error) {
       setActionError(errorText("cancel", asAppError(error)));
