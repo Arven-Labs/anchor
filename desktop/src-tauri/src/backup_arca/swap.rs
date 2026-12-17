@@ -1,8 +1,8 @@
 //! Troca do `anchor.db` vivo pelo backup restaurado (P44 (j), B3): a restauração acontece numa
 //! pasta de preparo, o SQLite restaurado é validado e migrado como entrada NÃO confiável e só
-//! então um marcador atômico é gravado. Na próxima abertura do app (`db::connect`, antes de abrir
-//! o banco) `apply_pending_swap` troca o banco e os anexos, grava o `DeviceState` da versão
-//! restaurada e remove o marcador.
+//! então um marcador atômico é gravado. Na próxima abertura do app (`lib.rs`, antes de
+//! `db::connect` abrir o banco) `apply_pending_swap` troca o banco e os anexos, grava o
+//! `DeviceState` da versão restaurada e remove o marcador.
 //!
 //! Por que marcador em vez de trocar na hora: a conexão do sea-orm é clonada para tarefas de
 //! fundo e comandos; trocar o arquivo embaixo de um pool aberto é corrida. Com o marcador a troca

@@ -83,12 +83,6 @@ pub(crate) fn sqlite_connect_options(url: String) -> sea_orm::ConnectOptions {
 
 pub async fn connect(app: &tauri::AppHandle) -> Result<DatabaseConnection, DbErr> {
     let path = resolve_database_path(app);
-    // P44 (j), B3: se um restore deixou o marcador da troca do banco vivo, ela roda aqui, antes
-    // de qualquer conexão abrir/migrar o banco (ainda não há pool aberto nesta abertura).
-    if let Ok(data_dir) = app.path().app_data_dir() {
-        crate::backup_arca::apply_pending_swap(&data_dir, &path)
-            .map_err(|error| DbErr::Custom(format!("pending restore failed: {error}")))?;
-    }
     let url = format!("sqlite://{}?mode=rwc", path.display());
     let db = Database::connect(sqlite_connect_options(url)).await?;
     migrate(&db).await?;

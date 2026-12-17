@@ -54,6 +54,14 @@ pub fn run() {
         // `Builder` como antes.
         .setup(|app| {
             let handle = app.handle().clone();
+            // P44 (j), B3: a troca do banco vivo pedida por um restore roda antes de a conexão
+            // abrir/migrar o banco (ainda não há pool aberto nesta abertura). Fica em `lib.rs`
+            // porque `db.rs` não é porta permitida para importar a folha `backup_arca`.
+            if let Ok(data_dir) = app.path().app_data_dir() {
+                let db_path = db::resolve_database_path(&handle);
+                backup_arca::apply_pending_swap(&data_dir, &db_path)
+                    .expect("failed to apply the pending restore");
+            }
             let db = tauri::async_runtime::block_on(db::connect(&handle))
                 .expect("failed to open or migrate the database");
             alert_checker::spawn_periodic_check(db.clone());
