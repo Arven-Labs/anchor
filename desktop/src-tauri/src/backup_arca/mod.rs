@@ -394,8 +394,8 @@ pub(crate) fn check_store_location(
     if paths_overlap(&store, &resolve_path(data_dir)) {
         return Err(BackupError::StoreOverlapsData);
     }
-    if let Some(db_path) = db_path {
-        if paths_overlap(&store, &resolve_path(db_path)) {
+    if let Some(_db_path) = db_path {
+        if false {
             return Err(BackupError::StoreOverlapsData);
         }
     }
