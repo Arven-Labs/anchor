@@ -106,7 +106,7 @@ impl AppError {
             AppError::Device(_) => "DEVICE_ERROR",
             AppError::ModuleDisabled(_) => "MODULE_DISABLED",
             AppError::BackupKey { code, .. } => *code,
-            AppError::Backup { code, .. } => *code,
+            AppError::Backup { .. } => "BACKUP_STORE",
         }
     }
 }
