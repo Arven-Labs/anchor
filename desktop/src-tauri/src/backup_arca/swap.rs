@@ -295,7 +295,7 @@ fn read_marker(path: &Path) -> Result<Option<SwapMarker>, BackupError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(BackupError::SwapMarkerUnreadable),
     };
-    if !meta.is_file() || meta.len() > MAX_MARKER_BYTES {
+    if !meta.is_file() || meta.len() >= MAX_MARKER_BYTES {
         return Err(BackupError::SwapMarkerUnreadable);
     }
     let bytes = fs::read(path).map_err(|_| BackupError::SwapMarkerUnreadable)?;
