@@ -213,7 +213,6 @@ function BackupKeySection() {
   const [restarting, setRestarting] = useState(false);
   const pendingRef = useRef(false);
   const aliveRef = useRef(true);
-  const configAppliedRef = useRef(false);
   const folderEditedRef = useRef(false);
 
   // Ao desmontar com uma frase pendente, descarta o `Pending` no Rust. `catch` silencioso: com o
@@ -235,10 +234,15 @@ function BackupKeySection() {
     refetchOnWindowFocus: false,
   });
   useEffect(() => {
-    if (configAppliedRef.current || folderEditedRef.current || !configQuery.isSuccess) return;
-    configAppliedRef.current = true;
+    if (folderEditedRef.current || !configQuery.isSuccess) return;
     const saved = configQuery.data;
-    if (saved === null || saved.type !== "local") return;
+    if (saved === null) {
+      // um refetch devolveu "sem config" (arquivo apagado): não deixa a pasta do cache stale na tela
+      setFolderInput("");
+      setChosenFolder(null);
+      return;
+    }
+    if (saved.type !== "local") return;
     setFolderInput(saved.store_dir);
     setChosenFolder(saved.store_dir);
   }, [configQuery.isSuccess, configQuery.data]);
