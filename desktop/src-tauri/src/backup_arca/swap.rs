@@ -731,11 +731,9 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
             move_file(db_path, &old_db)?;
         }
     }
-    // Na retomada o banco restaurado já está no lugar, mas um sidecar inesperado ao lado do
-    // vivo também sai para old/ (a forma já foi conferida em plan_swap).
-    preserve_sidecars(db_path, &old)?;
     if staged_db_ready {
         let staged_db = restored.join(COPY_FILE);
+        preserve_sidecars(db_path, &old)?;
         move_file(&staged_db, db_path)?;
     }
 
