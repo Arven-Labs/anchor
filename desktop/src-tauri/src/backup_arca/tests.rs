@@ -250,6 +250,32 @@ async fn row_count(db: &DatabaseConnection, table: &str) -> Result<i64, String> 
     row.try_get_by::<i64, _>("n").map_err(|e| format!("{table}: COUNT value: {e}"))
 }
 
+/// Garante uma linha na tabela e, antes, uma linha em cada tabela-mãe de FK (recursivo): a
+/// conexão do sqlx liga `foreign_keys`, então `fund_quota_values`, por exemplo, exige `assets`.
+async fn seed_row_with_parents(db: &DatabaseConnection, table: &str, seen: &mut Vec<String>) -> Result<(), String> {
+    if seen.iter().any(|name| name == table) {
+        return Ok(());
+    }
+    seen.push(table.to_owned());
+    if row_count(db, table).await? > 0 {
+        return Ok(());
+    }
+    let fks = db
+        .query_all_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            format!("PRAGMA foreign_key_list(\"{table}\")"),
+        ))
+        .await
+        .map_err(|e| format!("{table}: PRAGMA foreign_key_list failed: {e}"))?;
+    for row in &fks {
+        let parent: String = row
+            .try_get_by("table")
+            .map_err(|e| format!("{table}: foreign_key_list parent: {e}"))?;
+        Box::pin(seed_row_with_parents(db, &parent, seen)).await?;
+    }
+    seed_one_row(db, table).await
+}
+
 #[tokio::test]
 async fn backup_carries_only_the_database_copy_and_the_attachment_files() {
     let s = setup("data").await;
@@ -352,8 +378,9 @@ async fn the_database_in_the_backup_is_a_consistent_copy_that_restores() {
 async fn the_market_tables_are_left_out_of_the_database_copy() {
     let s = setup("data").await;
     let mut seed_errors = Vec::new();
+    let mut seen = Vec::new();
     for table in REGENERABLE_TABLES {
-        if let Err(error) = seed_one_row(&s.db, table).await {
+        if let Err(error) = seed_row_with_parents(&s.db, table, &mut seen).await {
             seed_errors.push(error);
         }
     }
@@ -416,7 +443,9 @@ async fn a_missing_regenerable_table_aborts_the_backup() {
 #[tokio::test]
 async fn a_reference_to_a_market_row_aborts_the_backup() {
     let s = setup("data").await;
-    seed_one_row(&s.db, "stock_quotes").await.expect("seed stock_quotes");
+    seed_row_with_parents(&s.db, "stock_quotes", &mut Vec::new())
+        .await
+        .expect("seed stock_quotes");
     s.db.execute_unprepared(
         "CREATE TABLE user_market_ref (id INTEGER PRIMARY KEY, quote_id INTEGER REFERENCES stock_quotes(id)); \
          INSERT INTO user_market_ref (quote_id) SELECT id FROM stock_quotes LIMIT 1;",
