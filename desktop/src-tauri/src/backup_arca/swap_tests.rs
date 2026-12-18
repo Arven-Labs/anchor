@@ -483,6 +483,54 @@ async fn an_unexpected_sidecar_link_in_a_pending_swap_retry_is_refused() {
     assert_eq!(fs::read_dir(&target).expect("read sidecar target dir").count(), 1);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_state_save_in_a_retry_keeps_the_sidecar_in_old() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    let restored = swap_dir(&s).join(SWAP_RESTORED);
+    // queda depois de o banco e a pasta de anexo restaurados já terem ido para o lugar
+    fs::remove_dir_all(s.data.join("asset_attachments")).expect("remove live attachments");
+    fs::rename(restored.join(COPY_FILE), db_path(&s)).expect("place the restored database");
+    fs::rename(restored.join("asset_attachments"), s.data.join("asset_attachments"))
+        .expect("place the restored attachments");
+    let journal = sidecar(&db_path(&s), "-journal");
+    fs::write(&journal, b"unexpected sidecar").expect("plant a sidecar next to the live database");
+    let state = state_path_in(&s.data);
+    fs::remove_file(&state).expect("simulate a new installation without state");
+    let state_dir = s.data.join(STATE_DIR);
+    assert!(state_dir.is_dir(), "premise: the state folder exists");
+    fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o500)).expect("lock the state folder");
+    let can_write = fs::File::create(state_dir.join("probe")).is_ok();
+    if can_write {
+        let _ = fs::remove_file(state_dir.join("probe"));
+    }
+    assert!(!can_write, "premise: the state folder is read-only (running as root would hide this)");
+
+    let failed = apply_pending_swap(&s.data, &db_path(&s));
+    fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o700)).expect("unlock for cleanup");
+
+    assert_eq!(failed, Err(BackupError::SwapApplyFailed));
+    assert!(marker_path(&s).is_file(), "the marker is still pending");
+    let old_journal = swap_dir(&s).join(SWAP_OLD).join("anchor.db-journal");
+    assert_eq!(
+        fs::read(&old_journal).expect("old sidecar preserved"),
+        b"unexpected sidecar",
+        "the sidecar is preserved in old/ when the swap fails after moving it"
+    );
+    assert!(!journal.exists(), "the sidecar is no longer next to the live database");
+
+    let retried = apply_pending_swap(&s.data, &db_path(&s));
+
+    assert!(retried.is_ok(), "{retried:?}");
+    assert!(!swap_dir(&s).exists(), "the staging folder is gone after the retry");
+}
+
 #[tokio::test]
 async fn a_pending_swap_without_the_restored_database_is_refused() {
     let s = setup("data").await;
