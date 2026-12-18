@@ -1134,6 +1134,67 @@ async fn copy_replace_file_replaces_the_destination_and_removes_the_source() {
 }
 
 #[tokio::test]
+async fn copy_replace_file_returns_an_error_and_keeps_the_destination_when_the_source_is_missing() {
+    let s = setup("data").await;
+    let from = s.root.join("missing.bin");
+    let to = s.root.join("to.bin");
+    let tmp = s.root.join(".anchor-swap-copy.tmp");
+    fs::write(&to, b"old content").expect("write destination");
+
+    let result = copy_replace_file(&from, &to);
+
+    assert_eq!(result, Err(BackupError::SwapApplyFailed));
+    assert_eq!(fs::read(&to).expect("read destination"), b"old content");
+    assert!(!tmp.exists(), "no temporary copy is left behind");
+}
+
+#[tokio::test]
+async fn copy_replace_file_removes_the_temporary_copy_when_the_destination_cannot_be_replaced() {
+    let s = setup("data").await;
+    let from = s.root.join("from.bin");
+    let to = s.root.join("to-dir");
+    let tmp = s.root.join(".anchor-swap-copy.tmp");
+    fs::write(&from, b"new content").expect("write source");
+    fs::create_dir(&to).expect("create destination directory");
+
+    let result = copy_replace_file(&from, &to);
+
+    assert_eq!(result, Err(BackupError::SwapApplyFailed));
+    assert!(to.is_dir(), "the destination directory is untouched");
+    assert_eq!(fs::read(&from).expect("read source"), b"new content");
+    assert!(!tmp.exists(), "the temporary copy is removed on failure");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn copy_replace_file_returns_an_error_when_the_source_cannot_be_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = setup("data").await;
+    let locked = s.root.join("locked");
+    fs::create_dir(&locked).expect("create source directory");
+    let from = locked.join("from.bin");
+    let to = s.root.join("to.bin");
+    let tmp = s.root.join(".anchor-swap-copy.tmp");
+    fs::write(&from, b"new content").expect("write source");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).expect("lock the source folder");
+    let can_write = fs::File::create(locked.join("probe")).is_ok();
+    if can_write {
+        let _ = fs::remove_file(locked.join("probe"));
+    }
+    assert!(!can_write, "premise: the source folder is read-only (running as root would hide this)");
+
+    let result = copy_replace_file(&from, &to);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).expect("unlock for cleanup");
+
+    // a troca do destino já aconteceu antes de a remoção da origem falhar; a origem fica para a
+    // retomada idempotente
+    assert_eq!(result, Err(BackupError::SwapApplyFailed));
+    assert_eq!(fs::read(&to).expect("read destination"), b"new content");
+    assert_eq!(fs::read(&from).expect("read source"), b"new content");
+    assert!(!tmp.exists(), "no temporary copy is left behind");
+}
+
+#[tokio::test]
 async fn a_remote_marker_applies_the_state_to_the_marker_destination_not_the_local_one() {
     let s = setup("data").await;
     put(&s.data, "asset_attachments/1/a.pdf", b"A");
