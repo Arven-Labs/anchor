@@ -505,6 +505,10 @@ async fn a_pending_swap_with_the_live_attachments_in_both_data_and_old_is_refuse
     fs::create_dir_all(&old_folder).expect("plant old/asset_attachments while the live folder still exists");
     assert!(old_folder.is_dir(), "premise: the old attachment folder exists");
     assert!(s.data.join("asset_attachments").is_dir(), "premise: the live attachment folder exists");
+    assert!(
+        swap_dir(&s).join(SWAP_RESTORED).join("asset_attachments/1/a.pdf").is_file(),
+        "premise: the restored attachment is staged"
+    );
 
     assert_eq!(verify_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
     assert_eq!(apply_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
