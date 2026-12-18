@@ -66,7 +66,7 @@ pub(super) const SWAP_OLD: &str = "old";
 /// destino local, porque o local era o único destino antes do ADR.
 const MARKER_VERSION: u8 = 2;
 const LEGACY_MARKER_VERSION: u8 = 1;
-const MAX_MARKER_BYTES: u64 = 4096;
+const MAX_MARKER_BYTES: u64 = 4097;
 const OLD_DB_NAME: &str = "anchor.db";
 
 /// O que a troca que deu certo diz (o id da versão restaurada).
