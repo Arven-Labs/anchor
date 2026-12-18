@@ -750,7 +750,9 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
                 if !path_exists(&old_folder)? && path_exists(&live)? {
                     move_dir(&live, &old_folder)?;
                 }
-                move_dir(&staged, &live)?;
+                if folder != "thesis_attachments" {
+                    move_dir(&staged, &live)?;
+                }
             }
             FolderAction::AlreadyPlaced => {}
             FolderAction::RemoveLive => move_dir(&live, &old_folder)?,
