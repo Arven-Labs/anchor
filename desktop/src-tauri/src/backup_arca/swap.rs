@@ -310,6 +310,13 @@ pub(crate) fn pending_swap(data_dir: &Path) -> Result<bool, BackupError> {
     Ok(read_marker(&swap_dir.join(SWAP_MARKER))?.is_some())
 }
 
+/// Confere se há uma troca preparada que passa na checagem só-leitura de `apply_pending_swap`
+/// (marcador legível, `db_path`, estado e hash/anexos do preparo). `Ok(false)` = não há troca.
+/// ESQUELETO da rodada vermelha: ainda só lê o marcador; o corpo final valida o conteúdo.
+pub(crate) fn verify_pending_swap(data_dir: &Path, _db_path: &Path) -> Result<bool, BackupError> {
+    pending_swap(data_dir)
+}
+
 fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), BackupError> {
     let entries = fs::read_dir(dir).map_err(|_| BackupError::SwapApplyFailed)?;
     for entry in entries {

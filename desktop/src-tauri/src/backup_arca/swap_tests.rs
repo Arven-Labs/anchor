@@ -19,7 +19,7 @@ use super::destination::{remote_destination_id, state_path_for, Destination};
 use super::tests::{key, prepare_swap, put, run, run_as_other, setup, tips_of, Setup};
 use super::{
     apply_pending_swap, backup as backup_in, open_disk, pending_swap, prepare_swap as prepare_swap_in, state_path_in,
-    BackupError, COPY_FILE, STATE_DIR, SwapApplied,
+    verify_pending_swap, BackupError, COPY_FILE, STATE_DIR, SwapApplied,
 };
 
 fn accept_copy(relative: &str) -> bool {
@@ -858,4 +858,172 @@ async fn a_marker_with_a_wrong_version_is_refused() {
 
     assert_eq!(result, Err(BackupError::SwapMarkerUnreadable));
     assert!(s.data.join("asset_attachments/1/a.pdf").exists(), "the live files are untouched");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Checagem só-leitura antes de reiniciar (`restart_after_restore`)
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn no_pending_swap_passes_the_restart_check_as_none() {
+    let s = setup("data").await;
+
+    assert_eq!(verify_pending_swap(&s.data, &db_path(&s)), Ok(false));
+}
+
+#[tokio::test]
+async fn a_valid_prepared_swap_passes_the_restart_check_without_touching_the_live_files() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    crate::test_support::workspace(&s.db, "AfterBackup").await;
+    put(&s.data, "asset_attachments/1/live.pdf", b"L");
+
+    let result = verify_pending_swap(&s.data, &db_path(&s));
+
+    assert_eq!(result, Ok(true));
+    assert!(marker_path(&s).is_file(), "the check does not consume the marker");
+    assert!(!swap_dir(&s).join(SWAP_OLD).exists(), "the check does not create old/");
+    assert!(s.data.join("asset_attachments/1/live.pdf").exists(), "the live attachments are untouched");
+    assert!(
+        workspace_names(&s.db).await.iter().any(|name| name == "AfterBackup"),
+        "the live database is untouched"
+    );
+}
+
+#[tokio::test]
+async fn a_corrupt_marker_blocks_the_restart_check() {
+    let s = setup("data").await;
+    fs::create_dir_all(swap_dir(&s)).expect("create swap dir");
+    fs::write(marker_path(&s), b"{not a marker").expect("write the corrupt marker");
+
+    let result = verify_pending_swap(&s.data, &db_path(&s));
+
+    assert_eq!(result, Err(BackupError::SwapMarkerUnreadable));
+    assert!(marker_path(&s).is_file(), "the corrupt marker is left for inspection");
+}
+
+#[tokio::test]
+async fn a_tampered_restored_database_blocks_the_restart_check() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    fs::write(swap_dir(&s).join(SWAP_RESTORED).join(COPY_FILE), b"tampered database")
+        .expect("tamper with the staged database");
+
+    let result = verify_pending_swap(&s.data, &db_path(&s));
+
+    assert_eq!(result, Err(BackupError::SwapApplyFailed));
+    assert!(marker_path(&s).is_file(), "the marker stays pending");
+}
+
+#[tokio::test]
+async fn a_pending_swap_without_the_restored_database_blocks_the_restart_check() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    crate::test_support::workspace(&s.db, "AfterBackup").await;
+    fs::remove_file(swap_dir(&s).join(SWAP_RESTORED).join(COPY_FILE)).expect("delete the staged database");
+
+    let result = verify_pending_swap(&s.data, &db_path(&s));
+
+    assert_eq!(result, Err(BackupError::SwapApplyFailed));
+    assert!(marker_path(&s).is_file(), "the marker stays pending");
+}
+
+#[tokio::test]
+async fn a_pending_swap_without_the_restored_attachments_blocks_the_restart_check() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    put(&s.data, "asset_attachments/1/live.pdf", b"L");
+    fs::remove_dir_all(swap_dir(&s).join(SWAP_RESTORED).join("asset_attachments"))
+        .expect("delete the staged attachments");
+
+    let result = verify_pending_swap(&s.data, &db_path(&s));
+
+    assert_eq!(result, Err(BackupError::SwapApplyFailed));
+    assert!(marker_path(&s).is_file(), "the marker stays pending");
+}
+
+#[tokio::test]
+async fn a_tampered_restored_attachment_blocks_the_restart_check() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    fs::write(swap_dir(&s).join(SWAP_RESTORED).join("asset_attachments/1/a.pdf"), b"changed")
+        .expect("tamper with a staged attachment");
+
+    let result = verify_pending_swap(&s.data, &db_path(&s));
+
+    assert_eq!(result, Err(BackupError::SwapApplyFailed));
+    assert!(marker_path(&s).is_file(), "the marker stays pending");
+}
+
+#[tokio::test]
+async fn a_corrupt_state_blocks_the_restart_check() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    fs::write(state_path_in(&s.data), b"not json").expect("corrupt the state");
+
+    let result = verify_pending_swap(&s.data, &db_path(&s));
+
+    assert_eq!(result, Err(BackupError::StateUnreadable));
+    assert!(marker_path(&s).is_file(), "the marker stays pending");
+}
+
+#[tokio::test]
+async fn a_restart_check_for_another_database_path_is_refused() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    let other_db = s.root.join("elsewhere.db");
+
+    assert_eq!(verify_pending_swap(&s.data, &other_db), Err(BackupError::SwapApplyFailed));
+    let inside = swap_dir(&s).join(SWAP_RESTORED).join("inside.db");
+    assert_eq!(verify_pending_swap(&s.data, &inside), Err(BackupError::SwapApplyFailed));
+    assert!(marker_path(&s).is_file(), "the marker stays pending");
+}
+
+#[tokio::test]
+async fn a_restart_check_accepts_a_crash_recovery_state_where_the_database_was_already_placed() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    let restored = swap_dir(&s).join(SWAP_RESTORED);
+    fs::remove_dir_all(s.data.join("asset_attachments")).expect("remove live attachments");
+    fs::rename(restored.join(COPY_FILE), db_path(&s)).expect("place the restored database");
+    fs::rename(restored.join("asset_attachments"), s.data.join("asset_attachments"))
+        .expect("place the restored attachments");
+
+    let result = verify_pending_swap(&s.data, &db_path(&s));
+
+    assert_eq!(result, Ok(true), "a retomada depois de colocar o banco já tem o hash no lugar");
+    assert!(marker_path(&s).is_file(), "the check does not consume the marker");
+    assert!(!swap_dir(&s).join(SWAP_OLD).exists(), "the check does not create old/");
 }

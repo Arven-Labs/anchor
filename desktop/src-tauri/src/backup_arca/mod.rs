@@ -943,7 +943,7 @@ where
     Ok((report, accepted, descends))
 }
 
-pub(crate) use swap::{apply_pending_swap, pending_swap, prepare_swap, SwapApplied};
+pub(crate) use swap::{apply_pending_swap, pending_swap, prepare_swap, verify_pending_swap, SwapApplied};
 
 pub(crate) mod config;
 pub(crate) mod destination;
