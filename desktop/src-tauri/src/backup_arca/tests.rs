@@ -540,6 +540,46 @@ async fn a_cascading_reference_to_a_market_row_aborts_the_backup() {
 }
 
 #[tokio::test]
+async fn an_uppercase_cascading_reference_to_a_market_row_aborts_the_backup() {
+    let s = setup("data").await;
+    seed_row_with_parents(&s.db, "stock_quotes", &mut Vec::new())
+        .await
+        .expect("seed stock_quotes");
+    s.db.execute_unprepared(
+        "CREATE TABLE user_market_upper (id INTEGER PRIMARY KEY, quote_id INTEGER REFERENCES \"STOCK_QUOTES\"(id) ON DELETE CASCADE); \
+         INSERT INTO user_market_upper (quote_id) SELECT id FROM stock_quotes LIMIT 1;",
+    )
+    .await
+    .expect("create a user table with an uppercase cascading reference");
+
+    let result = run(&s, false).await;
+
+    assert_eq!(result, Err(BackupError::DatabaseCopy));
+    assert_eq!(manifest_count(&s.store), 0, "the store has no new manifest");
+    assert!(!s.data.join(COPY_DIR).exists(), "the plain copy is gone");
+}
+
+#[tokio::test]
+async fn a_reference_to_a_quota_row_aborts_the_backup() {
+    let s = setup("data").await;
+    seed_row_with_parents(&s.db, MANUAL_QUOTA_TABLE, &mut Vec::new())
+        .await
+        .expect("seed fund_quota_values");
+    s.db.execute_unprepared(
+        "CREATE TABLE user_quota_ref (id INTEGER PRIMARY KEY, quota_id INTEGER REFERENCES fund_quota_values(id)); \
+         INSERT INTO user_quota_ref (quota_id) SELECT id FROM fund_quota_values LIMIT 1;",
+    )
+    .await
+    .expect("create a user table referencing a quota row");
+
+    let result = run(&s, false).await;
+
+    assert_eq!(result, Err(BackupError::DatabaseCopy));
+    assert_eq!(manifest_count(&s.store), 0, "the store has no new manifest");
+    assert!(!s.data.join(COPY_DIR).exists(), "the plain copy is gone");
+}
+
+#[tokio::test]
 async fn a_missing_regenerable_table_aborts_the_backup() {
     let s = setup("data").await;
     s.db.execute_unprepared("DROP TABLE \"fund_quota_values\"")
