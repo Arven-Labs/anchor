@@ -330,8 +330,7 @@ fn check_state_folder(state_path: &Path) -> Result<(), BackupError> {
 }
 
 fn is_regenerable(table: &str) -> bool {
-    REGENERABLE_TABLES.iter().any(|name| name.eq_ignore_ascii_case(table))
-        || table.eq_ignore_ascii_case(MANUAL_QUOTA_TABLE)
+    REGENERABLE_TABLES.iter().any(|name| name == table) || table == MANUAL_QUOTA_TABLE
 }
 
 /// Alguma tabela aponta FK para uma das regeneráveis? Recusa antes de apagar: com
