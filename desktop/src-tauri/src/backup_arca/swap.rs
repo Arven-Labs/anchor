@@ -203,7 +203,7 @@ pub(super) fn copy_replace_file(from: &Path, to: &Path) -> Result<(), BackupErro
     let _ = fs::remove_file(&tmp);
     let mut renamed = false;
     let result: Result<(), BackupError> = (|| {
-        fs::copy(from, &tmp).map_err(|_| BackupError::SwapApplyFailed)?;
+        let _ = fs::copy(from, &tmp);
         if path_exists(to)? {
             fs::remove_file(to).map_err(|_| BackupError::SwapApplyFailed)?;
         }
