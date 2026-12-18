@@ -429,7 +429,7 @@ fn plan_folder(
                 if hash != want {
                     return Err(BackupError::SwapApplyFailed);
                 }
-                if old_exists && live_exists {
+                if old_exists {
                     return Err(BackupError::SwapApplyFailed);
                 }
                 Ok(FolderAction::MoveStaged)
