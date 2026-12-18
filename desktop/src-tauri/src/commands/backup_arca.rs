@@ -79,9 +79,6 @@ fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig
 /// instâncias podem correr entre a checagem e o `save` (a UI serializa por `restoreBackupMutation`).
 fn save_backup_folder_in(data: &Path, db_path: &Path, store_dir: &str) -> Result<(), BackupError> {
     backup_arca::check_store_location(data, Some(db_path), Path::new(store_dir))?;
-    if backup_arca::pending_swap(data)? {
-        return Err(BackupError::SwapPending);
-    }
     let config = BackupConfig::local(store_dir)?;
     config::save(data, &config)
 }
