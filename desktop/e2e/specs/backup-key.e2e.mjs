@@ -48,6 +48,75 @@ async function errorText() {
   return textOf(byId("backup-key-error"));
 }
 
+// Stub do comando nativo `plugin:dialog|open` na borda do IPC do Tauri (o diálogo GTK em si não é
+// dirigido pelo WebDriver). O plugin chama `invoke('plugin:dialog|open', { options })`, que o
+// `ipc.js` do Tauri envia por `fetch` ao protocolo `ipc`; trocar `window.fetch` deixa o comando real
+// de salvar (`save_backup_folder`) e o keyring rodando de verdade. O `browser.refresh()` restaura o
+// fetch original junto com o resto da página.
+async function stubFolderDialog(mode, folder = null) {
+  await browser.execute(
+    (dialogMode, pickedFolder) => {
+      if (!window.__anchorOriginalFetch) window.__anchorOriginalFetch = window.fetch;
+      const originalFetch = window.__anchorOriginalFetch;
+      window.__anchorDialogCalls = [];
+      window.__anchorDialogMode = dialogMode;
+      window.__anchorDialogFolder = pickedFolder;
+      window.fetch = function (input, init) {
+        const url = typeof input === "string" ? input : input?.url ?? "";
+        let command = "";
+        try {
+          command = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
+        } catch {
+          command = "";
+        }
+        if (command !== "plugin:dialog|open") {
+          return originalFetch.call(window, input, init);
+        }
+        let body = null;
+        try {
+          body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+        } catch {
+          body = null;
+        }
+        window.__anchorDialogCalls.push({ body });
+        const ok = window.__anchorDialogMode !== "error";
+        const payload =
+          window.__anchorDialogMode === "error"
+            ? "dialog failed"
+            : window.__anchorDialogMode === "pick"
+              ? window.__anchorDialogFolder
+              : null;
+        return Promise.resolve({
+          headers: {
+            get(name) {
+              const key = String(name).toLowerCase();
+              if (key === "tauri-response") return ok ? "ok" : "err";
+              if (key === "content-type") return "application/json";
+              return null;
+            },
+          },
+          json: () => Promise.resolve(payload),
+        });
+      };
+    },
+    mode,
+    folder,
+  );
+}
+
+async function folderDialogCalls() {
+  return browser.execute(() => window.__anchorDialogCalls ?? []);
+}
+
+async function restoreFetch() {
+  await browser.execute(() => {
+    if (window.__anchorOriginalFetch) {
+      window.fetch = window.__anchorOriginalFetch;
+      delete window.__anchorOriginalFetch;
+    }
+  });
+}
+
 (disposableKeyring ? describe : describe.skip)("Anchor — chave do backup cifrado", () => {
   after(() => {
     // remove também o preparo do swap (cópia do banco em claro) e o que mais o teste criou sob o
@@ -75,6 +144,69 @@ async function errorText() {
     // Sem pasta escolhida nenhum comando da chave/backup roda; a checagem de restore pendente
     // (sem pasta) já pode ter rodado e não mostra erro.
     expect(await byId("backup-key-error").isExisting()).toBe(false);
+  });
+
+  it("Choose folder... salva a pasta escolhida, cancelar e falhar não mudam a pasta salva, e o caminho recusado pelo backend fica no campo", async () => {
+    await openSettingsSection("Backup");
+    await byId("backup-key-folder").waitForDisplayed({ timeout: 15_000 });
+    const configFile = path.join(appDataDir, "anchor-backup-config.json");
+    // Premissa: nenhum caso anterior deste worker salvou pasta.
+    expect(fs.existsSync(configFile)).toBe(false);
+
+    // Pasta escolhida no diálogo: vai para o campo, é salva pelo comando real e vira a pasta
+    // selecionada (o status consulta essa pasta; só o input preenchido não provaria).
+    const folder = tempFolder();
+    await stubFolderDialog("pick", folder);
+    await clickCentered(byId("backup-key-choose-folder"));
+    await browser.waitUntil(
+      async () => fs.existsSync(configFile) && (await byId("backup-key-folder").getValue()) === folder,
+      { timeout: 15_000, timeoutMsg: "a pasta escolhida no diálogo deveria aparecer e ser salva" },
+    );
+    const calls = await folderDialogCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toEqual({ options: { directory: true, multiple: false } });
+    expect(JSON.parse(fs.readFileSync(configFile, "utf8"))).toEqual({
+      version: 1,
+      destination: { type: "local", store_dir: folder },
+    });
+    await byId("backup-key-new-folder").waitForDisplayed({ timeout: 15_000 });
+
+    // Cancelar (null) não mexe no campo nem no arquivo salvo.
+    const saved = fs.readFileSync(configFile, "utf8");
+    await stubFolderDialog("cancel");
+    await clickCentered(byId("backup-key-choose-folder"));
+    await browser.waitUntil(async () => (await folderDialogCalls()).length === 1, {
+      timeout: 15_000,
+      timeoutMsg: "o clique em Choose folder... deveria chamar plugin:dialog|open",
+    });
+    expect(await byId("backup-key-folder").getValue()).toBe(folder);
+    expect(fs.readFileSync(configFile, "utf8")).toBe(saved);
+
+    // Falha ao abrir o diálogo mostra o aviso aprovado e não muda nada.
+    await stubFolderDialog("error");
+    await clickCentered(byId("backup-key-choose-folder"));
+    await waitForText(
+      byId("backup-key-error"),
+      (text) => text === "Anchor could not open the folder picker. Type the folder path instead.",
+      "a falha do diálogo deveria mostrar o aviso de digitar o caminho",
+    );
+    expect(await byId("backup-key-folder").getValue()).toBe(folder);
+    expect(fs.readFileSync(configFile, "utf8")).toBe(saved);
+
+    // Pasta recusada pelo backend (data_dir): o caminho escolhido fica no campo (setFolderInput
+    // antes do save), o erro é o de sobreposição e o arquivo salvo continua o anterior.
+    await stubFolderDialog("pick", appDataDir);
+    await clickCentered(byId("backup-key-choose-folder"));
+    await waitForText(
+      byId("backup-key-error"),
+      (text) =>
+        text ===
+        "The backup folder must not be inside, equal to, or contain Anchor's data folder or the live database. Choose another folder.",
+      "pasta dentro do data_dir deveria ser recusada pelo backend",
+    );
+    expect(await byId("backup-key-folder").getValue()).toBe(appDataDir);
+    expect(fs.readFileSync(configFile, "utf8")).toBe(saved);
+    await restoreFetch();
   });
 
   it("com estado local e sem backups pede a frase e recusa; sem estado volta a pedir chave nova", async () => {
