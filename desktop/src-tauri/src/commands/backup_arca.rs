@@ -480,6 +480,26 @@ mod tests {
     }
 
     #[test]
+    fn loading_revalidates_the_saved_folder_against_data_dir_and_the_live_database() {
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).expect("create data dir");
+        let db_path = data.join("anchor.db");
+        let data_text = data.to_str().expect("utf8 data path").to_owned();
+        let db_text = db_path.to_str().expect("utf8 db path").to_owned();
+        let mut wrong = Vec::new();
+        for (name, folder) in [("data", &data_text), ("db", &db_text)] {
+            let config = BackupConfig::local(folder).expect("build edited config");
+            crate::backup_arca::config::save(&data, &config).expect("write config edited by hand");
+            match load_backup_config(&data, &db_path) {
+                Err(BackupError::StoreOverlapsData) => {}
+                other => wrong.push(format!("{name}: expected StoreOverlapsData, got {other:?}")),
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
     fn command_bodies_keep_the_security_decisions_by_text() {
         let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
         let code = without_line_comments(production);

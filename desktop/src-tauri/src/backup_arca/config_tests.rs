@@ -101,12 +101,50 @@ fn invalid_config_files_are_errors_not_an_empty_folder() {
         }
     }
     let dir = TempDir::new();
-    fs::write(config_path(&dir), vec![b' '; 4097]).expect("write oversized config");
+    let valid = br#"{"version":1,"destination":{"type":"local","store_dir":"/tmp/x"}}"#;
+    let mut oversized = valid.to_vec();
+    oversized.resize(4097, b' ');
+    fs::write(config_path(&dir), &oversized).expect("write oversized valid config");
     match config::load(dir.path()) {
         Err(BackupError::ConfigUnavailable) => {}
         other => wrong.push(format!("oversized: expected ConfigUnavailable, got {other:?}")),
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn load_accepts_the_exact_size_limit_and_refuses_one_valid_byte_more() {
+    let dir = TempDir::new();
+    let valid = br#"{"version":1,"destination":{"type":"local","store_dir":"/tmp/x"}}"#;
+    let mut exact = valid.to_vec();
+    exact.resize(4096, b' ');
+    fs::write(config_path(&dir), &exact).expect("write exact-size config");
+    let loaded = config::load(dir.path()).expect("exact limit is accepted");
+    assert!(matches!(loaded, Some(BackupConfig::Local { .. })));
+    exact.push(b' ');
+    assert_eq!(exact.len(), 4097);
+    fs::write(config_path(&dir), &exact).expect("write one byte over the limit");
+    assert_eq!(config::load(dir.path()), Err(BackupError::ConfigUnavailable));
+}
+
+#[test]
+fn save_refuses_a_config_that_load_would_reject_for_size() {
+    let dir = TempDir::new();
+    let small = "/tmp/a";
+    config::save(dir.path(), &BackupConfig::local(small).expect("small config")).expect("save small");
+    let base = fs::read(config_path(&dir)).expect("read small").len() - small.len();
+    let exact_len = 4096usize.checked_sub(base).expect("base fits under the limit");
+    let exact_path = format!("/{}", "a".repeat(exact_len - 1));
+    assert_eq!(exact_path.len(), exact_len);
+    let exact = BackupConfig::local(&exact_path).expect("exact config");
+    config::save(dir.path(), &exact).expect("save at the exact limit");
+    assert_eq!(fs::read(config_path(&dir)).expect("read exact").len(), 4096);
+    assert_eq!(config::load(dir.path()).expect("load exact"), Some(exact));
+
+    let too_long_path = format!("{exact_path}a");
+    let too_long = BackupConfig::local(&too_long_path).expect("too long config");
+    assert_eq!(config::save(dir.path(), &too_long), Err(BackupError::ConfigUnavailable));
+    assert_eq!(fs::read(config_path(&dir)).expect("read previous").len(), 4096, "previous config stays");
 }
 
 #[test]
@@ -130,7 +168,7 @@ fn saving_refuses_a_symlink_or_directory_at_the_config_path() {
 }
 
 #[test]
-fn saving_replaces_an_existing_config_and_cleans_a_leftover_tmp() {
+fn saving_replaces_an_existing_config_and_ignores_stale_tmp_names() {
     let dir = TempDir::new();
     let first = BackupConfig::local("/tmp/anchor-first").expect("build first config");
     config::save(dir.path(), &first).expect("save first");
@@ -138,10 +176,24 @@ fn saving_replaces_an_existing_config_and_cleans_a_leftover_tmp() {
     config::save(dir.path(), &second).expect("save second");
     assert_eq!(config::load(dir.path()), Ok(Some(second)));
 
-    let tmp = dir.path().join("anchor-backup-config.json.tmp");
-    fs::write(&tmp, b"leftover").expect("write leftover tmp");
+    // Sobras de uma queda (tmp antigo e diretório no nome fixo antigo) não bloqueiam o próximo save.
+    let stale = dir.path().join("anchor-backup-config.json.0.0.tmp");
+    fs::write(&stale, b"leftover").expect("write stale tmp");
+    fs::create_dir(dir.path().join("anchor-backup-config.json.tmp")).expect("make old fixed tmp dir");
     let third = BackupConfig::local("/tmp/anchor-third").expect("build third config");
-    config::save(dir.path(), &third).expect("save with a leftover tmp");
-    assert!(!tmp.exists(), "the leftover tmp is cleaned");
+    config::save(dir.path(), &third).expect("save with stale tmp leftovers");
     assert_eq!(config::load(dir.path()), Ok(Some(third)));
+    let leftovers: Vec<String> = fs::read_dir(dir.path())
+        .expect("read dir")
+        .filter_map(|entry| {
+            let entry = entry.expect("entry");
+            if entry.file_type().expect("file type").is_file() {
+                Some(entry.file_name().to_string_lossy().into_owned())
+            } else {
+                None
+            }
+        })
+        .filter(|name| name.starts_with("anchor-backup-config.json.") && name.ends_with(".tmp"))
+        .collect();
+    assert_eq!(leftovers, vec!["anchor-backup-config.json.0.0.tmp".to_string()], "no new tmp left behind");
 }

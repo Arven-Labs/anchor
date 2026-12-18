@@ -213,6 +213,8 @@ function BackupKeySection() {
   const [restarting, setRestarting] = useState(false);
   const pendingRef = useRef(false);
   const aliveRef = useRef(true);
+  const configAppliedRef = useRef(false);
+  const folderEditedRef = useRef(false);
 
   // Ao desmontar com uma frase pendente, descarta o `Pending` no Rust. `catch` silencioso: com o
   // módulo desligado o `cancel` é recusado (limite registrado no PENDING/P44 f) e a tela já sumiu.
@@ -233,7 +235,8 @@ function BackupKeySection() {
     refetchOnWindowFocus: false,
   });
   useEffect(() => {
-    if (!configQuery.isSuccess) return;
+    if (configAppliedRef.current || folderEditedRef.current || !configQuery.isSuccess) return;
+    configAppliedRef.current = true;
     const saved = configQuery.data;
     if (saved === null || saved.type !== "local") return;
     setFolderInput(saved.store_dir);
@@ -335,6 +338,7 @@ function BackupKeySection() {
   async function applyFolder(folderValue: string) {
     const folder = folderValue.trim();
     if (folder === "") return;
+    folderEditedRef.current = true;
     setActionError(null);
     try {
       await saveFolderMutation.mutateAsync(folder);
@@ -601,7 +605,10 @@ function BackupKeySection() {
             <Input
               data-testid="backup-key-folder"
               value={folderInput}
-              onChange={(event) => setFolderInput(event.target.value)}
+              onChange={(event) => {
+                folderEditedRef.current = true;
+                setFolderInput(event.target.value);
+              }}
               placeholder="/path/to/backup-folder"
               autoComplete="off"
               spellCheck={false}
