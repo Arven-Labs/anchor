@@ -155,11 +155,12 @@ fn saving_refuses_a_symlink_or_directory_at_the_config_path() {
     {
         use std::os::unix::fs::symlink;
         let target = dir.path().join("real.json");
-        fs::write(&target, b"{}").expect("write symlink target");
+        let valid = br#"{"version":1,"destination":{"type":"local","store_dir":"/tmp/other"}}"#;
+        fs::write(&target, valid).expect("write a valid symlink target");
         symlink(&target, config_path(&dir)).expect("make config symlink");
         assert_eq!(config::load(dir.path()), Err(BackupError::ConfigUnavailable));
         assert_eq!(config::save(dir.path(), &config), Err(BackupError::ConfigUnavailable));
-        assert_eq!(fs::read(&target).expect("read symlink target"), b"{}");
+        assert_eq!(fs::read(&target).expect("read symlink target"), valid);
     }
     let dir2 = TempDir::new();
     fs::create_dir(config_path(&dir2)).expect("make a directory at the config path");

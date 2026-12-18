@@ -613,13 +613,17 @@ function BackupKeySection() {
               autoComplete="off"
               spellCheck={false}
               autoCorrect="off"
-              disabled={restoreBackupMutation.isPending}
+              disabled={restoreBackupMutation.isPending || saveFolderMutation.isPending}
             />
             <Button
               type="button"
               variant="outline"
               data-testid="backup-key-choose-folder"
-              disabled={beginMutation.isPending || restoreBackupMutation.isPending}
+              disabled={
+                beginMutation.isPending ||
+                restoreBackupMutation.isPending ||
+                saveFolderMutation.isPending
+              }
               onClick={() => void chooseFromDialog()}
             >
               Choose folder...

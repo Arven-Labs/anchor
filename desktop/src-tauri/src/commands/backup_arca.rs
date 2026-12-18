@@ -75,6 +75,8 @@ fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig
 
 /// Valida o caminho (absoluto, sem `..`, sem sobrepor `data_dir`/banco), recusa trocar a pasta
 /// com um restore preparado (`SwapPending`) e só então grava a config. Não grava nada na recusa.
+/// Limite: `pending_swap` e a gravação não compartilham trava; chamadas IPC concorrentes ou duas
+/// instâncias podem correr entre a checagem e o `save` (a UI serializa por `restoreBackupMutation`).
 fn save_backup_folder_in(data: &Path, db_path: &Path, store_dir: &str) -> Result<(), BackupError> {
     backup_arca::check_store_location(data, Some(db_path), Path::new(store_dir))?;
     if backup_arca::pending_swap(data)? {

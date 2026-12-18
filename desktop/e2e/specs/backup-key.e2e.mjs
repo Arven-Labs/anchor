@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { $$, browser, expect } from "@wdio/globals";
+import { $, $$, browser, expect } from "@wdio/globals";
 import { byId, clickCentered, enterWorkspace, textOf, waitForText } from "./helpers.mjs";
 
 // P44 (f), PR B (ADR 0012) — a tela da chave do backup cifrado em Settings → Backup. Só aparece com o
@@ -158,14 +158,42 @@ async function errorText() {
     );
     expect(sectionText.replace(/\s+/g, " ")).not.toContain(words.join(" "));
 
-    // Persistência (ADR 0013 §4): ao remontar a seção, a pasta salva volta preenchida e
-    // selecionada, e o status/lista rodam sem clicar "Use this folder" de novo.
-    await byId("settings-section-Modules").click();
-    await byId("module-toggle-backup").waitForDisplayed({ timeout: 20_000 });
+    // Persistência em disco (ADR 0013 §4): recarrega a janela (zera o cache do React Query),
+    // volta ao Workspace e a pasta salva aparece preenchida/selecionada; status e lista releem.
+    const configPath = path.join(appDataDir, "anchor-backup-config.json");
+    expect(fs.existsSync(configPath)).toBe(true);
+    await browser.refresh();
+    const workspaceButton = await $(`//button[normalize-space(.)="${WORKSPACE}"]`);
+    await workspaceButton.waitForDisplayed({ timeout: 60_000 });
+    await workspaceButton.click();
+    await byId("nav-home").waitForDisplayed({ timeout: 30_000 });
     await openSettingsSection("Backup");
     await byId("backup-key-folder").waitForDisplayed({ timeout: 15_000 });
     expect(await byId("backup-key-folder").getValue()).toBe(folder);
     await byId("backup-key-ready").waitForDisplayed({ timeout: 20_000 });
+    await byId("backup-empty").waitForDisplayed({ timeout: 20_000 });
+
+    // Config corrompida: a tela mostra o erro do código novo; salvar a pasta de novo substitui o
+    // arquivo regular corrompido e o erro some.
+    fs.writeFileSync(configPath, "{");
+    await browser.refresh();
+    const workspaceAgain = await $(`//button[normalize-space(.)="${WORKSPACE}"]`);
+    await workspaceAgain.waitForDisplayed({ timeout: 60_000 });
+    await workspaceAgain.click();
+    await byId("nav-home").waitForDisplayed({ timeout: 30_000 });
+    await openSettingsSection("Backup");
+    await byId("backup-key-folder").waitForDisplayed({ timeout: 15_000 });
+    await waitForText(
+      byId("backup-key-error"),
+      (text) => text.includes("could not read or save the backup folder setting"),
+      "config corrompida deveria mostrar o erro de BACKUP_CONFIG_UNAVAILABLE",
+    );
+    await useFolder(folder);
+    await byId("backup-key-ready").waitForDisplayed({ timeout: 20_000 });
+    await browser.waitUntil(async () => !(await byId("backup-key-error").isExisting()), {
+      timeout: 15_000,
+      timeoutMsg: "o erro de config deveria sumir depois de salvar a pasta",
+    });
   });
 
   // Reusa a chave gravada no caso anterior (o keyring é o real e descartável do CI, sem comando
