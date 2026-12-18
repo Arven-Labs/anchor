@@ -566,7 +566,7 @@ async fn a_reference_to_a_quota_row_aborts_the_backup() {
         .await
         .expect("seed fund_quota_values");
     s.db.execute_unprepared(
-        "CREATE TABLE user_quota_ref (id INTEGER PRIMARY KEY, quota_id INTEGER REFERENCES fund_quota_values(id)); \
+        "CREATE TABLE user_quota_ref (id INTEGER PRIMARY KEY, quota_id INTEGER REFERENCES \"FUND_QUOTA_VALUES\"(id)); \
          INSERT INTO user_quota_ref (quota_id) SELECT id FROM fund_quota_values LIMIT 1;",
     )
     .await
