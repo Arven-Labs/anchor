@@ -691,7 +691,6 @@ fn plan_swap(
             if !meta.is_file() || sha256_file(&staged_db)? != marker.db_sha256 {
                 return Err(BackupError::SwapApplyFailed);
             }
-            check_sidecar_shapes(db_path)?;
             true
         }
         None => {
@@ -701,6 +700,9 @@ fn plan_swap(
             false
         }
     };
+    // a retomada (`staged_db_ready=false`) também confere a forma dos sidecars: um link/pasta ao
+    // lado do vivo tem de ser recusado antes de `old/` ser criado, como no caminho normal.
+    check_sidecar_shapes(db_path)?;
     let asset_action = plan_folder("asset_attachments", marker.asset_attachments, &restored, data_dir, &old)?;
     let thesis_action = plan_folder("thesis_attachments", marker.thesis_attachments, &restored, data_dir, &old)?;
     Ok(SwapPlan { save_state, staged_db_ready, asset_action, thesis_action, restored, old, state_path })
@@ -724,12 +726,16 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
 
     // 2ª fase: banco — preserva o vivo (e os sidecars) em old/ uma vez e põe o restaurado validado
     if staged_db_ready {
-        let staged_db = restored.join(COPY_FILE);
         let old_db = old.join(OLD_DB_NAME);
         if !path_exists(&old_db)? && path_exists(db_path)? {
             move_file(db_path, &old_db)?;
         }
-        preserve_sidecars(db_path, &old)?;
+    }
+    // Na retomada o banco restaurado já está no lugar, mas um sidecar inesperado ao lado do
+    // vivo também sai para old/ (a forma já foi conferida em plan_swap).
+    preserve_sidecars(db_path, &old)?;
+    if staged_db_ready {
+        let staged_db = restored.join(COPY_FILE);
         move_file(&staged_db, db_path)?;
     }
 
