@@ -360,7 +360,7 @@ function BackupKeySection() {
 
   async function chooseFromDialog() {
     try {
-      const picked = await open({ directory: true, multiple: false });
+      const picked = await open({ directory: false, multiple: false });
       if (typeof picked === "string") {
         setFolderInput(picked);
         await applyFolder(picked);
