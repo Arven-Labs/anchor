@@ -162,6 +162,94 @@ fn skipped(path: &str) -> Skipped {
     Skipped { class: Class::Vault, path: path.to_string(), reason: "test" }
 }
 
+/// As tabelas regeneráveis que o backup não deve guardar (Sessão 482 + `fund_quota_values`,
+/// decisão do dono de 2026-12-18). Literal nos testes para não depender da constante do código
+/// na rodada vermelha.
+const REGENERABLE_TABLES: [&str; 18] = [
+    "stock_price_history",
+    "stock_adjusted_close",
+    "ptax_daily",
+    "selic_daily",
+    "crypto_fear_greed",
+    "crypto_indicators",
+    "macro_index_monthly",
+    "stock_quotes",
+    "stock_fundamentals",
+    "stock_technicals",
+    "stock_dividends_avg",
+    "stock_dcf_fundamentals",
+    "stock_dividend_payments",
+    "fii_cvm_monthly",
+    "fii_cvm_properties",
+    "fii_cnpj_cache",
+    "reit_fundamentals",
+    "fund_quota_values",
+];
+
+/// Insere uma linha mínima válida na tabela lendo `PRAGMA table_info`: só as colunas `NOT NULL`
+/// sem default ganham valor, escolhido pela afinidade do tipo declarado.
+async fn seed_one_row(db: &DatabaseConnection, table: &str) -> Result<(), String> {
+    let rows = db
+        .query_all_raw(Statement::from_string(DbBackend::Sqlite, format!("PRAGMA table_info(\"{table}\")")))
+        .await
+        .map_err(|e| format!("{table}: PRAGMA table_info failed: {e}"))?;
+    if rows.is_empty() {
+        return Err(format!("{table}: table not found in the migrated schema"));
+    }
+    let mut cols: Vec<String> = Vec::new();
+    let mut vals: Vec<String> = Vec::new();
+    let mut pk_seq = 0i64;
+    for row in &rows {
+        let name: String = row.try_get_by("name").map_err(|e| format!("{table}: column name: {e}"))?;
+        let decl_type: String = row.try_get_by("type").map_err(|e| format!("{table}: column type: {e}"))?;
+        let notnull: i64 = row.try_get_by("notnull").map_err(|e| format!("{table}: notnull: {e}"))?;
+        let pk: i64 = row.try_get_by("pk").map_err(|e| format!("{table}: pk: {e}"))?;
+        let has_default: bool = row
+            .try_get_by::<Option<String>, _>("dflt_value")
+            .map_err(|e| format!("{table}: dflt_value: {e}"))?
+            .is_some();
+        if notnull == 0 || has_default {
+            continue;
+        }
+        let upper = decl_type.to_uppercase();
+        let value = if pk != 0 {
+            pk_seq += 1;
+            pk_seq.to_string()
+        } else if upper.contains("CHAR") || upper.contains("CLOB") || upper.contains("TEXT") {
+            "'x'".to_owned()
+        } else if upper.contains("BLOB") {
+            "X'00'".to_owned()
+        } else if upper.contains("REAL") || upper.contains("FLOA") || upper.contains("DOUB") {
+            "1.0".to_owned()
+        } else {
+            "1".to_owned()
+        };
+        cols.push(format!("\"{}\"", name.replace('"', "\"\"")));
+        vals.push(value);
+    }
+    let sql = if cols.is_empty() {
+        format!("INSERT INTO \"{table}\" DEFAULT VALUES")
+    } else {
+        format!("INSERT INTO \"{table}\" ({}) VALUES ({})", cols.join(", "), vals.join(", "))
+    };
+    db.execute_unprepared(&sql)
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("{table}: insert failed: {e}"))
+}
+
+async fn row_count(db: &DatabaseConnection, table: &str) -> Result<i64, String> {
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            format!("SELECT COUNT(*) AS n FROM \"{table}\""),
+        ))
+        .await
+        .map_err(|e| format!("{table}: COUNT failed: {e}"))?
+        .ok_or_else(|| format!("{table}: COUNT returned no row"))?;
+    row.try_get_by::<i64, _>("n").map_err(|e| format!("{table}: COUNT value: {e}"))
+}
+
 #[tokio::test]
 async fn backup_carries_only_the_database_copy_and_the_attachment_files() {
     let s = setup("data").await;
@@ -258,6 +346,89 @@ async fn the_database_in_the_backup_is_a_consistent_copy_that_restores() {
     let names: Vec<String> = rows.iter().map(|row| row.try_get::<String>("", "name").expect("name column")).collect();
     // "Meu Workspace" é a linha que a migration já cria; "Petrobras" é a que o teste gravou
     assert_eq!(names, vec!["Meu Workspace".to_string(), "Petrobras".to_string()]);
+}
+
+#[tokio::test]
+async fn the_market_tables_are_left_out_of_the_database_copy() {
+    let s = setup("data").await;
+    let mut seed_errors = Vec::new();
+    for table in REGENERABLE_TABLES {
+        if let Err(error) = seed_one_row(&s.db, table).await {
+            seed_errors.push(error);
+        }
+    }
+    assert!(seed_errors.is_empty(), "{seed_errors:#?}");
+    let mut before = Vec::new();
+    for table in REGENERABLE_TABLES {
+        match row_count(&s.db, table).await {
+            Ok(n) if n >= 1 => {}
+            Ok(n) => before.push(format!("{table}: expected at least 1 row before backup, got {n}")),
+            Err(error) => before.push(error),
+        }
+    }
+    assert!(before.is_empty(), "{before:#?}");
+
+    let result = run(&s, false).await;
+    assert!(result.is_ok(), "{result:?}");
+
+    let heads = reader(&s.store).heads().await.expect("read heads");
+    assert_eq!(heads.tips.len(), 1);
+    let target = s.root.join("restored-market");
+    let roots = Roots { vault: Some(target.clone()), ..Roots::default() };
+    let restored = reader(&s.store).restore(&heads.tips[0].id, &roots).await;
+    assert!(restored.is_ok(), "{restored:?}");
+
+    let url = format!("sqlite://{}?mode=ro", target.join(COPY_FILE).display());
+    let copy = Database::connect(url).await.expect("open the restored copy");
+    let mut left = Vec::new();
+    for table in REGENERABLE_TABLES {
+        match row_count(&copy, table).await {
+            Ok(0) => {}
+            Ok(n) => left.push(format!("{table}: {n} row(s) left in the restored copy")),
+            Err(error) => left.push(error),
+        }
+    }
+    assert!(left.is_empty(), "{left:#?}");
+    let rows = copy
+        .query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT name FROM workspace ORDER BY id".to_owned()))
+        .await
+        .expect("query the restored copy");
+    let names: Vec<String> = rows.iter().map(|row| row.try_get::<String>("", "name").expect("name column")).collect();
+    assert_eq!(names, vec!["Meu Workspace".to_string(), "Petrobras".to_string()]);
+    let seeds = row_count(&copy, "tax_rules").await.expect("count tax_rules seed");
+    assert!(seeds > 0, "the migration seeds have to stay in the restored copy");
+}
+
+#[tokio::test]
+async fn a_missing_regenerable_table_aborts_the_backup() {
+    let s = setup("data").await;
+    s.db.execute_unprepared("DROP TABLE \"fund_quota_values\"")
+        .await
+        .expect("drop one listed table from the live database");
+
+    let result = run(&s, false).await;
+
+    assert_eq!(result, Err(BackupError::DatabaseCopy));
+    assert_eq!(manifest_count(&s.store), 0, "the store has no new manifest");
+    assert!(!s.data.join(COPY_DIR).exists(), "the plain copy is gone");
+}
+
+#[tokio::test]
+async fn a_reference_to_a_market_row_aborts_the_backup() {
+    let s = setup("data").await;
+    seed_one_row(&s.db, "stock_quotes").await.expect("seed stock_quotes");
+    s.db.execute_unprepared(
+        "CREATE TABLE user_market_ref (id INTEGER PRIMARY KEY, quote_id INTEGER REFERENCES stock_quotes(id)); \
+         INSERT INTO user_market_ref (quote_id) SELECT id FROM stock_quotes LIMIT 1;",
+    )
+    .await
+    .expect("create a user table referencing a market row");
+
+    let result = run(&s, false).await;
+
+    assert_eq!(result, Err(BackupError::DatabaseCopy));
+    assert_eq!(manifest_count(&s.store), 0, "the store has no new manifest");
+    assert!(!s.data.join(COPY_DIR).exists(), "the plain copy is gone");
 }
 
 #[tokio::test]
