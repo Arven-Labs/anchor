@@ -358,7 +358,7 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> R
             out.push((text, path));
         } else {
             // link ou arquivo especial no meio de anexo: restauração legítima não os cria
-            return Err(BackupError::SwapApplyFailed);
+            continue;
         }
     }
     Ok(())
