@@ -66,15 +66,22 @@ fn now_ms() -> u64 {
 /// Lê a config local e revalida a pasta salva contra `data_dir`/banco a cada leitura: o arquivo
 /// pode ter sido editado por fora, então o caminho não vira confiança. Ausente é `Ok(None)`.
 fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig>, BackupError> {
-    let _ = (data, db_path, config::load, config::save);
-    Ok(None)
+    let config = config::load(data)?;
+    if let Some(config) = &config {
+        backup_arca::check_store_location(data, Some(db_path), Path::new(config.store_dir()))?;
+    }
+    Ok(config)
 }
 
 /// Valida o caminho (absoluto, sem `..`, sem sobrepor `data_dir`/banco), recusa trocar a pasta
 /// com um restore preparado (`SwapPending`) e só então grava a config. Não grava nada na recusa.
 fn save_backup_folder_in(data: &Path, db_path: &Path, store_dir: &str) -> Result<(), BackupError> {
-    let _ = (data, db_path, store_dir);
-    Ok(())
+    backup_arca::check_store_location(data, Some(db_path), Path::new(store_dir))?;
+    if backup_arca::pending_swap(data)? {
+        return Err(BackupError::SwapPending);
+    }
+    let config = BackupConfig::local(store_dir)?;
+    config::save(data, &config)
 }
 
 #[tauri::command]

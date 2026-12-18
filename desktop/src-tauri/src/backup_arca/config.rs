@@ -86,12 +86,64 @@ fn validate_store_dir(store_dir: &str) -> Result<(), BackupError> {
 
 /// Lê a config local. Arquivo ausente é `Ok(None)`; o resto é erro fechado.
 pub(crate) fn load(data_dir: &Path) -> Result<Option<BackupConfig>, BackupError> {
-    let _ = (data_dir, CONFIG_FILE, CONFIG_TMP, CONFIG_VERSION, MAX_CONFIG_BYTES);
-    Ok(None)
+    let path = data_dir.join(CONFIG_FILE);
+    let meta = match fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(BackupError::ConfigUnavailable),
+    };
+    if !meta.is_file() || meta.len() > MAX_CONFIG_BYTES {
+        return Err(BackupError::ConfigUnavailable);
+    }
+    let bytes = fs::read(&path).map_err(|_| BackupError::ConfigUnavailable)?;
+    let file: ConfigFile = serde_json::from_slice(&bytes).map_err(|_| BackupError::ConfigUnavailable)?;
+    if file.version != CONFIG_VERSION {
+        return Err(BackupError::ConfigUnavailable);
+    }
+    let store_dir = match file.destination {
+        DestinationFile::Local(local) => local.store_dir,
+    };
+    BackupConfig::local(&store_dir).map(Some)
 }
 
 /// Grava a config local de forma atômica (tmp `create_new` 0600 + rename), sem seguir symlink.
 pub(crate) fn save(data_dir: &Path, config: &BackupConfig) -> Result<(), BackupError> {
-    let _ = (data_dir, config);
+    validate_store_dir(config.store_dir())?;
+    let path = data_dir.join(CONFIG_FILE);
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(BackupError::ConfigUnavailable),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Err(BackupError::ConfigUnavailable),
+    }
+    let bytes = serde_json::to_vec(&ConfigFile {
+        version: CONFIG_VERSION,
+        destination: DestinationFile::from(config),
+    })
+    .map_err(|_| BackupError::ConfigUnavailable)?;
+    let tmp = data_dir.join(CONFIG_TMP);
+    match fs::remove_file(&tmp) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Err(BackupError::ConfigUnavailable),
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = (|| -> io::Result<()> {
+        let mut file = options.open(&tmp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, &path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+        return Err(BackupError::ConfigUnavailable);
+    }
     Ok(())
 }
