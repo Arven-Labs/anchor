@@ -362,7 +362,6 @@ function BackupKeySection() {
     try {
       const picked = await open({ directory: true, multiple: false });
       if (typeof picked === "string") {
-        setFolderInput(picked);
         await applyFolder(picked);
       }
     } catch {
