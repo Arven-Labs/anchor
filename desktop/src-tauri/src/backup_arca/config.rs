@@ -119,9 +119,6 @@ pub(crate) fn load(data_dir: &Path) -> Result<Option<BackupConfig>, BackupError>
         return Err(BackupError::ConfigUnavailable);
     }
     let file: ConfigFile = serde_json::from_slice(&bytes).map_err(|_| BackupError::ConfigUnavailable)?;
-    if file.version != CONFIG_VERSION {
-        return Err(BackupError::ConfigUnavailable);
-    }
     let store_dir = match file.destination {
         DestinationFile::Local(local) => local.store_dir,
     };
