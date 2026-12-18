@@ -521,6 +521,36 @@ async fn a_pending_swap_with_the_live_attachments_in_both_data_and_old_is_refuse
 }
 
 #[tokio::test]
+async fn a_pending_swap_without_restored_attachments_is_refused_when_live_and_old_both_exist() {
+    let s = setup("data").await;
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    put(&s.data, "asset_attachments/1/live.pdf", b"L");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    assert!(
+        read_marker_json(&s)["asset_attachments"].is_null(),
+        "premise: the backup has no asset attachments"
+    );
+    let old_folder = swap_dir(&s).join(SWAP_OLD).join("asset_attachments");
+    fs::create_dir_all(old_folder.join("1")).expect("plant old attachments");
+    fs::write(old_folder.join("1/old.pdf"), b"OLD").expect("write old attachment");
+
+    assert_eq!(verify_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
+    assert_eq!(apply_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
+    assert_eq!(
+        fs::read(s.data.join("asset_attachments/1/live.pdf")).expect("live attachment"),
+        b"L"
+    );
+    assert_eq!(fs::read(old_folder.join("1/old.pdf")).expect("old attachment"), b"OLD");
+    assert!(marker_path(&s).is_file(), "the marker stays pending");
+    assert!(
+        swap_dir(&s).join(SWAP_RESTORED).join(COPY_FILE).is_file(),
+        "the staged database is untouched"
+    );
+}
+
+#[tokio::test]
 async fn a_pending_swap_retry_moves_a_live_sidecar_out_of_the_way() {
     let s = setup("data").await;
     put(&s.data, "asset_attachments/1/a.pdf", b"A");
@@ -1001,6 +1031,70 @@ async fn a_failed_state_save_keeps_the_old_database_and_the_retry_finishes() {
     let live_names = workspace_names(&live).await;
     live.close().await.expect("close the live database");
     assert!(!live_names.iter().any(|name| name == "AfterBackup"), "the live database is the restored one");
+
+    let retried = apply_pending_swap(&s.data, &db_path(&s));
+
+    assert!(retried.is_ok(), "{retried:?}");
+    assert_eq!(
+        DeviceState::load(&state).expect("load state"),
+        Some(DeviceState { key_epoch: 0, last_accepted: Hash32(tip.hash) })
+    );
+    assert!(!swap_dir(&s).exists(), "the staging folder is gone after the retry");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_state_save_in_a_prepared_swap_keeps_the_old_attachments_in_old() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    put(&s.data, "thesis_attachments/2/t.pdf", b"T");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let tip = tips_of(&s.store).await[0];
+    put(&s.data, "asset_attachments/1/a.pdf", b"CHANGED");
+    put(&s.data, "asset_attachments/1/later.pdf", b"L");
+    put(&s.data, "thesis_attachments/2/t.pdf", b"CHANGED");
+    put(&s.data, "thesis_attachments/2/later.pdf", b"L");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    let state = state_path_in(&s.data);
+    fs::remove_file(&state).expect("simulate a new installation without state");
+    let state_dir = s.data.join(STATE_DIR);
+    assert!(state_dir.is_dir(), "premise: the state folder exists");
+    fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o500)).expect("lock the state folder");
+    let can_write = fs::File::create(state_dir.join("probe")).is_ok();
+    if can_write {
+        let _ = fs::remove_file(state_dir.join("probe"));
+    }
+    assert!(!can_write, "premise: the state folder is read-only (running as root would hide this)");
+
+    let failed = apply_pending_swap(&s.data, &db_path(&s));
+    fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o700)).expect("unlock for cleanup");
+
+    assert_eq!(failed, Err(BackupError::SwapApplyFailed));
+    assert!(marker_path(&s).is_file(), "the marker is still pending");
+    let old = swap_dir(&s).join(SWAP_OLD);
+    assert_eq!(
+        fs::read(old.join("asset_attachments/1/a.pdf")).expect("old asset attachment"),
+        b"CHANGED"
+    );
+    assert_eq!(
+        fs::read(old.join("asset_attachments/1/later.pdf")).expect("later asset attachment"),
+        b"L"
+    );
+    assert_eq!(
+        fs::read(old.join("thesis_attachments/2/t.pdf")).expect("old thesis attachment"),
+        b"CHANGED"
+    );
+    assert_eq!(
+        fs::read(old.join("thesis_attachments/2/later.pdf")).expect("later thesis attachment"),
+        b"L"
+    );
+    assert_eq!(fs::read(s.data.join("asset_attachments/1/a.pdf")).expect("restored asset"), b"A");
+    assert!(!s.data.join("asset_attachments/1/later.pdf").exists(), "post-backup asset is not live");
+    assert_eq!(fs::read(s.data.join("thesis_attachments/2/t.pdf")).expect("restored thesis"), b"T");
+    assert!(!s.data.join("thesis_attachments/2/later.pdf").exists(), "post-backup thesis is not live");
 
     let retried = apply_pending_swap(&s.data, &db_path(&s));
 
