@@ -748,7 +748,7 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
         match action {
             FolderAction::MoveStaged => {
                 if !path_exists(&old_folder)? && path_exists(&live)? {
-                    move_dir(&live, &old_folder)?;
+                    fs::remove_dir_all(&live).map_err(|_| BackupError::SwapApplyFailed)?;
                 }
                 move_dir(&staged, &live)?;
             }
