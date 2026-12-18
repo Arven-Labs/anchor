@@ -167,6 +167,9 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_SWAP_MARKER_UNREADABLE":
       return "Anchor could not read the pending restore. Do not close Anchor; the pending restore files must be repaired first.";
     case "BACKUP_SWAP_APPLY_FAILED":
+      if (command === "restart") {
+        return "Anchor could not verify the pending restore. Do not close Anchor; the pending restore files are invalid or were changed.";
+      }
       return "Anchor could not prepare the restore. Check the backup folder and try again.";
     case "BACKUP_NO_PENDING_RESTORE":
       return "There is no restore waiting to be applied.";
