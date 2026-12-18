@@ -144,9 +144,6 @@ pub(crate) fn save(data_dir: &Path, config: &BackupConfig) -> Result<(), BackupE
         destination: DestinationFile::from(config),
     })
     .map_err(|_| BackupError::ConfigUnavailable)?;
-    if bytes.len() as u64 > MAX_CONFIG_BYTES {
-        return Err(BackupError::ConfigUnavailable);
-    }
     let mut opened = None;
     for _ in 0..4 {
         let name = format!("{CONFIG_FILE}.{}.{}.tmp", std::process::id(), OsRng.next_u32());
