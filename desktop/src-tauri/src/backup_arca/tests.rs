@@ -432,6 +432,46 @@ async fn the_market_tables_are_left_out_of_the_database_copy() {
 }
 
 #[tokio::test]
+async fn the_plain_copy_does_not_keep_market_bytes_in_free_pages() {
+    let s = setup("data").await;
+    seed_row_with_parents(&s.db, "stock_price_history", &mut Vec::new())
+        .await
+        .expect("seed stock_price_history");
+    s.db.execute_unprepared(
+        "UPDATE stock_price_history SET source = replace(hex(zeroblob(300000)), '00', 'MARKET_ONLY')",
+    )
+    .await
+    .expect("fill a market row with a marker text");
+    let live = fs::read(s.data.join("anchor.db")).expect("read live database");
+    assert!(
+        contains(&live, b"MARKET_ONLYMARKET_ONLY"),
+        "premise: the marker is in the live database"
+    );
+    let live_len = live.len();
+
+    let result = run(&s, false).await;
+    assert!(result.is_ok(), "{result:?}");
+
+    let heads = reader(&s.store).heads().await.expect("read heads");
+    assert_eq!(heads.tips.len(), 1);
+    let target = s.root.join("restored-vacuum");
+    let roots = Roots { vault: Some(target.clone()), ..Roots::default() };
+    let restored = reader(&s.store).restore(&heads.tips[0].id, &roots).await;
+    assert!(restored.is_ok(), "{restored:?}");
+
+    let bytes = fs::read(target.join(COPY_FILE)).expect("read restored copy");
+    assert!(
+        !contains(&bytes, b"MARKET_ONLYMARKET_ONLY"),
+        "the freed pages with market bytes have to be gone from the restored copy"
+    );
+    assert!(
+        bytes.len() < live_len / 2,
+        "the restored copy ({} bytes) should be far smaller than the live database ({live_len} bytes)",
+        bytes.len()
+    );
+}
+
+#[tokio::test]
 async fn a_missing_regenerable_table_aborts_the_backup() {
     let s = setup("data").await;
     s.db.execute_unprepared("DROP TABLE \"fund_quota_values\"")
