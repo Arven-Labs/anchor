@@ -1186,6 +1186,8 @@ async fn copy_replace_file_returns_an_error_when_the_source_cannot_be_removed() 
     let result = copy_replace_file(&from, &to);
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).expect("unlock for cleanup");
 
+    // a troca do destino já aconteceu antes de a remoção da origem falhar; a origem fica para a
+    // retomada idempotente
     assert_eq!(result, Err(BackupError::SwapApplyFailed));
     assert_eq!(fs::read(&to).expect("read destination"), b"new content");
     assert_eq!(fs::read(&from).expect("read source"), b"new content");

@@ -187,7 +187,9 @@ fn sha256_file(path: &Path) -> Result<Hash32, BackupError> {
 
 /// Move um arquivo para `to`, apagando um `to` que já exista. `rename` cobre o caso comum (mesmo
 /// volume, atômico); se ele falhar (outro volume, `EXDEV` no Unix; destino existente no Windows)
-/// copia para um temporário ao lado do destino, troca e apaga a origem.
+/// copia para um temporário ao lado do destino, troca e apaga a origem. Um erro depois da troca
+/// (ao apagar a origem) deixa `to` já substituído e `from` presente; os chamadores retomam de
+/// forma idempotente.
 fn move_file(from: &Path, to: &Path) -> Result<(), BackupError> {
     match fs::rename(from, to) {
         Ok(()) => Ok(()),
@@ -199,16 +201,18 @@ pub(super) fn copy_replace_file(from: &Path, to: &Path) -> Result<(), BackupErro
     let parent = to.parent().ok_or(BackupError::SwapApplyFailed)?;
     let tmp = parent.join(".anchor-swap-copy.tmp");
     let _ = fs::remove_file(&tmp);
+    let mut renamed = false;
     let result: Result<(), BackupError> = (|| {
         fs::copy(from, &tmp).map_err(|_| BackupError::SwapApplyFailed)?;
         if path_exists(to)? {
             fs::remove_file(to).map_err(|_| BackupError::SwapApplyFailed)?;
         }
         fs::rename(&tmp, to).map_err(|_| BackupError::SwapApplyFailed)?;
+        renamed = true;
         fs::remove_file(from).map_err(|_| BackupError::SwapApplyFailed)?;
         Ok(())
     })();
-    if result.is_err() {
+    if result.is_err() && !renamed {
         let _ = fs::remove_file(&tmp);
     }
     result
