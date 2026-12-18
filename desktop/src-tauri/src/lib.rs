@@ -214,6 +214,8 @@ pub fn run() {
             commands::backup_key::confirm_backup_key,
             commands::backup_key::cancel_backup_key,
             commands::backup_key::restore_backup_key,
+            commands::backup_arca::get_backup_config,
+            commands::backup_arca::save_backup_folder,
             commands::backup_arca::run_encrypted_backup,
             commands::backup_arca::list_encrypted_backups,
             commands::backup_arca::restore_encrypted_backup,

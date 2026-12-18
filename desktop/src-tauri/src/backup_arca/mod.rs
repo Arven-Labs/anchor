@@ -154,6 +154,9 @@ pub enum BackupError {
     StoreOverlapsData,
     #[error("there is no restore waiting for the app to restart")]
     NoPendingRestore,
+    // configuração local do destino do backup (ADR 0013 §4)
+    #[error("the backup settings could not be read or saved")]
+    ConfigUnavailable,
 }
 
 impl BackupError {
@@ -195,6 +198,7 @@ impl BackupError {
             BackupError::StoreNotPlain => "BACKUP_STORE_NOT_PLAIN",
             BackupError::StoreOverlapsData => "BACKUP_STORE_OVERLAPS_DATA",
             BackupError::NoPendingRestore => "BACKUP_NO_PENDING_RESTORE",
+            BackupError::ConfigUnavailable => "BACKUP_CONFIG_UNAVAILABLE",
         }
     }
 }
@@ -941,11 +945,14 @@ where
 
 pub(crate) use swap::{apply_pending_swap, pending_swap, prepare_swap, SwapApplied};
 
+pub(crate) mod config;
 pub(crate) mod destination;
 pub(crate) mod key;
 pub(crate) mod key_flow;
 pub(crate) mod swap;
 
+#[cfg(test)]
+mod config_tests;
 #[cfg(test)]
 mod destination_tests;
 #[cfg(test)]

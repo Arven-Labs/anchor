@@ -350,8 +350,8 @@ static GUARDS: [GuardRule; 5] = [
     GuardRule { scope: "commands/alert_rule.rs", first_statement: "require_alerts(db.inner()).await?;", floor: 4, exempt: &[] },
     // ADR 0012: os 5 comandos da chave do backup (`begin` devolve a frase), sem exceção.
     GuardRule { scope: "commands/backup_key.rs", first_statement: "require_backup(db.inner()).await?;", floor: 5, exempt: &[] },
-    // P44: os 5 comandos do backup cifrado/restauração, sem exceção.
-    GuardRule { scope: "commands/backup_arca.rs", first_statement: "require_backup(db.inner()).await?;", floor: 5, exempt: &[] },
+    // P44: os 7 comandos do backup cifrado/restauração e da config local do destino, sem exceção.
+    GuardRule { scope: "commands/backup_arca.rs", first_statement: "require_backup(db.inner()).await?;", floor: 7, exempt: &[] },
     GuardRule {
         scope: "importacao/",
         first_statement: "require_enabled(db.inner(), Module::Importacao).await?;",

@@ -51,3 +51,6 @@ O ADR 0010 fixa o backup cifrado sobre o arca e o 0011 diz como o banco e os ane
 
 ## Leitura dos agentes
 **`arquiteto` e `security-auditor`, 2026-12-14, só leitura.** Pontos aplicados acima: o motivo de A3 estava errado (corrigido); `from_phrase` fecha a premissa da chave reconstruída; `NoEntry` contra os outros erros do keyring; frase confirmada antes de gravar a chave; `set_secret` em `Zeroizing`; separação de domínio contra frase de outro produto (opção que o auditor propôs e o dono escolheu); `rev c2f5032` no lugar de `origin/main`. **Ficaram para o PR da troca do banco:** os achados sobre o `adopt` (gatilho, estado fora da tela, `adopt` largo demais, saídas que o módulo promete e ficariam sem caminho). **Não relido pelos agentes depois da reescrita.**
+
+## Atualização (2026-12-18, Sessão 494)
+O limite (f) — a pasta escolhida não era persistida — foi fechado no PR #1034: `anchor-backup-config.json` em `data_dir` (fora do backup, sem segredo, 0600, teto 4 KiB, leitura fechada) guarda o destino local; a tela carrega a pasta salva e grava ao usar/escolher a pasta. Limites que ficam: `Choose folder...` sem E2E; corrida `SwapPending` × `save` não serializada; Windows/macOS não exercidos.
