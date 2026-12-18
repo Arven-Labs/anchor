@@ -535,6 +535,8 @@ async fn a_pending_swap_without_restored_attachments_is_refused_when_live_and_ol
     let old_folder = swap_dir(&s).join(SWAP_OLD).join("asset_attachments");
     fs::create_dir_all(old_folder.join("1")).expect("plant old attachments");
     fs::write(old_folder.join("1/old.pdf"), b"OLD").expect("write old attachment");
+    assert!(old_folder.is_dir(), "premise: the old attachment folder exists");
+    assert!(s.data.join("asset_attachments").is_dir(), "premise: the live attachment folder exists");
 
     assert_eq!(verify_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
     assert_eq!(apply_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
@@ -1058,8 +1060,18 @@ async fn a_failed_state_save_in_a_prepared_swap_keeps_the_old_attachments_in_old
     put(&s.data, "thesis_attachments/2/later.pdf", b"L");
     let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
     assert!(prepared.is_ok(), "{prepared:?}");
+    assert!(
+        swap_dir(&s).join(SWAP_RESTORED).join("asset_attachments/1/a.pdf").is_file(),
+        "premise: the restored asset attachment is staged"
+    );
+    assert!(
+        swap_dir(&s).join(SWAP_RESTORED).join("thesis_attachments/2/t.pdf").is_file(),
+        "premise: the restored thesis attachment is staged"
+    );
+    assert!(!swap_dir(&s).join(SWAP_OLD).exists(), "premise: old/ was not created yet");
     let state = state_path_in(&s.data);
     fs::remove_file(&state).expect("simulate a new installation without state");
+    assert!(!state.exists(), "premise: no state file");
     let state_dir = s.data.join(STATE_DIR);
     assert!(state_dir.is_dir(), "premise: the state folder exists");
     fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o500)).expect("lock the state folder");
