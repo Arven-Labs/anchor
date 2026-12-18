@@ -443,9 +443,6 @@ fn plan_folder(
         },
         None => {
             if live_exists {
-                if old_exists {
-                    return Err(BackupError::SwapApplyFailed);
-                }
                 Ok(FolderAction::RemoveLive)
             } else {
                 Ok(FolderAction::Nothing)
