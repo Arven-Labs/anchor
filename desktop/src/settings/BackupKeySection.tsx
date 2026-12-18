@@ -363,7 +363,6 @@ function BackupKeySection() {
       const picked = await open({ directory: true, multiple: false });
       if (typeof picked === "string") {
         setFolderInput(picked);
-        await applyFolder(picked);
       }
     } catch {
       setActionError("Anchor could not open the folder picker. Type the folder path instead.");
