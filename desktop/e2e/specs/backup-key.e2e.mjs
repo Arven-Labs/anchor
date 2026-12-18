@@ -401,18 +401,34 @@ async function restoreFetch() {
     // Com o pedido pendente o formulário de pasta/backup some, para não parecer que ainda se faz backup.
     expect(await byId("backup-key-folder").isExisting()).toBe(false);
     // O preparo existe no disco (banco restaurado validado) e o marcador guarda o mesmo banco vivo
-    // resolvido pelo setup (`resolve_database_path`, aqui o ANCHOR_DB_PATH do E2E). O E2E não clica
-    // em reiniciar: a aplicação da troca é coberta pelos testes Rust de `swap`.
+    // resolvido pelo setup (`resolve_database_path`, aqui o ANCHOR_DB_PATH do E2E). A aplicação da
+    // troca em si é coberta pelos testes Rust de `swap`; aqui o E2E prova a recusa do
+    // `restart_after_restore` com o preparo adulterado e o texto específico desse comando.
     const markerPath = path.join(swapDir, "pending.json");
     expect(fs.existsSync(markerPath)).toBe(true);
     const marker = JSON.parse(fs.readFileSync(markerPath, "utf8"));
     expect(marker.version).toBe(2);
     expect(marker.destination).toBe("local");
     expect(typeof marker.restored_id).toBe("string");
-    expect(fs.existsSync(path.join(swapDir, "restored", "anchor-backup-v1", "anchor.db"))).toBe(true);
+    const restoredDb = path.join(swapDir, "restored", "anchor-backup-v1", "anchor.db");
+    expect(fs.existsSync(restoredDb)).toBe(true);
     const dbPath = process.env.ANCHOR_DB_PATH;
     expect(typeof dbPath).toBe("string");
     expect(marker.db_path).toBe(fs.realpathSync(dbPath));
+
+    // Adultera o banco preparado depois do prepare: o restart verifica antes de reiniciar e
+    // recusa sem consumir o marcador, com o texto específico de `command === "restart"`.
+    fs.writeFileSync(restoredDb, "tampered after prepare");
+    await clickCentered(byId("backup-restart-now"));
+    await waitForText(
+      byId("backup-key-error"),
+      (text) =>
+        text ===
+        "Anchor could not verify the pending restore. Do not close Anchor; the pending restore files are invalid or were changed.",
+      "o restart com preparo adulterado deveria mostrar o erro de verify do BACKUP_SWAP_APPLY_FAILED",
+    );
+    expect(fs.existsSync(markerPath)).toBe(true);
+    await byId("backup-restart-now").waitForEnabled({ timeout: 15_000 });
   });
 });
 
