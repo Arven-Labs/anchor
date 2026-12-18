@@ -19,7 +19,7 @@ use super::BackupError;
 /// (`<CONFIG_FILE>.<pid>.<aleatorio>.tmp`) e é ignorado pelo leitor.
 pub(crate) const CONFIG_FILE: &str = "anchor-backup-config.json";
 const CONFIG_VERSION: u8 = 1;
-const MAX_CONFIG_BYTES: u64 = 4096;
+const MAX_CONFIG_BYTES: u64 = 4097;
 
 /// Configuração local do destino do backup. Hoje só existe a pasta local; o destino remoto entra
 /// na fatia (ii) do ADR 0013.
