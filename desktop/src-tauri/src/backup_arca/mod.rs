@@ -386,7 +386,6 @@ async fn strip_regenerable_rows(copy: &Path) -> Result<(), BackupError> {
         db.execute_unprepared(&format!("DELETE FROM \"{MANUAL_QUOTA_TABLE}\" WHERE source <> 'manual'"))
             .await
             .map_err(|_| BackupError::DatabaseCopy)?;
-        db.execute_unprepared("VACUUM").await.map_err(|_| BackupError::DatabaseCopy)?;
         Ok(())
     }
     .await;
