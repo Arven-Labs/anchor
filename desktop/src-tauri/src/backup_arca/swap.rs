@@ -295,26 +295,43 @@ fn read_marker(path: &Path) -> Result<Option<SwapMarker>, BackupError> {
     Ok(Some(SwapMarker::from_file(file)?))
 }
 
+/// Lê o marcador da pasta de preparo: `Ok(None)` se a pasta não existe ou não tem marcador (o
+/// chamador decide limpar a pasta órfã); pasta que não é diretório ou marcador ilegível é erro
+/// (fail-closed), nunca "não há troca".
+fn load_pending_marker(data_dir: &Path) -> Result<Option<(PathBuf, SwapMarker)>, BackupError> {
+    let swap_dir = data_dir.join(SWAP_DIR);
+    match fs::symlink_metadata(&swap_dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(BackupError::SwapMarkerUnreadable),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(BackupError::SwapMarkerUnreadable),
+    }
+    let Some(marker) = read_marker(&swap_dir.join(SWAP_MARKER))? else {
+        return Ok(None);
+    };
+    Ok(Some((swap_dir, marker)))
+}
+
 /// Há uma troca preparada esperando a próxima abertura? Lê e valida o marcador (`read_marker`),
 /// não só a existência: pasta de preparo que não é diretório, ou marcador ilegível/direção/versão
 /// errada, é erro (fail-closed), nunca "não há troca". Pasta órfã sem marcador é `false` (o
 /// `apply_pending_swap` a limpa). Usado pelo backup, pelo prompt de reinício e pelo `restart`.
 pub(crate) fn pending_swap(data_dir: &Path) -> Result<bool, BackupError> {
-    let swap_dir = data_dir.join(SWAP_DIR);
-    match fs::symlink_metadata(&swap_dir) {
-        Ok(meta) if meta.is_dir() => {}
-        Ok(_) => return Err(BackupError::SwapMarkerUnreadable),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(_) => return Err(BackupError::SwapMarkerUnreadable),
-    }
-    Ok(read_marker(&swap_dir.join(SWAP_MARKER))?.is_some())
+    Ok(load_pending_marker(data_dir)?.is_some())
 }
 
-/// Confere se há uma troca preparada que passa na checagem só-leitura de `apply_pending_swap`
-/// (marcador legível, `db_path`, estado e hash/anexos do preparo). `Ok(false)` = não há troca.
-/// ESQUELETO da rodada vermelha: ainda só lê o marcador; o corpo final valida o conteúdo.
-pub(crate) fn verify_pending_swap(data_dir: &Path, _db_path: &Path) -> Result<bool, BackupError> {
-    pending_swap(data_dir)
+/// Checagem só-leitura do preparo: usa a mesma `plan_swap` do `apply_pending_swap` (marcador,
+/// `db_path`, estado, hash do banco preparado ou já colocado, sidecars e digests dos anexos) sem
+/// adquirir a trava, criar `old/` nem tocar o banco/anexos vivos. `Ok(false)` = não há troca
+/// pendente; `Ok(true)` = o `apply_pending_swap` da abertura tem o que precisa para aplicar.
+/// Serve ao `restart_after_restore` para recusar reiniciar com preparo inválido; a abertura
+/// refaz a checagem sob a trava.
+pub(crate) fn verify_pending_swap(data_dir: &Path, db_path: &Path) -> Result<bool, BackupError> {
+    let Some((swap_dir, marker)) = load_pending_marker(data_dir)? else {
+        return Ok(false);
+    };
+    let _plan = plan_swap(data_dir, db_path, &swap_dir, &marker)?;
+    Ok(true)
 }
 
 fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), BackupError> {
@@ -601,26 +618,30 @@ fn cleanup_orphan_swap_dir(swap_dir: &Path) {
     }
 }
 
-/// Aplica, na abertura do app, a troca pedida pelo marcador. `Ok(None)` sem marcador; `Ok(Some)`
-/// com a troca concluída; erro deixa o marcador e as cópias antigas para a próxima abertura
-/// (passos idempotentes) — nenhum passo destrutivo roda antes de validar o estado, os caminhos
-/// e o SHA-256 do banco validado. Deve ser chamado antes de qualquer conexão abrir o banco.
-pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Option<SwapApplied>, BackupError> {
-    let swap_dir = data_dir.join(SWAP_DIR);
-    let marker_path = swap_dir.join(SWAP_MARKER);
-    match fs::symlink_metadata(&swap_dir) {
-        Ok(meta) if meta.is_dir() => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        // link ou arquivo no lugar da pasta de preparo: não segue, recusa
-        _ => return Err(BackupError::SwapMarkerUnreadable),
-    }
-    let Some(marker) = read_marker(&marker_path)? else {
-        cleanup_orphan_swap_dir(&swap_dir);
-        return Ok(None);
-    };
-    let _busy = BusyGuard::acquire(data_dir)?;
+/// Plano da troca calculado pela 1ª fase, só-leitura: `apply_pending_swap` executa logo depois,
+/// sob a mesma trava, e `verify_pending_swap` só confere. `staged_db_ready` diz se o banco
+/// restaurado ainda está em `restored/` (`true`) ou se numa retomada já foi para o lugar e o
+/// hash do banco vivo confere (`false`).
+struct SwapPlan {
+    save_state: Option<Hash32>,
+    staged_db_ready: bool,
+    asset_action: FolderAction,
+    thesis_action: FolderAction,
+    restored: PathBuf,
+    old: PathBuf,
+}
+
+/// 1ª fase só-leitura de `apply_pending_swap`: confere o `db_path`, o estado, o hash do banco
+/// preparado (ou do vivo, numa retomada), as formas dos sidecars e os digests/planejamento das
+/// pastas de anexos sem tocar no disco vivo nem criar `old/`.
+fn plan_swap(
+    data_dir: &Path,
+    db_path: &Path,
+    swap_dir: &Path,
+    marker: &SwapMarker,
+) -> Result<SwapPlan, BackupError> {
     let real_db = resolve_path(db_path);
-    if real_db.starts_with(resolve_path(&swap_dir)) || real_db.to_str() != Some(marker.db_path.as_str()) {
+    if real_db.starts_with(resolve_path(swap_dir)) || real_db.to_str() != Some(marker.db_path.as_str()) {
         return Err(BackupError::SwapApplyFailed);
     }
     let state_path = state_path_for(data_dir, &marker.destination);
@@ -644,7 +665,6 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
     }
     let old = swap_dir.join(SWAP_OLD);
 
-    // 1ª fase, só leitura: decide tudo e valida hashes/formas antes de tocar no banco vivo
     let staged_db = restored.join(COPY_FILE);
     let staged_db_meta = match fs::symlink_metadata(&staged_db) {
         Ok(meta) => Some(meta),
@@ -668,10 +688,28 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
     };
     let asset_action = plan_folder("asset_attachments", marker.asset_attachments, &restored, data_dir, &old)?;
     let thesis_action = plan_folder("thesis_attachments", marker.thesis_attachments, &restored, data_dir, &old)?;
+    Ok(SwapPlan { save_state, staged_db_ready, asset_action, thesis_action, restored, old })
+}
+
+/// Aplica, na abertura do app, a troca pedida pelo marcador. `Ok(None)` sem marcador; `Ok(Some)`
+/// com a troca concluída; erro deixa o marcador e as cópias antigas para a próxima abertura
+/// (passos idempotentes) — nenhum passo destrutivo roda antes de validar o estado, os caminhos
+/// e o SHA-256 do banco validado. Deve ser chamado antes de qualquer conexão abrir o banco.
+pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Option<SwapApplied>, BackupError> {
+    let Some((swap_dir, marker)) = load_pending_marker(data_dir)? else {
+        // pasta órfã sem marcador (ou troca já consumida): limpa a sobra
+        cleanup_orphan_swap_dir(&data_dir.join(SWAP_DIR));
+        return Ok(None);
+    };
+    let marker_path = swap_dir.join(SWAP_MARKER);
+    let _busy = BusyGuard::acquire(data_dir)?;
+    let SwapPlan { save_state, staged_db_ready, asset_action, thesis_action, restored, old } =
+        plan_swap(data_dir, db_path, &swap_dir, &marker)?;
     ensure_old_dir(&old)?;
 
     // 2ª fase: banco — preserva o vivo (e os sidecars) em old/ uma vez e põe o restaurado validado
     if staged_db_ready {
+        let staged_db = restored.join(COPY_FILE);
         let old_db = old.join(OLD_DB_NAME);
         if !path_exists(&old_db)? && path_exists(db_path)? {
             move_file(db_path, &old_db)?;

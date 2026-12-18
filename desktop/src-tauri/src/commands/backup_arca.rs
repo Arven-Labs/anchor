@@ -4,7 +4,7 @@
 // `generate_handler!` e **guardados pelo módulo `backup`** (ADR 0009): desligado, nenhum deles faz
 // nada, nem toca no keyring. A restauração só prepara e deixa o marcador; a troca do banco vivo roda
 // na próxima abertura (`lib.rs`, `apply_pending_swap`), e `restart_after_restore` só reinicia com o
-// marcador legível e validado.
+// marcador legível e o conteúdo do preparo validado.
 use std::path::{Path, PathBuf};
 
 use arca_core::object::ObjectId;
@@ -230,10 +230,12 @@ pub async fn encrypted_restore_pending(
     Ok(backup_arca::pending_swap(&data)?)
 }
 
-/// Só reinicia quando o marcador existe e é lido/válido (JSON e versão, via `read_marker` em
-/// `pending_swap`): um marcador corrompido ou uma pasta de preparo que não é diretório recusa sem
-/// reiniciar. Isso NÃO prova que o conteúdo do preparo (hash/anexos/`db_path`) aplicará: um erro
-/// persistente no `apply_pending_swap` da abertura seguinte é limite conhecido (PENDING P44).
+/// Só reinicia quando o marcador existe E o preparo passa na checagem só-leitura de
+/// `verify_pending_swap` (a mesma de `apply_pending_swap`: `db_path`, estado, hash do banco
+/// preparado/vivo, sidecars e digests dos anexos): marcador corrompido, preparo apagado/trocado
+/// ou destinado a outro banco recusa sem reiniciar. A abertura refaz a checagem sob a trava e
+/// aplica; erro persistente no `apply_pending_swap` depois dela (ex.: falha de I/O no meio da
+/// troca) e fechar o app sem o restart continuam limites conhecidos (PENDING P44).
 #[tauri::command]
 pub async fn restart_after_restore(
     app: AppHandle,
@@ -241,7 +243,8 @@ pub async fn restart_after_restore(
 ) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
-    if !backup_arca::pending_swap(&data)? {
+    let db_path = live_db_path(&app);
+    if !backup_arca::verify_pending_swap(&data, &db_path)? {
         return Err(AppError::from(BackupError::NoPendingRestore));
     }
     app.restart()
@@ -526,10 +529,13 @@ mod tests {
             "o restore deve passar a versão escolhida explicitamente (nunca None)"
         );
         let restart = slice("pub async fn restart_after_restore", None);
-        assert!(restart.contains("if !backup_arca::pending_swap(&data)?"), "o restart deve ler o marcador");
+        assert!(
+            restart.contains("if !backup_arca::verify_pending_swap(&data, &db_path)?"),
+            "o restart deve checar o conteúdo do preparo (db_path incluído), não só o marcador"
+        );
         assert!(
             restart.contains("return Err(AppError::from(BackupError::NoPendingRestore));"),
-            "sem marcador o restart não pode reiniciar"
+            "sem troca preparada o restart não pode reiniciar"
         );
         assert!(restart.contains("app.restart()"), "o restart deve chamar app.restart()");
     }
