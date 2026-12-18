@@ -409,7 +409,6 @@ async fn make_database_copy(db: &DatabaseConnection, data_dir: &Path) -> Result<
     db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, "VACUUM INTO ?", [Value::from(target)]))
         .await
         .map_err(|_| BackupError::DatabaseCopy)?;
-    strip_regenerable_rows(&copy).await?;
     Ok((guard, copy))
 }
 
