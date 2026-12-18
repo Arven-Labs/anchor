@@ -390,7 +390,7 @@ fn check_sidecar_shapes(db_path: &Path) -> Result<(), BackupError> {
     for suffix in ["-journal", "-wal", "-shm"] {
         let source = sidecar_path(db_path, suffix);
         match fs::symlink_metadata(&source) {
-            Ok(meta) if meta.is_file() => {}
+            Ok(meta) if meta.is_file() || meta.is_dir() => {}
             Ok(_) => return Err(BackupError::SwapApplyFailed),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(_) => return Err(BackupError::SwapApplyFailed),
