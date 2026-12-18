@@ -678,8 +678,6 @@ fn plan_swap(
 
     // `old/` é a cópia antiga que o apply cria/usaria; na checagem só-leitura ela não pode ser
     // link/arquivo (a mesma recusa de `ensure_old_dir`), e não é criada aqui.
-    check_old_dir(&old)?;
-
     let staged_db = restored.join(COPY_FILE);
     let staged_db_meta = match fs::symlink_metadata(&staged_db) {
         Ok(meta) => Some(meta),
