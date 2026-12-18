@@ -244,7 +244,7 @@ pub async fn restart_after_restore(
     require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
     let db_path = live_db_path(&app);
-    if !backup_arca::verify_pending_swap(&data, &db_path)? {
+    if !backup_arca::pending_swap(&data)? {
         return Err(AppError::from(BackupError::NoPendingRestore));
     }
     app.restart()
