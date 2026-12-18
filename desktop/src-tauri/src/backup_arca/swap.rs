@@ -387,7 +387,7 @@ fn folder_digest(path: &Path) -> Result<Option<Hash32>, BackupError> {
 }
 
 fn check_sidecar_shapes(db_path: &Path) -> Result<(), BackupError> {
-    for suffix in ["-journal", "-wal", "-shm"] {
+    for suffix in ["-journal"] {
         let source = sidecar_path(db_path, suffix);
         match fs::symlink_metadata(&source) {
             Ok(meta) if meta.is_file() => {}
