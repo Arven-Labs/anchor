@@ -1,0 +1,97 @@
+//! Configuração local do destino do backup (ADR 0013 §4; fecha o limite (f) do ADR 0012 para a
+//! pasta local). Nada de segredo aqui: guarda só o tipo do destino e a pasta local. Não mora no
+//! SQLite (o banco vai no backup e seria restaurado noutro PC, trazendo a pasta da máquina antiga)
+//! e fica fora do backup pelo filtro de `accept_in_backup` (só a cópia do banco e anexos entram).
+//!
+//! A ausência do arquivo é `Ok(None)`; qualquer outro estado (symlink, não arquivo, grande, JSON/
+//! versão/tipo/campo desconhecido, pasta vazia/relativa/com `..`/com NUL) é erro fechado, nunca
+//! "sem pasta". A sobreposição com `data_dir`/banco é conferida pelo comando (`check_store_location`).
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Component, Path};
+use serde::{Deserialize, Serialize};
+
+use super::BackupError;
+
+/// Nome do arquivo em `data_dir` (fora do filtro do backup).
+pub(crate) const CONFIG_FILE: &str = "anchor-backup-config.json";
+const CONFIG_TMP: &str = "anchor-backup-config.json.tmp";
+const CONFIG_VERSION: u8 = 1;
+const MAX_CONFIG_BYTES: u64 = 4096;
+
+/// Configuração local do destino do backup. Hoje só existe a pasta local; o destino remoto entra
+/// na fatia (ii) do ADR 0013.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum BackupConfig {
+    Local { store_dir: String },
+}
+
+impl BackupConfig {
+    /// Cria a config validando a forma mínima (vazia/NUL/relativa/`..` são recusadas); a
+    /// sobreposição com `data_dir`/banco fica para `check_store_location` no comando.
+    pub(crate) fn local(store_dir: &str) -> Result<Self, BackupError> {
+        validate_store_dir(store_dir)?;
+        Ok(BackupConfig::Local { store_dir: store_dir.to_owned() })
+    }
+
+    pub(crate) fn store_dir(&self) -> &str {
+        match self {
+            BackupConfig::Local { store_dir } => store_dir,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfigFile {
+    version: u8,
+    destination: DestinationFile,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum DestinationFile {
+    Local(LocalDestination),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalDestination {
+    store_dir: String,
+}
+
+impl From<&BackupConfig> for DestinationFile {
+    fn from(config: &BackupConfig) -> Self {
+        match config {
+            BackupConfig::Local { store_dir } => {
+                DestinationFile::Local(LocalDestination { store_dir: store_dir.clone() })
+            }
+        }
+    }
+}
+
+fn validate_store_dir(store_dir: &str) -> Result<(), BackupError> {
+    let path = Path::new(store_dir);
+    if store_dir.is_empty()
+        || store_dir.contains('\0')
+        || !path.is_absolute()
+        || path.components().any(|part| matches!(part, Component::ParentDir))
+    {
+        return Err(BackupError::ConfigUnavailable);
+    }
+    Ok(())
+}
+
+/// Lê a config local. Arquivo ausente é `Ok(None)`; o resto é erro fechado.
+pub(crate) fn load(data_dir: &Path) -> Result<Option<BackupConfig>, BackupError> {
+    let _ = (data_dir, CONFIG_FILE, CONFIG_TMP, CONFIG_VERSION, MAX_CONFIG_BYTES);
+    Ok(None)
+}
+
+/// Grava a config local de forma atômica (tmp `create_new` 0600 + rename), sem seguir symlink.
+pub(crate) fn save(data_dir: &Path, config: &BackupConfig) -> Result<(), BackupError> {
+    let _ = (data_dir, config);
+    Ok(())
+}

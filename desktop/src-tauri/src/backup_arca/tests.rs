@@ -1808,6 +1808,7 @@ fn backup_error_codes_are_stable_and_unique() {
     use std::collections::BTreeSet;
     let all = [
         (BackupError::Busy, "BACKUP_BUSY"),
+        (BackupError::ConfigUnavailable, "BACKUP_CONFIG_UNAVAILABLE"),
         (BackupError::DatabaseTooLarge, "BACKUP_DATABASE_TOO_LARGE"),
         (BackupError::DatabaseCopy, "BACKUP_DATABASE_COPY"),
         (BackupError::DatabaseChangedDuringBackup, "BACKUP_DATABASE_CHANGED_DURING_BACKUP"),

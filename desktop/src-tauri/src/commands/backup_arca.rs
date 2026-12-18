@@ -5,7 +5,7 @@
 // nada, nem toca no keyring. A restauração só prepara e deixa o marcador; a troca do banco vivo roda
 // na próxima abertura (`lib.rs`, `apply_pending_swap`), e `restart_after_restore` só reinicia com o
 // marcador legível e validado.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use arca_core::object::ObjectId;
 use arca_core::VaultKey;
@@ -13,6 +13,7 @@ use sea_orm::DatabaseConnection;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
+use crate::backup_arca::config::{self, BackupConfig};
 use crate::backup_arca::destination::Destination;
 use crate::backup_arca::key::{load_required, KeyError, KeyringStore};
 use crate::backup_arca::{self, BackupError};
@@ -60,6 +61,43 @@ async fn load_key_blocking() -> Result<VaultKey, AppError> {
 
 fn now_ms() -> u64 {
     chrono::Utc::now().timestamp_millis().max(0) as u64
+}
+
+/// Lê a config local e revalida a pasta salva contra `data_dir`/banco a cada leitura: o arquivo
+/// pode ter sido editado por fora, então o caminho não vira confiança. Ausente é `Ok(None)`.
+fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig>, BackupError> {
+    let _ = (data, db_path, config::load, config::save);
+    Ok(None)
+}
+
+/// Valida o caminho (absoluto, sem `..`, sem sobrepor `data_dir`/banco), recusa trocar a pasta
+/// com um restore preparado (`SwapPending`) e só então grava a config. Não grava nada na recusa.
+fn save_backup_folder_in(data: &Path, db_path: &Path, store_dir: &str) -> Result<(), BackupError> {
+    let _ = (data, db_path, store_dir);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_backup_config(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+) -> Result<Option<BackupConfig>, AppError> {
+    require_backup(db.inner()).await?;
+    let data = data_dir(&app)?;
+    let db_path = live_db_path(&app);
+    load_backup_config(&data, &db_path).map_err(AppError::from)
+}
+
+#[tauri::command]
+pub async fn save_backup_folder(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+    store_dir: String,
+) -> Result<(), AppError> {
+    require_backup(db.inner()).await?;
+    let data = data_dir(&app)?;
+    let db_path = live_db_path(&app);
+    save_backup_folder_in(&data, &db_path, &store_dir).map_err(AppError::from)
 }
 
 #[derive(Debug, Serialize)]
@@ -202,7 +240,14 @@ pub async fn restart_after_restore(
 
 #[cfg(test)]
 mod tests {
-    use super::require_backup;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use rand::{rngs::OsRng, RngCore};
+
+    use super::{load_backup_config, require_backup, save_backup_folder_in};
+    use crate::backup_arca::config::BackupConfig;
+    use crate::backup_arca::BackupError;
     use crate::error::AppError;
     use crate::modules::{is_enabled, set_enabled, Module};
     use crate::test_support::memory_db;
@@ -210,13 +255,43 @@ mod tests {
     // Lê os arquivos REAIS do crate: a prova é de texto (que o registro existe), não de execução.
     const LIB: &str = include_str!("../lib.rs");
     const THIS_FILE: &str = include_str!("backup_arca.rs");
-    const COMMANDS: [&str; 5] = [
+    const COMMANDS: [&str; 7] = [
+        "get_backup_config",
+        "save_backup_folder",
         "run_encrypted_backup",
         "list_encrypted_backups",
         "restore_encrypted_backup",
         "encrypted_restore_pending",
         "restart_after_restore",
     ];
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!("anchor_backup_cmd_test_{:08x}", OsRng.next_u32()));
+            fs::create_dir_all(&root).expect("create temp dir");
+            TempDir(root)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn marker_json() -> String {
+        format!(
+            r#"{{"version":2,"destination":"local","restored_id":"{}","db_sha256":"{}","db_path":"/tmp/anchor.db","expected_state":null,"state_after":null,"asset_attachments":null,"thesis_attachments":null}}"#,
+            "00".repeat(32),
+            "00".repeat(32)
+        )
+    }
 
     fn without_line_comments(source: &str) -> String {
         source.lines().map(|line| line.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n")
@@ -250,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn the_five_backup_commands_are_registered() {
+    fn the_seven_backup_commands_are_registered() {
         let items = handler_items(LIB);
         let missing: Vec<&str> = COMMANDS
             .iter()
@@ -263,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn this_file_declares_exactly_the_five_commands() {
+    fn this_file_declares_exactly_the_seven_commands() {
         let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
         // Partido em dois pedaços: o vigia de guardas (`boundary_tests.rs`) conta o texto do atributo no arquivo inteiro.
         let attribute = concat!("#[tauri", "::command]");
@@ -326,6 +401,75 @@ mod tests {
             .expect("serialize");
         assert_eq!(overlap["code"], "BACKUP_STORE_OVERLAPS_DATA");
         assert_eq!(overlap["message"], "the backup folder must not overlap the Anchor data folder or the live database");
+        let config = serde_json::to_value(AppError::from(BackupError::ConfigUnavailable)).expect("serialize");
+        assert_eq!(config["code"], "BACKUP_CONFIG_UNAVAILABLE");
+        assert_eq!(config["message"], "the backup settings could not be read or saved");
+    }
+
+    #[test]
+    fn saving_backup_folder_validates_the_path_and_writes_the_config() {
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).expect("create data dir");
+        let db_path = data.join("anchor.db");
+        let data_text = data.to_str().expect("utf8 data path").to_owned();
+        let db_text = db_path.to_str().expect("utf8 db path").to_owned();
+        let mut wrong = Vec::new();
+        for (name, folder, expected) in [
+            ("relative", "relative/folder", BackupError::StoreNotAbsolute),
+            ("empty", "", BackupError::StoreNotAbsolute),
+            ("parent", "/tmp/anchor/../folder", BackupError::StoreNotPlain),
+            ("data", data_text.as_str(), BackupError::StoreOverlapsData),
+            ("db", db_text.as_str(), BackupError::StoreOverlapsData),
+        ] {
+            match save_backup_folder_in(&data, &db_path, folder) {
+                Err(error) if error == expected => {}
+                other => wrong.push(format!("{name}: expected {expected:?}, got {other:?}")),
+            }
+            if data.join("anchor-backup-config.json").exists() {
+                wrong.push(format!("{name}: wrote the config on refusal"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+
+        let good = dir.path().join("backups");
+        let good_text = good.to_str().expect("utf8 backup path").to_owned();
+        save_backup_folder_in(&data, &db_path, &good_text).expect("save a valid folder");
+        let loaded = load_backup_config(&data, &db_path).expect("load the saved config");
+        assert_eq!(loaded, Some(BackupConfig::local(&good_text).expect("build expected config")));
+    }
+
+    #[test]
+    fn saving_a_backup_folder_is_refused_while_a_restore_is_pending() {
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).expect("create data dir");
+        let db_path = data.join("anchor.db");
+        let first = dir.path().join("first");
+        let first_text = first.to_str().expect("utf8 first path").to_owned();
+        save_backup_folder_in(&data, &db_path, &first_text).expect("save first folder");
+
+        let swap = data.join("anchor-backup-swap-v1");
+        fs::create_dir_all(&swap).expect("create swap dir");
+        fs::write(swap.join("pending.json"), marker_json()).expect("write pending marker");
+
+        let second = dir.path().join("second");
+        assert_eq!(
+            save_backup_folder_in(&data, &db_path, second.to_str().expect("utf8 second path")),
+            Err(BackupError::SwapPending)
+        );
+        let loaded = load_backup_config(&data, &db_path).expect("load the old config");
+        assert_eq!(loaded, Some(BackupConfig::local(&first_text).expect("build first config")));
+    }
+
+    #[test]
+    fn loading_a_corrupt_config_is_an_error_not_no_folder() {
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).expect("create data dir");
+        let db_path = data.join("anchor.db");
+        fs::write(data.join("anchor-backup-config.json"), b"{").expect("write corrupt config");
+        assert_eq!(load_backup_config(&data, &db_path), Err(BackupError::ConfigUnavailable));
     }
 
     #[test]

@@ -26,7 +26,8 @@ type KeyCommand =
   | "list"
   | "restore_backup"
   | "pending"
-  | "restart";
+  | "restart"
+  | "config";
 type BackupRunReport = {
   new_blobs: number;
   unchanged: boolean;
@@ -48,6 +49,7 @@ type RestorePrepared = {
   files: number;
   skipped_attachments: number;
 };
+type BackupConfig = { type: "local"; store_dir: string };
 
 function formatBackupDate(ms: number): string {
   return new Date(ms).toLocaleString();
@@ -168,13 +170,16 @@ function errorText(command: KeyCommand, error: AppError): string {
       return "Anchor could not prepare the restore. Check the backup folder and try again.";
     case "BACKUP_NO_PENDING_RESTORE":
       return "There is no restore waiting to be applied.";
+    case "BACKUP_CONFIG_UNAVAILABLE":
+      return "Anchor could not read or save the backup folder setting. Check that its data folder is readable and writable, then try again.";
     default:
       if (
         command === "backup" ||
         command === "list" ||
         command === "restore_backup" ||
         command === "pending" ||
-        command === "restart"
+        command === "restart" ||
+        command === "config"
       ) {
         return "Anchor could not finish the backup step. Try again.";
       }
@@ -218,6 +223,22 @@ function BackupKeySection() {
       if (pendingRef.current) void invoke("cancel_backup_key").catch(() => {});
     };
   }, []);
+
+  // A pasta salva em data_dir (ADR 0013 §4) volta preenchida e já selecionada ao montar a seção.
+  // `refetchOnWindowFocus: false` para o refetch não sobrescrever o que a pessoa está digitando.
+  const configQuery = useQuery<BackupConfig | null, AppError>({
+    queryKey: ["backup-config"],
+    queryFn: () => invoke("get_backup_config"),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  useEffect(() => {
+    if (!configQuery.isSuccess) return;
+    const saved = configQuery.data;
+    if (saved === null || saved.type !== "local") return;
+    setFolderInput(saved.store_dir);
+    setChosenFolder(saved.store_dir);
+  }, [configQuery.isSuccess, configQuery.data]);
 
   const statusQuery = useQuery<KeyStatus, AppError>({
     queryKey: ["backup-key-status", chosenFolder],
@@ -273,6 +294,9 @@ function BackupKeySection() {
     mutationFn: () => invoke("restart_after_restore"),
     gcTime: 0,
   });
+  const saveFolderMutation = useMutation<void, AppError, string>({
+    mutationFn: (storeDir) => invoke("save_backup_folder", { storeDir }),
+  });
 
   // Se a lista falhar porque a chave sumiu do keyring, o status `ready` estava velho: refaz para a
   // tela oferecer criar chave / digitar frase em vez de insistir em "Back up now".
@@ -308,10 +332,22 @@ function BackupKeySection() {
     void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
   }
 
-  function applyFolder() {
-    const folder = folderInput.trim();
+  async function applyFolder(folderValue: string) {
+    const folder = folderValue.trim();
     if (folder === "") return;
-    chooseFolder(folder);
+    setActionError(null);
+    try {
+      await saveFolderMutation.mutateAsync(folder);
+      setFolderInput(folder);
+      chooseFolder(folder);
+      // Refaz a leitura do arquivo: num arquivo corrompido regular o save acabou de substituí-lo,
+      // e a query de erro precisa passar a verde.
+      void queryClient.invalidateQueries({ queryKey: ["backup-config"] });
+    } catch (error) {
+      setActionError(errorText("config", asAppError(error)));
+    } finally {
+      saveFolderMutation.reset();
+    }
   }
 
   async function chooseFromDialog() {
@@ -319,7 +355,7 @@ function BackupKeySection() {
       const picked = await open({ directory: true, multiple: false });
       if (typeof picked === "string") {
         setFolderInput(picked);
-        chooseFolder(picked);
+        await applyFolder(picked);
       }
     } catch {
       setActionError("Anchor could not open the folder picker. Type the folder path instead.");
@@ -525,6 +561,7 @@ function BackupKeySection() {
 
   const shownError =
     actionError ??
+    (configQuery.isError ? errorText("config", asAppError(configQuery.error)) : null) ??
     (pendingQuery.isError ? errorText("pending", asAppError(pendingQuery.error)) : null) ??
     (statusQuery.isError ? errorText("status", asAppError(statusQuery.error)) : null) ??
     (ready && listQuery.isError ? errorText("list", asAppError(listQuery.error)) : null);
@@ -584,8 +621,12 @@ function BackupKeySection() {
               type="button"
               variant="outline"
               data-testid="backup-key-use-folder"
-              disabled={folderInput.trim() === "" || restoreBackupMutation.isPending}
-              onClick={applyFolder}
+              disabled={
+                folderInput.trim() === "" ||
+                restoreBackupMutation.isPending ||
+                saveFolderMutation.isPending
+              }
+              onClick={() => void applyFolder(folderInput)}
             >
               Use this folder
             </Button>

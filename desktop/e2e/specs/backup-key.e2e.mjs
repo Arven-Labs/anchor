@@ -157,6 +157,15 @@ async function errorText() {
       () => document.querySelector('[data-testid="backup-key-section"]')?.innerText ?? "",
     );
     expect(sectionText.replace(/\s+/g, " ")).not.toContain(words.join(" "));
+
+    // Persistência (ADR 0013 §4): ao remontar a seção, a pasta salva volta preenchida e
+    // selecionada, e o status/lista rodam sem clicar "Use this folder" de novo.
+    await byId("settings-section-Modules").click();
+    await byId("module-toggle-backup").waitForDisplayed({ timeout: 20_000 });
+    await openSettingsSection("Backup");
+    await byId("backup-key-folder").waitForDisplayed({ timeout: 15_000 });
+    expect(await byId("backup-key-folder").getValue()).toBe(folder);
+    await byId("backup-key-ready").waitForDisplayed({ timeout: 20_000 });
   });
 
   // Reusa a chave gravada no caso anterior (o keyring é o real e descartável do CI, sem comando
