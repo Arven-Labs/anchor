@@ -250,6 +250,40 @@ async fn a_prepared_swap_replaces_the_database_and_attachments_and_cleans_up() {
 }
 
 #[tokio::test]
+async fn a_prepared_swap_replaces_the_live_thesis_attachments() {
+    let s = setup("data").await;
+    put(&s.data, "thesis_attachments/2/t.pdf", b"T");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let tip = tips_of(&s.store).await[0];
+    put(&s.data, "thesis_attachments/2/t.pdf", b"CHANGED");
+    put(&s.data, "thesis_attachments/2/later.pdf", b"L");
+
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    assert!(
+        read_marker_json(&s)["thesis_attachments"].is_string(),
+        "premise: the marker digests the staged thesis attachments"
+    );
+    assert!(
+        swap_dir(&s).join(SWAP_RESTORED).join("thesis_attachments/2/t.pdf").is_file(),
+        "premise: the restored thesis attachment is staged"
+    );
+    let applied = apply_pending_swap(&s.data, &db_path(&s));
+
+    assert_eq!(applied, Ok(Some(SwapApplied { restored_id: Hash32(tip.hash) })), "{applied:?}");
+    assert_eq!(
+        fs::read(s.data.join("thesis_attachments/2/t.pdf")).expect("restored thesis attachment"),
+        b"T"
+    );
+    assert!(
+        !s.data.join("thesis_attachments/2/later.pdf").exists(),
+        "the thesis attachment made after the backup is gone"
+    );
+    assert!(!swap_dir(&s).exists(), "the staging folder and marker are gone");
+}
+
+#[tokio::test]
 async fn a_swap_on_a_new_installation_saves_the_state_for_the_restored_version() {
     let s = setup("data").await;
     put(&s.data, "asset_attachments/1/a.pdf", b"A");
@@ -420,6 +454,70 @@ async fn a_pending_swap_that_crashed_after_placing_the_database_still_finishes()
     assert_eq!(fs::read(s.data.join("asset_attachments/1/a.pdf")).expect("restored attachment"), b"A");
     assert!(!marker_path(&s).exists(), "the marker is gone");
     assert!(!swap_dir(&s).exists(), "the staging folder is gone");
+}
+
+#[tokio::test]
+async fn a_pending_swap_retry_with_the_live_attachments_already_in_old_still_finishes() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let tip = tips_of(&s.store).await[0];
+    put(&s.data, "asset_attachments/1/later.pdf", b"L");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    let restored = swap_dir(&s).join(SWAP_RESTORED);
+    let old = swap_dir(&s).join(SWAP_OLD);
+    // queda depois de trocar o banco e de mover a pasta viva para old/, antes de pôr a restaurada
+    fs::create_dir_all(&old).expect("create old dir");
+    fs::rename(db_path(&s), old.join("anchor.db")).expect("move the old database to old/");
+    fs::rename(restored.join(COPY_FILE), db_path(&s)).expect("place the restored database");
+    fs::rename(s.data.join("asset_attachments"), old.join("asset_attachments")).expect("move live attachments to old/");
+    assert!(marker_path(&s).is_file(), "premise: the marker survived the crash");
+    assert!(restored.join("asset_attachments").is_dir(), "premise: the restored attachments are still staged");
+    assert!(
+        old.join("asset_attachments/1/later.pdf").is_file(),
+        "premise: the live attachments are in old/"
+    );
+
+    assert_eq!(verify_pending_swap(&s.data, &db_path(&s)), Ok(true), "a retomada passa na checagem só-leitura");
+    let applied = apply_pending_swap(&s.data, &db_path(&s));
+
+    assert_eq!(applied, Ok(Some(SwapApplied { restored_id: Hash32(tip.hash) })), "{applied:?}");
+    assert_eq!(fs::read(s.data.join("asset_attachments/1/a.pdf")).expect("restored attachment"), b"A");
+    assert!(
+        !s.data.join("asset_attachments/1/later.pdf").exists(),
+        "the attachments moved to old/ are gone with old/"
+    );
+    assert!(!swap_dir(&s).exists(), "the staging folder is gone");
+}
+
+#[tokio::test]
+async fn a_pending_swap_with_the_live_attachments_in_both_data_and_old_is_refused() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    put(&s.data, "asset_attachments/1/live.pdf", b"L");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    let old_folder = swap_dir(&s).join(SWAP_OLD).join("asset_attachments");
+    fs::create_dir_all(&old_folder).expect("plant old/asset_attachments while the live folder still exists");
+    assert!(old_folder.is_dir(), "premise: the old attachment folder exists");
+    assert!(s.data.join("asset_attachments").is_dir(), "premise: the live attachment folder exists");
+    assert!(
+        swap_dir(&s).join(SWAP_RESTORED).join("asset_attachments/1/a.pdf").is_file(),
+        "premise: the restored attachment is staged"
+    );
+
+    assert_eq!(verify_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
+    assert_eq!(apply_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
+    assert!(s.data.join("asset_attachments/1/live.pdf").exists(), "the live attachments are untouched");
+    assert!(marker_path(&s).is_file(), "the marker stays pending");
+    assert!(
+        swap_dir(&s).join(SWAP_RESTORED).join("asset_attachments/1/a.pdf").is_file(),
+        "the staged attachments are untouched"
+    );
 }
 
 #[tokio::test]
@@ -755,6 +853,116 @@ async fn a_pending_swap_with_a_tampered_restored_attachment_is_refused_before_to
 
 #[cfg(unix)]
 #[tokio::test]
+async fn a_link_inside_the_restored_attachments_blocks_the_restart_check_and_the_apply() {
+    use std::os::unix::fs::symlink;
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    put(&s.data, "asset_attachments/1/live.pdf", b"L");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    let target = s.root.join("link-target.txt");
+    fs::write(&target, b"untouched").expect("write the link target");
+    let link = swap_dir(&s).join(SWAP_RESTORED).join("asset_attachments/1/link");
+    symlink(&target, &link).expect("plant a link in the restored attachments");
+
+    assert_eq!(verify_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
+    assert_eq!(apply_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
+    assert_eq!(fs::read(&target).expect("read link target"), b"untouched");
+    assert!(s.data.join("asset_attachments/1/a.pdf").exists(), "the live attachment is untouched");
+    assert!(s.data.join("asset_attachments/1/live.pdf").exists(), "the live attachments are untouched");
+    assert!(marker_path(&s).is_file(), "the marker stays pending");
+    assert!(!swap_dir(&s).join(SWAP_OLD).exists(), "the refusal happens before creating old/");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_replacing_a_restored_attachment_with_the_same_content_is_refused() {
+    use std::os::unix::fs::symlink;
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    put(&s.data, "asset_attachments/1/live.pdf", b"L");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    let target = s.root.join("same-content.pdf");
+    fs::write(&target, b"A").expect("write the link target with the same bytes");
+    let restored = swap_dir(&s).join(SWAP_RESTORED).join("asset_attachments/1/a.pdf");
+    fs::remove_file(&restored).expect("remove the restored attachment file");
+    symlink(&target, &restored).expect("replace the restored attachment with a link");
+
+    assert_eq!(verify_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
+    assert_eq!(apply_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
+    assert!(s.data.join("asset_attachments/1/a.pdf").exists(), "the live attachment is untouched");
+    assert!(s.data.join("asset_attachments/1/live.pdf").exists(), "the live attachments are untouched");
+    assert!(marker_path(&s).is_file(), "the marker stays pending");
+    assert!(!swap_dir(&s).join(SWAP_OLD).exists(), "the refusal happens before creating old/");
+    assert_eq!(fs::read(&target).expect("read link target"), b"A");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_special_file_inside_the_restored_attachments_blocks_the_restart_check_and_the_apply() {
+    use std::os::unix::net::UnixListener;
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    put(&s.data, "asset_attachments/1/live.pdf", b"L");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    let socket = swap_dir(&s).join(SWAP_RESTORED).join("asset_attachments/1/socket");
+    let _listener = UnixListener::bind(&socket).expect("plant a unix socket in the restored attachments");
+
+    assert_eq!(verify_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
+    assert_eq!(apply_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
+    assert!(s.data.join("asset_attachments/1/a.pdf").exists(), "the live attachment is untouched");
+    assert!(s.data.join("asset_attachments/1/live.pdf").exists(), "the live attachments are untouched");
+    assert!(marker_path(&s).is_file(), "the marker stays pending");
+    assert!(!swap_dir(&s).join(SWAP_OLD).exists(), "the refusal happens before creating old/");
+}
+
+#[tokio::test]
+async fn a_sidecar_directory_blocks_the_restart_check_and_the_apply_before_creating_old() {
+    let mut errors = Vec::new();
+    for suffix in ["-journal", "-wal", "-shm"] {
+        let s = setup("data").await;
+        put(&s.data, "asset_attachments/1/a.pdf", b"A");
+        let made = run(&s, false).await;
+        assert!(made.is_ok(), "premise: {made:?}");
+        let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+        assert!(prepared.is_ok(), "{prepared:?}");
+        let planted = sidecar(&db_path(&s), suffix);
+        fs::create_dir(&planted).expect("plant a directory at the sidecar path");
+
+        let verify = verify_pending_swap(&s.data, &db_path(&s));
+        if verify != Err(BackupError::SwapApplyFailed) {
+            errors.push(format!("{suffix}: verify gave {verify:?}"));
+        }
+        let applied = apply_pending_swap(&s.data, &db_path(&s));
+        if applied != Err(BackupError::SwapApplyFailed) {
+            errors.push(format!("{suffix}: apply gave {applied:?}"));
+        }
+        if !planted.is_dir() {
+            errors.push(format!("{suffix}: the directory at the sidecar path is not untouched"));
+        }
+        if !marker_path(&s).is_file() {
+            errors.push(format!("{suffix}: the marker is not pending"));
+        }
+        if swap_dir(&s).join(SWAP_OLD).exists() {
+            errors.push(format!("{suffix}: old/ was created"));
+        }
+        if !s.data.join("asset_attachments/1/a.pdf").exists() {
+            errors.push(format!("{suffix}: the live attachment is not untouched"));
+        }
+    }
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn a_failed_state_save_keeps_the_old_database_and_the_retry_finishes() {
     use std::os::unix::fs::PermissionsExt;
     let s = setup("data").await;
@@ -948,6 +1156,33 @@ async fn a_v2_marker_without_destination_or_with_a_bad_destination_is_refused() 
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert!(s.data.join("asset_attachments/1/a.pdf").exists(), "the live files are untouched");
+}
+
+#[tokio::test]
+async fn the_marker_size_limit_accepts_exactly_4096_bytes_and_refuses_one_more() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    let original = fs::read(marker_path(&s)).expect("read the marker");
+    assert!(original.len() < 4096, "premise: the compact marker is smaller than the limit");
+    let mut exact = original;
+    exact.resize(4096, b' ');
+    assert_eq!(exact.len(), 4096, "premise: the marker was padded to the exact limit");
+    serde_json::from_slice::<serde_json::Value>(&exact).expect("premise: the padded marker is valid JSON");
+    fs::write(marker_path(&s), &exact).expect("write the exact-limit marker");
+    assert_eq!(pending_swap(&s.data), Ok(true), "4096 bytes is the accepted limit");
+    assert_eq!(verify_pending_swap(&s.data, &db_path(&s)), Ok(true), "4096 bytes passes the restart check");
+
+    exact.push(b' ');
+    fs::write(marker_path(&s), &exact).expect("write the marker one byte over the limit");
+    assert_eq!(pending_swap(&s.data), Err(BackupError::SwapMarkerUnreadable));
+    assert_eq!(verify_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapMarkerUnreadable));
+    assert_eq!(apply_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapMarkerUnreadable));
+    assert!(s.data.join("asset_attachments/1/a.pdf").exists(), "the live files are untouched");
+    assert!(marker_path(&s).is_file(), "the oversized marker is left for inspection");
 }
 
 #[tokio::test]
