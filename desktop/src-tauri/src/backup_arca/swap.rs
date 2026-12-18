@@ -349,7 +349,7 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> R
     for entry in entries {
         let entry = entry.map_err(|_| BackupError::SwapApplyFailed)?;
         let path = entry.path();
-        let meta = fs::symlink_metadata(&path).map_err(|_| BackupError::SwapApplyFailed)?;
+        let meta = fs::metadata(&path).map_err(|_| BackupError::SwapApplyFailed)?;
         if meta.is_dir() {
             collect_files(root, &path, out)?;
         } else if meta.is_file() {
