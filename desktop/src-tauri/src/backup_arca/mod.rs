@@ -57,7 +57,7 @@ pub(crate) const STATE_DIR: &str = "anchor-backup-state";
 pub(crate) const REGENERABLE_TABLES: [&str; 17] = [
     "stock_price_history",
     "stock_adjusted_close",
-    "ptax_daily",
+    "stock_quotes",
     "selic_daily",
     "crypto_fear_greed",
     "crypto_indicators",
