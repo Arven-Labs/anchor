@@ -629,6 +629,7 @@ struct SwapPlan {
     thesis_action: FolderAction,
     restored: PathBuf,
     old: PathBuf,
+    state_path: PathBuf,
 }
 
 /// 1ª fase só-leitura de `apply_pending_swap`: confere o `db_path`, o estado, o hash do banco
@@ -688,7 +689,7 @@ fn plan_swap(
     };
     let asset_action = plan_folder("asset_attachments", marker.asset_attachments, &restored, data_dir, &old)?;
     let thesis_action = plan_folder("thesis_attachments", marker.thesis_attachments, &restored, data_dir, &old)?;
-    Ok(SwapPlan { save_state, staged_db_ready, asset_action, thesis_action, restored, old })
+    Ok(SwapPlan { save_state, staged_db_ready, asset_action, thesis_action, restored, old, state_path })
 }
 
 /// Aplica, na abertura do app, a troca pedida pelo marcador. `Ok(None)` sem marcador; `Ok(Some)`
@@ -703,7 +704,7 @@ pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Opti
     };
     let marker_path = swap_dir.join(SWAP_MARKER);
     let _busy = BusyGuard::acquire(data_dir)?;
-    let SwapPlan { save_state, staged_db_ready, asset_action, thesis_action, restored, old } =
+    let SwapPlan { save_state, staged_db_ready, asset_action, thesis_action, restored, old, state_path } =
         plan_swap(data_dir, db_path, &swap_dir, &marker)?;
     ensure_old_dir(&old)?;
 
