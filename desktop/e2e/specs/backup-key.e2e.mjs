@@ -194,6 +194,31 @@ async function errorText() {
       timeout: 15_000,
       timeoutMsg: "o erro de config deveria sumir depois de salvar a pasta",
     });
+
+    // Config mudada por fora com cache quente (sem refresh da janela): a fresca (B) substitui a do
+    // cache; apagar o arquivo limpa a pasta em cache em vez de deixá-la na tela.
+    const folderB = tempFolder();
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({ version: 1, destination: { type: "local", store_dir: folderB } }),
+    );
+    await byId("settings-section-Modules").click();
+    await byId("module-toggle-backup").waitForDisplayed({ timeout: 20_000 });
+    await openSettingsSection("Backup");
+    await byId("backup-key-folder").waitForDisplayed({ timeout: 15_000 });
+    await browser.waitUntil(async () => (await byId("backup-key-folder").getValue()) === folderB, {
+      timeout: 15_000,
+      timeoutMsg: "a config fresca (pasta B) deveria substituir o cache stale",
+    });
+    fs.rmSync(configPath, { force: true });
+    await byId("settings-section-Modules").click();
+    await byId("module-toggle-backup").waitForDisplayed({ timeout: 20_000 });
+    await openSettingsSection("Backup");
+    await byId("backup-key-folder").waitForDisplayed({ timeout: 15_000 });
+    await browser.waitUntil(async () => (await byId("backup-key-folder").getValue()) === "", {
+      timeout: 15_000,
+      timeoutMsg: "config apagada deveria limpar a pasta em cache",
+    });
   });
 
   // Reusa a chave gravada no caso anterior (o keyring é o real e descartável do CI, sem comando
