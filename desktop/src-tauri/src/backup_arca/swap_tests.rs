@@ -875,6 +875,7 @@ async fn no_pending_swap_passes_the_restart_check_as_none() {
 async fn a_valid_prepared_swap_passes_the_restart_check_without_touching_the_live_files() {
     let s = setup("data").await;
     put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    put(&s.data, "thesis_attachments/1/t.pdf", b"T");
     let made = run(&s, false).await;
     assert!(made.is_ok(), "premise: {made:?}");
     let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
@@ -888,10 +889,50 @@ async fn a_valid_prepared_swap_passes_the_restart_check_without_touching_the_liv
     assert!(marker_path(&s).is_file(), "the check does not consume the marker");
     assert!(!swap_dir(&s).join(SWAP_OLD).exists(), "the check does not create old/");
     assert!(s.data.join("asset_attachments/1/live.pdf").exists(), "the live attachments are untouched");
+    assert_eq!(
+        fs::read(s.data.join("thesis_attachments/1/t.pdf")).expect("live thesis attachment"),
+        b"T",
+        "the live thesis attachments are untouched"
+    );
     assert!(
         workspace_names(&s.db).await.iter().any(|name| name == "AfterBackup"),
         "the live database is untouched"
     );
+}
+
+#[tokio::test]
+async fn a_tampered_restored_thesis_attachment_blocks_the_restart_check() {
+    let s = setup("data").await;
+    put(&s.data, "thesis_attachments/1/t.pdf", b"T");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    fs::write(swap_dir(&s).join(SWAP_RESTORED).join("thesis_attachments/1/t.pdf"), b"changed")
+        .expect("tamper with a staged thesis attachment");
+
+    let result = verify_pending_swap(&s.data, &db_path(&s));
+
+    assert_eq!(result, Err(BackupError::SwapApplyFailed));
+    assert!(marker_path(&s).is_file(), "the marker stays pending");
+}
+
+#[tokio::test]
+async fn a_pending_swap_without_the_restored_thesis_attachments_blocks_the_restart_check() {
+    let s = setup("data").await;
+    put(&s.data, "thesis_attachments/1/t.pdf", b"T");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    put(&s.data, "thesis_attachments/1/live.pdf", b"L");
+    fs::remove_dir_all(swap_dir(&s).join(SWAP_RESTORED).join("thesis_attachments"))
+        .expect("delete the staged thesis attachments");
+
+    let result = verify_pending_swap(&s.data, &db_path(&s));
+
+    assert_eq!(result, Err(BackupError::SwapApplyFailed));
+    assert!(marker_path(&s).is_file(), "the marker stays pending");
 }
 
 #[tokio::test]
@@ -1026,4 +1067,30 @@ async fn a_restart_check_accepts_a_crash_recovery_state_where_the_database_was_a
     assert_eq!(result, Ok(true), "a retomada depois de colocar o banco já tem o hash no lugar");
     assert!(marker_path(&s).is_file(), "the check does not consume the marker");
     assert!(!swap_dir(&s).join(SWAP_OLD).exists(), "the check does not create old/");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_old_path_that_is_a_symlink_blocks_the_restart_check() {
+    use std::os::unix::fs::symlink;
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let made = run(&s, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
+    assert!(prepared.is_ok(), "{prepared:?}");
+    let target = s.root.join("old-target");
+    fs::create_dir_all(&target).expect("create symlink target");
+    symlink(&target, swap_dir(&s).join(SWAP_OLD)).expect("plant an old symlink");
+
+    let result = verify_pending_swap(&s.data, &db_path(&s));
+
+    assert_eq!(result, Err(BackupError::SwapApplyFailed));
+    assert_eq!(
+        fs::read_dir(&target).expect("read symlink target").count(),
+        0,
+        "the check does not write through old"
+    );
+    assert_eq!(apply_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
+    assert!(marker_path(&s).is_file(), "the marker stays pending");
 }

@@ -1,6 +1,6 @@
 // P44 — comandos Tauri do backup cifrado sobre o arca (ADR 0011/0012). Camada fina: resolvem
 // `data_dir`, o banco vivo e o keyring do sistema, validam o caminho da loja e chamam
-// `backup_arca::{backup, list_backups, prepare_swap, pending_swap}`. Registrados no
+// `backup_arca::{backup, list_backups, prepare_swap, pending_swap, verify_pending_swap}`. Registrados no
 // `generate_handler!` e **guardados pelo módulo `backup`** (ADR 0009): desligado, nenhum deles faz
 // nada, nem toca no keyring. A restauração só prepara e deixa o marcador; a troca do banco vivo roda
 // na próxima abertura (`lib.rs`, `apply_pending_swap`), e `restart_after_restore` só reinicia com o
@@ -529,14 +529,20 @@ mod tests {
             "o restore deve passar a versão escolhida explicitamente (nunca None)"
         );
         let restart = slice("pub async fn restart_after_restore", None);
+        let db_path_at = restart
+            .find("let db_path = live_db_path(&app);")
+            .expect("o restart deve resolver o banco vivo pelo mesmo resolvedor do setup");
+        let verify_at = restart
+            .find("if !backup_arca::verify_pending_swap(&data, &db_path)?")
+            .expect("o restart deve checar o conteúdo do preparo (db_path incluído), não só o marcador");
+        let restart_at = restart.find("app.restart()").expect("o restart deve chamar app.restart()");
         assert!(
-            restart.contains("if !backup_arca::verify_pending_swap(&data, &db_path)?"),
-            "o restart deve checar o conteúdo do preparo (db_path incluído), não só o marcador"
+            db_path_at < verify_at && verify_at < restart_at,
+            "o restart deve resolver o db_path, validar o preparo e só então reiniciar"
         );
         assert!(
             restart.contains("return Err(AppError::from(BackupError::NoPendingRestore));"),
             "sem troca preparada o restart não pode reiniciar"
         );
-        assert!(restart.contains("app.restart()"), "o restart deve chamar app.restart()");
     }
 }

@@ -245,14 +245,22 @@ fn preserve_sidecars(db_path: &Path, old: &Path) -> Result<(), BackupError> {
     Ok(())
 }
 
-fn ensure_old_dir(old: &Path) -> Result<(), BackupError> {
+/// Confere a forma de `old/` sem criar nada: `Ok(true)` se já é diretório, `Ok(false)` se não
+/// existe, erro para link/arquivo/outro (o `apply` e o `verify` recusam o mesmo).
+fn check_old_dir(old: &Path) -> Result<bool, BackupError> {
     match fs::symlink_metadata(old) {
-        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(meta) if meta.is_dir() => Ok(true),
         Ok(_) => Err(BackupError::SwapApplyFailed),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            make_private_dir(old).map_err(|_| BackupError::SwapApplyFailed)
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(_) => Err(BackupError::SwapApplyFailed),
+    }
+}
+
+fn ensure_old_dir(old: &Path) -> Result<(), BackupError> {
+    if check_old_dir(old)? {
+        Ok(())
+    } else {
+        make_private_dir(old).map_err(|_| BackupError::SwapApplyFailed)
     }
 }
 
@@ -315,17 +323,19 @@ fn load_pending_marker(data_dir: &Path) -> Result<Option<(PathBuf, SwapMarker)>,
 /// Há uma troca preparada esperando a próxima abertura? Lê e valida o marcador (`read_marker`),
 /// não só a existência: pasta de preparo que não é diretório, ou marcador ilegível/direção/versão
 /// errada, é erro (fail-closed), nunca "não há troca". Pasta órfã sem marcador é `false` (o
-/// `apply_pending_swap` a limpa). Usado pelo backup, pelo prompt de reinício e pelo `restart`.
+/// `apply_pending_swap` a limpa). Usado pelo backup, pelo prompt de reinício e por quem recusa
+/// `SwapPending`; o `restart_after_restore` usa `verify_pending_swap` (que também valida o conteúdo).
 pub(crate) fn pending_swap(data_dir: &Path) -> Result<bool, BackupError> {
     Ok(load_pending_marker(data_dir)?.is_some())
 }
 
 /// Checagem só-leitura do preparo: usa a mesma `plan_swap` do `apply_pending_swap` (marcador,
-/// `db_path`, estado, hash do banco preparado ou já colocado, sidecars e digests dos anexos) sem
-/// adquirir a trava, criar `old/` nem tocar o banco/anexos vivos. `Ok(false)` = não há troca
-/// pendente; `Ok(true)` = o `apply_pending_swap` da abertura tem o que precisa para aplicar.
-/// Serve ao `restart_after_restore` para recusar reiniciar com preparo inválido; a abertura
-/// refaz a checagem sob a trava.
+/// `db_path`, estado, hash do banco preparado ou já colocado, sidecars, digests dos anexos e
+/// forma de `old/`) sem adquirir a trava, criar `old/` nem tocar o banco/anexos vivos.
+/// `Ok(false)` = não há troca pendente; `Ok(true)` = o preparo passa nas pré-checagens
+/// estruturais — o `apply_pending_swap` da abertura ainda pode falhar por I/O ou trava na
+/// execução. Serve ao `restart_after_restore` para recusar reiniciar com preparo inválido; a
+/// abertura refaz a checagem sob a trava.
 pub(crate) fn verify_pending_swap(data_dir: &Path, db_path: &Path) -> Result<bool, BackupError> {
     let Some((swap_dir, marker)) = load_pending_marker(data_dir)? else {
         return Ok(false);
@@ -665,6 +675,10 @@ fn plan_swap(
         return Err(BackupError::SwapApplyFailed);
     }
     let old = swap_dir.join(SWAP_OLD);
+
+    // `old/` é a cópia antiga que o apply cria/usaria; na checagem só-leitura ela não pode ser
+    // link/arquivo (a mesma recusa de `ensure_old_dir`), e não é criada aqui.
+    check_old_dir(&old)?;
 
     let staged_db = restored.join(COPY_FILE);
     let staged_db_meta = match fs::symlink_metadata(&staged_db) {
