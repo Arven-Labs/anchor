@@ -366,7 +366,7 @@ function BackupKeySection() {
         await applyFolder(picked);
       }
     } catch {
-      setActionError("Anchor could not open the folder picker. Type the folder path instead.");
+      setActionError("Anchor could not open the folder picker.");
     }
   }
 
