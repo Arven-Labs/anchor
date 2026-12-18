@@ -209,7 +209,7 @@ pub(super) fn copy_replace_file(from: &Path, to: &Path) -> Result<(), BackupErro
         }
         fs::rename(&tmp, to).map_err(|_| BackupError::SwapApplyFailed)?;
         renamed = true;
-        fs::remove_file(from).map_err(|_| BackupError::SwapApplyFailed)?;
+        let _ = fs::remove_file(from);
         Ok(())
     })();
     if result.is_err() && !renamed {
