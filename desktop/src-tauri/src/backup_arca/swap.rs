@@ -336,12 +336,8 @@ pub(crate) fn pending_swap(data_dir: &Path) -> Result<bool, BackupError> {
 /// estruturais — o `apply_pending_swap` da abertura ainda pode falhar por I/O ou trava na
 /// execução. Serve ao `restart_after_restore` para recusar reiniciar com preparo inválido; a
 /// abertura refaz a checagem sob a trava.
-pub(crate) fn verify_pending_swap(data_dir: &Path, db_path: &Path) -> Result<bool, BackupError> {
-    let Some((swap_dir, marker)) = load_pending_marker(data_dir)? else {
-        return Ok(false);
-    };
-    let _plan = plan_swap(data_dir, db_path, &swap_dir, &marker)?;
-    Ok(true)
+pub(crate) fn verify_pending_swap(data_dir: &Path, _db_path: &Path) -> Result<bool, BackupError> {
+    pending_swap(data_dir)
 }
 
 fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), BackupError> {
