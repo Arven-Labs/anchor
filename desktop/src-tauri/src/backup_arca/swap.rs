@@ -702,7 +702,7 @@ fn plan_swap(
         }
     };
     let asset_action = plan_folder("asset_attachments", marker.asset_attachments, &restored, data_dir, &old)?;
-    let thesis_action = plan_folder("thesis_attachments", marker.thesis_attachments, &restored, data_dir, &old)?;
+    let thesis_action = plan_folder("thesis_attachments", None, &restored, data_dir, &old)?;
     Ok(SwapPlan { save_state, staged_db_ready, asset_action, thesis_action, restored, old, state_path })
 }
 
