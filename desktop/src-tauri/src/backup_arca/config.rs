@@ -90,7 +90,7 @@ fn validate_store_dir(store_dir: &str) -> Result<(), BackupError> {
 /// `MAX_CONFIG_BYTES + 1`: um symlink trocado depois do `lstat` ou um arquivo que cresça não passam.
 pub(crate) fn load(data_dir: &Path) -> Result<Option<BackupConfig>, BackupError> {
     let path = data_dir.join(CONFIG_FILE);
-    let before = match fs::symlink_metadata(&path) {
+    let before = match fs::metadata(&path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(BackupError::ConfigUnavailable),
