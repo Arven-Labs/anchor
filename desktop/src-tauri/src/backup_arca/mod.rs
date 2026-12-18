@@ -36,7 +36,7 @@ use arca_core::scan::{Skipped, MAX_FILE_BYTES};
 use arca_core::state::DeviceState;
 use arca_core::store::{verified_get, BlobStore, StoreError};
 use arca_core::{EpochKeys, VaultKey};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
+use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, Value};
 use sha2::{Digest, Sha256};
 
 use crate::storage::{is_attachment_file_path, ATTACHMENT_FOLDERS};
@@ -50,6 +50,35 @@ pub(crate) const COPY_DIR: &str = "anchor-backup-v1";
 pub(crate) const COPY_FILE: &str = "anchor-backup-v1/anchor.db";
 /// Subpasta de `data_dir` onde mora o arquivo de estado do arca (o filtro a recusa antes de ler).
 pub(crate) const STATE_DIR: &str = "anchor-backup-state";
+/// Tabelas regeneráveis (mercado/coleta) cujas linhas o backup não guarda: o app as repovoa
+/// sozinho. Lista fixa da classificação da Sessão 482, decidida pelo dono em 2026-12-18
+/// (Sessão 492). Tabela nova de mercado precisa entrar aqui (senão volta ao backup); o schema e as
+/// sementes ficam na cópia.
+pub(crate) const REGENERABLE_TABLES: [&str; 17] = [
+    "stock_price_history",
+    "stock_adjusted_close",
+    "ptax_daily",
+    "selic_daily",
+    "crypto_fear_greed",
+    "crypto_indicators",
+    "macro_index_monthly",
+    "stock_quotes",
+    "stock_fundamentals",
+    "stock_technicals",
+    "stock_dividends_avg",
+    "stock_dcf_fundamentals",
+    "stock_dividend_payments",
+    "fii_cvm_monthly",
+    "fii_cvm_properties",
+    "fii_cnpj_cache",
+    "reit_fundamentals",
+];
+
+/// Tabela regenerável só em parte: as linhas `source = 'cvm'` (coletadas da CVM) saem da cópia,
+/// mas a cota lançada ou corrigida à mão pelo usuário (`source = 'manual'`, o default da coluna)
+/// fica, porque o coletor não a recria (`carteira/commands/fund.rs`, `upsert_fund_quota_in`;
+/// `source = 'cvm'` vem de `finance_api/fund_quota_store.rs`).
+const MANUAL_QUOTA_TABLE: &str = "fund_quota_values";
 
 /// Erros do backup. Texto fixo: nunca carrega caminho, nome de documento nem o texto de `DbErr`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -300,9 +329,77 @@ fn check_state_folder(state_path: &Path) -> Result<(), BackupError> {
     }
 }
 
+fn is_regenerable(table: &str) -> bool {
+    REGENERABLE_TABLES.iter().any(|name| name.eq_ignore_ascii_case(table))
+        || table.eq_ignore_ascii_case(MANUAL_QUOTA_TABLE)
+}
+
+/// Alguma tabela aponta FK para uma das regeneráveis? Recusa antes de apagar: com
+/// `ON DELETE CASCADE` numa FK futura, o `DELETE` apagaria linhas de outra tabela em silêncio.
+async fn references_regenerable_table(db: &DatabaseConnection) -> Result<bool, BackupError> {
+    let tables = db
+        .query_all_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'".to_owned(),
+        ))
+        .await
+        .map_err(|_| BackupError::DatabaseCopy)?;
+    for row in &tables {
+        let child: String = row.try_get_by("name").map_err(|_| BackupError::DatabaseCopy)?;
+        let quoted = child.replace('"', "\"\"");
+        let fks = db
+            .query_all_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                format!("PRAGMA foreign_key_list(\"{quoted}\")"),
+            ))
+            .await
+            .map_err(|_| BackupError::DatabaseCopy)?;
+        for fk in &fks {
+            let parent: String = fk.try_get_by("table").map_err(|_| BackupError::DatabaseCopy)?;
+            if is_regenerable(&parent) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Apaga as linhas das tabelas regeneráveis na cópia preparada e compacta o arquivo. O `DELETE`
+/// sozinho não encolhe o SQLite e deixa os bytes antigos nas páginas livres; o `VACUUM` reescreve
+/// a cópia sem elas. Falha fechada se uma tabela sumir, se outra tabela apontar FK para uma das
+/// regeneráveis (inclusive com `ON DELETE CASCADE`), se um `DELETE` falhar ou se a compactação
+/// falhar: a cópia é temporária e some no guard.
+async fn strip_regenerable_rows(copy: &Path) -> Result<(), BackupError> {
+    let url = format!("sqlite://{}?mode=rw", copy.display());
+    let db = Database::connect(crate::db::sqlite_connect_options(url))
+        .await
+        .map_err(|_| BackupError::DatabaseCopy)?;
+    let result = async {
+        if references_regenerable_table(&db).await? {
+            return Err(BackupError::DatabaseCopy);
+        }
+        for table in REGENERABLE_TABLES {
+            db.execute_unprepared(&format!("DELETE FROM \"{table}\""))
+                .await
+                .map_err(|_| BackupError::DatabaseCopy)?;
+        }
+        db.execute_unprepared(&format!("DELETE FROM \"{MANUAL_QUOTA_TABLE}\" WHERE source <> 'manual'"))
+            .await
+            .map_err(|_| BackupError::DatabaseCopy)?;
+        db.execute_unprepared("VACUUM").await.map_err(|_| BackupError::DatabaseCopy)?;
+        Ok(())
+    }
+    .await;
+    let close = db.close().await;
+    result?;
+    close.map_err(|_| BackupError::DatabaseCopy)?;
+    Ok(())
+}
+
 /// Cria `anchor-backup-v1/` (0700 no Unix) e grava a cópia consistente do banco por
 /// `VACUUM INTO ?` (caminho por parâmetro: um `'` no caminho quebraria o SQL literal; o destino
-/// tem de não existir). Devolve o guard e o caminho da cópia.
+/// tem de não existir), já sem as linhas das tabelas regeneráveis. Devolve o guard e o caminho da
+/// cópia.
 async fn make_database_copy(db: &DatabaseConnection, data_dir: &Path) -> Result<(CopyDir, PathBuf), BackupError> {
     let dir = data_dir.join(COPY_DIR);
     make_private_dir(&dir).map_err(|_| BackupError::DatabaseCopy)?;
@@ -312,6 +409,7 @@ async fn make_database_copy(db: &DatabaseConnection, data_dir: &Path) -> Result<
     db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, "VACUUM INTO ?", [Value::from(target)]))
         .await
         .map_err(|_| BackupError::DatabaseCopy)?;
+    strip_regenerable_rows(&copy).await?;
     Ok((guard, copy))
 }
 

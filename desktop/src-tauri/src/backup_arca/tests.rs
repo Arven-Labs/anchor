@@ -162,6 +162,134 @@ fn skipped(path: &str) -> Skipped {
     Skipped { class: Class::Vault, path: path.to_string(), reason: "test" }
 }
 
+/// As tabelas regeneráveis que o backup não deve guardar (Sessão 482, decisão do dono de
+/// 2026-12-18); `fund_quota_values` sai só nas linhas `source = 'cvm'` (a cota `manual` fica,
+/// decisão do dono de 2026-12-18 depois da revisão). Literal nos testes para não depender da
+/// constante do código na rodada vermelha.
+const REGENERABLE_TABLES: [&str; 17] = [
+    "stock_price_history",
+    "stock_adjusted_close",
+    "ptax_daily",
+    "selic_daily",
+    "crypto_fear_greed",
+    "crypto_indicators",
+    "macro_index_monthly",
+    "stock_quotes",
+    "stock_fundamentals",
+    "stock_technicals",
+    "stock_dividends_avg",
+    "stock_dcf_fundamentals",
+    "stock_dividend_payments",
+    "fii_cvm_monthly",
+    "fii_cvm_properties",
+    "fii_cnpj_cache",
+    "reit_fundamentals",
+];
+const MANUAL_QUOTA_TABLE: &str = "fund_quota_values";
+
+/// Insere uma linha mínima válida na tabela lendo `PRAGMA table_info`: só as colunas `NOT NULL`
+/// sem default ganham valor, escolhido pela afinidade do tipo declarado.
+async fn seed_one_row(db: &DatabaseConnection, table: &str) -> Result<(), String> {
+    let rows = db
+        .query_all_raw(Statement::from_string(DbBackend::Sqlite, format!("PRAGMA table_info(\"{table}\")")))
+        .await
+        .map_err(|e| format!("{table}: PRAGMA table_info failed: {e}"))?;
+    if rows.is_empty() {
+        return Err(format!("{table}: table not found in the migrated schema"));
+    }
+    let mut cols: Vec<String> = Vec::new();
+    let mut vals: Vec<String> = Vec::new();
+    let mut pk_seq = 0i64;
+    for row in &rows {
+        let name: String = row.try_get_by("name").map_err(|e| format!("{table}: column name: {e}"))?;
+        let decl_type: String = row.try_get_by("type").map_err(|e| format!("{table}: column type: {e}"))?;
+        let notnull: i64 = row.try_get_by("notnull").map_err(|e| format!("{table}: notnull: {e}"))?;
+        let pk: i64 = row.try_get_by("pk").map_err(|e| format!("{table}: pk: {e}"))?;
+        let has_default: bool = row
+            .try_get_by::<Option<String>, _>("dflt_value")
+            .map_err(|e| format!("{table}: dflt_value: {e}"))?
+            .is_some();
+        if notnull == 0 || has_default {
+            continue;
+        }
+        let upper = decl_type.to_uppercase();
+        let value = if pk != 0 {
+            pk_seq += 1;
+            pk_seq.to_string()
+        } else if upper.contains("CHAR") || upper.contains("CLOB") || upper.contains("TEXT") {
+            "'x'".to_owned()
+        } else if upper.contains("BLOB") {
+            "X'00'".to_owned()
+        } else if upper.contains("REAL") || upper.contains("FLOA") || upper.contains("DOUB") {
+            "1.0".to_owned()
+        } else {
+            "1".to_owned()
+        };
+        cols.push(format!("\"{}\"", name.replace('"', "\"\"")));
+        vals.push(value);
+    }
+    let sql = if cols.is_empty() {
+        format!("INSERT INTO \"{table}\" DEFAULT VALUES")
+    } else {
+        format!("INSERT INTO \"{table}\" ({}) VALUES ({})", cols.join(", "), vals.join(", "))
+    };
+    db.execute_unprepared(&sql)
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("{table}: insert failed: {e}"))
+}
+
+async fn row_count(db: &DatabaseConnection, table: &str) -> Result<i64, String> {
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            format!("SELECT COUNT(*) AS n FROM \"{table}\""),
+        ))
+        .await
+        .map_err(|e| format!("{table}: COUNT failed: {e}"))?
+        .ok_or_else(|| format!("{table}: COUNT returned no row"))?;
+    row.try_get_by::<i64, _>("n").map_err(|e| format!("{table}: COUNT value: {e}"))
+}
+
+async fn quota_count(db: &DatabaseConnection, source: &str) -> Result<i64, String> {
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            format!("SELECT COUNT(*) AS n FROM \"{MANUAL_QUOTA_TABLE}\" WHERE source = '{source}'"),
+        ))
+        .await
+        .map_err(|e| format!("{MANUAL_QUOTA_TABLE}: COUNT source={source} failed: {e}"))?
+        .ok_or_else(|| format!("{MANUAL_QUOTA_TABLE}: COUNT source={source} returned no row"))?;
+    row.try_get_by::<i64, _>("n")
+        .map_err(|e| format!("{MANUAL_QUOTA_TABLE}: COUNT source={source} value: {e}"))
+}
+
+/// Garante uma linha na tabela e, antes, uma linha em cada tabela-mãe de FK (recursivo): a
+/// conexão do sqlx liga `foreign_keys`, então `fund_quota_values`, por exemplo, exige `assets`.
+async fn seed_row_with_parents(db: &DatabaseConnection, table: &str, seen: &mut Vec<String>) -> Result<(), String> {
+    if seen.iter().any(|name| name == table) {
+        return Ok(());
+    }
+    seen.push(table.to_owned());
+    if row_count(db, table).await? > 0 {
+        return Ok(());
+    }
+    let fks = db
+        .query_all_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            format!("PRAGMA foreign_key_list(\"{table}\")"),
+        ))
+        .await
+        .map_err(|e| format!("{table}: PRAGMA foreign_key_list failed: {e}"))?;
+    for row in &fks {
+        let parent: String = row
+            .try_get_by("table")
+            .map_err(|e| format!("{table}: foreign_key_list parent: {e}"))?;
+        Box::pin(seed_row_with_parents(db, &parent, seen)).await?;
+    }
+    seed_one_row(db, table).await
+}
+
 #[tokio::test]
 async fn backup_carries_only_the_database_copy_and_the_attachment_files() {
     let s = setup("data").await;
@@ -258,6 +386,231 @@ async fn the_database_in_the_backup_is_a_consistent_copy_that_restores() {
     let names: Vec<String> = rows.iter().map(|row| row.try_get::<String>("", "name").expect("name column")).collect();
     // "Meu Workspace" é a linha que a migration já cria; "Petrobras" é a que o teste gravou
     assert_eq!(names, vec!["Meu Workspace".to_string(), "Petrobras".to_string()]);
+}
+
+#[test]
+fn the_regenerable_table_list_is_the_agreed_one() {
+    assert_eq!(super::REGENERABLE_TABLES, REGENERABLE_TABLES);
+}
+
+#[tokio::test]
+async fn the_market_tables_are_left_out_of_the_database_copy() {
+    let s = setup("data").await;
+    let mut seed_errors = Vec::new();
+    for table in REGENERABLE_TABLES {
+        if let Err(error) = seed_row_with_parents(&s.db, table, &mut Vec::new()).await {
+            seed_errors.push(error);
+        }
+    }
+    if let Err(error) = seed_row_with_parents(&s.db, MANUAL_QUOTA_TABLE, &mut Vec::new()).await {
+        seed_errors.push(error);
+    }
+    // a linha que o seed criou é manual (default da coluna); acrescenta uma da CVM
+    if let Err(error) = s
+        .db
+        .execute_unprepared(
+            "INSERT INTO fund_quota_values (asset_id, quota_date, value, source, created_at) \
+             SELECT asset_id, '2026-01-02', 2.0, 'cvm', 'x' FROM fund_quota_values LIMIT 1",
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("{MANUAL_QUOTA_TABLE}: insert cvm row failed: {e}"))
+    {
+        seed_errors.push(error);
+    }
+    assert!(seed_errors.is_empty(), "{seed_errors:#?}");
+    let mut before = Vec::new();
+    for table in REGENERABLE_TABLES {
+        match row_count(&s.db, table).await {
+            Ok(n) if n >= 1 => {}
+            Ok(n) => before.push(format!("{table}: expected at least 1 row before backup, got {n}")),
+            Err(error) => before.push(error),
+        }
+    }
+    for source in ["manual", "cvm"] {
+        match quota_count(&s.db, source).await {
+            Ok(n) if n >= 1 => {}
+            Ok(n) => before.push(format!("{MANUAL_QUOTA_TABLE}: expected {source} before backup, got {n}")),
+            Err(error) => before.push(error),
+        }
+    }
+    assert!(before.is_empty(), "{before:#?}");
+
+    let result = run(&s, false).await;
+    assert!(result.is_ok(), "{result:?}");
+
+    let heads = reader(&s.store).heads().await.expect("read heads");
+    assert_eq!(heads.tips.len(), 1);
+    let target = s.root.join("restored-market");
+    let roots = Roots { vault: Some(target.clone()), ..Roots::default() };
+    let restored = reader(&s.store).restore(&heads.tips[0].id, &roots).await;
+    assert!(restored.is_ok(), "{restored:?}");
+
+    let url = format!("sqlite://{}?mode=ro", target.join(COPY_FILE).display());
+    let copy = Database::connect(url).await.expect("open the restored copy");
+    let mut left = Vec::new();
+    for table in REGENERABLE_TABLES {
+        match row_count(&copy, table).await {
+            Ok(0) => {}
+            Ok(n) => left.push(format!("{table}: {n} row(s) left in the restored copy")),
+            Err(error) => left.push(error),
+        }
+    }
+    match quota_count(&copy, "cvm").await {
+        Ok(0) => {}
+        Ok(n) => left.push(format!("{MANUAL_QUOTA_TABLE}: {n} cvm row(s) left in the restored copy")),
+        Err(error) => left.push(error),
+    }
+    match quota_count(&copy, "manual").await {
+        Ok(1) => {}
+        Ok(n) => left.push(format!("{MANUAL_QUOTA_TABLE}: expected 1 manual row kept, got {n}")),
+        Err(error) => left.push(error),
+    }
+    assert!(left.is_empty(), "{left:#?}");
+    let rows = copy
+        .query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT name FROM workspace ORDER BY id".to_owned()))
+        .await
+        .expect("query the restored copy");
+    let names: Vec<String> = rows.iter().map(|row| row.try_get::<String>("", "name").expect("name column")).collect();
+    assert_eq!(names, vec!["Meu Workspace".to_string(), "Petrobras".to_string()]);
+    let assets = row_count(&copy, "assets").await.expect("count assets user row");
+    assert!(assets >= 1, "the user assets row created as the quota parent has to stay");
+    let seeds = row_count(&copy, "tax_rules").await.expect("count tax_rules seed");
+    assert!(seeds > 0, "the migration seeds have to stay in the restored copy");
+}
+
+#[tokio::test]
+async fn the_plain_copy_does_not_keep_market_bytes_in_free_pages() {
+    let s = setup("data").await;
+    seed_row_with_parents(&s.db, "stock_price_history", &mut Vec::new())
+        .await
+        .expect("seed stock_price_history");
+    s.db.execute_unprepared(
+        "UPDATE stock_price_history SET source = replace(hex(zeroblob(300000)), '00', 'MARKET_ONLY')",
+    )
+    .await
+    .expect("fill a market row with a marker text");
+    let live = fs::read(s.data.join("anchor.db")).expect("read live database");
+    assert!(
+        contains(&live, b"MARKET_ONLYMARKET_ONLY"),
+        "premise: the marker is in the live database"
+    );
+    let live_len = live.len();
+
+    let result = run(&s, false).await;
+    assert!(result.is_ok(), "{result:?}");
+
+    let heads = reader(&s.store).heads().await.expect("read heads");
+    assert_eq!(heads.tips.len(), 1);
+    let target = s.root.join("restored-vacuum");
+    let roots = Roots { vault: Some(target.clone()), ..Roots::default() };
+    let restored = reader(&s.store).restore(&heads.tips[0].id, &roots).await;
+    assert!(restored.is_ok(), "{restored:?}");
+
+    let bytes = fs::read(target.join(COPY_FILE)).expect("read restored copy");
+    assert!(
+        !contains(&bytes, b"MARKET_ONLYMARKET_ONLY"),
+        "the freed pages with market bytes have to be gone from the restored copy"
+    );
+    assert!(
+        bytes.len() < live_len / 2,
+        "the restored copy ({} bytes) should be far smaller than the live database ({live_len} bytes)",
+        bytes.len()
+    );
+}
+
+#[tokio::test]
+async fn a_cascading_reference_to_a_market_row_aborts_the_backup() {
+    let s = setup("data").await;
+    seed_row_with_parents(&s.db, "stock_quotes", &mut Vec::new())
+        .await
+        .expect("seed stock_quotes");
+    s.db.execute_unprepared(
+        "CREATE TABLE user_market_cascade (id INTEGER PRIMARY KEY, quote_id INTEGER REFERENCES stock_quotes(id) ON DELETE CASCADE); \
+         INSERT INTO user_market_cascade (quote_id) SELECT id FROM stock_quotes LIMIT 1;",
+    )
+    .await
+    .expect("create a user table cascading from a market row");
+
+    let result = run(&s, false).await;
+
+    assert_eq!(result, Err(BackupError::DatabaseCopy));
+    assert_eq!(manifest_count(&s.store), 0, "the store has no new manifest");
+    assert!(!s.data.join(COPY_DIR).exists(), "the plain copy is gone");
+}
+
+#[tokio::test]
+async fn an_uppercase_cascading_reference_to_a_market_row_aborts_the_backup() {
+    let s = setup("data").await;
+    seed_row_with_parents(&s.db, "stock_quotes", &mut Vec::new())
+        .await
+        .expect("seed stock_quotes");
+    s.db.execute_unprepared(
+        "CREATE TABLE user_market_upper (id INTEGER PRIMARY KEY, quote_id INTEGER REFERENCES \"STOCK_QUOTES\"(id) ON DELETE CASCADE); \
+         INSERT INTO user_market_upper (quote_id) SELECT id FROM stock_quotes LIMIT 1;",
+    )
+    .await
+    .expect("create a user table with an uppercase cascading reference");
+
+    let result = run(&s, false).await;
+
+    assert_eq!(result, Err(BackupError::DatabaseCopy));
+    assert_eq!(manifest_count(&s.store), 0, "the store has no new manifest");
+    assert!(!s.data.join(COPY_DIR).exists(), "the plain copy is gone");
+}
+
+#[tokio::test]
+async fn a_reference_to_a_quota_row_aborts_the_backup() {
+    let s = setup("data").await;
+    seed_row_with_parents(&s.db, MANUAL_QUOTA_TABLE, &mut Vec::new())
+        .await
+        .expect("seed fund_quota_values");
+    s.db.execute_unprepared(
+        "CREATE TABLE user_quota_ref (id INTEGER PRIMARY KEY, quota_id INTEGER REFERENCES \"FUND_QUOTA_VALUES\"(id)); \
+         INSERT INTO user_quota_ref (quota_id) SELECT id FROM fund_quota_values LIMIT 1;",
+    )
+    .await
+    .expect("create a user table referencing a quota row");
+
+    let result = run(&s, false).await;
+
+    assert_eq!(result, Err(BackupError::DatabaseCopy));
+    assert_eq!(manifest_count(&s.store), 0, "the store has no new manifest");
+    assert!(!s.data.join(COPY_DIR).exists(), "the plain copy is gone");
+}
+
+#[tokio::test]
+async fn a_missing_regenerable_table_aborts_the_backup() {
+    let s = setup("data").await;
+    s.db.execute_unprepared("DROP TABLE \"fund_quota_values\"")
+        .await
+        .expect("drop one listed table from the live database");
+
+    let result = run(&s, false).await;
+
+    assert_eq!(result, Err(BackupError::DatabaseCopy));
+    assert_eq!(manifest_count(&s.store), 0, "the store has no new manifest");
+    assert!(!s.data.join(COPY_DIR).exists(), "the plain copy is gone");
+}
+
+#[tokio::test]
+async fn a_reference_to_a_market_row_aborts_the_backup() {
+    let s = setup("data").await;
+    seed_row_with_parents(&s.db, "stock_quotes", &mut Vec::new())
+        .await
+        .expect("seed stock_quotes");
+    s.db.execute_unprepared(
+        "CREATE TABLE user_market_ref (id INTEGER PRIMARY KEY, quote_id INTEGER REFERENCES stock_quotes(id)); \
+         INSERT INTO user_market_ref (quote_id) SELECT id FROM stock_quotes LIMIT 1;",
+    )
+    .await
+    .expect("create a user table referencing a market row");
+
+    let result = run(&s, false).await;
+
+    assert_eq!(result, Err(BackupError::DatabaseCopy));
+    assert_eq!(manifest_count(&s.store), 0, "the store has no new manifest");
+    assert!(!s.data.join(COPY_DIR).exists(), "the plain copy is gone");
 }
 
 #[tokio::test]
