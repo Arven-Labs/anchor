@@ -374,6 +374,11 @@ async fn the_database_in_the_backup_is_a_consistent_copy_that_restores() {
     assert_eq!(names, vec!["Meu Workspace".to_string(), "Petrobras".to_string()]);
 }
 
+#[test]
+fn the_regenerable_table_list_is_the_agreed_one() {
+    assert_eq!(super::REGENERABLE_TABLES, REGENERABLE_TABLES);
+}
+
 #[tokio::test]
 async fn the_market_tables_are_left_out_of_the_database_copy() {
     let s = setup("data").await;
