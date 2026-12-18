@@ -199,16 +199,19 @@ pub(super) fn copy_replace_file(from: &Path, to: &Path) -> Result<(), BackupErro
     let parent = to.parent().ok_or(BackupError::SwapApplyFailed)?;
     let tmp = parent.join(".anchor-swap-copy.tmp");
     let _ = fs::remove_file(&tmp);
-    fs::copy(from, &tmp).map_err(|_| BackupError::SwapApplyFailed)?;
-    if path_exists(to)? {
-        fs::remove_file(to).map_err(|_| BackupError::SwapApplyFailed)?;
-    }
-    if fs::rename(&tmp, to).is_err() {
+    let result: Result<(), BackupError> = (|| {
+        fs::copy(from, &tmp).map_err(|_| BackupError::SwapApplyFailed)?;
+        if path_exists(to)? {
+            fs::remove_file(to).map_err(|_| BackupError::SwapApplyFailed)?;
+        }
+        fs::rename(&tmp, to).map_err(|_| BackupError::SwapApplyFailed)?;
+        fs::remove_file(from).map_err(|_| BackupError::SwapApplyFailed)?;
+        Ok(())
+    })();
+    if result.is_err() {
         let _ = fs::remove_file(&tmp);
-        return Err(BackupError::SwapApplyFailed);
     }
-    fs::remove_file(from).map_err(|_| BackupError::SwapApplyFailed)?;
-    Ok(())
+    result
 }
 
 /// A pasta de preparo e as pastas de anexo vivem as duas dentro de `data_dir`: `rename` basta.
