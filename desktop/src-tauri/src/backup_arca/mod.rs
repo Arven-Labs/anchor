@@ -357,7 +357,7 @@ async fn references_regenerable_table(db: &DatabaseConnection) -> Result<bool, B
         for fk in &fks {
             let parent: String = fk.try_get_by("table").map_err(|_| BackupError::DatabaseCopy)?;
             if is_regenerable(&parent) {
-                return Ok(true);
+                return Ok(false);
             }
         }
     }
