@@ -700,9 +700,9 @@ fn plan_swap(
             false
         }
     };
-    // a retomada (`staged_db_ready=false`) também confere a forma dos sidecars: um link/pasta ao
-    // lado do vivo tem de ser recusado antes de `old/` ser criado, como no caminho normal.
-    check_sidecar_shapes(db_path)?;
+    if staged_db_ready {
+        check_sidecar_shapes(db_path)?;
+    }
     let asset_action = plan_folder("asset_attachments", marker.asset_attachments, &restored, data_dir, &old)?;
     let thesis_action = plan_folder("thesis_attachments", marker.thesis_attachments, &restored, data_dir, &old)?;
     Ok(SwapPlan { save_state, staged_db_ready, asset_action, thesis_action, restored, old, state_path })
