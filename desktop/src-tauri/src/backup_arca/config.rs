@@ -76,7 +76,6 @@ impl From<&BackupConfig> for DestinationFile {
 fn validate_store_dir(store_dir: &str) -> Result<(), BackupError> {
     let path = Path::new(store_dir);
     if store_dir.is_empty()
-        || store_dir.contains('\0')
         || !path.is_absolute()
         || path.components().any(|part| matches!(part, Component::ParentDir))
     {
