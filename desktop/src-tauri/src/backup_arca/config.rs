@@ -144,7 +144,7 @@ pub(crate) fn save(data_dir: &Path, config: &BackupConfig) -> Result<(), BackupE
         destination: DestinationFile::from(config),
     })
     .map_err(|_| BackupError::ConfigUnavailable)?;
-    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+    if bytes.len() as u64 >= MAX_CONFIG_BYTES {
         return Err(BackupError::ConfigUnavailable);
     }
     let mut opened = None;
