@@ -40,6 +40,7 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use arca_core::manifest::Hash32;
 use arca_core::object::ObjectId;
@@ -152,6 +153,28 @@ impl SwapStaging {
 
     fn keep(mut self) {
         self.0 = None;
+    }
+
+    /// ESQUELETO (substituído na implementação): uma tentativa só, como o `Drop`.
+    async fn discard_with_retry(mut self) {
+        if let Some(dir) = self.0.take() {
+            remove_dir_with_retry(&dir, STAGING_RETRY_ATTEMPTS, STAGING_RETRY_PAUSE, |path| fs::remove_dir_all(path))
+                .await;
+        }
+    }
+}
+
+const STAGING_RETRY_ATTEMPTS: u32 = 20;
+const STAGING_RETRY_PAUSE: Duration = Duration::from_millis(50);
+
+/// ESQUELETO (substituído na implementação): uma tentativa só.
+pub(super) async fn remove_dir_with_retry<F>(dir: &Path, _attempts: u32, _pause: Duration, mut remove: F) -> bool
+where
+    F: FnMut(&Path) -> io::Result<()>,
+{
+    match remove(dir) {
+        Ok(()) => true,
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
     }
 }
 
@@ -629,7 +652,13 @@ where
     if !target_meta.is_dir() {
         return Err(BackupError::SwapApplyFailed);
     }
-    let db_sha256 = validate_restored_database(&target.join(COPY_FILE)).await?;
+    let db_sha256 = match validate_restored_database(&target.join(COPY_FILE)).await {
+        Ok(hash) => hash,
+        Err(error) => {
+            staging.discard_with_retry().await;
+            return Err(error);
+        }
+    };
     let restored_id = Hash32(report.id.hash);
     let (expected_state, state_after) = match accepted {
         None => (None, Some(restored_id)),

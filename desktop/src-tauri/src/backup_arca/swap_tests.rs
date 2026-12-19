@@ -13,8 +13,8 @@ use migration::{MigrationName, Migrator, MigratorTrait};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, Value};
 
 use super::swap::{
-    copy_replace_file, looks_like_sqlite, validate_restored_database, SWAP_DIR, SWAP_MARKER, SWAP_OLD,
-    SWAP_RESTORED,
+    copy_replace_file, looks_like_sqlite, remove_dir_with_retry, validate_restored_database, SWAP_DIR, SWAP_MARKER,
+    SWAP_OLD, SWAP_RESTORED,
 };
 use super::destination::{remote_destination_id, state_path_for, Destination};
 use super::tests::{key, prepare_swap, put, run, run_as_other, setup, tips_of, Setup};
@@ -1726,4 +1726,98 @@ async fn a_file_that_cannot_be_read_is_left_to_sqlite_to_judge() {
     }
 
     assert!(refused.is_empty(), "refused on an I/O error that says nothing about the content: {refused:?}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Limpeza da pasta de preparo com retry (P46): o Linux só prova a lógica do laço; que ela está
+// ligada ao caminho certo de `prepare_swap` só o Windows prova (o `remove_dir_all` lá falha com o
+// erro 32 enquanto o sqlx não soltou o handle do `connect` falho).
+// ---------------------------------------------------------------------------------------------
+
+fn busy() -> std::io::Result<()> {
+    Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+}
+
+#[tokio::test]
+async fn the_cleanup_retries_until_the_folder_can_be_removed() {
+    let mut calls = 0u32;
+
+    let removed = remove_dir_with_retry(Path::new("x"), 5, std::time::Duration::from_millis(1), |_| {
+        calls += 1;
+        if calls < 3 { busy() } else { Ok(()) }
+    })
+    .await;
+
+    assert!(removed, "the third attempt works");
+    assert_eq!(calls, 3, "it stops at the first success");
+}
+
+#[tokio::test]
+async fn the_cleanup_gives_up_after_the_attempt_budget_and_waits_between_attempts() {
+    let mut calls = 0u32;
+    let pause = std::time::Duration::from_millis(20);
+    let start = std::time::Instant::now();
+
+    let removed = remove_dir_with_retry(Path::new("x"), 5, pause, |_| {
+        calls += 1;
+        busy()
+    })
+    .await;
+
+    assert!(!removed, "a folder that never frees is reported, not hidden");
+    assert_eq!(calls, 5, "exactly the budget");
+    assert!(start.elapsed() >= pause * 4, "it sleeps between attempts (4 pauses for 5 attempts)");
+}
+
+#[tokio::test]
+async fn a_folder_that_is_already_gone_counts_as_removed_without_retrying() {
+    let mut calls = 0u32;
+
+    let removed = remove_dir_with_retry(Path::new("x"), 5, std::time::Duration::from_millis(1), |_| {
+        calls += 1;
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+    })
+    .await;
+
+    assert!(removed);
+    assert_eq!(calls, 1);
+}
+
+#[tokio::test]
+async fn the_cleanup_that_works_at_once_calls_the_remover_once() {
+    let mut calls = 0u32;
+
+    let removed = remove_dir_with_retry(Path::new("x"), 5, std::time::Duration::from_millis(1), |_| {
+        calls += 1;
+        Ok(())
+    })
+    .await;
+
+    assert!(removed);
+    assert_eq!(calls, 1);
+}
+
+#[tokio::test]
+async fn a_prepare_leaves_no_staging_folder_when_the_header_is_right_but_the_database_is_not() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/live.pdf", b"L");
+    let fake_store = s.root.join("fake-store");
+    let fake_vault = s.root.join("fake-vault");
+    let mut magic_and_zeros = SQLITE_MAGIC.to_vec();
+    magic_and_zeros.extend_from_slice(&[0u8; 4096]);
+    put(&fake_vault, COPY_FILE, &magic_and_zeros);
+    assert!(looks_like_sqlite(&fake_vault.join(COPY_FILE)), "premise: the header check lets this file through to sqlx");
+    let store = DiskStore::open(&fake_store).expect("open fake store");
+    let engine = Engine::new(store, EpochKeys::derive(&key(), 0), "other-device")
+        .expect("build the fake engine")
+        .with_scan_filter(Class::Vault, accept_copy);
+    let roots = Roots { vault: Some(fake_vault), ..Roots::default() };
+    let made = engine.snapshot(&roots, 1_000).await.expect("snapshot the fake vault");
+    assert!(matches!(made, Snapshot::Created { .. }), "premise: the fake store has one backup");
+
+    let result = prepare_swap(&fake_store, &key(), None, &s.data, &db_path(&s)).await;
+
+    assert_eq!(result, Err(BackupError::RestoredDatabaseInvalid));
+    assert!(!swap_dir(&s).exists(), "the staging folder (a plain copy of the database) is gone after the refusal");
+    assert!(s.data.join("asset_attachments/1/live.pdf").exists(), "the live files are untouched");
 }
