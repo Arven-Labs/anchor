@@ -101,7 +101,17 @@ fn invalid_config_files_are_errors_not_an_empty_folder() {
     let good = abs("x");
     let json = |value: serde_json::Value| serde_json::to_vec(&value).expect("serialize case");
     let local = |store_dir: &str| serde_json::json!({ "type": "local", "store_dir": store_dir });
-    let cases: Vec<(&str, Vec<u8>)> = vec![
+    // Controle positivo com o MESMO construtor dos casos: sem ele, um `load` que recusasse tudo
+    // deixaria todos os casos abaixo verdes.
+    let control = TempDir::new();
+    fs::write(config_path(&control), json(serde_json::json!({ "version": 1, "destination": local(&good) })))
+        .expect("write the control config");
+    assert!(
+        matches!(config::load(control.path()), Ok(Some(BackupConfig::Local { .. }))),
+        "premise: the valid fixture is accepted"
+    );
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut cases: Vec<(&str, Vec<u8>)> = vec![
         ("corrupt", b"{".to_vec()),
         ("version", json(serde_json::json!({ "version": 2, "destination": local(&good) }))),
         ("top field", json(serde_json::json!({ "version": 1, "extra": true, "destination": local(&good) }))),
@@ -122,6 +132,12 @@ fn invalid_config_files_are_errors_not_an_empty_folder() {
         ("nul", json(serde_json::json!({ "version": 1, "destination": local(&abs("a\0b")) }))),
         ("missing field", json(serde_json::json!({ "version": 1, "destination": { "type": "local" } }))),
     ];
+    // No Windows, caminho com raiz mas sem letra de drive (`\x`) ou com drive sem raiz (`C:x`) não é
+    // absoluto: só estes casos separam `is_absolute()` de `has_root()`.
+    #[cfg(windows)]
+    for rooted in [r"\anchor-backups", "C:anchor-backups"] {
+        cases.push(("rooted without a full drive path", json(serde_json::json!({ "version": 1, "destination": local(rooted) }))));
+    }
     let mut wrong = Vec::new();
     for (name, bytes) in cases {
         let dir = TempDir::new();
@@ -133,6 +149,7 @@ fn invalid_config_files_are_errors_not_an_empty_folder() {
     }
     let dir = TempDir::new();
     let mut oversized = config_json(&abs("x"));
+    assert!(oversized.len() < 4096, "premise: the valid config is smaller than the limit");
     oversized.resize(4097, b' ');
     fs::write(config_path(&dir), &oversized).expect("write oversized valid config");
     match config::load(dir.path()) {
@@ -146,10 +163,11 @@ fn invalid_config_files_are_errors_not_an_empty_folder() {
 fn load_accepts_the_exact_size_limit_and_refuses_one_valid_byte_more() {
     let dir = TempDir::new();
     let mut exact = config_json(&abs("x"));
+    assert!(exact.len() < 4096, "premise: the valid config is smaller than the limit");
     exact.resize(4096, b' ');
     fs::write(config_path(&dir), &exact).expect("write exact-size config");
     let loaded = config::load(dir.path()).expect("exact limit is accepted");
-    assert!(matches!(loaded, Some(BackupConfig::Local { .. })));
+    assert_eq!(loaded, Some(BackupConfig::local(&abs("x")).expect("fixture config")));
     exact.push(b' ');
     assert_eq!(exact.len(), 4097);
     fs::write(config_path(&dir), &exact).expect("write one byte over the limit");

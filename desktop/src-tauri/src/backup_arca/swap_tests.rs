@@ -38,10 +38,13 @@ fn marker_path(s: &Setup) -> PathBuf {
     swap_dir(s).join(SWAP_MARKER)
 }
 
-/// Fecha o pool que o `Setup` mantém em `anchor.db` antes de uma troca que MOVE o banco. Em produção
-/// `apply_pending_swap` roda antes de `db::connect` (`lib.rs`), sem pool aberto; o Windows não move um
-/// arquivo aberto (erro 32), e o Linux sim. Só os testes que alcançam a troca do banco chamam isto:
-/// os que recusam antes de tocar o vivo ainda leem `s.db` depois.
+/// Fecha o pool que o `Setup` mantém em `anchor.db` antes de qualquer MOVIMENTO do banco, seja o do
+/// `apply_pending_swap` ou o `fs::rename` que o próprio teste faz para simular a queda (na retomada o
+/// `apply` nem move o banco: `swap.rs`, `staged_db_ready == false`). Em produção a troca roda antes de
+/// `db::connect` (`lib.rs`), sem pool aberto; o Windows não move arquivo aberto (erro 32), o Linux sim.
+/// Limite: os testes de recusa (`SwapApplyFailed` antes de tocar o vivo) NÃO o chamam porque ainda leem
+/// `s.db` depois; no Windows, se uma recusa regredir, o `apply` falha pelo erro 32 com o mesmo
+/// `SwapApplyFailed`, então só o Linux prova essas regras.
 async fn release_db(s: &Setup) {
     s.db.get_sqlite_connection_pool().close().await;
 }
@@ -451,6 +454,7 @@ async fn a_pending_swap_that_crashed_after_placing_the_database_still_finishes()
     let tip = tips_of(&s.store).await[0];
     let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
     assert!(prepared.is_ok(), "{prepared:?}");
+    release_db(&s).await;
     let restored = swap_dir(&s).join(SWAP_RESTORED);
     // queda depois de o banco e a pasta de anexo restaurados já terem ido para o lugar, com o
     // banco antigo sem pasta antiga correspondente (old/ ainda não existe)
@@ -461,7 +465,6 @@ async fn a_pending_swap_that_crashed_after_placing_the_database_still_finishes()
     assert!(marker_path(&s).is_file(), "premise: the marker survived the crash");
     assert!(!swap_dir(&s).join(SWAP_OLD).exists(), "premise: old/ was not created yet");
 
-    release_db(&s).await;
     let applied = apply_pending_swap(&s.data, &db_path(&s));
 
     assert_eq!(applied, Ok(Some(SwapApplied { restored_id: Hash32(tip.hash) })), "{applied:?}");
@@ -481,6 +484,7 @@ async fn a_pending_swap_retry_with_the_live_attachments_already_in_old_still_fin
     let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
     assert!(prepared.is_ok(), "{prepared:?}");
     let restored = swap_dir(&s).join(SWAP_RESTORED);
+    release_db(&s).await;
     let old = swap_dir(&s).join(SWAP_OLD);
     // queda depois de trocar o banco e de mover a pasta viva para old/, antes de pôr a restaurada
     fs::create_dir_all(&old).expect("create old dir");
@@ -495,7 +499,6 @@ async fn a_pending_swap_retry_with_the_live_attachments_already_in_old_still_fin
     );
 
     assert_eq!(verify_pending_swap(&s.data, &db_path(&s)), Ok(true), "a retomada passa na checagem só-leitura");
-    release_db(&s).await;
     let applied = apply_pending_swap(&s.data, &db_path(&s));
 
     assert_eq!(applied, Ok(Some(SwapApplied { restored_id: Hash32(tip.hash) })), "{applied:?}");
@@ -577,6 +580,7 @@ async fn a_pending_swap_retry_moves_a_live_sidecar_out_of_the_way() {
     let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
     assert!(prepared.is_ok(), "{prepared:?}");
     let restored = swap_dir(&s).join(SWAP_RESTORED);
+    release_db(&s).await;
     // queda depois de o banco e a pasta de anexo restaurados já terem ido para o lugar
     fs::remove_dir_all(s.data.join("asset_attachments")).expect("remove live attachments");
     fs::rename(restored.join(COPY_FILE), db_path(&s)).expect("place the restored database");
@@ -590,7 +594,6 @@ async fn a_pending_swap_retry_moves_a_live_sidecar_out_of_the_way() {
         "premise: a regular sidecar is not refused by the check"
     );
 
-    release_db(&s).await;
     let applied = apply_pending_swap(&s.data, &db_path(&s));
 
     assert_eq!(applied, Ok(Some(SwapApplied { restored_id: Hash32(tip.hash) })), "{applied:?}");
@@ -1598,6 +1601,7 @@ async fn a_restart_check_accepts_a_crash_recovery_state_where_the_database_was_a
     assert!(made.is_ok(), "premise: {made:?}");
     let prepared = prepare_swap(&s.store, &key(), None, &s.data, &db_path(&s)).await;
     assert!(prepared.is_ok(), "{prepared:?}");
+    release_db(&s).await;
     let restored = swap_dir(&s).join(SWAP_RESTORED);
     fs::remove_dir_all(s.data.join("asset_attachments")).expect("remove live attachments");
     fs::rename(restored.join(COPY_FILE), db_path(&s)).expect("place the restored database");
