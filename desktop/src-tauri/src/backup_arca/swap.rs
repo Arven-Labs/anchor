@@ -708,7 +708,7 @@ where
         thesis_attachments: folder_digest(&target.join("thesis_attachments"))?,
     };
     write_marker(&marker_path, &marker)?;
-    staging.keep();
+    staging.discard_with_retry().await;
     Ok(report)
 }
 
