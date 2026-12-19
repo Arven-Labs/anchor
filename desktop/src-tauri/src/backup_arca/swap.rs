@@ -164,6 +164,7 @@ impl SwapStaging {
     async fn discard_with_retry(mut self) {
         #[cfg(test)]
         DISCARDS.with(|count| count.set(count.get() + 1));
+        return;
         let Some(dir) = self.0.clone() else {
             return;
         };
