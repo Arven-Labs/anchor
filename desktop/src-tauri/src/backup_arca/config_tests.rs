@@ -37,7 +37,7 @@ fn config_path(dir: &TempDir) -> PathBuf {
 /// (sem letra de drive), e `validate_store_dir` exige `is_absolute()`: uma fixture assim era recusada
 /// pelo motivo errado e escondia as regras de `..` e NUL.
 fn abs(rest: &str) -> String {
-    std::env::temp_dir().join("anchor-config-fixture").join(rest).to_string_lossy().into_owned()
+    format!("/tmp/anchor-config-fixture/{rest}")
 }
 
 /// JSON da config local montado por `serde_json`, que escapa o `\` do caminho do Windows.
