@@ -201,7 +201,7 @@ where
             Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
             Err(_) => {}
         }
-        if attempt < attempts {
+        if attempt <= attempts {
             tokio::time::sleep(pause).await;
         }
     }
