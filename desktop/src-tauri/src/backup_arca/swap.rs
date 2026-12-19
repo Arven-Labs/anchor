@@ -199,7 +199,7 @@ where
         match remove(dir) {
             Ok(()) => return true,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
-            Err(_) => {}
+            Err(_) => return false,
         }
         if attempt < attempts {
             tokio::time::sleep(pause).await;
