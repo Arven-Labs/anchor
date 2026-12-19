@@ -52,6 +52,5 @@ jobs:
           RUST_BACKTRACE: '1'
         run: >
           cargo test --lib -- --nocapture --test-threads=1
-          backup_arca::config_tests
           a_v1_marker_without_destination_is_applied_as_local
           a_swap_on_a_new_installation_saves_the_state_for_the_restored_version

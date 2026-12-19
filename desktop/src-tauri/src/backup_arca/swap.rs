@@ -193,7 +193,10 @@ fn sha256_file(path: &Path) -> Result<Hash32, BackupError> {
 fn move_file(from: &Path, to: &Path) -> Result<(), BackupError> {
     match fs::rename(from, to) {
         Ok(()) => Ok(()),
-        Err(_) => copy_replace_file(from, to),
+        Err(error) => {
+            eprintln!("DIAG move_file rename {from:?} -> {to:?}: {error:?}");
+            copy_replace_file(from, to)
+        }
     }
 }
 
@@ -203,13 +206,25 @@ pub(super) fn copy_replace_file(from: &Path, to: &Path) -> Result<(), BackupErro
     let _ = fs::remove_file(&tmp);
     let mut renamed = false;
     let result: Result<(), BackupError> = (|| {
-        fs::copy(from, &tmp).map_err(|_| BackupError::SwapApplyFailed)?;
+        fs::copy(from, &tmp).map_err(|e| {
+            eprintln!("DIAG copy {from:?} -> {tmp:?}: {e:?}");
+            BackupError::SwapApplyFailed
+        })?;
         if path_exists(to)? {
-            fs::remove_file(to).map_err(|_| BackupError::SwapApplyFailed)?;
+            fs::remove_file(to).map_err(|e| {
+                eprintln!("DIAG remove_file(to) {to:?}: {e:?}");
+                BackupError::SwapApplyFailed
+            })?;
         }
-        fs::rename(&tmp, to).map_err(|_| BackupError::SwapApplyFailed)?;
+        fs::rename(&tmp, to).map_err(|e| {
+            eprintln!("DIAG rename(tmp,to) {tmp:?} -> {to:?}: {e:?}");
+            BackupError::SwapApplyFailed
+        })?;
         renamed = true;
-        fs::remove_file(from).map_err(|_| BackupError::SwapApplyFailed)?;
+        fs::remove_file(from).map_err(|e| {
+            eprintln!("DIAG remove_file(from) {from:?}: {e:?}");
+            BackupError::SwapApplyFailed
+        })?;
         Ok(())
     })();
     if result.is_err() && !renamed {
@@ -220,7 +235,10 @@ pub(super) fn copy_replace_file(from: &Path, to: &Path) -> Result<(), BackupErro
 
 /// A pasta de preparo e as pastas de anexo vivem as duas dentro de `data_dir`: `rename` basta.
 fn move_dir(from: &Path, to: &Path) -> Result<(), BackupError> {
-    fs::rename(from, to).map_err(|_| BackupError::SwapApplyFailed)
+    fs::rename(from, to).map_err(|e| {
+        eprintln!("DIAG move_dir {from:?} -> {to:?}: {e:?}");
+        BackupError::SwapApplyFailed
+    })
 }
 
 fn sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {
@@ -267,7 +285,10 @@ fn ensure_old_dir(old: &Path) -> Result<(), BackupError> {
     if check_old_dir(old)? {
         Ok(())
     } else {
-        make_private_dir(old).map_err(|_| BackupError::SwapApplyFailed)
+        make_private_dir(old).map_err(|e| {
+            eprintln!("DIAG make_private_dir {old:?}: {e:?}");
+            BackupError::SwapApplyFailed
+        })
     }
 }
 
@@ -720,16 +741,31 @@ fn plan_swap(
 /// (passos idempotentes) — nenhum passo destrutivo roda antes de validar o estado, os caminhos
 /// e o SHA-256 do banco validado. Deve ser chamado antes de qualquer conexão abrir o banco.
 pub(crate) fn apply_pending_swap(data_dir: &Path, db_path: &Path) -> Result<Option<SwapApplied>, BackupError> {
-    let Some((swap_dir, marker)) = load_pending_marker(data_dir)? else {
+    let result = apply_pending_swap_inner(data_dir, db_path);
+    if result.is_err() {
+        eprintln!("DIAG apply_pending_swap failed: data_dir={data_dir:?} db_path={db_path:?}");
+    }
+    result
+}
+
+fn apply_pending_swap_inner(data_dir: &Path, db_path: &Path) -> Result<Option<SwapApplied>, BackupError> {
+    let loaded = load_pending_marker(data_dir);
+    eprintln!("DIAG phase load_pending_marker ok={}", loaded.is_ok());
+    let Some((swap_dir, marker)) = loaded? else {
         // pasta órfã sem marcador (ou troca já consumida): limpa a sobra
         cleanup_orphan_swap_dir(&data_dir.join(SWAP_DIR));
         return Ok(None);
     };
     let marker_path = swap_dir.join(SWAP_MARKER);
-    let _busy = BusyGuard::acquire(data_dir)?;
+    let busy = BusyGuard::acquire(data_dir);
+    eprintln!("DIAG phase BusyGuard ok={}", busy.is_ok());
+    let _busy = busy?;
+    let planned = plan_swap(data_dir, db_path, &swap_dir, &marker);
+    eprintln!("DIAG phase plan_swap ok={}", planned.is_ok());
     let SwapPlan { save_state, staged_db_ready, asset_action, thesis_action, restored, old, state_path } =
-        plan_swap(data_dir, db_path, &swap_dir, &marker)?;
+        planned?;
     ensure_old_dir(&old)?;
+    eprintln!("DIAG phase ensure_old_dir ok");
 
     // 2ª fase: banco — preserva o vivo (e os sidecars) em old/ uma vez e põe o restaurado validado
     if staged_db_ready {
