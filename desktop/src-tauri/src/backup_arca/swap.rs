@@ -549,7 +549,7 @@ pub(super) fn looks_like_sqlite(path: &Path) -> bool {
 /// Devolve o SHA-256 do arquivo fechado, que vai para o marcador.
 pub(super) async fn validate_restored_database(path: &Path) -> Result<Hash32, BackupError> {
     let meta = fs::symlink_metadata(path).map_err(|_| BackupError::RestoredDatabaseInvalid)?;
-    if !meta.is_file() || !looks_like_sqlite(path) {
+    if !meta.is_file() {
         return Err(BackupError::RestoredDatabaseInvalid);
     }
     let url = format!("sqlite://{}?mode=rw", path.display());
