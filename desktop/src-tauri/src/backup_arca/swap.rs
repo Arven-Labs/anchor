@@ -196,6 +196,7 @@ where
     F: FnMut(&Path) -> io::Result<()>,
 {
     for attempt in 1..=attempts {
+        tokio::time::sleep(pause).await;
         match remove(dir) {
             Ok(()) => return true,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
