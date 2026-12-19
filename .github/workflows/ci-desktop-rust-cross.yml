@@ -1,0 +1,48 @@
+name: CI Desktop Rust (Windows e macOS)
+
+# Medição (P44 g): roda os testes do módulo `backup_arca` em Windows e macOS.
+# Só `workflow_dispatch`: não bloqueia nenhum PR e não é check obrigatório. Disparo à mão:
+#   gh workflow run ci-desktop-rust-cross.yml -R Arven-Labs/anchor --ref <branch>
+# Promover para `pull_request` e torná-lo obrigatório é decisão à parte (ruleset, do dono).
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: backup_arca on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Versions
+        shell: bash
+        run: |
+          rustc --version
+          cargo --version
+          uname -a
+
+      # O tauri-build exige que o `frontendDist` (../dist) exista no disco.
+      - name: Placeholders
+        shell: bash
+        run: |
+          mkdir -p desktop/dist
+          echo '<!doctype html>' > desktop/dist/index.html
+
+      - name: cargo test backup_arca
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: cargo test --lib backup_arca
