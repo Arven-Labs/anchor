@@ -155,7 +155,11 @@ impl SwapStaging {
         self.0 = None;
     }
 
-    /// ESQUELETO (substituído na implementação): uma tentativa só, como o `Drop`.
+    /// Apaga a pasta de preparo com tentativas repetidas e desarma o `Drop`. Só para a saída de erro
+    /// da validação do SQLite restaurado (P46): o `Database::connect` falho solta o handle do arquivo
+    /// numa thread do sqlx DEPOIS de devolver o erro (medido no Windows: ~54 a ~63 ms), e o
+    /// `remove_dir_all` imediato do `Drop` falha com o erro 32. Se esgotar o orçamento, a pasta fica
+    /// como já ficava (a limpa o próximo `prepare_swap` ou a próxima abertura).
     async fn discard_with_retry(mut self) {
         if let Some(dir) = self.0.take() {
             remove_dir_with_retry(&dir, STAGING_RETRY_ATTEMPTS, STAGING_RETRY_PAUSE, |path| fs::remove_dir_all(path))
@@ -167,15 +171,25 @@ impl SwapStaging {
 const STAGING_RETRY_ATTEMPTS: u32 = 20;
 const STAGING_RETRY_PAUSE: Duration = Duration::from_millis(50);
 
-/// ESQUELETO (substituído na implementação): uma tentativa só.
-pub(super) async fn remove_dir_with_retry<F>(dir: &Path, _attempts: u32, _pause: Duration, mut remove: F) -> bool
+/// Tenta `remove(dir)` até `attempts` vezes, dormindo `pause` ENTRE as tentativas (sem bloquear a
+/// thread do runtime). Para no 1º sucesso e trata `NotFound` como sucesso (a pasta já não existe).
+/// Devolve `false` quando o orçamento acaba com a pasta ainda lá. O remover é injetado para o laço
+/// ser testado no Linux, onde o `remove_dir_all` não falha por arquivo aberto.
+pub(super) async fn remove_dir_with_retry<F>(dir: &Path, attempts: u32, pause: Duration, mut remove: F) -> bool
 where
     F: FnMut(&Path) -> io::Result<()>,
 {
-    match remove(dir) {
-        Ok(()) => true,
-        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    for attempt in 1..=attempts {
+        match remove(dir) {
+            Ok(()) => return true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+            Err(_) => {}
+        }
+        if attempt < attempts {
+            tokio::time::sleep(pause).await;
+        }
     }
+    false
 }
 
 impl Drop for SwapStaging {
