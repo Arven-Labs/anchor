@@ -58,7 +58,6 @@ enum DestinationFile {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct LocalDestination {
     store_dir: String,
 }
