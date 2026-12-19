@@ -155,17 +155,33 @@ impl SwapStaging {
         self.0 = None;
     }
 
-    /// Apaga a pasta de preparo com tentativas repetidas e desarma o `Drop`. Só para a saída de erro
+    /// Apaga a pasta de preparo com tentativas repetidas (e desarma o `Drop` se conseguir). Só para a saída de erro
     /// da validação do SQLite restaurado (P46): o `Database::connect` falho solta o handle do arquivo
-    /// numa thread do sqlx DEPOIS de devolver o erro (medido no Windows: ~54 a ~63 ms), e o
+    /// numa thread do sqlx DEPOIS de devolver o erro (magic mais zeros no Windows: solto em até ~54 e
+    /// ~61 ms, 1 amostra em cada um dos runs 50549083239 e 50536060249, sondagem a cada 50 ms), e o
     /// `remove_dir_all` imediato do `Drop` falha com o erro 32. Se esgotar o orçamento, a pasta fica
     /// como já ficava (a limpa o próximo `prepare_swap` ou a próxima abertura).
     async fn discard_with_retry(mut self) {
-        if let Some(dir) = self.0.take() {
-            remove_dir_with_retry(&dir, STAGING_RETRY_ATTEMPTS, STAGING_RETRY_PAUSE, |path| fs::remove_dir_all(path))
-                .await;
+        #[cfg(test)]
+        DISCARDS.with(|count| count.set(count.get() + 1));
+        let Some(dir) = self.0.clone() else {
+            return;
+        };
+        // O `Drop` só é desarmado depois de a pasta sair: se o futuro for descartado durante uma
+        // pausa (o runtime encerrando), o `Drop` ainda tenta uma vez; se o orçamento acabar, ele
+        // repete a tentativa que já falhou, sem efeito.
+        if remove_dir_with_retry(&dir, STAGING_RETRY_ATTEMPTS, STAGING_RETRY_PAUSE, |path| fs::remove_dir_all(path)).await {
+            self.0 = None;
         }
     }
+}
+
+// Costura de teste: quantas vezes `prepare_swap` chamou `discard_with_retry` NESTA thread (o
+// `#[tokio::test]` roda numa thread só). No Linux o `remove_dir_all` não falha por arquivo aberto,
+// então sem isto nenhum teste distinguiria "usou o retry" de "voltou ao `?` e deixou o `Drop`".
+#[cfg(test)]
+thread_local! {
+    pub(super) static DISCARDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 const STAGING_RETRY_ATTEMPTS: u32 = 20;
@@ -567,9 +583,10 @@ const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 /// sqlx: o `Database::connect` falho solta o handle numa thread própria, DEPOIS de devolver o erro
 /// (medido no Windows, run 50536060249, 1 amostra por cenário e sondagem a cada 50 ms: solto
 /// em até ~60 ms), e a pasta de preparo, apagada na hora pelo `Drop` do `SwapStaging`, sobrava com
-/// a cópia em claro (P46). Limite: um arquivo com o cabeçalho certo em que o `connect` ainda falha
-/// (medido: magic + zeros, 61 ms) cai na mesma janela; o ramo "conectou e foi recusado depois"
-/// (integridade, migrations) não foi medido no Windows.
+/// a cópia em claro (P46). Um arquivo com o cabeçalho certo em que o `connect` ainda falha (magic
+/// mais zeros) cai na mesma janela, e é o que o retry de `discard_with_retry` cobre. O ramo "conectou
+/// e foi recusado depois" deixou a pasta no Windows? Medido (run 50549083239, 1 amostra, só
+/// `check_migrations`): não; o `integrity_check` recusando não foi medido.
 pub(super) fn looks_like_sqlite(path: &Path) -> bool {
     let mut header = [0u8; 16];
     match fs::File::open(path).and_then(|mut file| file.read_exact(&mut header)) {

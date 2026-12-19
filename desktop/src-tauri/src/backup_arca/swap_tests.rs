@@ -13,8 +13,8 @@ use migration::{MigrationName, Migrator, MigratorTrait};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, Value};
 
 use super::swap::{
-    copy_replace_file, looks_like_sqlite, remove_dir_with_retry, validate_restored_database, SWAP_DIR, SWAP_MARKER,
-    SWAP_OLD, SWAP_RESTORED,
+    copy_replace_file, looks_like_sqlite, remove_dir_with_retry, validate_restored_database, DISCARDS, SWAP_DIR,
+    SWAP_MARKER, SWAP_OLD, SWAP_RESTORED,
 };
 use super::destination::{remote_destination_id, state_path_for, Destination};
 use super::tests::{key, prepare_swap, put, run, run_as_other, setup, tips_of, Setup};
@@ -1755,18 +1755,25 @@ async fn the_cleanup_retries_until_the_folder_can_be_removed() {
 #[tokio::test]
 async fn the_cleanup_gives_up_after_the_attempt_budget_and_waits_between_attempts() {
     let mut calls = 0u32;
-    let pause = std::time::Duration::from_millis(20);
+    let pause = std::time::Duration::from_millis(150);
     let start = std::time::Instant::now();
+    let mut first_call = None;
+    let mut last_call = start;
 
     let removed = remove_dir_with_retry(Path::new("x"), 5, pause, |_| {
         calls += 1;
+        last_call = std::time::Instant::now();
+        first_call.get_or_insert(last_call);
         busy()
     })
     .await;
 
-    assert!(!removed, "a folder that never frees is reported, not hidden");
+    assert!(!removed, "a folder that never frees comes back as false (the caller ignores it)");
     assert_eq!(calls, 5, "exactly the budget");
     assert!(start.elapsed() >= pause * 4, "it sleeps between attempts (4 pauses for 5 attempts)");
+    let first_call = first_call.expect("the remover was called");
+    assert!(first_call.duration_since(start) < pause, "the first attempt comes before any pause");
+    assert!(last_call.elapsed() < pause, "it returns right after the last attempt, without one more pause");
 }
 
 #[tokio::test]
@@ -1807,6 +1814,12 @@ async fn a_prepare_leaves_no_staging_folder_when_the_header_is_right_but_the_dat
     magic_and_zeros.extend_from_slice(&[0u8; 4096]);
     put(&fake_vault, COPY_FILE, &magic_and_zeros);
     assert!(looks_like_sqlite(&fake_vault.join(COPY_FILE)), "premise: the header check lets this file through to sqlx");
+    let probe = s.root.join("connect-probe.db");
+    fs::write(&probe, &magic_and_zeros).expect("write the probe copy");
+    let probe_url = format!("sqlite://{}?mode=rw", probe.display());
+    let connected = Database::connect(crate::db::sqlite_connect_options(probe_url)).await;
+    assert!(connected.is_err(), "premise: sqlx itself fails to connect to this file (the case the retry is for)");
+    DISCARDS.with(|count| count.set(0));
     let store = DiskStore::open(&fake_store).expect("open fake store");
     let engine = Engine::new(store, EpochKeys::derive(&key(), 0), "other-device")
         .expect("build the fake engine")
@@ -1818,6 +1831,7 @@ async fn a_prepare_leaves_no_staging_folder_when_the_header_is_right_but_the_dat
     let result = prepare_swap(&fake_store, &key(), None, &s.data, &db_path(&s)).await;
 
     assert_eq!(result, Err(BackupError::RestoredDatabaseInvalid));
+    assert_eq!(DISCARDS.with(|count| count.get()), 1, "the refusal went through the retrying cleanup, not the Drop");
     assert!(!swap_dir(&s).exists(), "the staging folder (a plain copy of the database) is gone after the refusal");
     assert!(s.data.join("asset_attachments/1/live.pdf").exists(), "the live files are untouched");
 }
