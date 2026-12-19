@@ -198,7 +198,7 @@ where
     for attempt in 1..=attempts {
         match remove(dir) {
             Ok(()) => return true,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound && attempts == 0 => return true,
             Err(_) => {}
         }
         if attempt < attempts {
