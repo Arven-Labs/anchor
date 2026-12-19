@@ -426,11 +426,13 @@ mod tests {
         let db_path = data.join("anchor.db");
         let data_text = data.to_str().expect("utf8 data path").to_owned();
         let db_text = db_path.to_str().expect("utf8 db path").to_owned();
+        // absoluto na plataforma (no Windows `/tmp/...` não é): o caso recusa só pelo `..`
+        let parent_text = dir.path().join("anchor").join("..").join("folder").to_string_lossy().into_owned();
         let mut wrong = Vec::new();
         for (name, folder, expected) in [
             ("relative", "relative/folder", BackupError::StoreNotAbsolute),
             ("empty", "", BackupError::StoreNotAbsolute),
-            ("parent", "/tmp/anchor/../folder", BackupError::StoreNotPlain),
+            ("parent", parent_text.as_str(), BackupError::StoreNotPlain),
             ("data", data_text.as_str(), BackupError::StoreOverlapsData),
             ("db", db_text.as_str(), BackupError::StoreOverlapsData),
         ] {
