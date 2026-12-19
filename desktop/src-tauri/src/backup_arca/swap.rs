@@ -516,10 +516,19 @@ async fn check_migrations(db: &DatabaseConnection, require_all: bool) -> Result<
     Ok(())
 }
 
-/// ESQUELETO (substituído na implementação): ainda não confere o cabeçalho.
-#[allow(dead_code)]
-pub(super) fn has_sqlite_header(_path: &Path) -> bool {
-    true
+/// Os 16 primeiros bytes de todo arquivo SQLite (https://www.sqlite.org/fileformat.html, "Magic
+/// header string").
+const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
+
+/// Diz se o arquivo começa com o cabeçalho de um banco SQLite. Erro de leitura, arquivo ausente ou
+/// menor que 16 bytes dão `false`. Existe para o arquivo que NÃO é SQLite nunca ganhar um handle:
+/// o `Database::connect` falho do sqlx solta o handle numa thread própria, DEPOIS de devolver o
+/// erro (medido no Windows: ~60 ms), e a pasta de preparo, apagada na hora pelo `Drop` do
+/// `SwapStaging`, sobrava com a cópia em claro (P46). Limite: um arquivo com o cabeçalho certo e o
+/// resto inválido ainda abre o handle e cai na mesma janela.
+pub(super) fn has_sqlite_header(path: &Path) -> bool {
+    let mut header = [0u8; 16];
+    fs::File::open(path).and_then(|mut file| file.read_exact(&mut header)).is_ok() && &header == SQLITE_MAGIC
 }
 
 /// Valida o SQLite restaurado como entrada não confiável e aplica as migrations pendentes NESTA
@@ -529,7 +538,7 @@ pub(super) fn has_sqlite_header(_path: &Path) -> bool {
 /// Devolve o SHA-256 do arquivo fechado, que vai para o marcador.
 pub(super) async fn validate_restored_database(path: &Path) -> Result<Hash32, BackupError> {
     let meta = fs::symlink_metadata(path).map_err(|_| BackupError::RestoredDatabaseInvalid)?;
-    if !meta.is_file() {
+    if !meta.is_file() || !has_sqlite_header(path) {
         return Err(BackupError::RestoredDatabaseInvalid);
     }
     let url = format!("sqlite://{}?mode=rw", path.display());
