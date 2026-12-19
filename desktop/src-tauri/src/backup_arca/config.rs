@@ -45,7 +45,6 @@ impl BackupConfig {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ConfigFile {
     version: u8,
     destination: DestinationFile,
