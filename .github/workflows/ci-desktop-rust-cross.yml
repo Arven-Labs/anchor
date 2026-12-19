@@ -4,6 +4,9 @@ name: CI Desktop Rust (Windows e macOS)
 # Só `workflow_dispatch`: ainda não se sabe se passa fora do Linux, então não bloqueia PR.
 on:
   workflow_dispatch:
+  # Só na branch de medição: o `workflow_dispatch` não registra um arquivo que não está na `main`.
+  pull_request:
+    paths: ['.github/workflows/ci-desktop-rust-cross.yml']
 
 jobs:
   test:
