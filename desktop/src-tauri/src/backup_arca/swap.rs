@@ -683,13 +683,7 @@ where
     if !target_meta.is_dir() {
         return Err(BackupError::SwapApplyFailed);
     }
-    let db_sha256 = match validate_restored_database(&target.join(COPY_FILE)).await {
-        Ok(hash) => hash,
-        Err(error) => {
-            staging.discard_with_retry().await;
-            return Err(error);
-        }
-    };
+    let db_sha256 = validate_restored_database(&target.join(COPY_FILE)).await?;
     let restored_id = Hash32(report.id.hash);
     let (expected_state, state_after) = match accepted {
         None => (None, Some(restored_id)),
