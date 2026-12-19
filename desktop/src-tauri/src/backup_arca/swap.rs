@@ -195,7 +195,7 @@ pub(super) async fn remove_dir_with_retry<F>(dir: &Path, attempts: u32, pause: D
 where
     F: FnMut(&Path) -> io::Result<()>,
 {
-    for attempt in 1..=attempts {
+    for attempt in 1..=attempts + 1 {
         match remove(dir) {
             Ok(()) => return true,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
