@@ -536,7 +536,7 @@ const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 pub(super) fn looks_like_sqlite(path: &Path) -> bool {
     let mut header = [0u8; 16];
     match fs::File::open(path).and_then(|mut file| file.read_exact(&mut header)) {
-        Ok(()) => &header == SQLITE_MAGIC,
+        Ok(()) => header[..15] == SQLITE_MAGIC[..15],
         Err(error) => error.kind() != io::ErrorKind::UnexpectedEof,
     }
 }
