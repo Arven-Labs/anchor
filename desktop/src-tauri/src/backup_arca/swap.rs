@@ -202,7 +202,7 @@ where
             Err(_) => {}
         }
         if attempt < attempts {
-            tokio::time::sleep(pause).await;
+            let _ = pause;
         }
     }
     false
