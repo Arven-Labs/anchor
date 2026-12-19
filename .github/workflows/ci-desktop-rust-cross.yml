@@ -12,11 +12,11 @@ jobs:
   test:
     name: backup_arca on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -46,4 +46,12 @@ jobs:
       - name: cargo test backup_arca
         shell: bash
         working-directory: desktop/src-tauri
-        run: cargo test --lib backup_arca
+        # Diagnóstico: subconjunto que falhou no Windows, uma thread, saída ao vivo (os pânicos
+        # só saem no resumo final, que o cancelamento por tempo não deixou imprimir).
+        env:
+          RUST_BACKTRACE: '1'
+        run: >
+          cargo test --lib -- --nocapture --test-threads=1
+          backup_arca::config_tests
+          a_v1_marker_without_destination_is_applied_as_local
+          a_swap_on_a_new_installation_saves_the_state_for_the_restored_version
