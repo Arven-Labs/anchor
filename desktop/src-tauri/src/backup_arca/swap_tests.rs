@@ -13,7 +13,8 @@ use migration::{MigrationName, Migrator, MigratorTrait};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, Value};
 
 use super::swap::{
-    copy_replace_file, validate_restored_database, SWAP_DIR, SWAP_MARKER, SWAP_OLD, SWAP_RESTORED,
+    copy_replace_file, has_sqlite_header, validate_restored_database, SWAP_DIR, SWAP_MARKER, SWAP_OLD,
+    SWAP_RESTORED,
 };
 use super::destination::{remote_destination_id, state_path_for, Destination};
 use super::tests::{key, prepare_swap, put, run, run_as_other, setup, tips_of, Setup};
@@ -1639,4 +1640,87 @@ async fn an_old_path_that_is_a_symlink_blocks_the_restart_check() {
     );
     assert_eq!(apply_pending_swap(&s.data, &db_path(&s)), Err(BackupError::SwapApplyFailed));
     assert!(marker_path(&s).is_file(), "the marker stays pending");
+}
+
+/// Os 16 primeiros bytes de todo arquivo SQLite (https://www.sqlite.org/fileformat.html, "Magic header
+/// string"). Escrito no teste, não lido do código, para o teste não herdar um erro da constante.
+const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
+
+fn header_file(s: &Setup, name: &str, bytes: &[u8]) -> PathBuf {
+    let path = s.root.join(name);
+    fs::write(&path, bytes).expect("write the header fixture");
+    path
+}
+
+#[tokio::test]
+async fn a_file_that_starts_with_the_sqlite_magic_has_the_header() {
+    let s = setup("data").await;
+    let mut longer = SQLITE_MAGIC.to_vec();
+    longer.extend_from_slice(&[0xAB; 50]);
+
+    let exact = has_sqlite_header(&header_file(&s, "exact.db", SQLITE_MAGIC));
+    let with_tail = has_sqlite_header(&header_file(&s, "tail.db", &longer));
+
+    assert!(exact, "exactly the 16 magic bytes");
+    assert!(with_tail, "the magic followed by other bytes");
+}
+
+#[tokio::test]
+async fn a_real_database_of_the_app_has_the_header() {
+    let s = setup("data").await;
+    let path = s.root.join("real.db");
+    let url = format!("sqlite://{}?mode=rwc", path.display());
+    let db = Database::connect(url).await.expect("connect the fixture database");
+    crate::db::migrate(&db).await.expect("migrate the fixture database");
+    db.close().await.expect("close the fixture database");
+
+    assert!(has_sqlite_header(&path), "a database SQLite itself wrote starts with the magic");
+}
+
+#[tokio::test]
+async fn a_header_that_differs_from_the_magic_in_one_byte_is_refused() {
+    let s = setup("data").await;
+    let mut wrong = Vec::new();
+    for position in 0..SQLITE_MAGIC.len() {
+        let mut bytes = SQLITE_MAGIC.to_vec();
+        bytes.extend_from_slice(&[0u8; 100]);
+        bytes[position] ^= 0x01;
+        let path = header_file(&s, &format!("flip-{position}.db"), &bytes);
+        if has_sqlite_header(&path) {
+            wrong.push(position);
+        }
+    }
+
+    assert!(wrong.is_empty(), "accepted although byte {wrong:?} differs from the magic");
+}
+
+#[tokio::test]
+async fn a_file_shorter_than_the_magic_has_no_header() {
+    let s = setup("data").await;
+    let mut wrong = Vec::new();
+    for length in 0..SQLITE_MAGIC.len() {
+        let path = header_file(&s, &format!("short-{length}.db"), &SQLITE_MAGIC[..length]);
+        if has_sqlite_header(&path) {
+            wrong.push(length);
+        }
+    }
+
+    assert!(wrong.is_empty(), "accepted a file of {wrong:?} bytes (0 is empty, 15 is the magic without its NUL)");
+}
+
+#[tokio::test]
+async fn a_missing_file_has_no_header() {
+    let s = setup("data").await;
+
+    assert!(!has_sqlite_header(&s.root.join("not-there.db")));
+}
+
+#[tokio::test]
+async fn the_validation_refuses_a_file_that_is_not_a_database() {
+    let s = setup("data").await;
+    let path = header_file(&s, "garbage.db", b"not a sqlite database");
+
+    let result = validate_restored_database(&path).await.map(|_| ());
+
+    assert_eq!(result, Err(BackupError::RestoredDatabaseInvalid));
 }

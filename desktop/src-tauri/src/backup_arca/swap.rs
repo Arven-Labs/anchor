@@ -516,6 +516,12 @@ async fn check_migrations(db: &DatabaseConnection, require_all: bool) -> Result<
     Ok(())
 }
 
+/// ESQUELETO (substituído na implementação): ainda não confere o cabeçalho.
+#[allow(dead_code)]
+pub(super) fn has_sqlite_header(_path: &Path) -> bool {
+    true
+}
+
 /// Valida o SQLite restaurado como entrada não confiável e aplica as migrations pendentes NESTA
 /// cópia de preparo, antes de qualquer troca do banco vivo. A conexão é fechada antes de
 /// devolver (no Windows um handle aberto impede o `rename`) e todo o pool usa
