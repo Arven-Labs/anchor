@@ -184,7 +184,7 @@ thread_local! {
     pub(super) static DISCARDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-const STAGING_RETRY_ATTEMPTS: u32 = 20;
+const STAGING_RETRY_ATTEMPTS: u32 = 1;
 const STAGING_RETRY_PAUSE: Duration = Duration::from_millis(50);
 
 /// Tenta `remove(dir)` até `attempts` vezes, dormindo `pause` ENTRE as tentativas (sem bloquear a
