@@ -520,25 +520,36 @@ async fn check_migrations(db: &DatabaseConnection, require_all: bool) -> Result<
 /// header string").
 const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 
-/// Diz se o arquivo começa com o cabeçalho de um banco SQLite. Erro de leitura, arquivo ausente ou
-/// menor que 16 bytes dão `false`. Existe para o arquivo que NÃO é SQLite nunca ganhar um handle:
-/// o `Database::connect` falho do sqlx solta o handle numa thread própria, DEPOIS de devolver o
-/// erro (medido no Windows: ~60 ms), e a pasta de preparo, apagada na hora pelo `Drop` do
-/// `SwapStaging`, sobrava com a cópia em claro (P46). Limite: um arquivo com o cabeçalho certo e o
-/// resto inválido ainda abre o handle e cai na mesma janela.
-pub(super) fn has_sqlite_header(path: &Path) -> bool {
+/// Diz `false` só quando LEU o começo do arquivo e ele certamente não é SQLite: menos de 16 bytes ou
+/// outros 16 bytes que não o cabeçalho. Qualquer outro erro de I/O (arquivo preso por um antivírus,
+/// permissão, ausente) dá `true` e deixa o `Database::connect` decidir, como antes: o SQLite no
+/// Windows repete a abertura por até ~1,4 s diante de violação de compartilhamento
+/// (`sqlite3.c`, `winRetryIoerr`, libsqlite3-sys 0.40.0) e o `File::open` do Rust não, então
+/// recusar por erro de I/O poderia rejeitar um banco válido com o texto "banco danificado".
+/// Existe para o arquivo que NÃO é SQLite nunca ganhar um handle do
+/// sqlx: o `Database::connect` falho solta o handle numa thread própria, DEPOIS de devolver o erro
+/// (medido no Windows, run 50536060249, 1 amostra por cenário e sondagem a cada 50 ms: solto
+/// em até ~60 ms), e a pasta de preparo, apagada na hora pelo `Drop` do `SwapStaging`, sobrava com
+/// a cópia em claro (P46). Limite: um arquivo com o cabeçalho certo em que o `connect` ainda falha
+/// (medido: magic + zeros, 61 ms) cai na mesma janela; o ramo "conectou e foi recusado depois"
+/// (integridade, migrations) não foi medido no Windows.
+pub(super) fn looks_like_sqlite(path: &Path) -> bool {
     let mut header = [0u8; 16];
-    fs::File::open(path).and_then(|mut file| file.read_exact(&mut header)).is_ok() && &header == SQLITE_MAGIC
+    match fs::File::open(path).and_then(|mut file| file.read_exact(&mut header)) {
+        Ok(()) => &header == SQLITE_MAGIC,
+        Err(error) => error.kind() != io::ErrorKind::UnexpectedEof,
+    }
 }
 
 /// Valida o SQLite restaurado como entrada não confiável e aplica as migrations pendentes NESTA
-/// cópia de preparo, antes de qualquer troca do banco vivo. A conexão é fechada antes de
+/// cópia de preparo, antes de qualquer troca do banco vivo. Um arquivo sem o cabeçalho SQLite é
+/// recusado antes de o sqlx abrir um handle (`looks_like_sqlite`). A conexão é fechada antes de
 /// devolver (no Windows um handle aberto impede o `rename`) e todo o pool usa
 /// `trusted_schema=OFF` (para que um schema/trigger hostil não ganhe execução no `migrate`).
 /// Devolve o SHA-256 do arquivo fechado, que vai para o marcador.
 pub(super) async fn validate_restored_database(path: &Path) -> Result<Hash32, BackupError> {
     let meta = fs::symlink_metadata(path).map_err(|_| BackupError::RestoredDatabaseInvalid)?;
-    if !meta.is_file() || !has_sqlite_header(path) {
+    if !meta.is_file() || !looks_like_sqlite(path) {
         return Err(BackupError::RestoredDatabaseInvalid);
     }
     let url = format!("sqlite://{}?mode=rw", path.display());
