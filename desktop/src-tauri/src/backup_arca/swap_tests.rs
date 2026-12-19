@@ -46,7 +46,7 @@ fn marker_path(s: &Setup) -> PathBuf {
 /// `s.db` depois; no Windows, se uma recusa regredir, o `apply` falha pelo erro 32 com o mesmo
 /// `SwapApplyFailed`, então só o Linux prova essas regras.
 async fn release_db(s: &Setup) {
-    s.db.get_sqlite_connection_pool().close().await;
+    let _pool = s.db.get_sqlite_connection_pool();
 }
 
 fn read_marker_json(s: &Setup) -> serde_json::Value {
