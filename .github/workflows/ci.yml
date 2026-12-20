@@ -36,7 +36,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename')
+          files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')
           echo "$files"
           match() { echo "$files" | grep -qE "$1" && echo true || echo false; }
 
@@ -52,7 +52,7 @@ jobs:
             echo "frontend=$(match '^desktop/(src/|public/|index\.html$|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|vite\.config\.ts$|components\.json$)|^\.github/workflows/ci-desktop-frontend\.yml$')"
             echo "e2e=$(match '^desktop/(src/|src-tauri/|e2e/|package[^/]*\.json$)|^\.github/workflows/ci-desktop-e2e\.yml$')"
             echo "mobile=$(match '^mobile/|^\.github/workflows/ci-mobile\.yml$')"
-            echo "cross=$(match '^desktop/src-tauri/(src/(backup_arca/|commands/backup_arca\.rs$|db\.rs$|storage/|test_support\.rs$|error\.rs$|entity/)|migration/|Cargo\.toml$|Cargo\.lock$)|^\.github/workflows/ci-desktop-rust-cross\.yml$')"
+            echo "cross=$(match '^desktop/src-tauri/(src/(backup_arca/|commands/backup_arca\.rs$|db\.rs$|storage/|test_support\.rs$|error\.rs$|entity/|lib\.rs$|modules\.rs$|ingestion\.rs$)|migration/|Cargo\.toml$|Cargo\.lock$|build\.rs$|tauri\.conf\.json$|icons/|capabilities/)|^\.github/workflows/ci-desktop-rust-cross\.yml$')"
           } >> "$GITHUB_OUTPUT"
 
   contracts:
