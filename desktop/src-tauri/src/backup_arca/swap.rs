@@ -169,7 +169,7 @@ impl SwapStaging {
         };
         // O `Drop` só é desarmado depois de a pasta sair: se o futuro for descartado durante uma
         // pausa (o runtime encerrando), o `Drop` ainda tenta uma vez; se o orçamento acabar, ele
-        // repete a tentativa que já falhou, sem efeito.
+        // repete a tentativa uma vez (em geral falha de novo; se o handle já soltou, apaga).
         if remove_dir_with_retry(&dir, STAGING_RETRY_ATTEMPTS, STAGING_RETRY_PAUSE, |path| fs::remove_dir_all(path)).await {
             self.0 = None;
         }
