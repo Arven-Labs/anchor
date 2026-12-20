@@ -1,11 +1,50 @@
 name: CI Desktop Rust (Windows e macOS)
 
-# Medição (P44 g): roda os testes do módulo `backup_arca` em Windows e macOS.
-# Só `workflow_dispatch`: não bloqueia nenhum PR e não é check obrigatório. Disparo à mão:
+# Testes do módulo `backup_arca` (P44 g) em Windows e macOS, só quando algo que ele usa muda:
+# `backup_arca/`, `db`, `storage`, `test_support`, `error`, `entity`, `migration`, `Cargo.*` e o que o
+# `cargo test --lib` compila (`lib.rs`, `modules.rs`, `ingestion.rs`, `build.rs`, `tauri.conf.json`,
+# `icons/`, `capabilities/`).
+# Em PR quem chama é o ci.yml (filtro de caminho), por `workflow_call`. ETAPA 1: o job `cross` do
+# ci.yml NÃO está no `needs` do `gate`, então aparece como check do PR mas NÃO bloqueia o merge
+# (o ruleset exige só `guard` e `gate`). Depois de medir o tempo e a instabilidade do Windows em PR,
+# a etapa 2 (outro PR) o põe no `needs` do `gate`. Disparo à mão, em qualquer branch:
 #   gh workflow run ci-desktop-rust-cross.yml -R Arven-Labs/anchor --ref <branch>
-# Promover para `pull_request` e torná-lo obrigatório é decisão à parte (ruleset, do dono).
+# Os `paths` abaixo repetem a regex `cross` do `changes` no ci.yml; mudou um, mude o outro.
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/src-tauri/src/backup_arca/**'
+      - 'desktop/src-tauri/src/commands/backup_arca.rs'
+      - 'desktop/src-tauri/src/db.rs'
+      - 'desktop/src-tauri/src/storage/**'
+      - 'desktop/src-tauri/src/test_support.rs'
+      - 'desktop/src-tauri/src/error.rs'
+      - 'desktop/src-tauri/src/entity/**'
+      - 'desktop/src-tauri/migration/**'
+      - 'desktop/src-tauri/Cargo.toml'
+      - 'desktop/src-tauri/Cargo.lock'
+      # O job compila o crate inteiro (`cargo test --lib`) e o `build.rs`: o que só quebra a
+      # compilação ou o `.ico` no Windows também entra (achado do security-auditor, #1116).
+      - 'desktop/src-tauri/src/lib.rs'
+      - 'desktop/src-tauri/src/modules.rs'
+      - 'desktop/src-tauri/src/ingestion.rs'
+      - 'desktop/src-tauri/build.rs'
+      - 'desktop/src-tauri/tauri.conf.json'
+      - 'desktop/src-tauri/icons/**'
+      - 'desktop/src-tauri/capabilities/**'
+      - '.github/workflows/ci-desktop-rust-cross.yml'
+  workflow_call:
   workflow_dispatch:
+
+# Grupo fixo: em `workflow_call`, `github.workflow` é o nome do chamador e os CIs se cancelariam.
+concurrency:
+  group: ci-desktop-rust-cross-${{ github.ref }}
+  cancel-in-progress: true
+
+# O job só lê o repo: nenhum passo escreve nele nem usa segredo.
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -19,6 +58,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Rust
         uses: dtolnay/rust-toolchain@stable
@@ -27,6 +68,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
+          # Só a `main` grava cache: cada run de PR salvaria ~0,5 a 0,7 GB (Windows e macOS) e o repo já
+          # passa dos 10 GB de cache, o que expulsa os caches da `main` que o `gate` usa. PR só lê.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Versions
         shell: bash

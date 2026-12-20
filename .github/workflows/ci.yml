@@ -27,6 +27,7 @@ jobs:
       frontend: ${{ steps.filter.outputs.frontend }}
       e2e: ${{ steps.filter.outputs.e2e }}
       mobile: ${{ steps.filter.outputs.mobile }}
+      cross: ${{ steps.filter.outputs.cross }}
     steps:
       # Sem actions de terceiros: a lista de arquivos do PR vem da API do próprio GitHub.
       # As expressões repetem os `paths:` dos push de cada ci-*.yml; mudou um, mude o outro.
@@ -35,13 +36,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename')
+          files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')
           echo "$files"
           match() { echo "$files" | grep -qE "$1" && echo true || echo false; }
 
           # Mexer neste arquivo roda tudo: é o jeito de testar o próprio gate.
           if echo "$files" | grep -qE '^\.github/workflows/ci\.yml$'; then
-            for k in contracts rust frontend e2e mobile; do echo "$k=true" >> "$GITHUB_OUTPUT"; done
+            for k in contracts rust frontend e2e mobile cross; do echo "$k=true" >> "$GITHUB_OUTPUT"; done
             exit 0
           fi
 
@@ -51,6 +52,7 @@ jobs:
             echo "frontend=$(match '^desktop/(src/|public/|index\.html$|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|vite\.config\.ts$|components\.json$)|^\.github/workflows/ci-desktop-frontend\.yml$')"
             echo "e2e=$(match '^desktop/(src/|src-tauri/|e2e/|package[^/]*\.json$)|^\.github/workflows/ci-desktop-e2e\.yml$')"
             echo "mobile=$(match '^mobile/|^\.github/workflows/ci-mobile\.yml$')"
+            echo "cross=$(match '^desktop/src-tauri/(src/(backup_arca/|commands/backup_arca\.rs$|db\.rs$|storage/|test_support\.rs$|error\.rs$|entity/|lib\.rs$|modules\.rs$|ingestion\.rs$)|migration/|Cargo\.toml$|Cargo\.lock$|build\.rs$|tauri\.conf\.json$|icons/|capabilities/)|^\.github/workflows/ci-desktop-rust-cross\.yml$')"
           } >> "$GITHUB_OUTPUT"
 
   contracts:
@@ -77,6 +79,14 @@ jobs:
     needs: changes
     if: needs.changes.outputs.mobile == 'true'
     uses: ./.github/workflows/ci-mobile.yml
+
+  # ETAPA 1 do `cross` (Windows e macOS, suíte `backup_arca`): roda em PR, mas de propósito FORA do
+  # `needs` do `gate` abaixo, então aparece como check e NÃO bloqueia o merge (o Windows leva ~46 min,
+  # e a instabilidade dele em PR ainda não foi medida). A etapa 2 o põe no `needs` do `gate`.
+  cross:
+    needs: changes
+    if: needs.changes.outputs.cross == 'true'
+    uses: ./.github/workflows/ci-desktop-rust-cross.yml
 
   # O único check de código exigido pela `main`. `if: always()` é o ponto: sem ele o job é
   # pulado quando um dependente falha, e check pulado conta como passado para a proteção.
