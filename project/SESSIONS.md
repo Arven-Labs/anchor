@@ -7067,3 +7067,9 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Instabilidade `e2e`:** na M2 (#1103, "mostra de onde vem a cota do fundo: sem CNPJ, e lida da CVM"), na M6 (#1108, "ação da B3 (PETR4) coleta a cotação e mostra os indicadores") e na M7 (#1109, nome não lido) o `e2e` também caiu; são testes de dado de mercado, sem relação com o restore; NÃO repeti nem li a causa nas três (o `rust / test` previsto caiu em cada uma, que é o que vale para a mutação).
 - **Limites:** ver o P46 do `PENDING.md` (ordem do desarme sem teste, duas instâncias do app, orçamento fixado em 1 amostra, `strip_regenerable_rows`).
 - **Próximo (fonte: P46 e P44 (g) do `PENDING.md`, lidos nesta sessão):** o dono mescla o #1101 (produção §4, leitura do `headRefOid` final); PR C promove o workflow cross a `pull_request`; P44 (g) pode ser fechado depois dos dois merges.
+
+### Sessão 506 — registro: P46 e P44 (g) depois dos merges (#1091 e #1101)
+
+- **Pedido:** o dono mesclou o #1091 (`159c779`, 2026-12-19 22:36 UTC) e o #1101 (`802bc36`, 2026-12-20 13:22 UTC) e pediu o registro; o `PENDING.md` ainda dizia "aguarda o merge do dono" (lido: `MERGED` por `gh pr view`).
+- **Mudança (só docs):** P46 passa de "aguarda o merge" para "mesclado" com os dois SHAs; a nota do P44 (g) diz que ele está fechado só para a suíte `backup_arca` (Windows 198 de 198, macOS 221 de 221, run `50551404080`, `workflow_dispatch`). **Junction, antivírus e ACL de máquina real, que o próprio (g) cita, NÃO foram medidos**, e o workflow cross continua sem proteção em PR.
+- **Próximo (fonte: P46 e P44 (g) do `PENDING.md`, lidos nesta sessão):** PR C promove `ci-desktop-rust-cross.yml` a `pull_request` (check obrigatório é do dono, ruleset); medir junction, antivírus e ACL no Windows real é o que falta para fechar o (g) por inteiro.
