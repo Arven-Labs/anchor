@@ -132,7 +132,7 @@ where
     F: Fn() -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<String, StoreError>> + Send + 'static,
 {
-    if deadline.is_zero() || deadline > MAX_PROVIDER_DEADLINE {
+    if deadline > MAX_PROVIDER_DEADLINE {
         return Err(BackupError::RemoteConfigInvalid);
     }
     HubStore::with_token_provider(base_url, bounded_provider(provider, deadline))
