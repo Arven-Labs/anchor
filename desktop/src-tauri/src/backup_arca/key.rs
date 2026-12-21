@@ -26,10 +26,12 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use arca_core::disk::DiskStore;
 use arca_core::engine::Engine;
 use arca_core::recovery::{PhraseError, RecoveryPhrase};
+use arca_core::store::BlobStore;
 use arca_core::{EpochKeys, VaultKey};
 use hkdf::Hkdf;
 use sha2::Sha256;
@@ -260,6 +262,59 @@ pub(crate) fn first_use(
     let state = has_state(data_dir)?;
     let manifests = store_has_manifests(store_dir)?;
     Ok(decide(Lookup::Missing, state, manifests))
+}
+
+/// Destino remoto, 1ª etapa (ADR 0013 §6, sem rede): o que já se decide só com o keyring e o estado.
+/// A loja remota só é sondada quando falta a chave E não há estado (`NeedsStoreProbe`): com chave
+/// guardada o status é `Ready` mesmo sem rede, e com estado a pessoa digita a frase de qualquer jeito.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stage {
+    Decided(FirstUse),
+    NeedsStoreProbe,
+}
+
+/// A 1ª etapa do primeiro uso remoto. Skeleton: ainda não decide nada.
+pub(crate) fn first_use_stage(store: &dyn SecretStore, data_dir: &Path) -> Result<Stage, KeyError> {
+    let _ = (store, data_dir);
+    Ok(Stage::NeedsStoreProbe)
+}
+
+/// A decisão do primeiro uso remoto com o resultado da sonda já em mãos (a rede ficou de fora da
+/// trava). Relê keyring e estado: quem chama está sob a trava. Skeleton.
+pub(crate) fn first_use_remote(
+    store: &dyn SecretStore,
+    data_dir: &Path,
+    manifests: bool,
+) -> Result<FirstUse, KeyError> {
+    let _ = (store, data_dir, manifests);
+    Ok(FirstUse::MayGenerate)
+}
+
+/// A loja remota tem algum manifest? Sem chave, só `list`. Qualquer erro, ou prazo estourado, é
+/// erro (nunca "vazio"). Skeleton.
+pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Duration) -> Result<bool, KeyError> {
+    let _ = (store, deadline);
+    Ok(false)
+}
+
+/// Como `phrase_opens_store`, sobre qualquer `BlobStore`. Falha de armazenamento nunca vira "frase
+/// errada". Skeleton.
+pub(crate) async fn phrase_opens_store_in<S: BlobStore>(store: S, key: &VaultKey) -> Result<bool, KeyError> {
+    let _ = (store, key);
+    Ok(true)
+}
+
+/// Como `save_generated`, para o destino remoto: `manifests` vem da sonda feita fora da trava.
+/// Skeleton.
+pub(crate) fn save_generated_decided(
+    store: &dyn SecretStore,
+    data_dir: &Path,
+    manifests: bool,
+    root: &RootKey,
+    lock: &Mutex<()>,
+) -> Result<(), KeyError> {
+    let _ = (store, data_dir, manifests, root, lock);
+    Ok(())
 }
 
 /// A chave de backup (já derivada), se houver chave guardada.

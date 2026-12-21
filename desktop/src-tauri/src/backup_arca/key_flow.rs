@@ -12,7 +12,9 @@
 //! `restore` abre o `DiskStore`, que cria `blob/` numa pasta com `manifest/` não vazio.
 
 use std::fmt;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use arca_core::recovery::RecoveryPhrase;
@@ -47,13 +49,18 @@ impl fmt::Debug for BegunKey {
 struct Pending {
     phrase: RecoveryPhrase,
     root: RootKey,
-    store_dir: PathBuf,
+    /// `Some` = destino local (a pasta); `None` = destino remoto, que só `confirm_remote` confirma.
+    store_dir: Option<PathBuf>,
     positions: [usize; 3],
+    /// Número da chave pendente: `confirm_remote` solta a trava para sondar a rede e só grava se
+    /// ainda for a mesma.
+    id: u64,
 }
 
 #[derive(Default)]
 pub(crate) struct KeyFlow {
     pending: Mutex<Option<Box<Pending>>>,
+    next_id: AtomicU64,
 }
 
 /// A pasta da loja vinda da tela: vazia ou relativa é recusada (um caminho relativo seria lido a
@@ -92,6 +99,13 @@ pub(crate) fn status(store: &dyn SecretStore, data_dir: &Path, store_dir: &str) 
     })
 }
 
+/// O que a tela deve oferecer no destino remoto, com a sonda já feita (`first_use_stage` disse se
+/// ela era necessária). Skeleton.
+pub(crate) fn status_remote(store: &dyn SecretStore, data_dir: &Path, manifests: bool) -> Result<KeyStatus, KeyError> {
+    let _ = (store, data_dir, manifests);
+    Ok(KeyStatus::Ready)
+}
+
 impl KeyFlow {
     /// Gera uma chave nova (só em `MayGenerate`) e a guarda pendente, trocando a anterior.
     pub(crate) fn begin(
@@ -122,7 +136,8 @@ impl KeyFlow {
         }
         let (root, phrase) = RootKey::generate()?;
         let begun = BegunKey { phrase: phrase.expose().to_string(), positions: positions.to_vec() };
-        *pending = Some(Box::new(Pending { phrase, root, store_dir, positions }));
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        *pending = Some(Box::new(Pending { phrase, root, store_dir: Some(store_dir), positions, id }));
         Ok(begun)
     }
 
@@ -143,7 +158,10 @@ impl KeyFlow {
         if !right {
             return Err(KeyError::WrongWords);
         }
-        let saved = save_generated(store, data_dir, &current.store_dir, &current.root, &KEY_LOCK);
+        let Some(store_dir) = current.store_dir.as_deref() else {
+            return Err(KeyError::NoPendingKey);
+        };
+        let saved = save_generated(store, data_dir, store_dir, &current.root, &KEY_LOCK);
         *pending = None;
         saved
     }
@@ -151,6 +169,52 @@ impl KeyFlow {
     /// Descarta a chave pendente.
     pub(crate) fn cancel(&self) {
         *lock(&self.pending) = None;
+    }
+
+    /// `begin` do destino remoto: `manifests` é o resultado da sonda da loja (feita antes, fora de
+    /// qualquer trava, e só quando `first_use_stage` pediu). Skeleton.
+    pub(crate) fn begin_remote(
+        &self,
+        store: &dyn SecretStore,
+        data_dir: &Path,
+        manifests: bool,
+    ) -> Result<BegunKey, KeyError> {
+        self.begin_remote_with(store, data_dir, manifests, draw_positions(&mut OsRng))
+    }
+
+    /// `begin_remote` com as posições dadas (os testes as fixam). Skeleton.
+    pub(super) fn begin_remote_with(
+        &self,
+        store: &dyn SecretStore,
+        data_dir: &Path,
+        manifests: bool,
+        positions: [usize; 3],
+    ) -> Result<BegunKey, KeyError> {
+        let _ = (store, data_dir, manifests, positions);
+        Err(KeyError::NoPendingKey)
+    }
+
+    /// `confirm` do destino remoto. Confere as palavras sob a trava, SOLTA a trava, sonda a loja de
+    /// novo (`probe`: minutos se passaram desde o `begin`) e só então grava, se o `Pending` ainda
+    /// for o mesmo. Skeleton.
+    pub(crate) async fn confirm_remote<P>(
+        &self,
+        store: &dyn SecretStore,
+        data_dir: &Path,
+        answers: &[String],
+        probe: P,
+    ) -> Result<(), KeyError>
+    where
+        P: Future<Output = Result<bool, KeyError>>,
+    {
+        let _ = (store, data_dir, answers, probe);
+        Err(KeyError::NoPendingKey)
+    }
+
+    /// Os testes conferem que a rede roda com a trava do `Pending` solta.
+    #[cfg(test)]
+    pub(super) fn pending_is_free(&self) -> bool {
+        self.pending.try_lock().is_ok()
     }
 
     /// Grava a chave de uma frase digitada, só se a pasta tem backups e ela os abre (e só quando
