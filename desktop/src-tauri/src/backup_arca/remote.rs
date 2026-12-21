@@ -58,7 +58,6 @@ pub(crate) fn remote_store_error(error: &StoreError) -> BackupError {
             io::ErrorKind::InvalidInput => BackupError::StoreObjectTooLarge,
             io::ErrorKind::InvalidData => BackupError::StoreExchangeInvalid,
             // só o `delete` do hub produz `Unsupported`, e nada no anchor o chama
-            io::ErrorKind::Unsupported => BackupError::Store,
             _ => BackupError::StoreServiceUnavailable,
         },
     }
