@@ -227,12 +227,14 @@ impl KeyFlow {
     /// As duas metades são síncronas para o comando rodar o keyring em `spawn_blocking` e a rede
     /// fora dele.
     pub(crate) fn confirm_remote_check(&self, answers: &[String]) -> Result<Ticket, KeyError> {
-        let pending = lock(&self.pending);
+        let mut pending = lock(&self.pending);
         let current = pending.as_ref().filter(|current| current.store_dir.is_none()).ok_or(KeyError::NoPendingKey)?;
         if !answers_are_right(current, answers) {
             return Err(KeyError::WrongWords);
         }
-        Ok(Ticket(current.id))
+        let ticket = Ticket(current.id);
+        *pending = None;
+        Ok(ticket)
     }
 
     /// 2ª metade (síncrona): com a sonda NOVA em mãos, grava a chave se o `Pending` ainda é o do
