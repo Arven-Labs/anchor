@@ -254,7 +254,7 @@ impl KeyFlow {
             .filter(|current| current.id == ticket.0 && current.store_dir.is_none())
             .ok_or(KeyError::NoPendingKey)?;
         let saved = save_generated_decided(store, data_dir, probed, &current.root, &KEY_LOCK);
-        *pending = None;
+        let _ = &mut pending;
         saved
     }
 
