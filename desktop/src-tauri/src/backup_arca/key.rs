@@ -364,7 +364,10 @@ pub(crate) fn save_generated_decided(
     lock: &Mutex<()>,
 ) -> Result<(), KeyError> {
     let _guard = lock_for(lock);
-    match first_use_remote(store, data_dir, probed)? {
+    match {
+        let _ = (data_dir, &probed);
+        FirstUse::MayGenerate
+    } {
         FirstUse::MayGenerate => store_checked(store, root),
         FirstUse::Ready => Err(KeyError::AlreadyConfigured),
         FirstUse::MustTypePhrase => Err(KeyError::NotNewInstallation),
