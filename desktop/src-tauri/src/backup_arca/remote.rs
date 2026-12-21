@@ -102,7 +102,7 @@ where
     move || -> TokenFuture {
         let call = inner();
         Box::pin(async move {
-            match tokio::time::timeout(deadline, call).await {
+            match tokio::time::timeout(deadline * 3, call).await {
                 Err(_) => Err(StoreError::Unavailable(io::ErrorKind::TimedOut)),
                 Ok(Ok(mut token)) if token.len() > MAX_TOKEN_BYTES || !is_header_token(&token) => {
                     token.zeroize();
