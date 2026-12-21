@@ -29,7 +29,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use arca_core::disk::DiskStore;
-use arca_core::engine::Engine;
+use arca_core::engine::{Engine, EngineError};
+use arca_core::object::ObjectKind;
 use arca_core::recovery::{PhraseError, RecoveryPhrase};
 use arca_core::store::BlobStore;
 use arca_core::{EpochKeys, VaultKey};
@@ -273,39 +274,56 @@ pub(crate) enum Stage {
     NeedsStoreProbe,
 }
 
-/// A 1ª etapa do primeiro uso remoto. Skeleton: ainda não decide nada.
+/// A 1ª etapa do primeiro uso remoto: só keyring e estado, sem rede. Erro de leitura é erro.
 pub(crate) fn first_use_stage(store: &dyn SecretStore, data_dir: &Path) -> Result<Stage, KeyError> {
-    let _ = (store, data_dir);
+    if read_root(store)?.is_some() {
+        return Ok(Stage::Decided(FirstUse::Ready));
+    }
+    if has_state(data_dir)? {
+        return Ok(Stage::Decided(FirstUse::MustTypePhrase));
+    }
     Ok(Stage::NeedsStoreProbe)
 }
 
 /// A decisão do primeiro uso remoto com o resultado da sonda já em mãos (a rede ficou de fora da
-/// trava). Relê keyring e estado: quem chama está sob a trava. Skeleton.
+/// trava). Relê keyring e estado: quem chama está sob a trava.
 pub(crate) fn first_use_remote(
     store: &dyn SecretStore,
     data_dir: &Path,
     manifests: bool,
 ) -> Result<FirstUse, KeyError> {
-    let _ = (store, data_dir, manifests);
-    Ok(FirstUse::MayGenerate)
+    if read_root(store)?.is_some() {
+        return Ok(FirstUse::Ready);
+    }
+    Ok(decide(Lookup::Missing, has_state(data_dir)?, manifests))
 }
 
-/// A loja remota tem algum manifest? Sem chave, só `list`. Qualquer erro, ou prazo estourado, é
-/// erro (nunca "vazio"). Skeleton.
+/// A loja remota tem algum manifest? Sem chave, só `list`. Qualquer erro do armazenamento, ou o
+/// prazo estourado, é erro (nunca "vazio"): o motivo (cota, permissão, TLS, rede) não é
+/// distinguido aqui, todos viram `StoreUnreadable`. Limite do rev fixado do arca: o `HubStore`
+/// trata 404 da listagem como vazio, e um gateway hostil pode responder "vazio" a tudo.
 pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Duration) -> Result<bool, KeyError> {
-    let _ = (store, deadline);
-    Ok(false)
+    match tokio::time::timeout(deadline, store.list(ObjectKind::Manifest)).await {
+        Ok(Ok(ids)) => Ok(!ids.is_empty()),
+        Ok(Err(_)) | Err(_) => Err(KeyError::StoreUnreadable),
+    }
 }
 
 /// Como `phrase_opens_store`, sobre qualquer `BlobStore`. Falha de armazenamento nunca vira "frase
-/// errada". Skeleton.
+/// errada": sem pontas e com algum manifest recusado por erro do armazenamento (`InvalidData` do
+/// hub vai para `rejected`), o resultado é erro, não `false`.
 pub(crate) async fn phrase_opens_store_in<S: BlobStore>(store: S, key: &VaultKey) -> Result<bool, KeyError> {
-    let _ = (store, key);
-    Ok(true)
+    let engine =
+        Engine::new(store, EpochKeys::derive(key, 0), DEVICE).map_err(|_| KeyError::StoreUnreadable)?;
+    let heads = engine.heads().await.map_err(|_| KeyError::StoreUnreadable)?;
+    if heads.tips.is_empty() && heads.rejected.iter().any(|rejected| matches!(rejected.error, EngineError::Store(_))) {
+        return Err(KeyError::StoreUnreadable);
+    }
+    Ok(!heads.tips.is_empty())
 }
 
-/// Como `save_generated`, para o destino remoto: `manifests` vem da sonda feita fora da trava.
-/// Skeleton.
+/// Como `save_generated`, para o destino remoto: `manifests` vem da sonda feita fora da trava, e a
+/// decisão (keyring, estado) é refeita sob a trava.
 pub(crate) fn save_generated_decided(
     store: &dyn SecretStore,
     data_dir: &Path,
@@ -313,8 +331,12 @@ pub(crate) fn save_generated_decided(
     root: &RootKey,
     lock: &Mutex<()>,
 ) -> Result<(), KeyError> {
-    let _ = (store, data_dir, manifests, root, lock);
-    Ok(())
+    let _guard = lock_for(lock);
+    match first_use_remote(store, data_dir, manifests)? {
+        FirstUse::MayGenerate => store_checked(store, root),
+        FirstUse::Ready => Err(KeyError::AlreadyConfigured),
+        FirstUse::MustTypePhrase => Err(KeyError::NotNewInstallation),
+    }
 }
 
 /// A chave de backup (já derivada), se houver chave guardada.

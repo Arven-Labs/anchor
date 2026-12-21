@@ -21,7 +21,10 @@ use arca_core::recovery::RecoveryPhrase;
 use rand::{rngs::OsRng, Rng};
 use serde::Serialize;
 
-use super::key::{first_use, save_generated, save_typed, store_has_manifests, FirstUse, KeyError, RootKey, SecretStore, KEY_LOCK};
+use super::key::{
+    first_use, first_use_remote, save_generated, save_generated_decided, save_typed, store_has_manifests, FirstUse,
+    KeyError, RootKey, SecretStore, KEY_LOCK,
+};
 
 /// O que a tela deve oferecer: o mesmo `FirstUse` do `key.rs`, em texto estável.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -82,6 +85,12 @@ pub(crate) fn draw_positions<R: Rng + ?Sized>(rng: &mut R) -> [usize; 3] {
 
 /// A resposta da tela comparada com a palavra da frase: sem espaços nas pontas e sem diferença de
 /// caixa ASCII (como o `from_phrase` do arca; `to_lowercase` aceitaria o sinal Kelvin como `k`).
+/// As respostas batem com as palavras das posições sorteadas?
+fn answers_are_right(current: &Pending, answers: &[String]) -> bool {
+    let asked: Option<Vec<&str>> = current.positions.iter().map(|p| current.phrase.words().nth(p - 1)).collect();
+    asked.is_some_and(|asked| answers.len() == asked.len() && answers.iter().zip(&asked).all(|(a, w)| same_word(a, w)))
+}
+
 fn same_word(answer: &str, word: &str) -> bool {
     answer.trim().to_ascii_lowercase() == word
 }
@@ -100,10 +109,13 @@ pub(crate) fn status(store: &dyn SecretStore, data_dir: &Path, store_dir: &str) 
 }
 
 /// O que a tela deve oferecer no destino remoto, com a sonda já feita (`first_use_stage` disse se
-/// ela era necessária). Skeleton.
+/// ela era necessária).
 pub(crate) fn status_remote(store: &dyn SecretStore, data_dir: &Path, manifests: bool) -> Result<KeyStatus, KeyError> {
-    let _ = (store, data_dir, manifests);
-    Ok(KeyStatus::Ready)
+    Ok(match first_use_remote(store, data_dir, manifests)? {
+        FirstUse::Ready => KeyStatus::Ready,
+        FirstUse::MayGenerate => KeyStatus::MayGenerate,
+        FirstUse::MustTypePhrase => KeyStatus::MustTypePhrase,
+    })
 }
 
 impl KeyFlow {
@@ -152,10 +164,7 @@ impl KeyFlow {
     ) -> Result<(), KeyError> {
         let mut pending = lock(&self.pending);
         let current = pending.as_ref().ok_or(KeyError::NoPendingKey)?;
-        let asked: Option<Vec<&str>> = current.positions.iter().map(|p| current.phrase.words().nth(p - 1)).collect();
-        let right = asked
-            .is_some_and(|asked| answers.len() == asked.len() && answers.iter().zip(&asked).all(|(a, w)| same_word(a, w)));
-        if !right {
+        if !answers_are_right(current, answers) {
             return Err(KeyError::WrongWords);
         }
         let Some(store_dir) = current.store_dir.as_deref() else {
@@ -172,7 +181,7 @@ impl KeyFlow {
     }
 
     /// `begin` do destino remoto: `manifests` é o resultado da sonda da loja (feita antes, fora de
-    /// qualquer trava, e só quando `first_use_stage` pediu). Skeleton.
+    /// qualquer trava, e só quando `first_use_stage` pediu).
     pub(crate) fn begin_remote(
         &self,
         store: &dyn SecretStore,
@@ -182,7 +191,7 @@ impl KeyFlow {
         self.begin_remote_with(store, data_dir, manifests, draw_positions(&mut OsRng))
     }
 
-    /// `begin_remote` com as posições dadas (os testes as fixam). Skeleton.
+    /// `begin_remote` com as posições dadas (os testes as fixam).
     pub(super) fn begin_remote_with(
         &self,
         store: &dyn SecretStore,
@@ -190,13 +199,26 @@ impl KeyFlow {
         manifests: bool,
         positions: [usize; 3],
     ) -> Result<BegunKey, KeyError> {
-        let _ = (store, data_dir, manifests, positions);
-        Err(KeyError::NoPendingKey)
+        // Mesma ordem do `begin` local: a trava do `Pending` antes da decisão. Aqui a decisão só
+        // relê o keyring e o estado (a rede já ficou para trás, no `manifests`).
+        let mut pending = lock(&self.pending);
+        match first_use_remote(store, data_dir, manifests)? {
+            FirstUse::MayGenerate => {}
+            FirstUse::Ready => return Err(KeyError::AlreadyConfigured),
+            FirstUse::MustTypePhrase => return Err(KeyError::NotNewInstallation),
+        }
+        let (root, phrase) = RootKey::generate()?;
+        let begun = BegunKey { phrase: phrase.expose().to_string(), positions: positions.to_vec() };
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        *pending = Some(Box::new(Pending { phrase, root, store_dir: None, positions, id }));
+        Ok(begun)
     }
 
     /// `confirm` do destino remoto. Confere as palavras sob a trava, SOLTA a trava, sonda a loja de
     /// novo (`probe`: minutos se passaram desde o `begin`) e só então grava, se o `Pending` ainda
-    /// for o mesmo. Skeleton.
+    /// for o mesmo. Erro da sonda não grava e mantém o `Pending` (a pessoa tenta de novo); uma loja
+    /// que ganhou manifest descarta a chave gerada, como o `confirm` local. Limite: entre a sonda e
+    /// a gravação há uma janela de segundos (outro aparelho pode criar o 1º manifest nela).
     pub(crate) async fn confirm_remote<P>(
         &self,
         store: &dyn SecretStore,
@@ -207,8 +229,24 @@ impl KeyFlow {
     where
         P: Future<Output = Result<bool, KeyError>>,
     {
-        let _ = (store, data_dir, answers, probe);
-        Err(KeyError::NoPendingKey)
+        let id = {
+            let pending = lock(&self.pending);
+            let current = pending.as_ref().filter(|current| current.store_dir.is_none()).ok_or(KeyError::NoPendingKey)?;
+            if !answers_are_right(current, answers) {
+                return Err(KeyError::WrongWords);
+            }
+            current.id
+        };
+        // A rede roda com a trava do `Pending` solta: `cancel` e outro `begin` não esperam por ela.
+        let manifests = probe.await?;
+        let mut pending = lock(&self.pending);
+        let current = pending
+            .as_ref()
+            .filter(|current| current.id == id && current.store_dir.is_none())
+            .ok_or(KeyError::NoPendingKey)?;
+        let saved = save_generated_decided(store, data_dir, manifests, &current.root, &KEY_LOCK);
+        *pending = None;
+        saved
     }
 
     /// Os testes conferem que a rede roda com a trava do `Pending` solta.
