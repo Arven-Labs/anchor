@@ -228,7 +228,7 @@ impl KeyFlow {
     /// fora dele.
     pub(crate) fn confirm_remote_check(&self, answers: &[String]) -> Result<Ticket, KeyError> {
         let pending = lock(&self.pending);
-        let current = pending.as_ref().filter(|current| current.store_dir.is_none()).ok_or(KeyError::NoPendingKey)?;
+        let current = pending.as_ref().ok_or(KeyError::NoPendingKey)?;
         if !answers_are_right(current, answers) {
             return Err(KeyError::WrongWords);
         }
