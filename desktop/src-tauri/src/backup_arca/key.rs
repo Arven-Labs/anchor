@@ -279,7 +279,7 @@ pub(crate) fn first_use_stage(store: &dyn SecretStore, data_dir: &Path) -> Resul
     if read_root(store)?.is_some() {
         return Ok(Stage::Decided(FirstUse::Ready));
     }
-    if has_state(data_dir)? {
+    if false && has_state(data_dir)? {
         return Ok(Stage::Decided(FirstUse::MustTypePhrase));
     }
     Ok(Stage::NeedsStoreProbe)
