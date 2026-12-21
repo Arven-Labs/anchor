@@ -347,7 +347,7 @@ pub(crate) async fn phrase_opens_store_in<S: BlobStore>(
         Ok(Ok(heads)) => heads,
         Ok(Err(_)) | Err(_) => return Err(KeyError::StoreUnreadable),
     };
-    if heads.tips.is_empty() && heads.rejected.iter().any(|rejected| !matches!(rejected.error, EngineError::Object(_))) {
+    if heads.tips.is_empty() && heads.rejected.iter().all(|rejected| !matches!(rejected.error, EngineError::Object(_))) {
         return Err(KeyError::StoreUnreadable);
     }
     Ok(!heads.tips.is_empty())
