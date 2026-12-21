@@ -170,7 +170,7 @@ impl KeyFlow {
     ) -> Result<(), KeyError> {
         let mut pending = lock(&self.pending);
         // Um `Pending` remoto não é deste caminho: não confere palavras nem é descartado aqui.
-        let current = pending.as_ref().filter(|current| current.store_dir.is_some()).ok_or(KeyError::NoPendingKey)?;
+        let current = pending.as_ref().ok_or(KeyError::NoPendingKey)?;
         if !answers_are_right(current, answers) {
             return Err(KeyError::WrongWords);
         }
