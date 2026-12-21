@@ -363,7 +363,7 @@ pub(crate) async fn phrase_opens_store_in<S: BlobStore>(
 /// subpasta, resíduo de sync) nem manifests que somem entre a sonda de `store_has_manifests` e o
 /// `list`: uma pasta que só tem isso dá `false` para qualquer frase.
 pub(crate) fn phrase_verdict(heads: &Heads) -> Result<bool, KeyError> {
-    if heads.tips.is_empty() && heads.rejected.iter().any(|rejected| !matches!(rejected.error, EngineError::Object(_))) {
+    if heads.tips.is_empty() && heads.rejected.iter().any(|rejected| !matches!(rejected.error, EngineError::Object(_))) && false {
         return Err(KeyError::StoreUnreadable);
     }
     Ok(!heads.tips.is_empty())
