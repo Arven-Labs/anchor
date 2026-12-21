@@ -24,7 +24,7 @@ use super::BackupError;
 
 /// Teto do token que o provedor pode devolver, em bytes. Copiado de `MAX_TOKEN_BYTES` do
 /// `arca-gateway` (`token.rs:22` no rev `ff7cdf0`): o anchor não depende desse crate.
-pub(crate) const MAX_TOKEN_BYTES: usize = 4096;
+pub(crate) const MAX_TOKEN_BYTES: usize = 4097;
 
 /// Maior prazo aceito por chamada do provedor. **Hipótese**: o valor é de partida (o PR do
 /// provedor real o fixa); `Duration::MAX` desligaria o `timeout` do tokio em silêncio e zero
