@@ -1842,6 +1842,13 @@ fn backup_error_codes_are_stable_and_unique() {
         (BackupError::StoreNotPlain, "BACKUP_STORE_NOT_PLAIN"),
         (BackupError::StoreOverlapsData, "BACKUP_STORE_OVERLAPS_DATA"),
         (BackupError::NoPendingRestore, "BACKUP_NO_PENDING_RESTORE"),
+        (BackupError::StoreQuotaExceeded, "BACKUP_STORE_QUOTA_EXCEEDED"),
+        (BackupError::StoreAccessDenied, "BACKUP_STORE_ACCESS_DENIED"),
+        (BackupError::StoreSecureConnectionRefused, "BACKUP_STORE_SECURE_CONNECTION_REFUSED"),
+        (BackupError::StoreServiceUnavailable, "BACKUP_STORE_SERVICE_UNAVAILABLE"),
+        (BackupError::StoreObjectTooLarge, "BACKUP_STORE_OBJECT_TOO_LARGE"),
+        (BackupError::StoreExchangeInvalid, "BACKUP_STORE_EXCHANGE_INVALID"),
+        (BackupError::RemoteConfigInvalid, "BACKUP_REMOTE_CONFIG_INVALID"),
     ];
     let mut seen = BTreeSet::new();
     let mut wrong = Vec::new();

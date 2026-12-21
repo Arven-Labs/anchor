@@ -157,6 +157,26 @@ pub enum BackupError {
     // configuração local do destino do backup (ADR 0013 §4)
     #[error("the backup settings could not be read or saved")]
     ConfigUnavailable,
+    // destino remoto (ADR 0013 §8; só `remote.rs` os produz; texto de tela é do PR de UI)
+    #[error("the backup service said the backup does not fit in the quota")]
+    StoreQuotaExceeded,
+    // O `HubStore` junta 401 e 403, e o provedor de token (arven) também cai aqui quando recusa ou
+    // devolve um token/erro inválido: este código não diz quem recusou nem qual dos dois foi.
+    #[error("the backup service refused access")]
+    StoreAccessDenied,
+    #[error("the secure connection to the backup service was refused")]
+    StoreSecureConnectionRefused,
+    #[error("the backup service is not available")]
+    StoreServiceUnavailable,
+    #[error("the backup service refused an object as too large")]
+    StoreObjectTooLarge,
+    // `InvalidData` do `HubStore` tem várias causas (o hub recusou o objeto com 400, resposta
+    // acima do teto, listagem malformada, token do provedor inválido ou acima do teto): o nome e o
+    // texto não afirmam qual (achado I2 do security-auditor; nome provisório, do dono).
+    #[error("the exchange with the backup service was invalid or refused")]
+    StoreExchangeInvalid,
+    #[error("the backup service could not be configured")]
+    RemoteConfigInvalid,
 }
 
 impl BackupError {
@@ -199,6 +219,13 @@ impl BackupError {
             BackupError::StoreOverlapsData => "BACKUP_STORE_OVERLAPS_DATA",
             BackupError::NoPendingRestore => "BACKUP_NO_PENDING_RESTORE",
             BackupError::ConfigUnavailable => "BACKUP_CONFIG_UNAVAILABLE",
+            BackupError::StoreQuotaExceeded => "BACKUP_STORE_QUOTA_EXCEEDED",
+            BackupError::StoreAccessDenied => "BACKUP_STORE_ACCESS_DENIED",
+            BackupError::StoreSecureConnectionRefused => "BACKUP_STORE_SECURE_CONNECTION_REFUSED",
+            BackupError::StoreServiceUnavailable => "BACKUP_STORE_SERVICE_UNAVAILABLE",
+            BackupError::StoreObjectTooLarge => "BACKUP_STORE_OBJECT_TOO_LARGE",
+            BackupError::StoreExchangeInvalid => "BACKUP_STORE_EXCHANGE_INVALID",
+            BackupError::RemoteConfigInvalid => "BACKUP_REMOTE_CONFIG_INVALID",
         }
     }
 }
@@ -949,6 +976,7 @@ pub(crate) mod config;
 pub(crate) mod destination;
 pub(crate) mod key;
 pub(crate) mod key_flow;
+pub(crate) mod remote;
 pub(crate) mod swap;
 
 #[cfg(test)]
@@ -963,6 +991,8 @@ mod key_flow_tests;
 mod key_tests;
 #[cfg(test)]
 mod remote_key_tests;
+#[cfg(test)]
+mod remote_tests;
 #[cfg(test)]
 mod swap_tests;
 #[cfg(test)]
