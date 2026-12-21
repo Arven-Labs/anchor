@@ -53,7 +53,7 @@ pub(crate) fn remote_store_error(error: &StoreError) -> BackupError {
         StoreError::Corrupt => BackupError::BackupDamaged,
         StoreError::IdMismatch => BackupError::Store,
         StoreError::Unavailable(kind) => match kind {
-            io::ErrorKind::PermissionDenied => BackupError::StoreAccessDenied,
+            io::ErrorKind::PermissionDenied => BackupError::StoreServiceUnavailable,
             io::ErrorKind::ConnectionAborted => BackupError::StoreSecureConnectionRefused,
             io::ErrorKind::InvalidInput => BackupError::StoreObjectTooLarge,
             io::ErrorKind::InvalidData => BackupError::StoreExchangeInvalid,
