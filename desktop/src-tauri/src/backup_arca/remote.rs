@@ -135,6 +135,6 @@ where
     if deadline.is_zero() || deadline > MAX_PROVIDER_DEADLINE {
         return Err(BackupError::RemoteConfigInvalid);
     }
-    HubStore::with_token_provider(base_url, bounded_provider(provider, deadline))
+    HubStore::allow_insecure_http_with_token_provider(base_url, bounded_provider(provider, deadline))
         .map_err(|_| BackupError::RemoteConfigInvalid)
 }
