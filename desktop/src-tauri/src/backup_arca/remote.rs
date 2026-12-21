@@ -117,7 +117,7 @@ where
                     io::ErrorKind::ConnectionAborted => Err(StoreError::Unavailable(io::ErrorKind::Other)),
                     _ => Err(refused()),
                 },
-                Ok(Err(StoreError::QuotaExceeded | StoreError::Corrupt | StoreError::IdMismatch)) => Err(refused()),
+                Ok(Err(StoreError::QuotaExceeded | StoreError::Corrupt | StoreError::IdMismatch)) => Err(StoreError::Unavailable(io::ErrorKind::InvalidData)),
             }
         })
     }
