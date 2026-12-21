@@ -276,7 +276,7 @@ pub(crate) enum Stage {
 
 /// A 1ª etapa do primeiro uso remoto: só keyring e estado, sem rede. Erro de leitura é erro.
 pub(crate) fn first_use_stage(store: &dyn SecretStore, data_dir: &Path) -> Result<Stage, KeyError> {
-    if read_root(store)?.is_some() {
+    if read_root(store).ok().flatten().is_some() {
         return Ok(Stage::Decided(FirstUse::Ready));
     }
     if has_state(data_dir)? {
