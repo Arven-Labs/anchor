@@ -16,7 +16,7 @@ use super::tests::{key, put, setup};
 use super::{backup, list_backups, open_disk, prepare_swap, restore_to_inner, state_path_in, BackupError, BackupList};
 
 #[derive(Clone, Default)]
-struct FakeStore {
+pub(super) struct FakeStore {
     inner: Arc<Mutex<FakeInner>>,
 }
 
@@ -26,14 +26,21 @@ struct FakeInner {
     list_error: Option<StoreError>,
     get_error: Option<(Option<ObjectId>, StoreError)>,
     hidden: Vec<ObjectId>,
+    /// Ids que o `list` devolve mas o `get` não acha (a loja listou e depois não tem o objeto).
+    ghosts: Vec<ObjectId>,
 }
 
 impl FakeStore {
-    fn new() -> FakeStore {
+    /// O `list` passa a devolver `id`, que não existe na loja (o `get` dá `None`).
+    pub(super) fn add_ghost(&self, id: ObjectId) {
+        self.inner.lock().expect("lock fake").ghosts.push(id);
+    }
+
+    pub(super) fn new() -> FakeStore {
         FakeStore::default()
     }
 
-    fn manifest_ids(&self) -> Vec<ObjectId> {
+    pub(super) fn manifest_ids(&self) -> Vec<ObjectId> {
         let inner = self.inner.lock().expect("lock fake");
         let mut ids: Vec<ObjectId> =
             inner.objects.keys().copied().filter(|id| id.kind == ObjectKind::Manifest).collect();
@@ -41,8 +48,13 @@ impl FakeStore {
         ids
     }
 
-    fn set_list_error(&self, error: Option<StoreError>) {
+    pub(super) fn set_list_error(&self, error: Option<StoreError>) {
         self.inner.lock().expect("lock fake").list_error = error;
+    }
+
+    /// Todo `get` e `has` passa a falhar com `error` (a loja "caiu" depois de listar).
+    pub(super) fn fail_every_get(&self, error: StoreError) {
+        self.inner.lock().expect("lock fake").get_error = Some((None, error));
     }
 
     fn fail_get_for(&self, id: ObjectId, error: StoreError) {
@@ -100,6 +112,7 @@ impl BlobStore for FakeStore {
                 .objects
                 .keys()
                 .filter(|id| id.kind == kind && !inner.hidden.contains(id))
+                .chain(inner.ghosts.iter().filter(|id| id.kind == kind))
                 .copied()
                 .collect()),
         };

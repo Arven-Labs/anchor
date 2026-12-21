@@ -962,6 +962,8 @@ mod key_flow_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
+mod remote_key_tests;
+#[cfg(test)]
 mod swap_tests;
 #[cfg(test)]
 mod tests;
