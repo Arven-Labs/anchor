@@ -976,6 +976,7 @@ pub(crate) mod config;
 pub(crate) mod destination;
 pub(crate) mod key;
 pub(crate) mod key_flow;
+pub(crate) mod portal;
 pub(crate) mod remote;
 pub(crate) mod swap;
 
@@ -989,6 +990,8 @@ mod generic_tests;
 mod key_flow_tests;
 #[cfg(test)]
 mod key_tests;
+#[cfg(test)]
+mod portal_tests;
 #[cfg(test)]
 mod remote_key_tests;
 #[cfg(test)]
