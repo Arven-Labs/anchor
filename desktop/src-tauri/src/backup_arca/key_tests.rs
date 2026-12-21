@@ -545,20 +545,38 @@ async fn a_damaged_older_manifest_does_not_stop_a_tip_that_opens() {
     make_second_backup(&dirs, &derived(7)).await;
     assert_eq!(manifest_files(&dirs).len(), 2, "premise: two manifests after the second backup");
     rot(&older[0]);
+    // premissa: o dano tem efeito (sem ele este teste passaria também com `rejected` vazio) e há
+    // uma ponta que abre ao lado do recusado
+    let heads = heads_of(&dirs, &derived(7)).await;
+    assert_eq!(heads.tips.len(), 1, "premise: one tip opens");
+    assert_eq!(
+        heads.rejected.iter().map(|rejected| rejected.error.clone()).collect::<Vec<_>>(),
+        vec![EngineError::Store(StoreError::Corrupt)],
+        "premise: the older manifest is refused as corrupt"
+    );
     assert_eq!(phrase_opens_store(&dirs.store, &derived(7)).await, Ok(true));
 }
 
 // 17 (manifest ilegível, 4)
 #[tokio::test]
-async fn a_damaged_manifest_next_to_a_readable_one_does_not_make_another_phrase_wrong() {
+async fn a_damaged_manifest_beside_another_keys_manifest_is_an_error_not_a_wrong_phrase() {
     let dirs = Dirs::new();
     make_backup(&dirs, &derived(7)).await;
     let older = manifest_files(&dirs);
+    assert_eq!(older.len(), 1, "premise: one manifest after the first backup");
     make_second_backup(&dirs, &derived(7)).await;
     assert_eq!(manifest_files(&dirs).len(), 2, "premise: two manifests after the second backup");
     // controle: sem dano, a outra chave só não abre (é "frase errada")
     assert_eq!(phrase_opens_store(&dirs.store, &derived(8)).await, Ok(false));
     rot(&older[0]);
+    // premissa: com a chave 8 nenhuma ponta abre; um manifest não abre com a chave (`Object`) e o
+    // outro nem lê (`Corrupt`), e o `heads()` não abortou
+    let heads = heads_of(&dirs, &derived(8)).await;
+    assert!(heads.tips.is_empty(), "premise: no tip opens with the other key");
+    let refused: Vec<EngineError> = heads.rejected.iter().map(|rejected| rejected.error.clone()).collect();
+    assert_eq!(refused.len(), 2, "premise: both manifests are refused: {refused:?}");
+    assert!(refused.contains(&EngineError::Store(StoreError::Corrupt)), "premise: one is corrupt: {refused:?}");
+    assert!(refused.iter().any(|error| matches!(error, EngineError::Object(_))), "premise: one is `Object`: {refused:?}");
     // com um manifest que nem lê, não dá para afirmar que a frase é a errada
     assert_eq!(phrase_opens_store(&dirs.store, &derived(8)).await, Err(KeyError::StoreUnreadable));
 }
@@ -568,8 +586,10 @@ async fn a_damaged_manifest_next_to_a_readable_one_does_not_make_another_phrase_
 fn only_a_manifest_that_does_not_open_with_the_key_makes_a_phrase_wrong() {
     let object = |error: arca_core::Error| EngineError::Object(error);
     let unavailable = |kind: std::io::ErrorKind| EngineError::Store(StoreError::Unavailable(kind));
-    // sem ponta: o que cada recusa diz sobre a frase. `Object` cobre também cabeçalho e formato
-    // inválidos, que não dependem da chave: continuam "frase errada" (falha fechada).
+    // sem ponta: o que cada recusa diz sobre a frase. `Object` cobre o que não abre com a chave,
+    // mas também cabeçalho e corpo inválidos (formato desconhecido, campo que o manifest não
+    // aceita), que não dependem da chave: com a frase certa, esses também dão "frase errada".
+    // O caso `UnknownFormatVersion` abaixo fixa o comportamento de hoje, não que seja o ideal.
     let cases: Vec<(&str, Vec<EngineError>, Result<bool, KeyError>)> = vec![
         ("nothing readable or refused", vec![], Ok(false)),
         ("a manifest that does not decrypt", vec![object(arca_core::Error::Decrypt)], Ok(false)),

@@ -353,11 +353,15 @@ pub(crate) async fn phrase_opens_store_in<S: BlobStore>(
 /// O que as pontas e os manifests recusados dizem sobre a frase, para a loja local e a remota (a
 /// regra é uma só). `true`: há uma ponta que abre com esta chave, e manifest recusado ao lado não
 /// a impede. Sem ponta, `false` ("frase errada") só se todo manifest recusado foi recusado por
-/// `EngineError::Object` (o objeto não abre com esta chave, ou tem cabeçalho ou formato inválido:
-/// este segundo caso não depende da chave e também dá `false`, falha fechada). Qualquer outra
-/// recusa (`Corrupt`, `MissingObject`, `InvalidData` da loja) é `StoreUnreadable`: a loja pode
-/// estar falhando, e dizer "frase errada" afirmaria o que o código não sabe. Não vê o que o
-/// `list` omite (nome fora de `<64 hex>`, link, subpasta): uma pasta só com isso dá `false`.
+/// `EngineError::Object`. `Object` NÃO prova que a chave é outra: cobre o que não abre com esta
+/// chave, mas também cabeçalho e corpo inválidos (formato desconhecido, campo que o manifest não
+/// aceita), que só aparecem depois de a chave abrir; com a frase certa, esses também dão `false`.
+/// Nenhum dos dois resultados grava nada no keyring (`false` vira `WrongPhrase`, `Err` sai por
+/// `?`); o que muda é o texto mostrado. Qualquer outra recusa (`Corrupt`, `MissingObject`,
+/// `InvalidData` da loja) é `StoreUnreadable`: a loja pode estar falhando, e dizer "frase errada"
+/// afirmaria o que o código não sabe. Não vê o que o `list` omite (nome fora de `<64 hex>`, link,
+/// subpasta, resíduo de sync) nem manifests que somem entre a sonda de `store_has_manifests` e o
+/// `list`: uma pasta que só tem isso dá `false` para qualquer frase.
 pub(crate) fn phrase_verdict(heads: &Heads) -> Result<bool, KeyError> {
     if heads.tips.is_empty() && heads.rejected.iter().any(|rejected| !matches!(rejected.error, EngineError::Object(_))) {
         return Err(KeyError::StoreUnreadable);
@@ -457,8 +461,9 @@ pub(crate) fn save_generated(
 /// "digitou a frase" com manifests presentes: uma frase válida mas de outro produto não abre nada
 /// e não deve ir ao keyring (a entrada não se sobrescreve). Abre a loja (o `DiskStore` cria as
 /// pastas que faltarem): chame só depois de `store_has_manifests` dar `true`. A decisão é a de
-/// `phrase_verdict` (a mesma do remoto): manifest ilegível sem ponta que abra é `StoreUnreadable`,
-/// não "frase errada". Sem prazo, como sempre foi no disco local.
+/// `phrase_verdict` (a mesma do remoto): manifest recusado por motivo que não seja
+/// `EngineError::Object` (`Corrupt`, `MissingObject`, `InvalidData`), sem ponta que abra, é
+/// `StoreUnreadable`, não "frase errada". Sem prazo, como sempre foi no disco local.
 pub(crate) async fn phrase_opens_store(store_dir: &Path, key: &VaultKey) -> Result<bool, KeyError> {
     let store = DiskStore::open(store_dir).map_err(|_| KeyError::StoreUnreadable)?;
     let engine =
