@@ -31,6 +31,15 @@ pub(crate) const MAX_TOKEN_BYTES: usize = 4096;
 /// faria toda chamada falhar.
 pub(crate) const MAX_PROVIDER_DEADLINE: Duration = Duration::from_secs(60);
 
+/// Token que cabe num cabeçalho: não vazio, só ASCII visível (0x21 a 0x7e). **Cópia** de
+/// `valid_token` (`hub.rs:342-344` no rev `ff7cdf0`): o `HubStore` transforma um token fora disso
+/// em `Unavailable(InvalidData)`, e o `heads()` do arca põe esse erro de um manifest em `rejected`
+/// ("ilegível") em vez de abortar. Recusar antes (`PermissionDenied`) mantém o aborto. Um bump do
+/// rev não acusa se o `HubStore` mudar a regra.
+fn is_header_token(token: &str) -> bool {
+    !token.is_empty() && token.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
+}
+
 /// O futuro que o provedor devolve ao `HubStore`.
 pub(crate) type TokenFuture = Pin<Box<dyn Future<Output = Result<String, StoreError>> + Send>>;
 
@@ -67,12 +76,14 @@ pub(crate) fn remote_engine_error(error: EngineError, fallback: fn(EngineError) 
 /// Embrulha o provedor do arven. O `HubStore` chama o provedor fora do prazo dele e com o mutex
 /// preso, então este é o único prazo que ele tem, e só vale para espera cooperativa (um provedor
 /// que bloqueia a thread, como ler o keyring de forma síncrona, não é interrompido: o provedor
-/// real faz isso em `spawn_blocking` dentro do prazo). Só `open_hub` o usa em produção (a
-/// visibilidade é `pub(super)` para o prazo não ser contornado). Por chamada:
+/// real faz isso em `spawn_blocking` dentro do prazo). Só `open_hub` o usa em produção; a
+/// visibilidade `pub(super)` o limita a `backup_arca` e seus submódulos, e NÃO impede um chamador
+/// desses de passar `Duration::MAX` (desliga o `timeout` do tokio em silêncio): quem chama é só
+/// `open_hub`, que valida o prazo. Por chamada:
 /// - prazo (`deadline`; estouro vira `Unavailable(TimedOut)`);
-/// - token acima de `MAX_TOKEN_BYTES` é recusado antes de chegar ao `HubStore` (o teto protege o
-///   cabeçalho enviado ao gateway; a memória do cliente é do teto de corpo do provedor real, que
-///   não está nesta fatia) e a `String` recusada é zerada;
+/// - token acima de `MAX_TOKEN_BYTES`, vazio ou com byte fora de ASCII visível é recusado antes de
+///   chegar ao `HubStore` (o teto protege o cabeçalho enviado ao gateway; a memória do cliente é
+///   do teto de corpo do provedor real, que não está nesta fatia) e a `String` recusada é zerada;
 /// - o provedor fala com o arven, não com o armazenamento: só `PermissionDenied`, `TimedOut`,
 ///   `ConnectionRefused` e `Other` passam como vieram (`ConnectionAborted` vira `Other`: o TLS que
 ///   falhou é o do arven, não o do serviço de backup); qualquer outro erro dele, `QuotaExceeded`,
@@ -92,7 +103,7 @@ where
         Box::pin(async move {
             match tokio::time::timeout(deadline, call).await {
                 Err(_) => Err(StoreError::Unavailable(io::ErrorKind::TimedOut)),
-                Ok(Ok(mut token)) if token.len() > MAX_TOKEN_BYTES => {
+                Ok(Ok(mut token)) if token.len() > MAX_TOKEN_BYTES || !is_header_token(&token) => {
                     token.zeroize();
                     Err(refused())
                 }

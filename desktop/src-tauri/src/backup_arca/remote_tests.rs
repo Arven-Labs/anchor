@@ -202,6 +202,35 @@ async fn the_provider_passes_a_token_of_exactly_the_cap_and_refuses_one_byte_mor
 }
 
 #[tokio::test]
+async fn a_token_the_hub_would_not_accept_is_refused_before_it_reaches_the_hub() {
+    // O `HubStore` transforma um token vazio ou com byte fora de 0x21..=0x7e em
+    // `Unavailable(InvalidData)`, e o `heads()` do arca põe esse erro de um manifest em
+    // `rejected` ("ilegível"). Recusado aqui vira `PermissionDenied`, que aborta.
+    let refused = Err(unavailable(io::ErrorKind::PermissionDenied));
+    let cases: [(&str, bool); 8] = [
+        ("", false),
+        ("a b", false),
+        ("tok\n", false),
+        ("t\u{e9}ken", false),
+        ("\u{7f}", false),
+        ("!", true),
+        ("~", true),
+        ("a.b-c_d~1", true),
+    ];
+    let mut wrong = Vec::new();
+    for (token, accepted) in cases {
+        let owned = token.to_owned();
+        let provider = bounded_provider(move || ready(Ok::<String, StoreError>(owned.clone())), GUARD);
+        let result = provider().await;
+        let expected = if accepted { Ok(token.to_owned()) } else { refused.clone() };
+        if result != expected {
+            wrong.push(format!("{token:?}: expected {expected:?}, got {result:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
 async fn an_oversized_token_never_shows_up_in_the_error() {
     let big = "SECRETTOKEN".repeat(1000);
     let provider = bounded_provider(move || ready(Ok::<String, StoreError>(big.clone())), GUARD);
@@ -213,12 +242,15 @@ async fn an_oversized_token_never_shows_up_in_the_error() {
 
 #[tokio::test]
 async fn a_provider_that_never_answers_times_out() {
-    let provider = bounded_provider(pending_provider, SHORT);
+    let deadline = Duration::from_millis(200);
+    let provider = bounded_provider(pending_provider, deadline);
     let started = Instant::now();
     // O `timeout` de fora só impede o teste de travar sobre o esqueleto; a asserção é o resultado.
     let result = tokio::time::timeout(GUARD, provider()).await.expect("the deadline did not fire");
     assert_eq!(result, Err(unavailable(io::ErrorKind::TimedOut)));
-    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    // Limite dos dois lados: o prazo pedido (não um múltiplo dele) e uma folga larga para runner lento.
+    let elapsed = started.elapsed();
+    assert!(elapsed >= deadline && elapsed < Duration::from_secs(1), "{elapsed:?}");
 }
 
 #[tokio::test]
@@ -235,6 +267,11 @@ async fn the_deadline_counts_per_call_not_since_the_provider_was_built() {
     );
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(provider().await, Ok("token".to_owned()));
+    // e a 2ª chamada, depois de mais 400 ms, também tem o prazo inteiro (nem desde a 1ª chamada)
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(provider().await, Ok("token".to_owned()));
+    // A robustez deste teste depende de o `timeout` do tokio (1.54.1) dar poll no futuro interno
+    // ANTES de olhar o prazo (`timeout.rs`): um bump que inverta isso o deixaria instável sob carga.
 }
 
 #[test]
@@ -274,7 +311,11 @@ async fn a_provider_cannot_pose_as_the_storage() {
         (unavailable(io::ErrorKind::Unsupported), refused.clone()),
         (unavailable(io::ErrorKind::NotFound), refused.clone()),
         (unavailable(io::ErrorKind::BrokenPipe), refused.clone()),
+        // fora das duas listas que um revisor poderia escrever: só a lista PERMITIDA os recusa
+        (unavailable(io::ErrorKind::ConnectionReset), refused.clone()),
+        (unavailable(io::ErrorKind::UnexpectedEof), refused.clone()),
         (unavailable(io::ErrorKind::ConnectionAborted), unavailable(io::ErrorKind::Other)),
+        // a lista permitida o deixa passar e o `_` também o daria: o caso fixa o resultado, não a lista
         (unavailable(io::ErrorKind::PermissionDenied), refused.clone()),
         (unavailable(io::ErrorKind::TimedOut), unavailable(io::ErrorKind::TimedOut)),
         (unavailable(io::ErrorKind::ConnectionRefused), unavailable(io::ErrorKind::ConnectionRefused)),
