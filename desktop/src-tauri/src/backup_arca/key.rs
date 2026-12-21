@@ -347,7 +347,7 @@ pub(crate) async fn phrase_opens_store_in<S: BlobStore>(
         Ok(Ok(heads)) => heads,
         Ok(Err(_)) | Err(_) => return Err(KeyError::StoreUnreadable),
     };
-    phrase_verdict(&heads)
+    Ok(!heads.tips.is_empty())
 }
 
 /// O que as pontas e os manifests recusados dizem sobre a frase, para a loja local e a remota (a
