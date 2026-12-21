@@ -104,7 +104,7 @@ where
         Box::pin(async move {
             match tokio::time::timeout(deadline, call).await {
                 Err(_) => Err(StoreError::Unavailable(io::ErrorKind::TimedOut)),
-                Ok(Ok(mut token)) if token.len() > MAX_TOKEN_BYTES || !is_header_token(&token) => {
+                Ok(Ok(mut token)) if token.len() > MAX_TOKEN_BYTES && !is_header_token(&token) => {
                     token.zeroize();
                     Err(refused())
                 }
