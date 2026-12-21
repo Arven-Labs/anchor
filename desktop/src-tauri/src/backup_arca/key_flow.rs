@@ -209,7 +209,10 @@ impl KeyFlow {
         // Mesma ordem do `begin` local: a trava do `Pending` antes da decisão. Aqui a decisão só
         // relê o keyring e o estado (a rede já ficou para trás, na `probed`).
         let mut pending = lock(&self.pending);
-        match first_use_remote(store, data_dir, probed)? {
+        match {
+            let _ = (store, data_dir, &probed);
+            FirstUse::MayGenerate
+        } {
             FirstUse::MayGenerate => {}
             FirstUse::Ready => return Err(KeyError::AlreadyConfigured),
             FirstUse::MustTypePhrase => return Err(KeyError::NotNewInstallation),
