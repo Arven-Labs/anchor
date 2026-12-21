@@ -7,13 +7,15 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use arca_core::disk::DiskStore;
-use arca_core::engine::{Engine, Roots, Snapshot};
+use arca_core::engine::{Engine, EngineError, Heads, Rejected, Roots, Snapshot};
+use arca_core::object::{ObjectId, ObjectKind};
+use arca_core::store::StoreError;
 use arca_core::{EpochKeys, VaultKey};
 use rand::{rngs::OsRng, RngCore};
 
 use super::key::{
-    backup_key, decide, first_use, load, load_required, map_get, map_set, phrase_opens_store, save_generated,
-    save_typed, FirstUse, KeyError, Lookup, RootKey, SecretStore,
+    backup_key, decide, first_use, load, load_required, map_get, map_set, phrase_opens_store, phrase_verdict,
+    save_generated, save_typed, FirstUse, KeyError, Lookup, RootKey, SecretStore,
 };
 use super::STATE_DIR;
 
@@ -477,6 +479,15 @@ fn rot(path: &std::path::Path) {
     fs::write(path, b"bit rot").expect("overwrite the manifest");
 }
 
+/// O que o engine vê na loja com esta chave: as pontas e os manifests recusados.
+async fn heads_of(dirs: &Dirs, key: &VaultKey) -> Heads {
+    Engine::new(DiskStore::open(&dirs.store).expect("open store"), EpochKeys::derive(key, 0), "key-test")
+        .expect("build engine")
+        .heads()
+        .await
+        .expect("heads")
+}
+
 /// Um 2º backup da mesma chave, com um arquivo a mais (o `make_backup` já gravou `a.txt`).
 async fn make_second_backup(dirs: &Dirs, key: &VaultKey) {
     let source = dirs.root.join("source");
@@ -498,6 +509,15 @@ async fn a_store_whose_only_manifest_is_damaged_is_an_error_not_a_wrong_phrase()
     let files = manifest_files(&dirs);
     assert_eq!(files.len(), 1, "premise: one manifest after one backup");
     rot(&files[0]);
+    // premissa: o arquivo mantém o nome (o hash dos bytes antigos), então o engine o lê e o
+    // recusa como `Corrupt`, sem nenhuma ponta; com outro nome seria `Object`, que é "frase errada"
+    let heads = heads_of(&dirs, &derived(7)).await;
+    assert!(heads.tips.is_empty(), "premise: no tip opens");
+    assert_eq!(
+        heads.rejected.iter().map(|rejected| rejected.error.clone()).collect::<Vec<_>>(),
+        vec![EngineError::Store(StoreError::Corrupt)],
+        "premise: the damaged manifest is refused as corrupt, not as a manifest of another key"
+    );
     assert_eq!(phrase_opens_store(&dirs.store, &derived(7)).await, Err(KeyError::StoreUnreadable));
 }
 
@@ -541,6 +561,44 @@ async fn a_damaged_manifest_next_to_a_readable_one_does_not_make_another_phrase_
     rot(&older[0]);
     // com um manifest que nem lê, não dá para afirmar que a frase é a errada
     assert_eq!(phrase_opens_store(&dirs.store, &derived(8)).await, Err(KeyError::StoreUnreadable));
+}
+
+// 17 (veredito)
+#[test]
+fn only_a_manifest_that_does_not_open_with_the_key_makes_a_phrase_wrong() {
+    let object = |error: arca_core::Error| EngineError::Object(error);
+    let unavailable = |kind: std::io::ErrorKind| EngineError::Store(StoreError::Unavailable(kind));
+    // sem ponta: o que cada recusa diz sobre a frase. `Object` cobre também cabeçalho e formato
+    // inválidos, que não dependem da chave: continuam "frase errada" (falha fechada).
+    let cases: Vec<(&str, Vec<EngineError>, Result<bool, KeyError>)> = vec![
+        ("nothing readable or refused", vec![], Ok(false)),
+        ("a manifest that does not decrypt", vec![object(arca_core::Error::Decrypt)], Ok(false)),
+        ("a manifest with an unknown format", vec![object(arca_core::Error::UnknownFormatVersion(9))], Ok(false)),
+        ("a corrupt manifest", vec![EngineError::Store(StoreError::Corrupt)], Err(KeyError::StoreUnreadable)),
+        ("a manifest the store refused", vec![unavailable(std::io::ErrorKind::InvalidData)], Err(KeyError::StoreUnreadable)),
+        ("a manifest that is gone", vec![EngineError::MissingObject], Err(KeyError::StoreUnreadable)),
+        (
+            "one that does not decrypt next to a corrupt one",
+            vec![object(arca_core::Error::Decrypt), EngineError::Store(StoreError::Corrupt)],
+            Err(KeyError::StoreUnreadable),
+        ),
+    ];
+    let wrong: Vec<String> = cases
+        .into_iter()
+        .filter_map(|(name, errors, expected)| {
+            let heads = Heads {
+                tips: vec![],
+                rejected: errors
+                    .into_iter()
+                    .map(|error| Rejected { id: ObjectId::of(ObjectKind::Manifest, b"m"), error })
+                    .collect(),
+                superseded: vec![],
+            };
+            let got = phrase_verdict(&heads);
+            (got != expected).then(|| format!("{name}: expected {expected:?}, got {got:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 // 18

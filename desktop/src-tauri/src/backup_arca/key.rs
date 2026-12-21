@@ -29,7 +29,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use arca_core::disk::DiskStore;
-use arca_core::engine::{Engine, EngineError};
+use arca_core::engine::{Engine, EngineError, Heads};
 use arca_core::object::ObjectKind;
 use arca_core::recovery::{PhraseError, RecoveryPhrase};
 use arca_core::store::BlobStore;
@@ -350,6 +350,12 @@ pub(crate) async fn phrase_opens_store_in<S: BlobStore>(
     if heads.tips.is_empty() && heads.rejected.iter().any(|rejected| !matches!(rejected.error, EngineError::Object(_))) {
         return Err(KeyError::StoreUnreadable);
     }
+    Ok(!heads.tips.is_empty())
+}
+
+/// ESQUELETO (rodada vermelha): ainda com a regra antiga e sem chamador; a implementação o liga
+/// ao `phrase_opens_store` e ao `phrase_opens_store_in`.
+pub(crate) fn phrase_verdict(heads: &Heads) -> Result<bool, KeyError> {
     Ok(!heads.tips.is_empty())
 }
 
