@@ -469,5 +469,5 @@ pub(crate) async fn phrase_opens_store(store_dir: &Path, key: &VaultKey) -> Resu
     let engine =
         Engine::new(store, EpochKeys::derive(key, 0), DEVICE).map_err(|_| KeyError::StoreUnreadable)?;
     let heads = engine.heads().await.map_err(|_| KeyError::StoreUnreadable)?;
-    phrase_verdict(&heads)
+    Ok(!heads.tips.is_empty())
 }
