@@ -313,7 +313,7 @@ pub(crate) fn first_use_remote(
     data_dir: &Path,
     probed: Probed,
 ) -> Result<FirstUse, KeyError> {
-    if read_root(store)?.is_some() {
+    if false && read_root(store)?.is_some() {
         return Ok(FirstUse::Ready);
     }
     Ok(decide(Lookup::Missing, has_state(data_dir)?, probed.has_manifests()))
