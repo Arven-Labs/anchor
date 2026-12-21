@@ -7,7 +7,7 @@
 //! `anchor/backup/v1`), nunca `K`. Assim a frase de outro produto, digitada aqui, vira outra chave.
 //!
 //! Só `NoEntry` do keyring libera gerar uma chave nova, e só numa instalação sem estado de backup
-//! e sem manifest na loja (`first_use`). Gerar `K` nova num erro transitório do keyring
+//! e sem manifest na loja (`first_use`; no destino remoto, `first_use_remote` com a sonda `Probed`). Gerar `K` nova num erro transitório do keyring
 //! sobrescreveria a única cópia local, e os backups antigos ficariam ilegíveis pelo app.
 //!
 //! Limites (ADR 0012): `hkdf 0.12.4` não apaga a chave pseudoaleatória e `VaultKey::from_bytes`
@@ -285,54 +285,84 @@ pub(crate) fn first_use_stage(store: &dyn SecretStore, data_dir: &Path) -> Resul
     Ok(Stage::NeedsStoreProbe)
 }
 
+/// O resultado de uma sonda da loja remota ("tem algum manifest?"). Só `remote_has_manifests` o
+/// constrói (o campo é privado a este módulo): quem decide "pode gerar chave nova" no destino
+/// remoto não consegue passar um `bool` qualquer no lugar da sonda, nem tratar o erro dela como
+/// "vazio". Os testes o montam por `probed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Probed(bool);
+
+impl Probed {
+    pub(crate) fn has_manifests(self) -> bool {
+        self.0
+    }
+}
+
+/// Só para os testes que simulam o resultado da sonda sem uma loja.
+#[cfg(test)]
+pub(super) fn probed(has_manifests: bool) -> Probed {
+    Probed(has_manifests)
+}
+
 /// A decisão do primeiro uso remoto com o resultado da sonda já em mãos (a rede ficou de fora da
 /// trava). Relê keyring e estado: quem chama está sob a trava.
 pub(crate) fn first_use_remote(
     store: &dyn SecretStore,
     data_dir: &Path,
-    manifests: bool,
+    probed: Probed,
 ) -> Result<FirstUse, KeyError> {
     if read_root(store)?.is_some() {
         return Ok(FirstUse::Ready);
     }
-    Ok(decide(Lookup::Missing, has_state(data_dir)?, manifests))
+    Ok(decide(Lookup::Missing, has_state(data_dir)?, probed.has_manifests()))
 }
 
 /// A loja remota tem algum manifest? Sem chave, só `list`. Qualquer erro do armazenamento, ou o
 /// prazo estourado, é erro (nunca "vazio"): o motivo (cota, permissão, TLS, rede) não é
 /// distinguido aqui, todos viram `StoreUnreadable`. Limite do rev fixado do arca: o `HubStore`
-/// trata 404 da listagem como vazio, e um gateway hostil pode responder "vazio" a tudo.
-pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Duration) -> Result<bool, KeyError> {
+/// trata 404 da listagem como vazio, e um gateway hostil pode responder "vazio" a tudo (a presença
+/// de objetos no hub é só alegada).
+pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Duration) -> Result<Probed, KeyError> {
     match tokio::time::timeout(deadline, store.list(ObjectKind::Manifest)).await {
-        Ok(Ok(ids)) => Ok(!ids.is_empty()),
+        Ok(Ok(ids)) => Ok(Probed(!ids.is_empty())),
         Ok(Err(_)) | Err(_) => Err(KeyError::StoreUnreadable),
     }
 }
 
-/// Como `phrase_opens_store`, sobre qualquer `BlobStore`. Falha de armazenamento nunca vira "frase
-/// errada": sem pontas e com algum manifest recusado por erro do armazenamento (`InvalidData` do
-/// hub vai para `rejected`), o resultado é erro, não `false`.
-pub(crate) async fn phrase_opens_store_in<S: BlobStore>(store: S, key: &VaultKey) -> Result<bool, KeyError> {
-    let engine =
-        Engine::new(store, EpochKeys::derive(key, 0), DEVICE).map_err(|_| KeyError::StoreUnreadable)?;
-    let heads = engine.heads().await.map_err(|_| KeyError::StoreUnreadable)?;
-    if heads.tips.is_empty() && heads.rejected.iter().any(|rejected| matches!(rejected.error, EngineError::Store(_))) {
+/// Como `phrase_opens_store`, sobre qualquer `BlobStore`, com prazo total. Só a falta de pontas por
+/// frase errada vira `false`: sem pontas, qualquer manifest recusado por outro motivo que não seja
+/// um objeto que não abre com esta chave (`EngineError::Object`: cabeçalho, tag, época) é erro,
+/// porque pode ser a loja falhando (`InvalidData` do hub, 404 depois de listar: `MissingObject`).
+/// O `phrase_opens_store` local NÃO foi mudado e mantém a regra antiga (decisão do dono, se muda).
+/// Limite: um gateway hostil que lista objetos seus, de hash válido e bytes lixo, cai em `Object`.
+pub(crate) async fn phrase_opens_store_in<S: BlobStore>(
+    store: S,
+    key: &VaultKey,
+    deadline: Duration,
+) -> Result<bool, KeyError> {
+    let engine = Engine::new(store, EpochKeys::derive(key, 0), DEVICE).map_err(|_| KeyError::StoreUnreadable)?;
+    let heads = match tokio::time::timeout(deadline, engine.heads()).await {
+        Ok(Ok(heads)) => heads,
+        Ok(Err(_)) | Err(_) => return Err(KeyError::StoreUnreadable),
+    };
+    if heads.tips.is_empty() && heads.rejected.iter().any(|rejected| !matches!(rejected.error, EngineError::Object(_))) {
         return Err(KeyError::StoreUnreadable);
     }
     Ok(!heads.tips.is_empty())
 }
 
-/// Como `save_generated`, para o destino remoto: `manifests` vem da sonda feita fora da trava, e a
-/// decisão (keyring, estado) é refeita sob a trava.
+/// Como `save_generated`, para o destino remoto: `probed` vem da sonda feita fora da trava, e a
+/// decisão (keyring, estado) é refeita sob a trava. Não refaz a sonda: quem chama é responsável
+/// por ela ser recente (`KeyFlow::confirm_remote_commit` a recebe depois de `confirm_remote_check`).
 pub(crate) fn save_generated_decided(
     store: &dyn SecretStore,
     data_dir: &Path,
-    manifests: bool,
+    probed: Probed,
     root: &RootKey,
     lock: &Mutex<()>,
 ) -> Result<(), KeyError> {
     let _guard = lock_for(lock);
-    match first_use_remote(store, data_dir, manifests)? {
+    match first_use_remote(store, data_dir, probed)? {
         FirstUse::MayGenerate => store_checked(store, root),
         FirstUse::Ready => Err(KeyError::AlreadyConfigured),
         FirstUse::MustTypePhrase => Err(KeyError::NotNewInstallation),
@@ -390,9 +420,10 @@ pub(crate) async fn save_typed(
 
 /// Grava uma chave GERADA, depois de a pessoa confirmar a frase (a confirmação é da tela). A
 /// decisão de `first_use` é refeita sob a trava, porque minutos se passam entre "pode gerar" e "a
-/// pessoa confirmou" (a loja pode ter terminado de sincronizar). Não há outro caminho público para
-/// gravar `K`: `store_checked` é privado de propósito, para o próximo PR não gravar uma frase
-/// digitada sem conferir a loja nem uma chave gerada sem refazer a decisão.
+/// pessoa confirmou" (a loja pode ter terminado de sincronizar). Fora `save_typed` e o par remoto
+/// (`save_generated_decided`), não há outro caminho público para gravar `K`: `store_checked` é privado de propósito, para o próximo PR não gravar uma frase
+/// digitada sem conferir a loja nem uma chave gerada sem refazer a decisão. O destino remoto tem
+/// o seu: `save_generated_decided` (refaz keyring e estado, e recebe a sonda da loja de fora).
 pub(crate) fn save_generated(
     store: &dyn SecretStore,
     data_dir: &Path,

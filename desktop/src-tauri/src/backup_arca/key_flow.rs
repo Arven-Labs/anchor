@@ -12,7 +12,6 @@
 //! `restore` abre o `DiskStore`, que cria `blob/` numa pasta com `manifest/` não vazio.
 
 use std::fmt;
-use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -23,7 +22,7 @@ use serde::Serialize;
 
 use super::key::{
     first_use, first_use_remote, save_generated, save_generated_decided, save_typed, store_has_manifests, FirstUse,
-    KeyError, RootKey, SecretStore, KEY_LOCK,
+    KeyError, Probed, RootKey, SecretStore, KEY_LOCK,
 };
 
 /// O que a tela deve oferecer: o mesmo `FirstUse` do `key.rs`, em texto estável.
@@ -52,13 +51,20 @@ impl fmt::Debug for BegunKey {
 struct Pending {
     phrase: RecoveryPhrase,
     root: RootKey,
-    /// `Some` = destino local (a pasta); `None` = destino remoto, que só `confirm_remote` confirma.
+    /// `Some` = destino local (a pasta); `None` = destino remoto, que só `confirm_remote_check` e
+    /// `confirm_remote_commit` confirmam. Limite: o `Pending` remoto NÃO guarda qual conta ou URL o
+    /// gerou (a config remota ainda não existe); o PR da config deve amarrá-lo ao `RemoteId` e
+    /// recusar a confirmação com a sonda de outro destino.
     store_dir: Option<PathBuf>,
     positions: [usize; 3],
-    /// Número da chave pendente: `confirm_remote` solta a trava para sondar a rede e só grava se
-    /// ainda for a mesma.
+    /// Número da chave pendente: entre `confirm_remote_check` e `confirm_remote_commit` a trava
+    /// fica solta (a rede roda no meio), e só se grava se o `Pending` ainda for o mesmo.
     id: u64,
 }
+
+/// O comprovante de `confirm_remote_check`: o número do `Pending` cujas palavras foram conferidas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ticket(u64);
 
 #[derive(Default)]
 pub(crate) struct KeyFlow {
@@ -83,14 +89,14 @@ pub(crate) fn draw_positions<R: Rng + ?Sized>(rng: &mut R) -> [usize; 3] {
     [drawn[0], drawn[1], drawn[2]]
 }
 
-/// A resposta da tela comparada com a palavra da frase: sem espaços nas pontas e sem diferença de
-/// caixa ASCII (como o `from_phrase` do arca; `to_lowercase` aceitaria o sinal Kelvin como `k`).
 /// As respostas batem com as palavras das posições sorteadas?
 fn answers_are_right(current: &Pending, answers: &[String]) -> bool {
     let asked: Option<Vec<&str>> = current.positions.iter().map(|p| current.phrase.words().nth(p - 1)).collect();
     asked.is_some_and(|asked| answers.len() == asked.len() && answers.iter().zip(&asked).all(|(a, w)| same_word(a, w)))
 }
 
+/// A resposta da tela comparada com a palavra da frase: sem espaços nas pontas e sem diferença de
+/// caixa ASCII (como o `from_phrase` do arca; `to_lowercase` aceitaria o sinal Kelvin como `k`).
 fn same_word(answer: &str, word: &str) -> bool {
     answer.trim().to_ascii_lowercase() == word
 }
@@ -110,8 +116,8 @@ pub(crate) fn status(store: &dyn SecretStore, data_dir: &Path, store_dir: &str) 
 
 /// O que a tela deve oferecer no destino remoto, com a sonda já feita (`first_use_stage` disse se
 /// ela era necessária).
-pub(crate) fn status_remote(store: &dyn SecretStore, data_dir: &Path, manifests: bool) -> Result<KeyStatus, KeyError> {
-    Ok(match first_use_remote(store, data_dir, manifests)? {
+pub(crate) fn status_remote(store: &dyn SecretStore, data_dir: &Path, probed: Probed) -> Result<KeyStatus, KeyError> {
+    Ok(match first_use_remote(store, data_dir, probed)? {
         FirstUse::Ready => KeyStatus::Ready,
         FirstUse::MayGenerate => KeyStatus::MayGenerate,
         FirstUse::MustTypePhrase => KeyStatus::MustTypePhrase,
@@ -163,7 +169,8 @@ impl KeyFlow {
         answers: &[String],
     ) -> Result<(), KeyError> {
         let mut pending = lock(&self.pending);
-        let current = pending.as_ref().ok_or(KeyError::NoPendingKey)?;
+        // Um `Pending` remoto não é deste caminho: não confere palavras nem é descartado aqui.
+        let current = pending.as_ref().filter(|current| current.store_dir.is_some()).ok_or(KeyError::NoPendingKey)?;
         if !answers_are_right(current, answers) {
             return Err(KeyError::WrongWords);
         }
@@ -180,15 +187,15 @@ impl KeyFlow {
         *lock(&self.pending) = None;
     }
 
-    /// `begin` do destino remoto: `manifests` é o resultado da sonda da loja (feita antes, fora de
+    /// `begin` do destino remoto: `probed` é o resultado da sonda da loja (feita antes, fora de
     /// qualquer trava, e só quando `first_use_stage` pediu).
     pub(crate) fn begin_remote(
         &self,
         store: &dyn SecretStore,
         data_dir: &Path,
-        manifests: bool,
+        probed: Probed,
     ) -> Result<BegunKey, KeyError> {
-        self.begin_remote_with(store, data_dir, manifests, draw_positions(&mut OsRng))
+        self.begin_remote_with(store, data_dir, probed, draw_positions(&mut OsRng))
     }
 
     /// `begin_remote` com as posições dadas (os testes as fixam).
@@ -196,13 +203,13 @@ impl KeyFlow {
         &self,
         store: &dyn SecretStore,
         data_dir: &Path,
-        manifests: bool,
+        probed: Probed,
         positions: [usize; 3],
     ) -> Result<BegunKey, KeyError> {
         // Mesma ordem do `begin` local: a trava do `Pending` antes da decisão. Aqui a decisão só
-        // relê o keyring e o estado (a rede já ficou para trás, no `manifests`).
+        // relê o keyring e o estado (a rede já ficou para trás, na `probed`).
         let mut pending = lock(&self.pending);
-        match first_use_remote(store, data_dir, manifests)? {
+        match first_use_remote(store, data_dir, probed)? {
             FirstUse::MayGenerate => {}
             FirstUse::Ready => return Err(KeyError::AlreadyConfigured),
             FirstUse::MustTypePhrase => return Err(KeyError::NotNewInstallation),
@@ -214,45 +221,41 @@ impl KeyFlow {
         Ok(begun)
     }
 
-    /// `confirm` do destino remoto. Confere as palavras sob a trava, SOLTA a trava, sonda a loja de
-    /// novo (`probe`: minutos se passaram desde o `begin`) e só então grava, se o `Pending` ainda
-    /// for o mesmo. Erro da sonda não grava e mantém o `Pending` (a pessoa tenta de novo); uma loja
-    /// que ganhou manifest descarta a chave gerada, como o `confirm` local. Limite: entre a sonda e
-    /// a gravação há uma janela de segundos (outro aparelho pode criar o 1º manifest nela).
-    pub(crate) async fn confirm_remote<P>(
+    /// `confirm` do destino remoto, 1ª metade (síncrona): confere as palavras e devolve o `Ticket`
+    /// do `Pending`. NÃO mexe no `Pending` nem toca a rede. O comando então sonda a loja de novo
+    /// (minutos se passaram desde o `begin`), com a trava solta, e chama `confirm_remote_commit`.
+    /// As duas metades são síncronas para o comando rodar o keyring em `spawn_blocking` e a rede
+    /// fora dele.
+    pub(crate) fn confirm_remote_check(&self, answers: &[String]) -> Result<Ticket, KeyError> {
+        let pending = lock(&self.pending);
+        let current = pending.as_ref().filter(|current| current.store_dir.is_none()).ok_or(KeyError::NoPendingKey)?;
+        if !answers_are_right(current, answers) {
+            return Err(KeyError::WrongWords);
+        }
+        Ok(Ticket(current.id))
+    }
+
+    /// 2ª metade (síncrona): com a sonda NOVA em mãos, grava a chave se o `Pending` ainda é o do
+    /// `Ticket` (um `cancel` ou outro `begin` no meio dão `NoPendingKey`, sem tocar o `Pending` novo)
+    /// e se a decisão refeita sob a trava ainda libera gerar. Gravar, com sucesso ou recusa, descarta
+    /// a chave gerada, como o `confirm` local. Erro da sonda não chega aqui: sem `Probed` não há
+    /// gravação, e o `Pending` fica para uma nova tentativa. Limite: entre a sonda e a gravação há
+    /// uma janela de segundos (outro aparelho pode criar o 1º manifest nela).
+    pub(crate) fn confirm_remote_commit(
         &self,
         store: &dyn SecretStore,
         data_dir: &Path,
-        answers: &[String],
-        probe: P,
-    ) -> Result<(), KeyError>
-    where
-        P: Future<Output = Result<bool, KeyError>>,
-    {
-        let id = {
-            let pending = lock(&self.pending);
-            let current = pending.as_ref().filter(|current| current.store_dir.is_none()).ok_or(KeyError::NoPendingKey)?;
-            if !answers_are_right(current, answers) {
-                return Err(KeyError::WrongWords);
-            }
-            current.id
-        };
-        // A rede roda com a trava do `Pending` solta: `cancel` e outro `begin` não esperam por ela.
-        let manifests = probe.await?;
+        ticket: Ticket,
+        probed: Probed,
+    ) -> Result<(), KeyError> {
         let mut pending = lock(&self.pending);
         let current = pending
             .as_ref()
-            .filter(|current| current.id == id && current.store_dir.is_none())
+            .filter(|current| current.id == ticket.0 && current.store_dir.is_none())
             .ok_or(KeyError::NoPendingKey)?;
-        let saved = save_generated_decided(store, data_dir, manifests, &current.root, &KEY_LOCK);
+        let saved = save_generated_decided(store, data_dir, probed, &current.root, &KEY_LOCK);
         *pending = None;
         saved
-    }
-
-    /// Os testes conferem que a rede roda com a trava do `Pending` solta.
-    #[cfg(test)]
-    pub(super) fn pending_is_free(&self) -> bool {
-        self.pending.try_lock().is_ok()
     }
 
     /// Grava a chave de uma frase digitada, só se a pasta tem backups e ela os abre (e só quando

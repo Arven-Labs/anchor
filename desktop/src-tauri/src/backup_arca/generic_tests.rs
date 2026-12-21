@@ -26,9 +26,16 @@ struct FakeInner {
     list_error: Option<StoreError>,
     get_error: Option<(Option<ObjectId>, StoreError)>,
     hidden: Vec<ObjectId>,
+    /// Ids que o `list` devolve mas o `get` não acha (a loja listou e depois não tem o objeto).
+    ghosts: Vec<ObjectId>,
 }
 
 impl FakeStore {
+    /// O `list` passa a devolver `id`, que não existe na loja (o `get` dá `None`).
+    pub(super) fn add_ghost(&self, id: ObjectId) {
+        self.inner.lock().expect("lock fake").ghosts.push(id);
+    }
+
     pub(super) fn new() -> FakeStore {
         FakeStore::default()
     }
@@ -105,6 +112,7 @@ impl BlobStore for FakeStore {
                 .objects
                 .keys()
                 .filter(|id| id.kind == kind && !inner.hidden.contains(id))
+                .chain(inner.ghosts.iter().filter(|id| id.kind == kind))
                 .copied()
                 .collect()),
         };

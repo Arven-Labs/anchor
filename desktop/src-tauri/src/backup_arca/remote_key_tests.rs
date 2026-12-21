@@ -1,15 +1,14 @@
 //! Testes da sonda remota da chave do backup (ADR 0013 §6, fatia ii-a). A loja remota é o
 //! `FakeStore` de `generic_tests.rs` (sem rede, sem `HubStore`); o keyring é o `Fake` de
 //! `key_tests.rs`. Limites que estes testes NÃO provam: o `HubStore` real (status, `Retry-After`,
-//! 404 da listagem) e a trava global `KEY_LOCK` (global entre testes paralelos, por isso a rede
-//! fora dela é provada só para a trava do `Pending`, que é por `KeyFlow`).
+//! 404 da listagem), a trava global `KEY_LOCK` (global entre testes paralelos) e que o comando do
+//! PR seguinte sonda de verdade: a API só aceita um `Probed`, que vem de `remote_has_manifests`.
 
 use std::fs;
 use std::future::{pending, ready, Future};
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::store::{BlobStore, Capabilities, StoreError};
@@ -18,8 +17,8 @@ use arca_core::VaultKey;
 use super::destination::{remote_destination_id, Destination};
 use super::generic_tests::FakeStore;
 use super::key::{
-    backup_key, first_use_remote, first_use_stage, load, phrase_opens_store_in, remote_has_manifests,
-    save_generated_decided, FirstUse, KeyError, RootKey, Stage,
+    backup_key, first_use_remote, first_use_stage, load, phrase_opens_store_in, probed, remote_has_manifests,
+    save_generated_decided, FirstUse, KeyError, Probed, RootKey, Stage,
 };
 use super::key_flow::{status_remote, BegunKey, KeyFlow, KeyStatus};
 use super::key_tests::{derived, root, state_folder, Dirs, Fake};
@@ -54,13 +53,31 @@ async fn put_opaque_manifest(store: &FakeStore) {
     assert_eq!(store.manifest_ids().len(), 1, "premise: the store has a manifest");
 }
 
+fn ghost_manifest(store: &FakeStore) {
+    store.add_ghost(ObjectId::of(ObjectKind::Manifest, b"listed but not there"));
+}
+
 fn remote() -> Destination {
     Destination::Remote {
         id: remote_destination_id("https://hub.example.com", "account-a").expect("valid remote destination"),
     }
 }
 
-/// Loja que NUNCA responde ao `list` (gateway pendurado).
+/// Um backup de verdade, cifrado com `key()`, numa loja remota falsa nova.
+async fn store_with_a_backup() -> (FakeStore, super::tests::Setup) {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let store = FakeStore::new();
+    let db_path = s.data.join("anchor.db");
+    let made =
+        backup(&s.db, &s.data, &db_path, &remote(), || Ok::<_, BackupError>(store.clone()), &key(), 1_000, false)
+            .await;
+    assert!(made.is_ok(), "premise: the backup was made: {made:?}");
+    assert!(!store.manifest_ids().is_empty(), "premise: the store has a manifest");
+    (store, s)
+}
+
+/// Loja que NUNCA responde ao `list`/`get` de manifests (gateway pendurado).
 struct Hanging;
 
 impl BlobStore for Hanging {
@@ -106,7 +123,7 @@ fn without_a_key_but_with_a_backup_state_the_person_types_the_phrase_without_pro
     );
 }
 
-// 3
+// 3 (caracterização: o esqueleto já devolvia este valor)
 #[test]
 fn without_a_key_and_without_a_state_the_store_must_be_probed() {
     let dirs = Dirs::new();
@@ -120,7 +137,7 @@ fn a_keyring_that_cannot_be_read_is_an_error_not_a_new_installation() {
     // o `Fake` entrega o erro uma vez só: um keyring novo para cada chamada
     let broken = || Fake::failing_with(keyring::Error::NoStorageAccess(Box::new(io::Error::other("denied"))));
     assert_eq!(first_use_stage(&broken(), &dirs.data), Err(KeyError::KeyringUnavailable));
-    assert_eq!(first_use_remote(&broken(), &dirs.data, false), Err(KeyError::KeyringUnavailable));
+    assert_eq!(first_use_remote(&broken(), &dirs.data, probed(false)), Err(KeyError::KeyringUnavailable));
 }
 
 // 4
@@ -143,7 +160,7 @@ fn the_remote_decision_with_the_probe_result_follows_the_table() {
         if state {
             with_state(&dirs);
         }
-        let got = first_use_remote(&keyring, &dirs.data, manifests);
+        let got = first_use_remote(&keyring, &dirs.data, probed(manifests));
         if got != Ok(expected) {
             wrong.push(format!("stored={stored} state={state} manifests={manifests}: {got:?}, expected {expected:?}"));
         }
@@ -155,9 +172,9 @@ fn the_remote_decision_with_the_probe_result_follows_the_table() {
 #[tokio::test]
 async fn the_probe_tells_an_empty_store_from_a_store_with_a_manifest() {
     let store = FakeStore::new();
-    assert_eq!(remote_has_manifests(&store, LONG).await, Ok(false));
+    assert_eq!(remote_has_manifests(&store, LONG).await.map(Probed::has_manifests), Ok(false));
     put_opaque_manifest(&store).await;
-    assert_eq!(remote_has_manifests(&store, LONG).await, Ok(true));
+    assert_eq!(remote_has_manifests(&store, LONG).await.map(Probed::has_manifests), Ok(true));
 }
 
 // 6
@@ -188,32 +205,41 @@ async fn any_store_error_in_the_probe_is_an_error_never_an_empty_store() {
 
 // 7
 #[tokio::test]
-async fn a_store_that_never_answers_ends_the_probe_with_an_error_at_the_deadline() {
+async fn a_store_that_never_answers_ends_the_probe_with_an_error_at_the_deadline_it_was_given() {
+    let started = Instant::now();
     let outcome =
         tokio::time::timeout(Duration::from_secs(10), remote_has_manifests(&Hanging, Duration::from_millis(50))).await;
     match outcome {
         Ok(result) => assert_eq!(result, Err(KeyError::StoreUnreadable)),
         Err(_) => panic!("the probe has no deadline of its own: it was still waiting after 10 s"),
     }
+    assert!(started.elapsed() < Duration::from_secs(3), "the probe used a longer deadline than the one given");
+}
+
+// 7b
+#[tokio::test]
+async fn a_store_that_never_answers_ends_the_phrase_check_with_an_error_at_the_deadline_it_was_given() {
+    let started = Instant::now();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(10),
+        phrase_opens_store_in(Hanging, &key(), Duration::from_millis(50)),
+    )
+    .await;
+    match outcome {
+        Ok(result) => assert_eq!(result, Err(KeyError::StoreUnreadable)),
+        Err(_) => panic!("the phrase check has no deadline of its own: it was still waiting after 10 s"),
+    }
+    assert!(started.elapsed() < Duration::from_secs(3), "the phrase check used a longer deadline than the one given");
 }
 
 // 8
 #[tokio::test]
 async fn the_right_phrase_opens_a_remote_store_and_another_key_or_an_empty_store_does_not() {
-    let s = setup("data").await;
-    put(&s.data, "asset_attachments/1/a.pdf", b"A");
-    let store = FakeStore::new();
-    let db_path = s.data.join("anchor.db");
-    let made =
-        backup(&s.db, &s.data, &db_path, &remote(), || Ok::<_, BackupError>(store.clone()), &key(), 1_000, false)
-            .await;
-    assert!(made.is_ok(), "premise: the backup was made: {made:?}");
-    assert!(!store.manifest_ids().is_empty(), "premise: the store has a manifest");
-
-    assert_eq!(phrase_opens_store_in(store.clone(), &key()).await, Ok(true));
+    let (store, _setup) = store_with_a_backup().await;
+    assert_eq!(phrase_opens_store_in(store.clone(), &key(), LONG).await, Ok(true));
     let other: VaultKey = derived(9);
-    assert_eq!(phrase_opens_store_in(store.clone(), &other).await, Ok(false));
-    assert_eq!(phrase_opens_store_in(FakeStore::new(), &key()).await, Ok(false));
+    assert_eq!(phrase_opens_store_in(store.clone(), &other, LONG).await, Ok(false));
+    assert_eq!(phrase_opens_store_in(FakeStore::new(), &key(), LONG).await, Ok(false));
 }
 
 // 9
@@ -222,21 +248,31 @@ async fn a_store_failure_while_checking_the_phrase_is_an_error_not_a_wrong_phras
     let mut wrong = Vec::new();
     for error in [StoreError::Unavailable(io::ErrorKind::TimedOut), StoreError::Unavailable(io::ErrorKind::InvalidData)] {
         // um ambiente novo por volta: o estado do 1º backup faria o 2º recusar a loja nova e vazia
-        let s = setup("data").await;
-        put(&s.data, "asset_attachments/1/a.pdf", b"A");
-        let db_path = s.data.join("anchor.db");
-        let store = FakeStore::new();
-        let made =
-            backup(&s.db, &s.data, &db_path, &remote(), || Ok::<_, BackupError>(store.clone()), &key(), 1_000, false)
-                .await;
-        assert!(made.is_ok(), "premise: the backup was made: {made:?}");
+        let (store, _setup) = store_with_a_backup().await;
         store.fail_every_get(error.clone());
-        let got = phrase_opens_store_in(store.clone(), &key()).await;
+        let got = phrase_opens_store_in(store.clone(), &key(), LONG).await;
         if got != Err(KeyError::StoreUnreadable) {
             wrong.push(format!("{error:?}: {got:?}"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+// 9b
+#[tokio::test]
+async fn a_manifest_that_is_listed_but_gone_is_an_error_not_a_wrong_phrase_unless_a_tip_opens() {
+    // só o fantasma: nenhuma ponta, um manifest recusado por não existir
+    let only_ghost = FakeStore::new();
+    ghost_manifest(&only_ghost);
+    assert_eq!(phrase_opens_store_in(only_ghost, &key(), LONG).await, Err(KeyError::StoreUnreadable));
+
+    let (store, _setup) = store_with_a_backup().await;
+    ghost_manifest(&store);
+    // outra chave: o manifest real é recusado por não abrir (`Object`) E há o fantasma: erro
+    let other: VaultKey = derived(9);
+    assert_eq!(phrase_opens_store_in(store.clone(), &other, LONG).await, Err(KeyError::StoreUnreadable));
+    // a chave certa abre uma ponta: o fantasma ao lado não impede
+    assert_eq!(phrase_opens_store_in(store.clone(), &key(), LONG).await, Ok(true));
 }
 
 // 10
@@ -258,7 +294,7 @@ fn begin_remote_only_generates_on_a_new_installation_with_an_empty_store() {
         if state {
             with_state(&dirs);
         }
-        let got = flow.begin_remote_with(&keyring, &dirs.data, manifests, POSITIONS);
+        let got = flow.begin_remote_with(&keyring, &dirs.data, probed(manifests), POSITIONS);
         let ok = match (&got, &expected) {
             (Ok(begun), None) => begun.phrase.split_whitespace().count() == 24 && begun.positions == POSITIONS,
             (Err(error), Some(want)) => error == want,
@@ -276,144 +312,129 @@ fn begin_remote_only_generates_on_a_new_installation_with_an_empty_store() {
 }
 
 // 11
-#[tokio::test]
-async fn confirm_remote_stores_the_key_when_the_probe_still_finds_an_empty_store() {
+#[test]
+fn confirming_stores_the_key_when_the_new_probe_still_finds_an_empty_store() {
     let flow = KeyFlow::default();
     let dirs = Dirs::new();
     let keyring = Fake::default();
-    let begun = flow.begin_remote_with(&keyring, &dirs.data, false, POSITIONS).expect("begin");
-    let confirmed = flow.confirm_remote(&keyring, &dirs.data, &right_answers(&begun), ready(Ok(false))).await;
-    assert_eq!(confirmed, Ok(()));
+    let begun = flow.begin_remote_with(&keyring, &dirs.data, probed(false), POSITIONS).expect("begin");
+    let ticket = flow.confirm_remote_check(&right_answers(&begun)).expect("the words are right");
+    assert!(keyring.writes().is_empty(), "the check stores nothing");
+    assert_eq!(flow.confirm_remote_commit(&keyring, &dirs.data, ticket, probed(false)), Ok(()));
     assert_eq!(keyring.writes().len(), 1, "exactly one write");
     let stored = load(&keyring).expect("read").expect("a key is stored");
     assert_eq!(stored.export_bytes().to_vec(), key_bytes(&begun.phrase), "the stored key is the one in the phrase");
 }
 
 // 12
-#[tokio::test]
-async fn a_manifest_that_appears_between_begin_and_confirm_refuses_the_new_key() {
+#[test]
+fn a_manifest_that_appears_between_begin_and_confirm_refuses_the_new_key_and_drops_it() {
     let flow = KeyFlow::default();
     let dirs = Dirs::new();
     let keyring = Fake::default();
-    let begun = flow.begin_remote_with(&keyring, &dirs.data, false, POSITIONS).expect("begin");
-    let answers = right_answers(&begun);
-    let refused = flow.confirm_remote(&keyring, &dirs.data, &answers, ready(Ok(true))).await;
+    let begun = flow.begin_remote_with(&keyring, &dirs.data, probed(false), POSITIONS).expect("begin");
+    let ticket = flow.confirm_remote_check(&right_answers(&begun)).expect("the words are right");
+    let refused = flow.confirm_remote_commit(&keyring, &dirs.data, ticket, probed(true));
     assert_eq!(refused, Err(KeyError::NotNewInstallation));
     assert!(keyring.writes().is_empty(), "nothing is stored");
     // a chave gerada foi descartada: a frase anotada não vale mais
-    let again = flow.confirm_remote(&keyring, &dirs.data, &answers, ready(Ok(false))).await;
-    assert_eq!(again, Err(KeyError::NoPendingKey));
+    assert_eq!(flow.confirm_remote_check(&right_answers(&begun)), Err(KeyError::NoPendingKey));
+    assert_eq!(flow.confirm_remote_commit(&keyring, &dirs.data, ticket, probed(false)), Err(KeyError::NoPendingKey));
 }
 
 // 13
-#[tokio::test]
-async fn a_probe_error_stores_nothing_and_keeps_the_pending_key_for_a_retry() {
+#[test]
+fn checking_does_not_consume_the_pending_key_so_a_failed_probe_can_be_retried() {
     let flow = KeyFlow::default();
     let dirs = Dirs::new();
     let keyring = Fake::default();
-    let begun = flow.begin_remote_with(&keyring, &dirs.data, false, POSITIONS).expect("begin");
+    let begun = flow.begin_remote_with(&keyring, &dirs.data, probed(false), POSITIONS).expect("begin");
     let answers = right_answers(&begun);
-    let failed = flow.confirm_remote(&keyring, &dirs.data, &answers, ready(Err(KeyError::StoreUnreadable))).await;
-    assert_eq!(failed, Err(KeyError::StoreUnreadable));
-    assert!(keyring.writes().is_empty(), "nothing is stored");
-    let retried = flow.confirm_remote(&keyring, &dirs.data, &answers, ready(Ok(false))).await;
-    assert_eq!(retried, Ok(()));
+    // a sonda falhou: o comando não chama o `commit`; nada foi gravado e o `Pending` segue
+    let first = flow.confirm_remote_check(&answers).expect("first check");
+    assert!(keyring.writes().is_empty());
+    let again = flow.confirm_remote_check(&answers).expect("the pending key is still there");
+    assert_eq!(first, again, "the same pending key gives the same ticket");
+    assert_eq!(flow.confirm_remote_commit(&keyring, &dirs.data, again, probed(false)), Ok(()));
     assert_eq!(keyring.writes().len(), 1);
 }
 
 // 14
-#[tokio::test]
-async fn wrong_words_are_refused_before_touching_the_network() {
+#[test]
+fn wrong_words_are_refused_and_keep_the_pending_key() {
     let flow = KeyFlow::default();
     let dirs = Dirs::new();
     let keyring = Fake::default();
-    let _ = flow.begin_remote_with(&keyring, &dirs.data, false, POSITIONS).expect("begin");
-    let probed = AtomicBool::new(false);
-    let probe = async {
-        probed.store(true, Ordering::SeqCst);
-        Ok(false)
-    };
+    let begun = flow.begin_remote_with(&keyring, &dirs.data, probed(false), POSITIONS).expect("begin");
     let wrong = vec!["x".to_string(), "y".to_string(), "z".to_string()];
-    assert_eq!(flow.confirm_remote(&keyring, &dirs.data, &wrong, probe).await, Err(KeyError::WrongWords));
-    assert!(!probed.load(Ordering::SeqCst), "the probe must not run for wrong words");
+    assert_eq!(flow.confirm_remote_check(&wrong), Err(KeyError::WrongWords));
     assert!(keyring.writes().is_empty());
+    assert!(flow.confirm_remote_check(&right_answers(&begun)).is_ok(), "the pending key survives a wrong try");
 }
 
 // 15
-#[tokio::test]
-async fn a_new_begin_during_the_probe_makes_the_old_confirmation_fail_and_keeps_the_new_key() {
+#[test]
+fn a_new_begin_between_check_and_commit_makes_the_old_ticket_fail_and_keeps_the_new_key() {
     let flow = KeyFlow::default();
     let dirs = Dirs::new();
     let keyring = Fake::default();
-    let first = flow.begin_remote_with(&keyring, &dirs.data, false, POSITIONS).expect("begin");
-    let replaced = Mutex::new(None);
-    let probe = async {
-        // outro `begin` durante a rede: só é possível se a trava do `Pending` está solta
-        let second = flow.begin_remote_with(&keyring, &dirs.data, false, POSITIONS);
-        *replaced.lock().expect("lock") = Some(second);
-        Ok(false)
-    };
-    let confirmed = flow.confirm_remote(&keyring, &dirs.data, &right_answers(&first), probe).await;
-    assert_eq!(confirmed, Err(KeyError::NoPendingKey));
-    assert!(keyring.writes().is_empty(), "the old confirmation must not store anything");
-    let second = replaced.lock().expect("lock").take().expect("the probe ran").expect("second begin");
+    let first = flow.begin_remote_with(&keyring, &dirs.data, probed(false), POSITIONS).expect("begin");
+    let old_ticket = flow.confirm_remote_check(&right_answers(&first)).expect("check");
+    // outro `begin` enquanto a rede rodava (a trava do `Pending` está solta entre as duas metades)
+    let second = flow.begin_remote_with(&keyring, &dirs.data, probed(false), POSITIONS).expect("second begin");
     assert_ne!(first.phrase, second.phrase, "premise: another key was generated");
-    let ok = flow.confirm_remote(&keyring, &dirs.data, &right_answers(&second), ready(Ok(false))).await;
-    assert_eq!(ok, Ok(()), "the new pending key survives the old confirmation");
+    assert_eq!(
+        flow.confirm_remote_commit(&keyring, &dirs.data, old_ticket, probed(false)),
+        Err(KeyError::NoPendingKey)
+    );
+    assert!(keyring.writes().is_empty(), "the old ticket must not store anything");
+    let new_ticket = flow.confirm_remote_check(&right_answers(&second)).expect("the new pending key survives");
+    assert_ne!(old_ticket, new_ticket);
+    assert_eq!(flow.confirm_remote_commit(&keyring, &dirs.data, new_ticket, probed(false)), Ok(()));
     assert_eq!(keyring.writes().len(), 1);
+    let stored = load(&keyring).expect("read").expect("a key is stored");
+    assert_eq!(stored.export_bytes().to_vec(), key_bytes(&second.phrase), "the NEW key was stored, not the old one");
 }
 
 // 16
-#[tokio::test]
-async fn a_cancel_during_the_probe_makes_the_confirmation_fail() {
+#[test]
+fn a_cancel_between_check_and_commit_makes_the_ticket_fail() {
     let flow = KeyFlow::default();
     let dirs = Dirs::new();
     let keyring = Fake::default();
-    let begun = flow.begin_remote_with(&keyring, &dirs.data, false, POSITIONS).expect("begin");
-    let probe = async {
-        flow.cancel();
-        Ok(false)
-    };
-    let confirmed = flow.confirm_remote(&keyring, &dirs.data, &right_answers(&begun), probe).await;
-    assert_eq!(confirmed, Err(KeyError::NoPendingKey));
+    let begun = flow.begin_remote_with(&keyring, &dirs.data, probed(false), POSITIONS).expect("begin");
+    let ticket = flow.confirm_remote_check(&right_answers(&begun)).expect("check");
+    flow.cancel();
+    assert_eq!(flow.confirm_remote_commit(&keyring, &dirs.data, ticket, probed(false)), Err(KeyError::NoPendingKey));
     assert!(keyring.writes().is_empty());
-}
-
-// 17
-#[tokio::test]
-async fn the_pending_lock_is_free_while_the_probe_runs() {
-    let flow = KeyFlow::default();
-    let dirs = Dirs::new();
-    let keyring = Fake::default();
-    let begun = flow.begin_remote_with(&keyring, &dirs.data, false, POSITIONS).expect("begin");
-    let saw_free = AtomicBool::new(false);
-    let probe = async {
-        saw_free.store(flow.pending_is_free(), Ordering::SeqCst);
-        Ok(false)
-    };
-    let confirmed = flow.confirm_remote(&keyring, &dirs.data, &right_answers(&begun), probe).await;
-    assert_eq!(confirmed, Ok(()), "premise: the confirmation ran the probe and stored the key");
-    assert!(saw_free.load(Ordering::SeqCst), "the network ran with the Pending lock held");
 }
 
 // 18
-#[tokio::test]
-async fn a_local_pending_key_is_not_confirmed_by_the_remote_path_and_the_reverse() {
+#[test]
+fn a_local_pending_key_is_not_confirmed_by_the_remote_path_and_the_reverse() {
     let flow = KeyFlow::default();
     let dirs = Dirs::new();
     let keyring = Fake::default();
-    // remoto pendente, confirmação local
-    let remote_begun = flow.begin_remote_with(&keyring, &dirs.data, false, POSITIONS).expect("begin remote");
-    let local_confirm = flow.confirm(&keyring, &dirs.data, &right_answers(&remote_begun));
-    assert_eq!(local_confirm, Err(KeyError::NoPendingKey));
+    // remoto pendente, confirmação local: recusa (com as palavras certas e com as erradas)
+    let remote_begun = flow.begin_remote_with(&keyring, &dirs.data, probed(false), POSITIONS).expect("begin remote");
+    assert_eq!(
+        flow.confirm(&keyring, &dirs.data, &right_answers(&remote_begun)),
+        Err(KeyError::NoPendingKey)
+    );
+    let wrong = vec!["x".to_string(), "y".to_string(), "z".to_string()];
+    assert_eq!(flow.confirm(&keyring, &dirs.data, &wrong), Err(KeyError::NoPendingKey));
     assert!(keyring.writes().is_empty());
-    // local pendente, confirmação remota
+    // o pendente remoto sobreviveu às recusas locais
+    let ticket = flow.confirm_remote_check(&right_answers(&remote_begun)).expect("the remote pending key survives");
+    // local pendente, confirmação remota: recusa e o pendente local continua valendo
     let local_begun = flow.begin_with(&keyring, &dirs.data, dir(&dirs.store), POSITIONS).expect("begin local");
-    let remote_confirm =
-        flow.confirm_remote(&keyring, &dirs.data, &right_answers(&local_begun), ready(Ok(false))).await;
-    assert_eq!(remote_confirm, Err(KeyError::NoPendingKey));
+    assert_eq!(flow.confirm_remote_check(&right_answers(&local_begun)), Err(KeyError::NoPendingKey));
+    assert_eq!(
+        flow.confirm_remote_commit(&keyring, &dirs.data, ticket, probed(false)),
+        Err(KeyError::NoPendingKey),
+        "the remote ticket does not confirm a local pending key"
+    );
     assert!(keyring.writes().is_empty());
-    // o pendente local continua valendo
     assert_eq!(flow.confirm(&keyring, &dirs.data, &right_answers(&local_begun)), Ok(()));
 }
 
@@ -434,7 +455,7 @@ fn save_generated_decided_refuses_unless_the_installation_is_new() {
         if state {
             with_state(&dirs);
         }
-        let got = save_generated_decided(&keyring, &dirs.data, manifests, &root(3), &lock);
+        let got = save_generated_decided(&keyring, &dirs.data, probed(manifests), &root(3), &lock);
         let wrote = keyring.writes().len();
         let want_writes = usize::from(expected.is_ok());
         if got != expected || wrote != want_writes {
@@ -459,7 +480,7 @@ fn the_remote_status_follows_the_decision() {
         if state {
             with_state(&dirs);
         }
-        let got = status_remote(&keyring, &dirs.data, manifests);
+        let got = status_remote(&keyring, &dirs.data, probed(manifests));
         if got != Ok(expected) {
             wrong.push(format!("stored={stored} state={state} manifests={manifests}: {got:?}"));
         }
