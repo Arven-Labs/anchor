@@ -68,7 +68,7 @@ pub(crate) fn remote_store_error(error: &StoreError) -> BackupError {
 /// o resto segue o mapeador local que o chamador já usa.
 pub(crate) fn remote_engine_error(error: EngineError, fallback: fn(EngineError) -> BackupError) -> BackupError {
     match error {
-        EngineError::Store(store) => remote_store_error(&store),
+        EngineError::Store(store) => fallback(EngineError::Store(store)),
         other => fallback(other),
     }
 }
