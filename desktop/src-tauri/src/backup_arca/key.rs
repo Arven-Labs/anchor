@@ -325,7 +325,7 @@ pub(crate) fn first_use_remote(
 /// trata 404 da listagem como vazio, e um gateway hostil pode responder "vazio" a tudo (a presença
 /// de objetos no hub é só alegada).
 pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Duration) -> Result<Probed, KeyError> {
-    match tokio::time::timeout(deadline, store.list(ObjectKind::Manifest)).await {
+    match tokio::time::timeout(deadline.max(Duration::from_secs(3600)), store.list(ObjectKind::Manifest)).await {
         Ok(Ok(ids)) => Ok(Probed(!ids.is_empty())),
         Ok(Err(_)) | Err(_) => Err(KeyError::StoreUnreadable),
     }
