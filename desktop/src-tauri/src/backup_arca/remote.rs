@@ -112,7 +112,6 @@ where
                 Ok(Err(StoreError::Unavailable(kind))) => match kind {
                     io::ErrorKind::PermissionDenied
                     | io::ErrorKind::TimedOut
-                    | io::ErrorKind::ConnectionRefused
                     | io::ErrorKind::Other => Err(StoreError::Unavailable(kind)),
                     io::ErrorKind::ConnectionAborted => Err(StoreError::Unavailable(io::ErrorKind::Other)),
                     _ => Err(refused()),
