@@ -461,6 +461,88 @@ async fn a_store_that_cannot_be_read_is_an_error_not_a_no() {
     assert_eq!(outcome, Err(KeyError::StoreUnreadable));
 }
 
+/// Os arquivos de `manifest/` da loja (o `DiskStore` nomeia cada um pelo hash dos bytes), em ordem.
+fn manifest_files(dirs: &Dirs) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dirs.store.join("manifest"))
+        .expect("read the manifest folder")
+        .map(|entry| entry.expect("manifest entry").path())
+        .collect();
+    files.sort();
+    files
+}
+
+/// Troca o conteúdo de um manifest por bytes que não batem com o hash do nome (bit rot).
+fn rot(path: &std::path::Path) {
+    assert!(path.is_file(), "premise: the manifest file exists before it is damaged");
+    fs::write(path, b"bit rot").expect("overwrite the manifest");
+}
+
+/// Um 2º backup da mesma chave, com um arquivo a mais (o `make_backup` já gravou `a.txt`).
+async fn make_second_backup(dirs: &Dirs, key: &VaultKey) {
+    let source = dirs.root.join("source");
+    fs::write(source.join("b.txt"), b"y").expect("write the second source file");
+    let engine = Engine::new(DiskStore::open(&dirs.store).expect("open store"), EpochKeys::derive(key, 0), "key-test")
+        .expect("build engine");
+    let roots = Roots { vault: Some(source), ..Roots::default() };
+    match engine.snapshot(&roots, 2_000).await.expect("second snapshot") {
+        Snapshot::Created { .. } => {}
+        Snapshot::Unchanged { .. } => panic!("premise: the second snapshot wrote a manifest"),
+    }
+}
+
+// 17 (manifest ilegível, 1)
+#[tokio::test]
+async fn a_store_whose_only_manifest_is_damaged_is_an_error_not_a_wrong_phrase() {
+    let dirs = Dirs::new();
+    make_backup(&dirs, &derived(7)).await;
+    let files = manifest_files(&dirs);
+    assert_eq!(files.len(), 1, "premise: one manifest after one backup");
+    rot(&files[0]);
+    assert_eq!(phrase_opens_store(&dirs.store, &derived(7)).await, Err(KeyError::StoreUnreadable));
+}
+
+// 17 (manifest ilegível, 2)
+#[tokio::test]
+async fn a_typed_phrase_is_not_stored_when_the_only_manifest_is_damaged() {
+    let dirs = Dirs::new();
+    make_backup(&dirs, &derived(7)).await;
+    let files = manifest_files(&dirs);
+    assert_eq!(files.len(), 1, "premise: one manifest after one backup");
+    rot(&files[0]);
+    let keyring = Fake::default();
+    let lock = Mutex::new(());
+    assert_eq!(save_typed(&keyring, &dirs.store, &root(7), &lock).await, Err(KeyError::StoreUnreadable));
+    assert!(keyring.writes().is_empty(), "a phrase that could not be checked never reaches the keyring");
+}
+
+// 17 (manifest ilegível, 3)
+#[tokio::test]
+async fn a_damaged_older_manifest_does_not_stop_a_tip_that_opens() {
+    let dirs = Dirs::new();
+    make_backup(&dirs, &derived(7)).await;
+    let older = manifest_files(&dirs);
+    assert_eq!(older.len(), 1, "premise: one manifest after the first backup");
+    make_second_backup(&dirs, &derived(7)).await;
+    assert_eq!(manifest_files(&dirs).len(), 2, "premise: two manifests after the second backup");
+    rot(&older[0]);
+    assert_eq!(phrase_opens_store(&dirs.store, &derived(7)).await, Ok(true));
+}
+
+// 17 (manifest ilegível, 4)
+#[tokio::test]
+async fn a_damaged_manifest_next_to_a_readable_one_does_not_make_another_phrase_wrong() {
+    let dirs = Dirs::new();
+    make_backup(&dirs, &derived(7)).await;
+    let older = manifest_files(&dirs);
+    make_second_backup(&dirs, &derived(7)).await;
+    assert_eq!(manifest_files(&dirs).len(), 2, "premise: two manifests after the second backup");
+    // controle: sem dano, a outra chave só não abre (é "frase errada")
+    assert_eq!(phrase_opens_store(&dirs.store, &derived(8)).await, Ok(false));
+    rot(&older[0]);
+    // com um manifest que nem lê, não dá para afirmar que a frase é a errada
+    assert_eq!(phrase_opens_store(&dirs.store, &derived(8)).await, Err(KeyError::StoreUnreadable));
+}
+
 // 18
 #[tokio::test]
 async fn a_generated_key_is_refused_when_the_installation_is_not_new() {
