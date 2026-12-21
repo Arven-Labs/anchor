@@ -87,7 +87,8 @@ pub(crate) fn remote_engine_error(error: EngineError, fallback: fn(EngineError) 
 /// - o provedor fala com o arven, não com o armazenamento: só `PermissionDenied`, `TimedOut`,
 ///   `ConnectionRefused` e `Other` passam como vieram (`ConnectionAborted` vira `Other`: o TLS que
 ///   falhou é o do arven, não o do serviço de backup); qualquer outro erro dele, `QuotaExceeded`,
-///   `Corrupt`, `IdMismatch` e o token grande demais viram `Unavailable(PermissionDenied)` ("o
+///   `Corrupt`, `IdMismatch` e o token recusado (grande, vazio ou fora de ASCII visível) viram
+///   `Unavailable(PermissionDenied)` ("o
 ///   provedor recusou"). NÃO viram `InvalidData`: o `heads()` do arca põe `Unavailable(InvalidData)`
 ///   de um manifest em `rejected` ("ilegível") em vez de abortar, e um defeito do provedor no meio
 ///   de uma listagem viraria lista vazia ou truncada. Isto foge do ADR 0013 §8 (token inválido do

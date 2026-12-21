@@ -231,6 +231,43 @@ async fn a_token_the_hub_would_not_accept_is_refused_before_it_reaches_the_hub()
 }
 
 #[tokio::test]
+async fn the_copied_token_rule_matches_what_the_hub_itself_accepts() {
+    // Une a cópia (`is_header_token`) ao original: um `HubStore` CRU, apontado para uma porta
+    // fechada de loopback, recusa um token fora da regra com `Unavailable(InvalidData)` ANTES da
+    // rede, e aceita um dentro dela (o erro vira a conexão recusada, qualquer outro que não
+    // `InvalidData`). Um bump do rev do arca que mude `valid_token` derruba este teste.
+    let probe = ObjectId::of(ObjectKind::Blob, b"x");
+    let mut wrong = Vec::new();
+    for (token, accepted) in [("", false), ("a b", false), ("tok\n", false), ("t\u{e9}ken", false), ("!", true), ("~", true)] {
+        let owned = token.to_owned();
+        let store = arca_core::hub::HubStore::with_token_provider("http://127.0.0.1:1", move || {
+            ready(Ok::<String, StoreError>(owned.clone()))
+        })
+        .expect("premise: a loopback base opens");
+        let result = tokio::time::timeout(GUARD, store.has(&probe)).await.expect("the call did not return");
+        let hub_refused = result == Err(unavailable(io::ErrorKind::InvalidData));
+        if hub_refused == accepted {
+            wrong.push(format!("{token:?}: the hub {} it, the copied rule says {}", if hub_refused { "refused" } else { "accepted" }, if accepted { "accepted" } else { "refused" }));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn the_provider_uses_the_deadline_it_was_given() {
+    // Um provedor que responde em 200 ms: com prazo de 100 ms estoura, com 400 ms responde. Um
+    // prazo fixo, ou um múltiplo do pedido, erra um dos dois.
+    let slow = || async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        Ok::<String, StoreError>("token".to_owned())
+    };
+    let short = bounded_provider(slow, Duration::from_millis(100));
+    let long = bounded_provider(slow, Duration::from_millis(400));
+    assert_eq!(short().await, Err(unavailable(io::ErrorKind::TimedOut)));
+    assert_eq!(long().await, Ok("token".to_owned()));
+}
+
+#[tokio::test]
 async fn an_oversized_token_never_shows_up_in_the_error() {
     let big = "SECRETTOKEN".repeat(1000);
     let provider = bounded_provider(move || ready(Ok::<String, StoreError>(big.clone())), GUARD);
@@ -248,7 +285,8 @@ async fn a_provider_that_never_answers_times_out() {
     // O `timeout` de fora só impede o teste de travar sobre o esqueleto; a asserção é o resultado.
     let result = tokio::time::timeout(GUARD, provider()).await.expect("the deadline did not fire");
     assert_eq!(result, Err(unavailable(io::ErrorKind::TimedOut)));
-    // Limite dos dois lados: o prazo pedido (não um múltiplo dele) e uma folga larga para runner lento.
+    // Limite dos dois lados: não menos que o prazo pedido, nem 5 vezes ele (folga larga para runner
+    // lento); que o prazo usado é o pedido, e não um fixo, quem prova é `the_provider_uses_the_deadline_it_was_given`.
     let elapsed = started.elapsed();
     assert!(elapsed >= deadline && elapsed < Duration::from_secs(1), "{elapsed:?}");
 }
@@ -311,7 +349,7 @@ async fn a_provider_cannot_pose_as_the_storage() {
         (unavailable(io::ErrorKind::Unsupported), refused.clone()),
         (unavailable(io::ErrorKind::NotFound), refused.clone()),
         (unavailable(io::ErrorKind::BrokenPipe), refused.clone()),
-        // fora das duas listas que um revisor poderia escrever: só a lista PERMITIDA os recusa
+        // um tipo que nenhuma das listas acima nomeia também é recusado
         (unavailable(io::ErrorKind::ConnectionReset), refused.clone()),
         (unavailable(io::ErrorKind::UnexpectedEof), refused.clone()),
         (unavailable(io::ErrorKind::ConnectionAborted), unavailable(io::ErrorKind::Other)),
