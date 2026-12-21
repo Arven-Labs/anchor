@@ -117,9 +117,10 @@ fn without_a_key_and_without_a_state_the_store_must_be_probed() {
 #[test]
 fn a_keyring_that_cannot_be_read_is_an_error_not_a_new_installation() {
     let dirs = Dirs::new();
-    let broken = Fake::failing_with(keyring::Error::NoStorageAccess(Box::new(io::Error::other("denied"))));
-    assert_eq!(first_use_stage(&broken, &dirs.data), Err(KeyError::KeyringUnavailable));
-    assert_eq!(first_use_remote(&broken, &dirs.data, false), Err(KeyError::KeyringUnavailable));
+    // o `Fake` entrega o erro uma vez só: um keyring novo para cada chamada
+    let broken = || Fake::failing_with(keyring::Error::NoStorageAccess(Box::new(io::Error::other("denied"))));
+    assert_eq!(first_use_stage(&broken(), &dirs.data), Err(KeyError::KeyringUnavailable));
+    assert_eq!(first_use_remote(&broken(), &dirs.data, false), Err(KeyError::KeyringUnavailable));
 }
 
 // 4
@@ -218,11 +219,12 @@ async fn the_right_phrase_opens_a_remote_store_and_another_key_or_an_empty_store
 // 9
 #[tokio::test]
 async fn a_store_failure_while_checking_the_phrase_is_an_error_not_a_wrong_phrase() {
-    let s = setup("data").await;
-    put(&s.data, "asset_attachments/1/a.pdf", b"A");
-    let db_path = s.data.join("anchor.db");
     let mut wrong = Vec::new();
     for error in [StoreError::Unavailable(io::ErrorKind::TimedOut), StoreError::Unavailable(io::ErrorKind::InvalidData)] {
+        // um ambiente novo por volta: o estado do 1º backup faria o 2º recusar a loja nova e vazia
+        let s = setup("data").await;
+        put(&s.data, "asset_attachments/1/a.pdf", b"A");
+        let db_path = s.data.join("anchor.db");
         let store = FakeStore::new();
         let made =
             backup(&s.db, &s.data, &db_path, &remote(), || Ok::<_, BackupError>(store.clone()), &key(), 1_000, false)
