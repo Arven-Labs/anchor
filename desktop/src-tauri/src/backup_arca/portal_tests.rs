@@ -371,10 +371,15 @@ async fn a_malformed_new_refresh_token_is_never_stored() {
 
 #[tokio::test]
 async fn a_new_refresh_token_is_kept_even_when_the_access_token_is_missing() {
-    let server = answering(200, "{\"refresh_token\":\"cred-2\"}");
-    let store = holding("cred-1");
-    assert_eq!(renew_at(&server, &store).await, Err(PortalError::BadResponse));
-    assert_eq!(store.secret(), Some(b"cred-2".to_vec()));
+    let mut wrong = Vec::new();
+    for body in ["{\"refresh_token\":\"cred-2\"}", "{\"access_token\":7,\"refresh_token\":\"cred-2\"}"] {
+        let store = holding("cred-1");
+        let result = renew_at(&answering(200, body), &store).await;
+        if result != Err(PortalError::BadResponse) || store.secret() != Some(b"cred-2".to_vec()) {
+            wrong.push(format!("{body}: {result:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[tokio::test]

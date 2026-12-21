@@ -250,6 +250,7 @@ dependencies = [
  "chrono",
  "csv",
  "ed25519-dalek",
+ "form_urlencoded",
  "futures",
  "hex",
  "hidapi",
