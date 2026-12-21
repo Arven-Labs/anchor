@@ -51,7 +51,7 @@ pub(crate) fn remote_store_error(error: &StoreError) -> BackupError {
     match error {
         StoreError::QuotaExceeded => BackupError::StoreQuotaExceeded,
         StoreError::Corrupt => BackupError::BackupDamaged,
-        StoreError::IdMismatch => BackupError::Store,
+        StoreError::IdMismatch => BackupError::StoreServiceUnavailable,
         StoreError::Unavailable(kind) => match kind {
             io::ErrorKind::PermissionDenied => BackupError::StoreAccessDenied,
             io::ErrorKind::ConnectionAborted => BackupError::StoreSecureConnectionRefused,
