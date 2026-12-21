@@ -288,12 +288,14 @@ pub(crate) fn first_use_stage(store: &dyn SecretStore, data_dir: &Path) -> Resul
 /// O resultado de uma sonda da loja remota ("tem algum manifest?"). Só `remote_has_manifests` o
 /// constrói (o campo é privado a este módulo): quem decide "pode gerar chave nova" no destino
 /// remoto não consegue passar um `bool` qualquer no lugar da sonda, nem tratar o erro dela como
-/// "vazio". Os testes o montam por `probed`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// "vazio". Sem `Copy` nem `Clone`: cada decisão consome uma sonda, e guardar a do `begin` para o
+/// `confirm` não compila. Limite: o tipo não diz de qual loja veio nem quando. Os testes o montam
+/// por `probed`.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Probed(bool);
 
 impl Probed {
-    pub(crate) fn has_manifests(self) -> bool {
+    pub(crate) fn has_manifests(&self) -> bool {
         self.0
     }
 }
@@ -421,9 +423,9 @@ pub(crate) async fn save_typed(
 /// Grava uma chave GERADA, depois de a pessoa confirmar a frase (a confirmação é da tela). A
 /// decisão de `first_use` é refeita sob a trava, porque minutos se passam entre "pode gerar" e "a
 /// pessoa confirmou" (a loja pode ter terminado de sincronizar). Fora `save_typed` e o par remoto
-/// (`save_generated_decided`), não há outro caminho público para gravar `K`: `store_checked` é privado de propósito, para o próximo PR não gravar uma frase
-/// digitada sem conferir a loja nem uma chave gerada sem refazer a decisão. O destino remoto tem
-/// o seu: `save_generated_decided` (refaz keyring e estado, e recebe a sonda da loja de fora).
+/// (`save_generated_decided`, que refaz keyring e estado e recebe a sonda da loja de fora), não há
+/// outro caminho público para gravar `K`: `store_checked` é privado de propósito, para o próximo PR
+/// não gravar uma frase digitada sem conferir a loja nem uma chave gerada sem refazer a decisão.
 pub(crate) fn save_generated(
     store: &dyn SecretStore,
     data_dir: &Path,

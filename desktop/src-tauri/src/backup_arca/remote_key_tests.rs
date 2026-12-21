@@ -1,8 +1,10 @@
 //! Testes da sonda remota da chave do backup (ADR 0013 §6, fatia ii-a). A loja remota é o
 //! `FakeStore` de `generic_tests.rs` (sem rede, sem `HubStore`); o keyring é o `Fake` de
 //! `key_tests.rs`. Limites que estes testes NÃO provam: o `HubStore` real (status, `Retry-After`,
-//! 404 da listagem), a trava global `KEY_LOCK` (global entre testes paralelos) e que o comando do
-//! PR seguinte sonda de verdade: a API só aceita um `Probed`, que vem de `remote_has_manifests`.
+//! 404 da listagem), a trava global `KEY_LOCK` (global entre testes paralelos), que a sonda é
+//! recente e da loja certa (o `Probed` não diz de qual loja veio nem quando) e que `has_state(..)?`
+//! em `first_use_stage` falha fechado (nenhum teste monta um estado ilegível; `first_use_remote`
+//! o relê e cobre o caso na decisão).
 
 use std::fs;
 use std::future::{pending, ready, Future};
@@ -18,7 +20,7 @@ use super::destination::{remote_destination_id, Destination};
 use super::generic_tests::FakeStore;
 use super::key::{
     backup_key, first_use_remote, first_use_stage, load, phrase_opens_store_in, probed, remote_has_manifests,
-    save_generated_decided, FirstUse, KeyError, Probed, RootKey, Stage,
+    save_generated_decided, FirstUse, KeyError, RootKey, Stage,
 };
 use super::key_flow::{status_remote, BegunKey, KeyFlow, KeyStatus};
 use super::key_tests::{derived, root, state_folder, Dirs, Fake};
@@ -172,9 +174,20 @@ fn the_remote_decision_with_the_probe_result_follows_the_table() {
 #[tokio::test]
 async fn the_probe_tells_an_empty_store_from_a_store_with_a_manifest() {
     let store = FakeStore::new();
-    assert_eq!(remote_has_manifests(&store, LONG).await.map(Probed::has_manifests), Ok(false));
+    assert_eq!(remote_has_manifests(&store, LONG).await.map(|p| p.has_manifests()), Ok(false));
     put_opaque_manifest(&store).await;
-    assert_eq!(remote_has_manifests(&store, LONG).await.map(Probed::has_manifests), Ok(true));
+    assert_eq!(remote_has_manifests(&store, LONG).await.map(|p| p.has_manifests()), Ok(true));
+}
+
+// 5b: os futuros que o comando do PR seguinte vai esperar dentro de `spawn`/`async` do Tauri
+fn assert_send<T: Send>(_: &T) {}
+
+#[test]
+fn the_probe_and_the_phrase_check_futures_are_send() {
+    let store = FakeStore::new();
+    let key = key();
+    assert_send(&remote_has_manifests(&store, LONG));
+    assert_send(&phrase_opens_store_in(store.clone(), &key, LONG));
 }
 
 // 6
@@ -322,6 +335,8 @@ fn confirming_stores_the_key_when_the_new_probe_still_finds_an_empty_store() {
     assert!(keyring.writes().is_empty(), "the check stores nothing");
     assert_eq!(flow.confirm_remote_commit(&keyring, &dirs.data, ticket, probed(false)), Ok(()));
     assert_eq!(keyring.writes().len(), 1, "exactly one write");
+    // gravar descarta a chave gerada também no sucesso: a frase anotada não fica pendente na memória
+    assert_eq!(flow.confirm_remote_check(&right_answers(&begun)), Err(KeyError::NoPendingKey));
     let stored = load(&keyring).expect("read").expect("a key is stored");
     assert_eq!(stored.export_bytes().to_vec(), key_bytes(&begun.phrase), "the stored key is the one in the phrase");
 }
@@ -344,13 +359,14 @@ fn a_manifest_that_appears_between_begin_and_confirm_refuses_the_new_key_and_dro
 
 // 13
 #[test]
-fn checking_does_not_consume_the_pending_key_so_a_failed_probe_can_be_retried() {
+fn checking_twice_gives_the_same_ticket_and_consumes_nothing() {
     let flow = KeyFlow::default();
     let dirs = Dirs::new();
     let keyring = Fake::default();
     let begun = flow.begin_remote_with(&keyring, &dirs.data, probed(false), POSITIONS).expect("begin");
     let answers = right_answers(&begun);
-    // a sonda falhou: o comando não chama o `commit`; nada foi gravado e o `Pending` segue
+    // sem sonda não há `Probed`, então o comando não chama o `commit` (aqui não há sonda: o teste só
+    // prova que o `check` não consome nada); nada foi gravado e o `Pending` segue
     let first = flow.confirm_remote_check(&answers).expect("first check");
     assert!(keyring.writes().is_empty());
     let again = flow.confirm_remote_check(&answers).expect("the pending key is still there");
@@ -393,7 +409,7 @@ fn a_new_begin_between_check_and_commit_makes_the_old_ticket_fail_and_keeps_the_
     assert_eq!(flow.confirm_remote_commit(&keyring, &dirs.data, new_ticket, probed(false)), Ok(()));
     assert_eq!(keyring.writes().len(), 1);
     let stored = load(&keyring).expect("read").expect("a key is stored");
-    assert_eq!(stored.export_bytes().to_vec(), key_bytes(&second.phrase), "the NEW key was stored, not the old one");
+    assert_eq!(stored.export_bytes().to_vec(), key_bytes(&second.phrase), "the stored key is the second phrase");
 }
 
 // 16
