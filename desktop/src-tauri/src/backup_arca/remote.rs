@@ -54,7 +54,7 @@ pub(crate) fn remote_store_error(error: &StoreError) -> BackupError {
         StoreError::IdMismatch => BackupError::Store,
         StoreError::Unavailable(kind) => match kind {
             io::ErrorKind::PermissionDenied => BackupError::StoreAccessDenied,
-            io::ErrorKind::ConnectionAborted => BackupError::StoreSecureConnectionRefused,
+            io::ErrorKind::ConnectionAborted => BackupError::StoreServiceUnavailable,
             io::ErrorKind::InvalidInput => BackupError::StoreObjectTooLarge,
             io::ErrorKind::InvalidData => BackupError::StoreExchangeInvalid,
             // só o `delete` do hub produz `Unsupported`, e nada no anchor o chama
