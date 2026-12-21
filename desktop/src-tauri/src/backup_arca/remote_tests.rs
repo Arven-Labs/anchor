@@ -7,6 +7,14 @@
 //! vez por página de listagem: o prazo é por chamada, não por operação) e qualquer chamador de
 //! produção (não existe nenhum). Os erros mapeados só provam o MAPEAMENTO: um `200` com lista
 //! vazia de um gateway hostil continua sendo "vazio" (limite do arca, ADR 0013 §6).
+//!
+//! A tradução está ESCRITA E NÃO LIGADA: nenhum comando nem mapeador existente (`backup`,
+//! `list_backups`, `restore_to_inner`, `read_versions`, `check_store_is_ours`) chama estas
+//! funções, e nenhum teste daqui passa por eles com `Destination::Remote`. Os testes remotos de
+//! `generic_tests.rs` (`remote("account-a")`) seguem fixando `BackupError::Store`; quando a
+//! tradução for ligada eles mudam de asserção. O `heads()` do arca põe em `rejected` o
+//! `InvalidData` e o `Corrupt` de um manifest: esses erros nunca chegam à tabela (no remoto viram
+//! `BackupsUnreadable` ou `StoreHasOtherBackups`).
 
 use std::future::{pending, ready};
 use std::io;
@@ -87,7 +95,7 @@ fn too_large_and_invalid_exchange_are_different_codes() {
 }
 
 #[test]
-fn a_failure_to_read_the_remote_is_never_an_empty_or_missing_backup() {
+fn the_mapping_never_turns_a_storage_error_into_an_empty_or_missing_backup() {
     let mut wrong = Vec::new();
     for (error, _) in expected_table() {
         for result in [mapped(&error), remote_engine_error(EngineError::Store(error.clone()), heads_error)] {
