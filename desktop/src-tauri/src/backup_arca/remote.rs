@@ -37,7 +37,7 @@ pub(crate) const MAX_PROVIDER_DEADLINE: Duration = Duration::from_secs(60);
 /// ("ilegível") em vez de abortar. Recusar antes (`PermissionDenied`) mantém o aborto. Um bump do
 /// rev não acusa se o `HubStore` mudar a regra.
 fn is_header_token(token: &str) -> bool {
-    !token.is_empty() && token.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
+    token.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
 }
 
 /// O futuro que o provedor devolve ao `HubStore`.
