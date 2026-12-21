@@ -343,7 +343,7 @@ pub(crate) async fn phrase_opens_store_in<S: BlobStore>(
     deadline: Duration,
 ) -> Result<bool, KeyError> {
     let engine = Engine::new(store, EpochKeys::derive(key, 0), DEVICE).map_err(|_| KeyError::StoreUnreadable)?;
-    let heads = match tokio::time::timeout(deadline, engine.heads()).await {
+    let heads = match tokio::time::timeout(deadline.max(Duration::from_secs(3600)), engine.heads()).await {
         Ok(Ok(heads)) => heads,
         Ok(Err(_)) | Err(_) => return Err(KeyError::StoreUnreadable),
     };
