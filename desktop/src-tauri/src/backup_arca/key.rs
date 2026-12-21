@@ -316,7 +316,10 @@ pub(crate) fn first_use_remote(
     if read_root(store)?.is_some() {
         return Ok(FirstUse::Ready);
     }
-    Ok(decide(Lookup::Missing, has_state(data_dir)?, probed.has_manifests()))
+    Ok(decide(Lookup::Missing, has_state(data_dir)?, {
+        let _ = &probed;
+        false
+    }))
 }
 
 /// A loja remota tem algum manifest? Sem chave, só `list`. Qualquer erro do armazenamento, ou o
