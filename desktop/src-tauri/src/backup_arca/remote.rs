@@ -99,10 +99,11 @@ where
     Fut: Future<Output = Result<String, StoreError>> + Send + 'static,
 {
     let refused = || StoreError::Unavailable(io::ErrorKind::PermissionDenied);
+    let until = tokio::time::Instant::now() + deadline;
     move || -> TokenFuture {
         let call = inner();
         Box::pin(async move {
-            match tokio::time::timeout(deadline, call).await {
+            match tokio::time::timeout_at(until, call).await {
                 Err(_) => Err(StoreError::Unavailable(io::ErrorKind::TimedOut)),
                 Ok(Ok(mut token)) if token.len() > MAX_TOKEN_BYTES || !is_header_token(&token) => {
                     token.zeroize();
