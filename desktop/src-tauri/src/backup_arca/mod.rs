@@ -169,9 +169,12 @@ pub enum BackupError {
     StoreServiceUnavailable,
     #[error("the backup service refused an object as too large")]
     StoreObjectTooLarge,
-    #[error("the backup service answer was refused")]
-    StoreResponseRefused,
-    #[error("the backup service settings are not valid")]
+    // `InvalidData` do `HubStore` tem várias causas (o hub recusou o objeto com 400, resposta
+    // acima do teto, listagem malformada, token do provedor inválido ou acima do teto): o nome e o
+    // texto não afirmam qual (achado I2 do security-auditor; nome provisório, do dono).
+    #[error("the exchange with the backup service was invalid or refused")]
+    StoreExchangeInvalid,
+    #[error("the backup service could not be configured")]
     RemoteConfigInvalid,
 }
 
@@ -220,7 +223,7 @@ impl BackupError {
             BackupError::StoreSecureConnectionRefused => "BACKUP_STORE_SECURE_CONNECTION_REFUSED",
             BackupError::StoreServiceUnavailable => "BACKUP_STORE_SERVICE_UNAVAILABLE",
             BackupError::StoreObjectTooLarge => "BACKUP_STORE_OBJECT_TOO_LARGE",
-            BackupError::StoreResponseRefused => "BACKUP_STORE_RESPONSE_REFUSED",
+            BackupError::StoreExchangeInvalid => "BACKUP_STORE_EXCHANGE_INVALID",
             BackupError::RemoteConfigInvalid => "BACKUP_REMOTE_CONFIG_INVALID",
         }
     }

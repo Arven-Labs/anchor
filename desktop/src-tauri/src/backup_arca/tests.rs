@@ -1847,7 +1847,7 @@ fn backup_error_codes_are_stable_and_unique() {
         (BackupError::StoreSecureConnectionRefused, "BACKUP_STORE_SECURE_CONNECTION_REFUSED"),
         (BackupError::StoreServiceUnavailable, "BACKUP_STORE_SERVICE_UNAVAILABLE"),
         (BackupError::StoreObjectTooLarge, "BACKUP_STORE_OBJECT_TOO_LARGE"),
-        (BackupError::StoreResponseRefused, "BACKUP_STORE_RESPONSE_REFUSED"),
+        (BackupError::StoreExchangeInvalid, "BACKUP_STORE_EXCHANGE_INVALID"),
         (BackupError::RemoteConfigInvalid, "BACKUP_REMOTE_CONFIG_INVALID"),
     ];
     let mut seen = BTreeSet::new();

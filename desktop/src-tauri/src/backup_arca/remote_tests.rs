@@ -1,9 +1,12 @@
 //! Testes da fronteira com o `HubStore` (ADR 0013 §5 e §8, fatia ii-a parte 1b), sem rede: os
-//! erros do armazenamento são montados à mão e o provedor de token é um falso. Limites que estes
-//! testes NÃO provam: o `HubStore` real (status HTTP, `Retry-After`, TLS, o que ele manda ao
-//! provedor depois de um `401`), que `open_hub` embrulha mesmo o provedor com `bounded_provider`
-//! (o `HubStore` só chama o provedor numa requisição, e aqui não há servidor), e qualquer
-//! chamador de produção (não existe nenhum).
+//! erros do armazenamento são montados à mão e o provedor de token é um falso. A ligação de
+//! `open_hub` com o provedor limitado é provada por `has` num `HubStore` apontado para
+//! `127.0.0.1:1`: o token é conferido antes da rede (`hub.rs:232-234` no rev `ff7cdf0`). Limites
+//! que estes testes NÃO provam: o `HubStore` real contra um gateway (status HTTP, `Retry-After`,
+//! TLS), quantas vezes o provedor é chamado (o `HubStore` o chama de novo a cada `401`, até uma
+//! vez por página de listagem: o prazo é por chamada, não por operação) e qualquer chamador de
+//! produção (não existe nenhum). Os erros mapeados só provam o MAPEAMENTO: um `200` com lista
+//! vazia de um gateway hostil continua sendo "vazio" (limite do arca, ADR 0013 §6).
 
 use std::future::{pending, ready};
 use std::io;
@@ -12,9 +15,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arca_core::engine::EngineError;
-use arca_core::store::StoreError;
+use arca_core::object::{ObjectId, ObjectKind};
+use arca_core::store::{BlobStore, StoreError};
 
-use super::remote::{bounded_provider, open_hub, remote_engine_error, remote_store_error, MAX_TOKEN_BYTES};
+use super::remote::{
+    bounded_provider, open_hub, remote_engine_error, remote_store_error, MAX_PROVIDER_DEADLINE, MAX_TOKEN_BYTES,
+};
 use super::{heads_error, store_error, BackupError};
 
 const SHORT: Duration = Duration::from_millis(50);
@@ -40,7 +46,9 @@ fn expected_table() -> Vec<(StoreError, BackupError)> {
         (unavailable(io::ErrorKind::NotFound), BackupError::StoreServiceUnavailable),
         (unavailable(io::ErrorKind::Other), BackupError::StoreServiceUnavailable),
         (unavailable(io::ErrorKind::InvalidInput), BackupError::StoreObjectTooLarge),
-        (unavailable(io::ErrorKind::InvalidData), BackupError::StoreResponseRefused),
+        (unavailable(io::ErrorKind::InvalidData), BackupError::StoreExchangeInvalid),
+        // `Unsupported` só vem do `delete` do hub, que nada no anchor chama: não é "serviço fora".
+        (unavailable(io::ErrorKind::Unsupported), BackupError::Store),
         (StoreError::Corrupt, BackupError::BackupDamaged),
         (StoreError::IdMismatch, BackupError::Store),
     ]
@@ -70,11 +78,11 @@ fn access_denied_does_not_say_whether_it_was_a_401_or_a_403() {
 }
 
 #[test]
-fn too_large_and_refused_response_are_different_codes() {
+fn too_large_and_invalid_exchange_are_different_codes() {
     let too_large = mapped(&unavailable(io::ErrorKind::InvalidInput));
     let refused = mapped(&unavailable(io::ErrorKind::InvalidData));
     assert_eq!(too_large, BackupError::StoreObjectTooLarge);
-    assert_eq!(refused, BackupError::StoreResponseRefused);
+    assert_eq!(refused, BackupError::StoreExchangeInvalid);
     assert_ne!(too_large.code(), refused.code());
 }
 
@@ -134,6 +142,39 @@ async fn open_hub_keeps_the_hub_rule_for_loopback_http() {
 }
 
 #[tokio::test]
+async fn open_hub_refuses_a_deadline_that_would_switch_the_timeout_off_or_fail_every_call() {
+    let provider = || ready(Ok::<String, StoreError>("token".to_owned()));
+    let just_above = MAX_PROVIDER_DEADLINE + Duration::from_nanos(1);
+    assert!(open_hub("https://gw.example", provider, MAX_PROVIDER_DEADLINE).is_ok(), "premise: the cap itself opens");
+    let wrong: Vec<String> = [Duration::ZERO, just_above, Duration::MAX]
+        .into_iter()
+        .filter(|deadline| open_hub("https://gw.example", provider, *deadline).err() != Some(BackupError::RemoteConfigInvalid))
+        .map(|deadline| format!("{deadline:?} was not refused"))
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn the_hub_gets_the_bounded_provider_not_the_raw_one() {
+    // 4097 'a' passam na checagem de caracteres do `HubStore`: sem o teto do `bounded_provider` o
+    // pedido sairia para a rede (recusada em 127.0.0.1:1) e o erro seria outro.
+    let big = "a".repeat(MAX_TOKEN_BYTES + 1);
+    let store = open_hub("http://127.0.0.1:1", move || ready(Ok::<String, StoreError>(big.clone())), GUARD)
+        .expect("premise: a loopback base opens");
+    let probe = ObjectId::of(ObjectKind::Blob, b"x");
+    let result = tokio::time::timeout(GUARD, store.has(&probe)).await.expect("the call did not return");
+    assert_eq!(result, Err(unavailable(io::ErrorKind::InvalidData)));
+}
+
+#[tokio::test]
+async fn the_hub_gives_up_on_a_provider_that_never_answers() {
+    let store = open_hub("http://127.0.0.1:1", pending_provider, SHORT).expect("premise: a loopback base opens");
+    let probe = ObjectId::of(ObjectKind::Blob, b"x");
+    let result = tokio::time::timeout(GUARD, store.has(&probe)).await.expect("the provider deadline did not fire");
+    assert_eq!(result, Err(unavailable(io::ErrorKind::TimedOut)));
+}
+
+#[tokio::test]
 async fn a_refused_configuration_does_not_echo_the_url_or_the_password() {
     let provider = || ready(Ok::<String, StoreError>("token".to_owned()));
     let error = open_hub("https://user:SECRETPASS@gw.example/path", provider, GUARD).err().expect("refused");
@@ -172,6 +213,13 @@ async fn a_provider_that_never_answers_times_out() {
     assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
 }
 
+#[tokio::test]
+async fn the_deadline_counts_per_call_not_since_the_provider_was_built() {
+    let provider = bounded_provider(|| ready(Ok::<String, StoreError>("token".to_owned())), SHORT);
+    tokio::time::sleep(SHORT * 2).await;
+    assert_eq!(provider().await, Ok("token".to_owned()));
+}
+
 fn pending_provider() -> impl std::future::Future<Output = Result<String, StoreError>> + Send {
     pending()
 }
@@ -182,6 +230,23 @@ async fn the_provider_errors_pass_through_unchanged() {
     let down = bounded_provider(|| ready(Err::<String, _>(StoreError::Unavailable(io::ErrorKind::TimedOut))), GUARD);
     assert_eq!(denied().await, Err(unavailable(io::ErrorKind::PermissionDenied)));
     assert_eq!(down().await, Err(unavailable(io::ErrorKind::TimedOut)));
+}
+
+#[tokio::test]
+async fn a_provider_cannot_pose_as_the_storage_with_a_quota_or_integrity_error() {
+    // O provedor fala com o arven, não com o armazenamento: `QuotaExceeded`, `Corrupt` e
+    // `IdMismatch` dele virariam "cota cheia" ou "backup danificado" na tabela, um texto falso
+    // sobre a loja. Viram `Unavailable(InvalidData)` (a resposta do arven é inválida).
+    let mut wrong = Vec::new();
+    for error in [StoreError::QuotaExceeded, StoreError::Corrupt, StoreError::IdMismatch] {
+        let failing = error.clone();
+        let provider = bounded_provider(move || ready(Err::<String, _>(failing.clone())), GUARD);
+        let result = provider().await;
+        if result != Err(unavailable(io::ErrorKind::InvalidData)) {
+            wrong.push(format!("{error:?} -> {result:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[tokio::test]

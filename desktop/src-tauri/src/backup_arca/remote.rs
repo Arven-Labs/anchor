@@ -20,6 +20,11 @@ use super::BackupError;
 /// `arca-gateway` (`token.rs:22` no rev `ff7cdf0`): o anchor não depende desse crate.
 pub(crate) const MAX_TOKEN_BYTES: usize = 4096;
 
+/// Maior prazo aceito por chamada do provedor. **Hipótese**: o valor é de partida (o PR do
+/// provedor real o fixa); `Duration::MAX` desligaria o `timeout` do tokio em silêncio e zero
+/// faria toda chamada falhar.
+pub(crate) const MAX_PROVIDER_DEADLINE: Duration = Duration::from_secs(60);
+
 /// O futuro que o provedor devolve ao `HubStore`.
 pub(crate) type TokenFuture = Pin<Box<dyn Future<Output = Result<String, StoreError>> + Send>>;
 
