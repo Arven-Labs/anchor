@@ -65,19 +65,28 @@ pub(crate) fn remote_engine_error(error: EngineError, fallback: fn(EngineError) 
 }
 
 /// Embrulha o provedor do arven. O `HubStore` chama o provedor fora do prazo dele e com o mutex
-/// preso, então este é o único prazo que ele tem. Por chamada:
+/// preso, então este é o único prazo que ele tem, e só vale para espera cooperativa (um provedor
+/// que bloqueia a thread, como ler o keyring de forma síncrona, não é interrompido: o provedor
+/// real faz isso em `spawn_blocking` dentro do prazo). Só `open_hub` o usa em produção (a
+/// visibilidade é `pub(super)` para o prazo não ser contornado). Por chamada:
 /// - prazo (`deadline`; estouro vira `Unavailable(TimedOut)`);
-/// - token acima de `MAX_TOKEN_BYTES` vira `Unavailable(InvalidData)` antes de chegar ao
-///   `HubStore` (o teto protege o cabeçalho enviado ao gateway; a memória do cliente é do teto de
-///   corpo do provedor real, que não está nesta fatia) e a `String` recusada é zerada;
-/// - o provedor fala com o arven, não com o armazenamento: `QuotaExceeded`, `Corrupt` e
-///   `IdMismatch` dele viram `Unavailable(InvalidData)`, para a tabela não dizer "cota cheia" ou
-///   "backup danificado" por um defeito do provedor.
-pub(crate) fn bounded_provider<F, Fut>(inner: F, deadline: Duration) -> impl Fn() -> TokenFuture + Send + Sync + 'static
+/// - token acima de `MAX_TOKEN_BYTES` é recusado antes de chegar ao `HubStore` (o teto protege o
+///   cabeçalho enviado ao gateway; a memória do cliente é do teto de corpo do provedor real, que
+///   não está nesta fatia) e a `String` recusada é zerada;
+/// - o provedor fala com o arven, não com o armazenamento: só `PermissionDenied`, `TimedOut`,
+///   `ConnectionRefused` e `Other` passam como vieram (`ConnectionAborted` vira `Other`: o TLS que
+///   falhou é o do arven, não o do serviço de backup); qualquer outro erro dele, `QuotaExceeded`,
+///   `Corrupt`, `IdMismatch` e o token grande demais viram `Unavailable(PermissionDenied)` ("o
+///   provedor recusou"). NÃO viram `InvalidData`: o `heads()` do arca põe `Unavailable(InvalidData)`
+///   de um manifest em `rejected` ("ilegível") em vez de abortar, e um defeito do provedor no meio
+///   de uma listagem viraria lista vazia ou truncada. Isto foge do ADR 0013 §8 (token inválido do
+///   provedor em `InvalidData`): decisão do dono, escrita no PR.
+pub(super) fn bounded_provider<F, Fut>(inner: F, deadline: Duration) -> impl Fn() -> TokenFuture + Send + Sync + 'static
 where
     F: Fn() -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<String, StoreError>> + Send + 'static,
 {
+    let refused = || StoreError::Unavailable(io::ErrorKind::PermissionDenied);
     move || -> TokenFuture {
         let call = inner();
         Box::pin(async move {
@@ -85,13 +94,18 @@ where
                 Err(_) => Err(StoreError::Unavailable(io::ErrorKind::TimedOut)),
                 Ok(Ok(mut token)) if token.len() > MAX_TOKEN_BYTES => {
                     token.zeroize();
-                    Err(StoreError::Unavailable(io::ErrorKind::InvalidData))
+                    Err(refused())
                 }
                 Ok(Ok(token)) => Ok(token),
-                Ok(Err(StoreError::Unavailable(kind))) => Err(StoreError::Unavailable(kind)),
-                Ok(Err(StoreError::QuotaExceeded | StoreError::Corrupt | StoreError::IdMismatch)) => {
-                    Err(StoreError::Unavailable(io::ErrorKind::InvalidData))
-                }
+                Ok(Err(StoreError::Unavailable(kind))) => match kind {
+                    io::ErrorKind::PermissionDenied
+                    | io::ErrorKind::TimedOut
+                    | io::ErrorKind::ConnectionRefused
+                    | io::ErrorKind::Other => Err(StoreError::Unavailable(kind)),
+                    io::ErrorKind::ConnectionAborted => Err(StoreError::Unavailable(io::ErrorKind::Other)),
+                    _ => Err(refused()),
+                },
+                Ok(Err(StoreError::QuotaExceeded | StoreError::Corrupt | StoreError::IdMismatch)) => Err(refused()),
             }
         })
     }

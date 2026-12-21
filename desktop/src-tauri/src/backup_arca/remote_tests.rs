@@ -171,7 +171,7 @@ async fn the_hub_gets_the_bounded_provider_not_the_raw_one() {
         .expect("premise: a loopback base opens");
     let probe = ObjectId::of(ObjectKind::Blob, b"x");
     let result = tokio::time::timeout(GUARD, store.has(&probe)).await.expect("the call did not return");
-    assert_eq!(result, Err(unavailable(io::ErrorKind::InvalidData)));
+    assert_eq!(result, Err(unavailable(io::ErrorKind::PermissionDenied)));
 }
 
 #[tokio::test]
@@ -198,7 +198,7 @@ async fn the_provider_passes_a_token_of_exactly_the_cap_and_refuses_one_byte_mor
     let above = bounded_provider(move || ready(Ok::<String, StoreError>(big.clone())), GUARD);
     assert_eq!(MAX_TOKEN_BYTES, 4096, "copied from the gateway (token.rs:22 at ff7cdf0)");
     assert_eq!(at_cap().await, Ok("a".repeat(MAX_TOKEN_BYTES)));
-    assert_eq!(above().await, Err(unavailable(io::ErrorKind::InvalidData)));
+    assert_eq!(above().await, Err(unavailable(io::ErrorKind::PermissionDenied)));
 }
 
 #[tokio::test]
@@ -223,9 +223,25 @@ async fn a_provider_that_never_answers_times_out() {
 
 #[tokio::test]
 async fn the_deadline_counts_per_call_not_since_the_provider_was_built() {
-    let provider = bounded_provider(|| ready(Ok::<String, StoreError>("token".to_owned())), SHORT);
-    tokio::time::sleep(SHORT * 2).await;
+    // O provedor precisa ficar pendente no 1º poll (o `timeout` do tokio olha o prazo só depois
+    // de dar poll no futuro, então um `ready` vence um prazo vencido): ele dorme 20 ms, cabe no
+    // prazo de 200 ms por chamada e não caberia num prazo contado desde a construção (400 ms antes).
+    let provider = bounded_provider(
+        || async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            Ok::<String, StoreError>("token".to_owned())
+        },
+        Duration::from_millis(200),
+    );
+    tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(provider().await, Ok("token".to_owned()));
+}
+
+#[test]
+fn the_deadline_cap_is_the_documented_value() {
+    // Hipótese de partida (o PR do provedor real a fixa): um valor enorme faria o `checked_add` do
+    // tokio devolver `None` e o `timeout` sumir em silêncio.
+    assert_eq!(MAX_PROVIDER_DEADLINE, Duration::from_secs(60));
 }
 
 fn pending_provider() -> impl std::future::Future<Output = Result<String, StoreError>> + Send {
@@ -241,17 +257,36 @@ async fn the_provider_errors_pass_through_unchanged() {
 }
 
 #[tokio::test]
-async fn a_provider_cannot_pose_as_the_storage_with_a_quota_or_integrity_error() {
-    // O provedor fala com o arven, não com o armazenamento: `QuotaExceeded`, `Corrupt` e
-    // `IdMismatch` dele virariam "cota cheia" ou "backup danificado" na tabela, um texto falso
-    // sobre a loja. Viram `Unavailable(InvalidData)` (a resposta do arven é inválida).
+async fn a_provider_cannot_pose_as_the_storage() {
+    // O provedor fala com o arven, não com o armazenamento: `QuotaExceeded`, `Corrupt`,
+    // `IdMismatch` e os `ErrorKind` que só o `HubStore` produz virariam "cota cheia", "backup
+    // danificado" ou "objeto grande demais" na tabela, um texto falso sobre a loja. Viram
+    // `Unavailable(PermissionDenied)` ("o provedor recusou"), e NÃO `InvalidData`: o `heads()` do
+    // arca põe o `InvalidData` de um manifest em `rejected` (lista vazia ou truncada) em vez de
+    // abortar. `ConnectionAborted` (o TLS que falhou é o do arven) vira `Other`.
+    let refused = unavailable(io::ErrorKind::PermissionDenied);
+    let cases: Vec<(StoreError, StoreError)> = vec![
+        (StoreError::QuotaExceeded, refused.clone()),
+        (StoreError::Corrupt, refused.clone()),
+        (StoreError::IdMismatch, refused.clone()),
+        (unavailable(io::ErrorKind::InvalidInput), refused.clone()),
+        (unavailable(io::ErrorKind::InvalidData), refused.clone()),
+        (unavailable(io::ErrorKind::Unsupported), refused.clone()),
+        (unavailable(io::ErrorKind::NotFound), refused.clone()),
+        (unavailable(io::ErrorKind::BrokenPipe), refused.clone()),
+        (unavailable(io::ErrorKind::ConnectionAborted), unavailable(io::ErrorKind::Other)),
+        (unavailable(io::ErrorKind::PermissionDenied), refused.clone()),
+        (unavailable(io::ErrorKind::TimedOut), unavailable(io::ErrorKind::TimedOut)),
+        (unavailable(io::ErrorKind::ConnectionRefused), unavailable(io::ErrorKind::ConnectionRefused)),
+        (unavailable(io::ErrorKind::Other), unavailable(io::ErrorKind::Other)),
+    ];
     let mut wrong = Vec::new();
-    for error in [StoreError::QuotaExceeded, StoreError::Corrupt, StoreError::IdMismatch] {
-        let failing = error.clone();
+    for (from_provider, expected) in cases {
+        let failing = from_provider.clone();
         let provider = bounded_provider(move || ready(Err::<String, _>(failing.clone())), GUARD);
         let result = provider().await;
-        if result != Err(unavailable(io::ErrorKind::InvalidData)) {
-            wrong.push(format!("{error:?} -> {result:?}"));
+        if result != Err(expected.clone()) {
+            wrong.push(format!("{from_provider:?}: expected {expected:?}, got {result:?}"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
