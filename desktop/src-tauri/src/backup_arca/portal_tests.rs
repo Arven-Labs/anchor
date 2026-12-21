@@ -14,8 +14,8 @@ use super::destination::{remote_destination_id, RemoteId};
 use super::key::{SecretStore, KEYRING_USER};
 use super::key_tests::Fake;
 use super::portal::{
-    credential_entry, to_store_error, token_provider, Portal, PortalError, RefusalCode, MAX_CREDENTIAL_BYTES,
-    MAX_RESPONSE_BYTES, PORTAL_TIMEOUT, PROVIDER_DEADLINE,
+    credential_entry, to_store_error, token_provider, CredentialStore, Portal, PortalError, RefusalCode,
+    MAX_CREDENTIAL_BYTES, MAX_RESPONSE_BYTES, PORTAL_TIMEOUT, PROVIDER_DEADLINE,
 };
 use super::remote::{open_hub, MAX_PROVIDER_DEADLINE};
 
@@ -44,7 +44,12 @@ enum Reply {
     Send(Vec<u8>),
     /// Manda os bytes (talvez nenhum) e segura a conexão aberta.
     Stall(Vec<u8>),
+    /// Manda o cabeçalho e depois um byte do corpo a cada `DRIP_EVERY`, `DRIP_BYTES` vezes.
+    Drip,
 }
+
+const DRIP_EVERY: Duration = Duration::from_millis(100);
+const DRIP_BYTES: usize = 30;
 
 struct Server {
     origin: String,
@@ -105,6 +110,15 @@ fn serve(handler: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
                 Reply::Stall(bytes) => {
                     let _ = stream.write_all(&bytes);
                     held.push(stream);
+                }
+                Reply::Drip => {
+                    let _ = stream.write_all(b"HTTP/1.1 200 X\r\nContent-Length: 100\r\n\r\n");
+                    for _ in 0..DRIP_BYTES {
+                        thread::sleep(DRIP_EVERY);
+                        if stream.write_all(b" ").is_err() {
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -187,6 +201,7 @@ async fn a_missing_or_malformed_credential_is_never_sent() {
         ("space", Fake::with_secret(b"a b")),
         ("newline", Fake::with_secret(b"ab\n")),
         ("non ascii", Fake::with_secret("caf\u{e9}".as_bytes())),
+        ("delete char", Fake::with_secret(b"ab\x7f")),
         ("not utf-8", Fake::with_secret(&[0xff, 0xfe])),
     ];
     for (name, fake) in cases {
@@ -200,6 +215,8 @@ async fn a_missing_or_malformed_credential_is_never_sent() {
     assert_eq!(MAX_CREDENTIAL_BYTES, 1024);
     let at_cap = holding(&"a".repeat(MAX_CREDENTIAL_BYTES));
     assert_eq!(renew_at(&server, &at_cap).await, Ok("AT-1".to_owned()));
+    // As duas pontas da faixa ASCII visível.
+    assert_eq!(renew_at(&server, &holding("!~")).await, Ok("AT-1".to_owned()));
 }
 
 #[tokio::test]
@@ -416,11 +433,49 @@ async fn a_portal_that_goes_quiet_runs_into_the_total_timeout() {
 }
 
 #[tokio::test]
+async fn the_timeout_is_for_the_whole_request_not_for_each_quiet_stretch() {
+    let server = serve(|_| Reply::Drip);
+    let portal = Portal::loopback(&server.origin, SHORT);
+    assert!(DRIP_EVERY < SHORT && SHORT < DRIP_EVERY * DRIP_BYTES as u32, "premise: the drip outlasts the timeout");
+    let result = tokio::time::timeout(GUARD, portal.renew(holding("cred-1"))).await;
+    assert!(matches!(result, Ok(Err(PortalError::Timeout))), "{result:?}");
+}
+
+#[tokio::test]
+async fn a_connection_cut_after_it_opened_is_unavailable() {
+    let mut wrong = Vec::new();
+    for partial in ["", "HTTP/1.1 200 X\r\nContent-Length: 100\r\n\r\n{\"a"] {
+        let server = serve(move |_| Reply::Send(partial.as_bytes().to_vec()));
+        let result = renew_at(&server, &holding("cred-1")).await;
+        if result != Err(PortalError::Unavailable) {
+            wrong.push(format!("{partial:?}: {result:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn a_keyring_that_fails_before_the_new_token_is_written_fails_the_call() {
+    let store = holding("cred-1");
+    let other = Arc::clone(&store);
+    let server = serve(move |_| {
+        let error = keyring::Error::NoStorageAccess(Box::new(io::Error::other("locked")));
+        *other.get_error.lock().expect("lock error") = Some(error);
+        Reply::Send(response(200, "", &rotating("\"AT-1\"", "cred-2")))
+    });
+    assert_eq!(renew_at(&server, &store).await, Err(PortalError::Keyring));
+    assert!(store.writes().is_empty());
+}
+
+#[test]
+fn the_credential_store_uses_the_entry_of_its_destination() {
+    let id = destination("account-a");
+    assert_eq!(CredentialStore::for_destination(&id).user(), credential_entry(&id));
+}
+
+#[tokio::test]
 async fn a_closed_port_is_a_connection_failure() {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let origin = format!("http://{}", listener.local_addr().expect("local addr"));
-    drop(listener);
-    let portal = Portal::loopback(&origin, GUARD);
+    let portal = Portal::loopback("http://127.0.0.1:1", GUARD);
     assert_eq!(portal.renew(holding("cred-1")).await, Err(PortalError::Connect));
 }
 
@@ -473,6 +528,9 @@ fn every_cause_has_one_store_error() {
     let table = [
         (PortalError::NoCredential, io::ErrorKind::PermissionDenied),
         (PortalError::Refused(RefusalCode::InvalidGrant), io::ErrorKind::PermissionDenied),
+        (PortalError::Refused(RefusalCode::InvalidRequest), io::ErrorKind::PermissionDenied),
+        (PortalError::Refused(RefusalCode::InvalidClient), io::ErrorKind::PermissionDenied),
+        (PortalError::Refused(RefusalCode::AccountClosed), io::ErrorKind::PermissionDenied),
         (PortalError::Keyring, io::ErrorKind::Other),
         (PortalError::Unavailable, io::ErrorKind::Other),
         (PortalError::BadResponse, io::ErrorKind::Other),

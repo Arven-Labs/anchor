@@ -93,7 +93,8 @@ fn replace_credential(store: &dyn SecretStore, sent: &[u8], next: &[u8]) -> Resu
     }
 }
 
-/// O erro do `reqwest` carrega a URL: só a causa atravessa.
+/// O erro do `reqwest` carrega a URL: só a causa atravessa. `Connect` inclui DNS e TLS, então não
+/// permite afirmar "sem internet".
 fn transport_error(error: reqwest::Error) -> PortalError {
     if error.is_timeout() {
         PortalError::Timeout
@@ -136,6 +137,11 @@ pub(crate) struct CredentialStore {
 impl CredentialStore {
     pub(crate) fn for_destination(id: &RemoteId) -> CredentialStore {
         CredentialStore { user: credential_entry(id) }
+    }
+
+    #[cfg(test)]
+    pub(super) fn user(&self) -> &str {
+        &self.user
     }
 }
 
@@ -196,8 +202,10 @@ impl Portal {
         let sent = on_keyring(move || read_credential(reader.as_ref())).await?;
         let sent = sent.filter(|bytes| is_credential(bytes)).ok_or(PortalError::NoCredential)?;
         let text = std::str::from_utf8(&sent).map_err(|_| PortalError::NoCredential)?;
+        // Capacidade reservada (cada byte codifica em até 3) para a `String` não realocar e deixar
+        // cópias para trás. O corpo que o `reqwest` recebe é outra cópia, que não é zerada.
         let form = Zeroizing::new(
-            form_urlencoded::Serializer::new(String::new())
+            form_urlencoded::Serializer::new(String::with_capacity(3 * MAX_CREDENTIAL_BYTES + 128))
                 .append_pair("grant_type", "refresh_token")
                 .append_pair("refresh_token", text)
                 .append_pair("client_id", CLIENT_ID)

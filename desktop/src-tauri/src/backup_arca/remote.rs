@@ -26,8 +26,8 @@ use super::BackupError;
 /// `arca-gateway` (`token.rs:22` no rev `ff7cdf0`): o anchor não depende desse crate.
 pub(crate) const MAX_TOKEN_BYTES: usize = 4096;
 
-/// Maior prazo aceito por chamada do provedor. **Hipótese**: o valor é de partida (o PR do
-/// provedor real o fixa); `Duration::MAX` desligaria o `timeout` do tokio em silêncio e zero
+/// Maior prazo aceito por chamada do provedor. **Hipótese**: o valor é de partida (o provedor do
+/// portal pede `portal::PROVIDER_DEADLINE`); `Duration::MAX` desligaria o `timeout` do tokio em silêncio e zero
 /// faria toda chamada falhar.
 pub(crate) const MAX_PROVIDER_DEADLINE: Duration = Duration::from_secs(60);
 
@@ -83,7 +83,7 @@ pub(crate) fn remote_engine_error(error: EngineError, fallback: fn(EngineError) 
 /// - prazo (`deadline`; estouro vira `Unavailable(TimedOut)`);
 /// - token acima de `MAX_TOKEN_BYTES`, vazio ou com byte fora de ASCII visível é recusado antes de
 ///   chegar ao `HubStore` (o teto protege o cabeçalho enviado ao gateway; a memória do cliente é
-///   do teto de corpo do provedor real, que não está nesta fatia) e a `String` recusada é zerada;
+///   do teto de corpo do provedor do portal, `portal.rs`) e a `String` recusada é zerada;
 /// - o provedor fala com o arven, não com o armazenamento: só `PermissionDenied`, `TimedOut`,
 ///   `ConnectionRefused` e `Other` passam como vieram (`ConnectionAborted` vira `Other`: o TLS que
 ///   falhou é o do arven, não o do serviço de backup); qualquer outro erro dele, `QuotaExceeded`,
