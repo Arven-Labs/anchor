@@ -401,8 +401,10 @@ const CROSS_DEVICE_SESSION_TTL_MS: i64 = 3 * 60 * 1000;
 /// logo após mostrar o QR quase sempre vai vazia; o chamador repete até expirar.
 const SWEEP_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
-/// Erro de quando o envio do conteúdo expira. Um app do TruthID anterior à
-/// 2.2.11 não entende o código da URL (P47) e cai aqui.
+/// Erros de quando a espera pelo celular expira. Um app do TruthID anterior à
+/// 2.2.11 não entende o código da URL (P47): sem o dead-drop, ele falha já na
+/// 1ª espera de resposta; no envio do conteúdo, falha sempre.
+const RESPONSE_TIMEOUT_MESSAGE: &str = "timed out waiting for the phone to respond";
 const PUSH_TIMEOUT_MESSAGE: &str = "timed out waiting for the phone to receive the content; \
      check that both are on the same network and that TruthID on the phone is 2.2.11 or newer";
 
@@ -532,9 +534,7 @@ pub async fn await_cross_device_sign_request_response(
         }
 
         if now_ms() >= expires_at_ms {
-            return Err(AppError::TruthId(
-                "timed out waiting for the phone to respond".to_string(),
-            ));
+            return Err(AppError::TruthId(RESPONSE_TIMEOUT_MESSAGE.to_string()));
         }
 
         tokio::time::sleep(SWEEP_RETRY_INTERVAL).await;
@@ -630,9 +630,7 @@ pub async fn await_cross_device_sign_message_response(
         }
 
         if now_ms() >= expires_at_ms {
-            return Err(AppError::TruthId(
-                "timed out waiting for the phone to respond".to_string(),
-            ));
+            return Err(AppError::TruthId(RESPONSE_TIMEOUT_MESSAGE.to_string()));
         }
 
         tokio::time::sleep(SWEEP_RETRY_INTERVAL).await;
@@ -772,9 +770,7 @@ pub async fn await_cross_device_pin_response(
         }
 
         if now_ms() >= expires_at_ms {
-            return Err(AppError::TruthId(
-                "timed out waiting for the phone to respond".to_string(),
-            ));
+            return Err(AppError::TruthId(RESPONSE_TIMEOUT_MESSAGE.to_string()));
         }
 
         tokio::time::sleep(SWEEP_RETRY_INTERVAL).await;
@@ -785,8 +781,17 @@ pub async fn await_cross_device_pin_response(
 mod tests {
     use super::*;
 
-    // O texto inteiro que a tela mostra. A linha de `push_pin_content` que usa a
-    // constante pede um `AppHandle` e não tem teste.
+    // Os textos inteiros que a tela mostra. As linhas dos comandos que usam as
+    // constantes não têm teste.
+    #[test]
+    fn response_timeout_error_asks_to_check_the_network_and_the_app_version() {
+        assert_eq!(
+            AppError::TruthId(RESPONSE_TIMEOUT_MESSAGE.to_string()).to_string(),
+            "TruthID error: timed out waiting for the phone to respond; \
+             check that both are on the same network and that TruthID on the phone is 2.2.11 or newer"
+        );
+    }
+
     #[test]
     fn push_timeout_error_asks_to_check_the_network_and_the_app_version() {
         assert_eq!(

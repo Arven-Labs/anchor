@@ -247,6 +247,8 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
+                // Uma conexão sem pedido não pode prender o servidor de teste.
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                 let Some(request) = read_request(&mut stream) else {
                     continue;
                 };
@@ -312,11 +314,12 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_session_blob_returns_none_on_wrong_session_id() {
-        let (port, _rx) = spawn_phone(get_line(), HELLO_BLOB);
+        let (port, rx) = spawn_phone(get_line(), HELLO_BLOB);
         let client = reqwest::Client::new();
 
         let blob = fetch_session_blob(&client, "127.0.0.1", port, OTHER_SESSION_ID).await;
 
+        assert_eq!(rx.try_iter().count(), 1);
         assert_eq!(blob, None);
     }
 
@@ -359,11 +362,12 @@ mod tests {
 
     #[tokio::test]
     async fn push_session_content_returns_false_on_wrong_session_id() {
-        let (port, _rx) = spawn_phone(put_line(), "");
+        let (port, rx) = spawn_phone(put_line(), "");
         let client = reqwest::Client::new();
 
         let ok = push_session_content(&client, "127.0.0.1", port, OTHER_SESSION_ID, b"hello").await;
 
+        assert_eq!(rx.try_iter().count(), 1);
         assert!(!ok);
     }
 
