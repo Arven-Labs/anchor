@@ -5,10 +5,11 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::destination::{service_destination, GATEWAY_URL};
 use super::key::SecretStore;
@@ -68,9 +69,13 @@ fn connect(port: u16) -> std::io::Result<TcpStream> {
 
 /// Manda os bytes e lê a resposta até o servidor fechar.
 fn send(port: u16, request: &str) -> String {
+    send_bytes(port, request.as_bytes())
+}
+
+fn send_bytes(port: u16, request: &[u8]) -> String {
     let Ok(mut stream) = connect(port) else { return String::new() };
     let _ = stream.set_read_timeout(Some(WAIT));
-    let _ = stream.write_all(request.as_bytes());
+    let _ = stream.write_all(request);
     let mut answer = Vec::new();
     let _ = stream.read_to_end(&mut answer);
     String::from_utf8_lossy(&answer).into_owned()
@@ -172,6 +177,10 @@ async fn the_opened_url_and_the_exchange_carry_exactly_the_expected_fields() {
     assert_eq!(sent["redirect_uri"], opened.get("redirect_uri"));
     assert_eq!(sent["code_verifier"].len(), 43);
     assert_eq!(pkce_challenge(&sent["code_verifier"]), opened.get("code_challenge"));
+    // O verifier é o segredo do PKCE: nunca vai na URL, nem como `state`.
+    assert_ne!(sent["code_verifier"], opened.get("state"));
+    assert!(!url.contains(sent["code_verifier"].as_str()), "{url}");
+    assert!(refused(port), "the port stayed open after the login");
 }
 
 #[test]
@@ -198,12 +207,23 @@ async fn each_login_has_its_own_state_and_verifier() {
 async fn a_second_login_while_one_waits_is_busy_and_the_portal_is_freed_after() {
     let server = token_server();
     let portal = Portal::loopback(&server.origin, WAIT);
-    let short = Duration::from_millis(500);
     let id = device();
-    let first = login(&portal, &id, |_: &str| Ok(()), short);
+    let opened = AtomicBool::new(false);
+    let first = login(
+        &portal,
+        &id,
+        |_: &str| {
+            opened.store(true, Ordering::SeqCst);
+            Ok(())
+        },
+        Duration::from_secs(2),
+    );
+    // Só começa depois de o primeiro estar esperando: sem depender do relógio.
     let second = async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        login(&portal, &id, |_: &str| Ok(()), short).await
+        while !opened.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        login(&portal, &id, |_: &str| Err(()), WAIT).await
     };
     let (first, second) = tokio::join!(first, second);
     assert_eq!(account_of(first), Err(LoginError::TimedOut));
@@ -219,7 +239,8 @@ async fn returns_that_are_not_ours_are_ignored_and_the_real_one_still_counts() {
         let port = opened.port();
         let state = opened.get("state").to_owned();
         let good = format!("code=BAD&state={state}");
-        let huge = "a".repeat(9 * 1024);
+        let huge = "a".repeat(64 * 1024);
+        let long_code = "a".repeat(513);
         let bad = [
             ("wrong state", format!("GET /callback?code=BAD&state=x{state} HTTP/1.1\r\n\r\n")),
             ("no state", "GET /callback?code=BAD HTTP/1.1\r\n\r\n".to_owned()),
@@ -230,13 +251,26 @@ async fn returns_that_are_not_ours_are_ignored_and_the_real_one_still_counts() {
             ("code twice", format!("GET /callback?code=BAD&{good} HTTP/1.1\r\n\r\n")),
             ("code and error", format!("GET /callback?{good}&error=access_denied HTTP/1.1\r\n\r\n")),
             ("huge header", format!("GET /callback?{good} HTTP/1.1\r\nX: {huge}\r\n\r\n")),
+            ("denied, wrong state", format!("GET /callback?error=access_denied&state=x{state} HTTP/1.1\r\n\r\n")),
+            ("denied, no state", "GET /callback?error=access_denied HTTP/1.1\r\n\r\n".to_owned()),
+            ("empty state", "GET /callback?code=BAD&state= HTTP/1.1\r\n\r\n".to_owned()),
+            ("state with suffix", format!("GET /callback?code=BAD&state={state}x HTTP/1.1\r\n\r\n")),
+            ("error twice", format!("GET /callback?error=access_denied&error=x&state={state} HTTP/1.1\r\n\r\n")),
+            ("long code", format!("GET /callback?code={long_code}&state={state} HTTP/1.1\r\n\r\n")),
+            ("space in code", format!("GET /callback?code=A%20B&state={state} HTTP/1.1\r\n\r\n")),
+            ("newline in code", format!("GET /callback?code=A%0D%0AB&state={state} HTTP/1.1\r\n\r\n")),
+            ("non ascii code", format!("GET /callback?code=%C3%A9&state={state} HTTP/1.1\r\n\r\n")),
+            ("http 2", format!("GET /callback?{good} HTTP/2\r\n\r\n")),
+            ("no version", format!("GET /callback?{good}\r\n\r\n")),
+            ("encoded path", format!("GET /%63allback?{good} HTTP/1.1\r\n\r\n")),
         ];
         let accepted: Vec<&str> = bad
             .iter()
             .filter(|(_, request)| send(port, request).starts_with("HTTP/1.1 200"))
             .map(|(name, _)| *name)
             .collect();
-        get(port, &format!("/callback?code=CODE-OK&state={state}&iss=https%3A%2F%2Fextra"));
+        // O maior code aceito.
+        get(port, &format!("/callback?code={}&state={state}&iss=https%3A%2F%2Fextra", "c".repeat(512)));
         accepted
     });
     assert_eq!(account_of(login_with(&server, open, WAIT).await), Ok(ACCOUNT.to_owned()));
@@ -244,7 +278,32 @@ async fn returns_that_are_not_ours_are_ignored_and_the_real_one_still_counts() {
     assert!(accepted.is_empty(), "answered with 200: {accepted:?}");
     let requests = server.requests();
     assert_eq!(requests.len(), 1);
-    assert_eq!(form(&requests[0].body)["code"], "CODE-OK");
+    assert_eq!(form(&requests[0].body)["code"], "c".repeat(512));
+}
+
+/// Cookies não são isolados por porta: o navegador manda à porta local os de qualquer servidor em
+/// `127.0.0.1`. Eles não podem fazer o retorno legítimo ser recusado.
+#[tokio::test]
+async fn a_return_with_large_or_non_utf8_cookies_is_accepted() {
+    let mut wrong = Vec::new();
+    let cookies: [(&str, Vec<u8>); 2] =
+        [("20 KiB", vec![b'a'; 20 * 1024]), ("latin-1 byte", vec![b'a', 0xff, b'b'])];
+    for (name, cookie) in cookies {
+        let server = token_server();
+        let (open, _done) = browser(move |opened: &Opened| {
+            let port = opened.port();
+            let state = opened.get("state");
+            let mut request = format!("GET /callback?code=CODE-1&state={state} HTTP/1.1\r\nCookie: ").into_bytes();
+            request.extend_from_slice(&cookie);
+            request.extend_from_slice(b"\r\n\r\n");
+            send_bytes(port, &request)
+        });
+        let result = account_of(login_with(&server, open, Duration::from_secs(2)).await);
+        if result != Ok(ACCOUNT.to_owned()) {
+            wrong.push(format!("{name}: {result:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[tokio::test]
@@ -257,11 +316,106 @@ async fn silent_connections_do_not_block_the_return_and_the_oldest_is_dropped() 
         let _ = silent[0].set_read_timeout(Some(Duration::from_secs(3)));
         let mut byte = [0u8; 1];
         let dropped = matches!(silent[0].read(&mut byte), Ok(0));
+        // Só a mais antiga cai: a segunda continua aberta.
+        let _ = silent[1].set_read_timeout(Some(Duration::from_millis(300)));
+        let second_stays = silent[1].read(&mut byte).is_err();
         approve(opened);
-        dropped
+        (dropped, second_stays)
     });
     assert_eq!(account_of(login_with(&server, open, WAIT * 2).await), Ok(ACCOUNT.to_owned()));
-    assert!(done.recv_timeout(WAIT).expect("the browser ran"), "the oldest connection was not dropped");
+    assert_eq!(done.recv_timeout(WAIT).expect("the browser ran"), (true, true), "(oldest dropped, second open)");
+}
+
+#[tokio::test]
+async fn a_silent_connection_is_closed_after_its_deadline() {
+    let server = token_server();
+    let (open, done) = browser(|opened: &Opened| {
+        let mut silent = connect(opened.port()).expect("connect");
+        let _ = silent.set_read_timeout(Some(Duration::from_secs(13)));
+        let since = Instant::now();
+        let mut byte = [0u8; 1];
+        let closed = matches!(silent.read(&mut byte), Ok(0));
+        let waited = since.elapsed();
+        approve(opened);
+        (closed, waited)
+    });
+    assert_eq!(account_of(login_with(&server, open, WAIT * 4).await), Ok(ACCOUNT.to_owned()));
+    let (closed, waited) = done.recv_timeout(WAIT).expect("the browser ran");
+    assert!(closed && waited >= Duration::from_secs(8), "closed={closed} after {waited:?}");
+}
+
+#[tokio::test]
+async fn the_deadline_of_the_wait_does_not_cut_the_exchange() {
+    let server = serve(|_| {
+        thread::sleep(Duration::from_millis(1500));
+        Reply::Send(response(200, "", &token_body(ACCOUNT, "RT-1")))
+    });
+    let (open, _done) = browser(approve);
+    let result = login_with(&server, open, Duration::from_millis(700)).await;
+    assert_eq!(account_of(result), Ok(ACCOUNT.to_owned()));
+}
+
+/// Só no Linux o `127.0.0.2` existe sem configuração.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_listener_is_only_on_127_0_0_1() {
+    let server = token_server();
+    let (open, done) = browser(|opened: &Opened| {
+        let other = SocketAddr::from(([127, 0, 0, 2], opened.port()));
+        let refused_elsewhere = TcpStream::connect_timeout(&other, WAIT).is_err();
+        approve(opened);
+        refused_elsewhere
+    });
+    assert_eq!(account_of(login_with(&server, open, WAIT).await), Ok(ACCOUNT.to_owned()));
+    assert!(done.recv_timeout(WAIT).expect("the browser ran"), "the listener is not bound to 127.0.0.1 only");
+}
+
+#[tokio::test]
+async fn the_grant_keeps_the_login_slot_until_it_is_dropped() {
+    let server = token_server();
+    let portal = Portal::loopback(&server.origin, WAIT);
+    let (open, _done) = browser(approve);
+    let grant = login(&portal, &device(), open, WAIT).await.ok().expect("login succeeds");
+    let while_held = login(&portal, &device(), |_: &str| Err(()), WAIT).await;
+    assert_eq!(account_of(while_held), Err(LoginError::Busy));
+    drop(grant);
+    let after = login(&portal, &device(), |_: &str| Err(()), WAIT).await;
+    assert_eq!(account_of(after), Err(LoginError::Browser));
+}
+
+struct SlowStore {
+    release: Mutex<Receiver<()>>,
+}
+
+impl SecretStore for SlowStore {
+    fn get_secret(&self) -> Result<Vec<u8>, keyring::Error> {
+        Err(keyring::Error::NoEntry)
+    }
+
+    fn set_secret(&self, _secret: &[u8]) -> Result<(), keyring::Error> {
+        let _ = self.release.lock().expect("lock").recv_timeout(WAIT);
+        Ok(())
+    }
+}
+
+/// Abandonar `save_credential` não para a thread que grava: o lugar do login segue ocupado.
+#[tokio::test]
+async fn an_abandoned_save_keeps_the_login_slot_until_the_write_ends() {
+    let server = token_server();
+    let portal = Portal::loopback(&server.origin, WAIT);
+    let (open, _done) = browser(approve);
+    let grant = login(&portal, &device(), open, WAIT).await.ok().expect("login succeeds");
+    let (release, held) = channel();
+    let store = Arc::new(SlowStore { release: Mutex::new(held) });
+    let abandoned = tokio::time::timeout(Duration::from_millis(200), save_credential(store, &grant)).await;
+    assert!(abandoned.is_err(), "premise: the write was still running");
+    drop(grant);
+    let during = login(&portal, &device(), |_: &str| Err(()), WAIT).await;
+    release.send(()).expect("release");
+    assert_eq!(account_of(during), Err(LoginError::Busy));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let after = login(&portal, &device(), |_: &str| Err(()), WAIT).await;
+    assert_eq!(account_of(after), Err(LoginError::Browser));
 }
 
 #[tokio::test]
@@ -292,11 +446,12 @@ async fn a_refusal_in_the_browser_ends_the_login_without_calling_the_portal() {
     ] {
         let server = token_server();
         let (open, done) = browser(move |opened: &Opened| {
-            get(opened.port(), &format!("/callback?error={error}&state={}", opened.get("state")))
+            let port = opened.port();
+            (get(port, &format!("/callback?error={error}&state={}", opened.get("state"))), port)
         });
         let result = account_of(login_with(&server, open, WAIT).await);
-        let page = done.recv_timeout(WAIT).expect("the browser ran");
-        if result != Err(expected) || !server.requests().is_empty() || !page.contains(PAGE_SENTENCE) {
+        let (page, port) = done.recv_timeout(WAIT).expect("the browser ran");
+        if result != Err(expected) || !server.requests().is_empty() || !page.contains(PAGE_SENTENCE) || !refused(port) {
             wrong.push(format!("{error}: {result:?}"));
         }
     }
@@ -310,21 +465,15 @@ async fn the_page_is_fixed_and_echoes_nothing() {
     assert_eq!(account_of(login_with(&server, open, WAIT).await), Ok(ACCOUNT.to_owned()));
     let (page, url, _) = done.recv_timeout(WAIT).expect("the browser ran");
     let state = Opened::parse(&url).get("state").to_owned();
-    assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
-    let mut missing = Vec::new();
-    for expected in [
-        PAGE_SENTENCE,
-        "\r\nContent-Type: text/html; charset=utf-8\r\n",
-        "\r\nCache-Control: no-store\r\n",
-        "\r\nReferrer-Policy: no-referrer\r\n",
-        "\r\nContent-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n",
-        "\r\nX-Content-Type-Options: nosniff\r\n",
-    ] {
-        if !page.contains(expected) {
-            missing.push(expected);
-        }
-    }
-    assert!(missing.is_empty(), "{missing:#?}\n{page}");
+    let body = format!("<!doctype html><meta charset=\"utf-8\"><p>{PAGE_SENTENCE}</p>\n");
+    let expected = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\
+         Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\
+         Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
+         X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    assert_eq!(page, expected);
     assert!(!page.contains("CODE-1") && !page.contains(&state), "{page}");
 }
 
@@ -370,6 +519,8 @@ async fn an_abandoned_login_closes_the_port_and_its_connections() {
         matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
     });
     assert!(!timed_out, "the connection outlived the login: {read:?}");
+    let next = login(&portal, &device(), |_: &str| Err(()), WAIT).await;
+    assert_eq!(account_of(next), Err(LoginError::Browser), "the abandoned login kept the slot");
 }
 
 #[tokio::test]
@@ -416,6 +567,9 @@ async fn each_failure_of_the_exchange_is_one_request_with_its_cause() {
         (400, "{\"error\":\"no_entitlement\"}", refused_with(RefusalCode::NoEntitlement)),
         (400, "{\"error\":\"account_closed\"}", refused_with(RefusalCode::AccountClosed)),
         (400, "{\"error\":\"unsupported_grant_type\"}", PortalError::Unavailable),
+        (401, "{\"error\":\"invalid_client\"}", refused_with(RefusalCode::InvalidClient)),
+        (403, "{\"error\":\"account_closed\"}", refused_with(RefusalCode::AccountClosed)),
+        (403, "<html>blocked</html>", PortalError::Unavailable),
         (429, "{\"error\":\"rate_limited\"}", PortalError::Unavailable),
         (503, "{\"error\":\"invalid_grant\"}", PortalError::Unavailable),
         (500, "", PortalError::Unavailable),
@@ -427,6 +581,11 @@ async fn each_failure_of_the_exchange_is_one_request_with_its_cause() {
         if result != Err(expected) || server.requests().len() != 1 {
             wrong.push(format!("{status} {body}: {result:?}"));
         }
+    }
+    let huge = padded("{\"error\":\"invalid_grant\"", MAX_RESPONSE_BYTES + 1);
+    let result = exchange_at(&answering(400, huge), WAIT).await;
+    if result != Err(PortalError::Unavailable) {
+        wrong.push(format!("oversized error body: {result:?}"));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
