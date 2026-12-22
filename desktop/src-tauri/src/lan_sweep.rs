@@ -80,6 +80,8 @@ async fn fetch_session_blob(
         .await
         .ok()?;
     if !resp.status().is_success() {
+        let old = format!("http://{host}:{port}/session/{session_id}");
+        let _ = client.get(&old).send().await;
         return None;
     }
     let body: SessionBlobResponse = resp.json().await.ok()?;
