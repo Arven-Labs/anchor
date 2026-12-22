@@ -230,7 +230,7 @@ impl Portal {
                 return Err(PortalError::BadResponse);
             }
             if next.as_bytes() != sent.as_slice() {
-                on_keyring(move || replace_credential(store.as_ref(), &sent, next.as_bytes())).await?;
+                let _ = on_keyring(move || replace_credential(store.as_ref(), &sent, next.as_bytes())).await;
             }
         }
         match response.access_token {
