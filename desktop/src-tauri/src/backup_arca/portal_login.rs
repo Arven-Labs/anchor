@@ -157,7 +157,7 @@ async fn read_head(stream: &mut TcpStream) -> Option<Zeroizing<Vec<u8>>> {
             return None;
         }
         // Procura só a partir do que chegou agora (o fim pode ter começado 3 bytes antes).
-        let from = len.saturating_sub(3);
+        let from = len;
         len += read;
         if head[from..len].windows(4).any(|window| window == b"\r\n\r\n") {
             head.truncate(len);
