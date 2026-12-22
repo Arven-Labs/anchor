@@ -123,7 +123,7 @@ fn read_callback(head: &[u8], state: &str) -> Option<Callback> {
         return None;
     }
     match (codes.as_slice(), errors.as_slice()) {
-        ([code], []) if (1..=MAX_CODE_BYTES).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_graphic()) => {
+        ([code], []) if (1..=MAX_CODE_BYTES).contains(&code.len()) => {
             Some(Callback::Code(Zeroizing::new(code.to_string())))
         }
         ([], [error]) if error == "access_denied" => Some(Callback::Denied),
