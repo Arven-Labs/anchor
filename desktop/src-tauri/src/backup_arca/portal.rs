@@ -68,7 +68,7 @@ pub(crate) fn credential_entry(id: &RemoteId) -> String {
 
 /// A forma que uma credencial pode ter, lida do keyring ou recebida do portal.
 fn is_credential(bytes: &[u8]) -> bool {
-    (1..=MAX_CREDENTIAL_BYTES).contains(&bytes.len()) && bytes.iter().all(|byte| (0x21..=0x7e).contains(byte))
+    (1..MAX_CREDENTIAL_BYTES).contains(&bytes.len()) && bytes.iter().all(|byte| (0x21..=0x7e).contains(byte))
 }
 
 /// Roda o acesso ao keyring fora do executor. Pânico na thread também é erro de keyring.
