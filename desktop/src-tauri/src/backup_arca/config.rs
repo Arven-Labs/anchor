@@ -220,7 +220,7 @@ pub(crate) fn load(data_dir: &Path) -> Result<Option<BackupConfig>, BackupError>
     }
     match file.destination {
         DestinationFile::Local(local) => BackupConfig::local(&local.store_dir),
-        DestinationFile::Remote(remote) => BackupConfig::remote(&remote.account_id),
+        DestinationFile::Remote(remote) => Ok(BackupConfig::Remote { account_id: remote.account_id }),
     }
     .map(Some)
 }
