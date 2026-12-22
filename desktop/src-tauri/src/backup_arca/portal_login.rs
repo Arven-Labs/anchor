@@ -28,7 +28,7 @@ pub(crate) const MAX_LOGIN_WAIT: Duration = Duration::from_secs(15 * 60);
 /// Caminho fixo do `redirect_uri`.
 const CALLBACK_PATH: &str = "/callback";
 /// Prazo total de uma conexão local, do aceite à resposta.
-const CONNECTION_DEADLINE: Duration = Duration::from_secs(10);
+const CONNECTION_DEADLINE: Duration = Duration::from_secs(30);
 /// Teto da linha de pedido mais cabeçalhos. Folgado porque o navegador manda à porta local os
 /// cookies de qualquer servidor em `127.0.0.1`.
 const MAX_HEAD_BYTES: usize = 64 * 1024;
