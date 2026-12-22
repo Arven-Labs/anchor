@@ -54,7 +54,8 @@ pub(crate) enum PortalError {
 /// `bounded_provider` deixa passar; nenhum erro apaga a credencial.
 pub(crate) fn to_store_error(error: PortalError) -> StoreError {
     StoreError::Unavailable(match error {
-        PortalError::NoCredential | PortalError::Refused(_) => io::ErrorKind::PermissionDenied,
+        PortalError::Refused(_) => io::ErrorKind::PermissionDenied,
+        PortalError::NoCredential => io::ErrorKind::Other,
         PortalError::Keyring | PortalError::Unavailable | PortalError::BadResponse => io::ErrorKind::Other,
         PortalError::Timeout => io::ErrorKind::TimedOut,
         PortalError::Connect => io::ErrorKind::ConnectionRefused,
