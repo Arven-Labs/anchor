@@ -1,9 +1,11 @@
-//! Renovação do token do backup no portal do arven (ADR 0011 do arven, item 9): troca a
-//! credencial guardada no keyring pelo token curto que o `HubStore` usa. Sem chamador de produção
-//! (o login, a config do destino e os comandos vêm depois); o `allow(dead_code)` está no módulo pai.
+//! O endpoint `token` do portal do arven (ADR 0011 do arven) e a credencial no keyring: a troca do
+//! code do login (item 5), a renovação do token curto que o `HubStore` usa (item 9) e a gravação da
+//! credencial. Sem chamador de produção (a config do destino e os comandos vêm depois); o
+//! `allow(dead_code)` está no módulo pai.
 
 use std::io;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use arca_core::store::StoreError;
@@ -12,14 +14,15 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
-use super::destination::RemoteId;
+use super::destination::{is_account_id, RemoteId};
 use super::key::{map_get, map_set, SecretStore, KEYRING_SERVICE};
 use super::remote::TokenFuture;
 
 /// Host do portal, fixo no código: nunca vem de arquivo (ADR 0011 do arven, item 1).
 const PORTAL_ORIGIN: &str = "https://conta.arvenhub.com";
 const TOKEN_PATH: &str = "/oauth/token";
-const CLIENT_ID: &str = "anchor-desktop";
+const AUTHORIZE_PATH: &str = "/oauth/authorize";
+pub(super) const CLIENT_ID: &str = "anchor-desktop";
 /// Prazo total de um pedido ao portal. **Hipótese**, menor que `PROVIDER_DEADLINE`.
 pub(crate) const PORTAL_TIMEOUT: Duration = Duration::from_secs(20);
 /// Prazo por chamada que o `open_hub` deve receber com este provedor: o pedido mais o keyring.
@@ -36,6 +39,83 @@ pub(crate) enum RefusalCode {
     InvalidRequest,
     InvalidClient,
     AccountClosed,
+    /// Só a troca do code: a conta já tem o máximo de dispositivos.
+    DeviceLimit,
+    /// Só a troca do code: a conta nunca teve assinatura.
+    NoEntitlement,
+}
+
+/// O que a troca do code devolve: de quem é a conta e a credencial a gravar. Sem `Debug`.
+/// Enquanto um `Grant` do `login` existe, o portal recusa outro login: assim uma gravação atrasada
+/// não passa por cima de uma credencial mais nova.
+pub(crate) struct Grant {
+    account_id: String,
+    credential: Zeroizing<String>,
+    login_slot: Option<Arc<LoginTicket>>,
+}
+
+impl Grant {
+    pub(crate) fn account_id(&self) -> &str {
+        &self.account_id
+    }
+
+    /// Passa a ocupação do login para o `Grant`, até ele ser largado.
+    pub(super) fn hold(&mut self, ticket: LoginTicket) {
+        self.login_slot = Some(Arc::new(ticket));
+    }
+}
+
+/// Ordena quem escreve a credencial (renovação, login e, depois, logout). Nunca atravessa um
+/// `.await` nem um pedido de rede.
+static CREDENTIAL_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+thread_local! {
+    static HOLDS_CREDENTIAL_LOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct CredentialGuard {
+    _lock: MutexGuard<'static, ()>,
+}
+
+fn lock_credential() -> CredentialGuard {
+    let lock = CREDENTIAL_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    #[cfg(test)]
+    HOLDS_CREDENTIAL_LOCK.set(true);
+    CredentialGuard { _lock: lock }
+}
+
+#[cfg(test)]
+impl Drop for CredentialGuard {
+    fn drop(&mut self) {
+        HOLDS_CREDENTIAL_LOCK.set(false);
+    }
+}
+
+/// Se esta thread está com a trava da credencial (só para os testes).
+#[cfg(test)]
+pub(super) fn holding_credential_lock() -> bool {
+    HOLDS_CREDENTIAL_LOCK.get()
+}
+
+/// Grava a credencial recém-emitida. Separada do login para quem chama conferir a conta antes;
+/// `store` tem de ser o do destino da conta do `Grant`.
+///
+/// Sem prazo (o keyring pode abrir um prompt). Largar o futuro não desfaz nem interrompe a
+/// gravação, que termina na thread dela. Até ela terminar, e enquanto quem chama guardar o
+/// `Grant`, um novo login recebe `Busy`.
+pub(crate) async fn save_credential<S>(store: Arc<S>, grant: &Grant) -> Result<(), PortalError>
+where
+    S: SecretStore + Send + 'static,
+{
+    let credential = grant.credential.clone();
+    let login_slot = grant.login_slot.clone();
+    on_keyring(move || {
+        let _login_slot = login_slot;
+        let _guard = lock_credential();
+        map_set(store.set_secret(credential.as_bytes())).map_err(|_| PortalError::Keyring)
+    })
+    .await
 }
 
 /// Causa de uma renovação que falhou. Sem payload de texto: nunca carrega a credencial.
@@ -83,8 +163,10 @@ fn read_credential(store: &dyn SecretStore) -> Result<Option<Zeroizing<Vec<u8>>>
 }
 
 /// Grava a credencial nova só se o keyring ainda tem a que foi enviada: um login ou logout feito
-/// durante o pedido vale mais que a resposta atrasada. A leitura e a escrita não são atômicas.
+/// durante o pedido vale mais que a resposta atrasada. A trava vale neste processo; outra
+/// instância do app não é coberta.
 fn replace_credential(store: &dyn SecretStore, sent: &[u8], next: &[u8]) -> Result<(), PortalError> {
+    let _guard = lock_credential();
     match read_credential(store)? {
         Some(current) if current.as_slice() == sent => {
             map_set(store.set_secret(next)).map_err(|_| PortalError::Keyring)
@@ -129,6 +211,32 @@ fn refusal(body: &[u8]) -> PortalError {
     }
 }
 
+/// As recusas que só a troca do code conhece, além das da renovação.
+fn exchange_refusal(body: &[u8]) -> PortalError {
+    let code = serde_json::from_slice::<ErrorResponse>(body).map(|response| response.error);
+    match code.as_deref() {
+        Ok("device_limit") => PortalError::Refused(RefusalCode::DeviceLimit),
+        Ok("no_entitlement") => PortalError::Refused(RefusalCode::NoEntitlement),
+        _ => refusal(body),
+    }
+}
+
+/// A resposta da troca. O `access_token` que vem junto é ignorado: cada uso renova.
+#[derive(Deserialize)]
+struct GrantResponse {
+    account_id: String,
+    refresh_token: String,
+}
+
+/// A marca de "há um login em andamento"; solta ao ser largada, inclusive se o futuro é abandonado.
+pub(super) struct LoginTicket(Arc<AtomicBool>);
+
+impl Drop for LoginTicket {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// A credencial de um destino no keyring do sistema. Fiação só por leitura: nenhum teste a alcança.
 pub(crate) struct CredentialStore {
     user: String,
@@ -158,18 +266,21 @@ impl SecretStore for CredentialStore {
 pub(crate) struct Portal {
     http: reqwest::Client,
     token_url: String,
+    authorize_url: String,
+    /// Vale por instância: o app tem de usar um `Portal` só.
+    login_running: Arc<AtomicBool>,
 }
 
 impl Portal {
     /// O portal de produção: só `https`, sem redirecionamento e sem proxy do ambiente.
     pub(crate) fn production() -> Result<Portal, PortalError> {
-        Portal::build(format!("{PORTAL_ORIGIN}{TOKEN_PATH}"), true, PORTAL_TIMEOUT)
+        Portal::build(PORTAL_ORIGIN, true, PORTAL_TIMEOUT)
     }
 
-    /// Um portal falso em loopback. Muda só a URL, o `https_only` e o prazo.
+    /// Um portal falso em loopback. Muda só a origem, o `https_only` e o prazo.
     #[cfg(test)]
     pub(super) fn loopback(origin: &str, timeout: Duration) -> Portal {
-        Portal::build(format!("{origin}{TOKEN_PATH}"), false, timeout).expect("test client")
+        Portal::build(origin, false, timeout).expect("test client")
     }
 
     #[cfg(test)]
@@ -182,7 +293,54 @@ impl Portal {
         &self.http
     }
 
-    fn build(token_url: String, https_only: bool, timeout: Duration) -> Result<Portal, PortalError> {
+    /// A URL que o login abre no navegador.
+    pub(crate) fn authorize_url(&self) -> &str {
+        &self.authorize_url
+    }
+
+    /// `None` se já há um login em andamento neste portal.
+    pub(super) fn begin_login(&self) -> Option<LoginTicket> {
+        let free = self.login_running.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire);
+        free.ok().map(|_| LoginTicket(Arc::clone(&self.login_running)))
+    }
+
+    /// Troca o code pela credencial (ADR 0011 do arven, item 5). Uma tentativa só: repetir o mesmo
+    /// code faz o portal revogar a credencial emitida.
+    pub(crate) async fn exchange(
+        &self,
+        code: &str,
+        verifier: &str,
+        redirect_uri: &str,
+        device_id: &str,
+    ) -> Result<Grant, PortalError> {
+        let form = Zeroizing::new(
+            form_urlencoded::Serializer::new(String::with_capacity(2048))
+                .append_pair("grant_type", "authorization_code")
+                .append_pair("code", code)
+                .append_pair("code_verifier", verifier)
+                .append_pair("redirect_uri", redirect_uri)
+                .append_pair("client_id", CLIENT_ID)
+                .append_pair("device_id", device_id)
+                .finish(),
+        );
+        let (status, body) = self.post_form(&form).await?;
+        match status {
+            StatusCode::OK => {}
+            StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                return Err(body.map_or(PortalError::Unavailable, |body| exchange_refusal(&body)));
+            }
+            _ => return Err(PortalError::Unavailable),
+        }
+        let body = body.ok_or(PortalError::BadResponse)?;
+        let response: GrantResponse = serde_json::from_slice(&body).map_err(|_| PortalError::BadResponse)?;
+        let credential = Zeroizing::new(response.refresh_token);
+        if !is_account_id(&response.account_id) || !is_credential(credential.as_bytes()) {
+            return Err(PortalError::BadResponse);
+        }
+        Ok(Grant { account_id: response.account_id, credential, login_slot: None })
+    }
+
+    fn build(origin: &str, https_only: bool, timeout: Duration) -> Result<Portal, PortalError> {
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
@@ -190,7 +348,12 @@ impl Portal {
             .timeout(timeout)
             .build()
             .map_err(|_| PortalError::Unavailable)?;
-        Ok(Portal { http, token_url })
+        Ok(Portal {
+            http,
+            token_url: format!("{origin}{TOKEN_PATH}"),
+            authorize_url: format!("{origin}{AUTHORIZE_PATH}"),
+            login_running: Arc::new(AtomicBool::new(false)),
+        })
     }
 
     /// Um token novo, a cada chamada. A credencial vai só no corpo do pedido.

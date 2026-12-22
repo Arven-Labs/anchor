@@ -31,7 +31,7 @@ sea-orm = { version = "2.0.4", features = ["sqlx-sqlite", "runtime-tokio-rustls"
 migration = { path = "migration" }
 thiserror = "2"
 chrono = "0.4"
-tokio = { version = "1", features = ["process", "time", "macros", "rt"] }
+tokio = { version = "1", features = ["process", "time", "macros", "rt", "net", "io-util"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 k256 = { version = "0.13", features = ["ecdsa", "ecdh"] }
 sha2 = "0.10"
