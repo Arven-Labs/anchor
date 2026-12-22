@@ -72,7 +72,7 @@ fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig
         Some(BackupConfig::Local { store_dir }) => {
             backup_arca::check_store_location(data, Some(db_path), Path::new(store_dir))?;
         }
-        Some(BackupConfig::Remote { .. }) => return Err(BackupError::ConfigUnavailable),
+        Some(BackupConfig::Remote { .. }) => {}
         None => {}
     }
     Ok(config)
