@@ -59,7 +59,7 @@ pub fn get_local_ips() -> Vec<String> {
 fn lan_session_token(session_id: &str) -> String {
     let mut token = [0u8; 16];
     Hkdf::<Sha256>::new(Some(b"TruthID LAN"), session_id.as_bytes())
-        .expand(b"path-v1", &mut token)
+        .expand(b"path-v2", &mut token)
         .expect("16 bytes is a valid HKDF-SHA256 output length");
     hex::encode(token)
 }
