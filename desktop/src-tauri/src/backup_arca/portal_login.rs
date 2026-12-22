@@ -106,7 +106,7 @@ fn read_callback(head: &[u8], state: &str) -> Option<Callback> {
         return None;
     };
     let (path, query) = target.split_once('?')?;
-    if !version.starts_with("HTTP/1.") || path != CALLBACK_PATH {
+    if !version.starts_with("HTTP/1.") || !path.starts_with(CALLBACK_PATH) {
         return None;
     }
     let (mut states, mut codes, mut errors) = (Vec::new(), Vec::new(), Vec::new());
