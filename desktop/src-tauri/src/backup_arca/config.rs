@@ -183,7 +183,7 @@ fn write_private(data_dir: &Path, file_name: &str, bytes: &[u8]) -> Result<(), B
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+            options.mode(0o644);
         }
         match options.open(&candidate) {
             Ok(file) => {
