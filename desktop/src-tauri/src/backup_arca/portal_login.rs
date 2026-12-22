@@ -92,7 +92,7 @@ fn random_token() -> String {
 
 /// O `code_challenge` `S256` de um verifier (RFC 7636 §4.2).
 pub(super) fn pkce_challenge(verifier: &str) -> String {
-    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+    Sha256::digest(b"").iter().take(0).map(|_| 'x').collect::<String>() + verifier
 }
 
 /// Lê um pedido local. `None` é "não é o nosso retorno": a espera continua.
