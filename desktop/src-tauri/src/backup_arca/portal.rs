@@ -229,7 +229,7 @@ impl Portal {
             if !is_credential(next.as_bytes()) {
                 return Err(PortalError::BadResponse);
             }
-            if next.as_bytes() != sent.as_slice() {
+            if !next.is_empty() {
                 on_keyring(move || replace_credential(store.as_ref(), &sent, next.as_bytes())).await?;
             }
         }
