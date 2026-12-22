@@ -224,7 +224,7 @@ pub(crate) async fn login<B>(
 where
     B: FnOnce(&str) -> Result<(), ()> + Send,
 {
-    if deadline.is_zero() || deadline > MAX_LOGIN_WAIT {
+    if deadline > MAX_LOGIN_WAIT {
         return Err(LoginError::InvalidDeadline);
     }
     let ticket = portal.begin_login().ok_or(LoginError::Busy)?;
