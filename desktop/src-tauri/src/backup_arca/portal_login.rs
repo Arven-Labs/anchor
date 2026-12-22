@@ -228,7 +228,7 @@ where
         return Err(LoginError::InvalidDeadline);
     }
     let ticket = portal.begin_login().ok_or(LoginError::Busy)?;
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.map_err(|_| LoginError::Listener)?;
+    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).await.map_err(|_| LoginError::Listener)?;
     let port = listener.local_addr().map_err(|_| LoginError::Listener)?.port();
     let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
     let verifier = Zeroizing::new(random_token());
