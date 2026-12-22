@@ -47,13 +47,18 @@ pub fn get_local_ips() -> Vec<String> {
         .collect()
 }
 
+fn lan_session_token(session_id: &str) -> String {
+    session_id.to_string()
+}
+
 async fn fetch_session_blob(
     client: &reqwest::Client,
     host: &str,
     port: u16,
     session_id: &str,
 ) -> Option<Vec<u8>> {
-    let url = format!("http://{host}:{port}/session/{session_id}");
+    let token = lan_session_token(session_id);
+    let url = format!("http://{host}:{port}/session/{token}");
     let resp = client
         .get(&url)
         .timeout(Duration::from_millis(DEFAULT_TIMEOUT_MS))
@@ -124,7 +129,8 @@ async fn push_session_content(
     session_id: &str,
     encrypted_bytes: &[u8],
 ) -> bool {
-    let url = format!("http://{host}:{port}/session/{session_id}/content");
+    let token = lan_session_token(session_id);
+    let url = format!("http://{host}:{port}/session/{token}/content");
     match client
         .put(&url)
         .body(encrypted_bytes.to_vec())
@@ -183,11 +189,114 @@ mod tests {
         assert!(subnet_hosts("not-an-ip").is_empty());
     }
 
+    // Valores de `project/vetores/lan_session_token.py` (implementação independente).
+    const SESSION_HEX: &str = "000102030405060708090a0b0c0d0e0f";
+    const SESSION_HEX_TOKEN: &str = "2ad01f1172ac73eb4b207ce7583569ab";
+    const SESSION_ABC_TOKEN: &str = "27826b4cd1ac29ac90491703bcf4525d";
+
+    #[test]
+    fn lan_session_token_matches_the_independent_vectors() {
+        assert_eq!(
+            (lan_session_token(SESSION_HEX), lan_session_token("abc123")),
+            (
+                SESSION_HEX_TOKEN.to_string(),
+                "4753825aed41a7010119ab3055ded774".to_string()
+            )
+        );
+    }
+
+    // Celular anterior à 2.2.11: só atende o caminho com o `sessionId`. Guarda o
+    // pedido inteiro (linha e cabeçalhos) de até 2 conexões, para ver uma 2ª tentativa.
+    fn spawn_old_phone(old_request_line: String) -> (u16, std::sync::mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let Ok(mut stream) = stream else { return };
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if stream.read_exact(&mut byte).is_err() {
+                        return;
+                    }
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        line.to_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                let mut body = vec![0u8; length];
+                if stream.read_exact(&mut body).is_err() {
+                    return;
+                }
+                let status = if head.starts_with(&old_request_line) {
+                    "200 OK"
+                } else {
+                    "404 Not Found"
+                };
+                let answer = "{\"blob\":\"aGVsbG8=\"}";
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{answer}",
+                    answer.len()
+                );
+                // Registra antes de responder: quando o cliente volta, o pedido já está no canal.
+                let _ = tx.send(head);
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (port, rx)
+    }
+
+    fn request_lines(heads: &[String]) -> Vec<&str> {
+        heads
+            .iter()
+            .filter_map(|head| head.lines().next())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn fetch_never_sends_the_session_id_to_a_phone_that_only_knows_it() {
+        let (port, rx) = spawn_old_phone(format!("GET /session/{SESSION_HEX} "));
+        let client = reqwest::Client::new();
+
+        let blob = fetch_session_blob(&client, "127.0.0.1", port, SESSION_HEX).await;
+
+        let heads: Vec<String> = rx.try_iter().collect();
+        assert_eq!(
+            request_lines(&heads),
+            [format!("GET /session/{SESSION_HEX_TOKEN} HTTP/1.1")]
+        );
+        assert!(heads.iter().all(|head| !head.contains(SESSION_HEX)));
+        assert_eq!(blob, None);
+    }
+
+    #[tokio::test]
+    async fn push_never_sends_the_session_id_to_a_phone_that_only_knows_it() {
+        let (port, rx) = spawn_old_phone(format!("PUT /session/{SESSION_HEX}/content "));
+        let client = reqwest::Client::new();
+
+        let ok = push_session_content(&client, "127.0.0.1", port, SESSION_HEX, b"hello").await;
+
+        let heads: Vec<String> = rx.try_iter().collect();
+        assert_eq!(
+            request_lines(&heads),
+            [format!("PUT /session/{SESSION_HEX_TOKEN}/content HTTP/1.1")]
+        );
+        assert!(heads.iter().all(|head| !head.contains(SESSION_HEX)));
+        assert!(!ok);
+    }
+
     // Servidor de teste real (não mock) que responde exatamente como
     // `RemoteSignerLanServer.serveOnce` no Mobile: 1 GET em
-    // `/session/<sessionId>` -> `{"blob": "<base64>"}`, mesmo espírito
+    // `/session/<código>` -> `{"blob": "<base64>"}`, mesmo espírito
     // "sempre I/O real" que `remote_signer_lan_server_test.dart` já segue.
-    fn spawn_test_server(session_id: &'static str, blob_b64: &'static str) -> u16 {
+    fn spawn_test_server(token: &'static str, blob_b64: &'static str) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -195,7 +304,7 @@ mod tests {
                 let mut buf = [0u8; 1024];
                 let _ = stream.read(&mut buf);
                 let request = String::from_utf8_lossy(&buf);
-                let expected_path = format!("GET /session/{session_id} ");
+                let expected_path = format!("GET /session/{token} ");
                 let body = format!("{{\"blob\":\"{blob_b64}\"}}");
                 let response = if request.starts_with(&expected_path) {
                     format!(
@@ -215,7 +324,7 @@ mod tests {
     #[tokio::test]
     async fn fetch_session_blob_decodes_a_real_http_response() {
         let blob_b64 = "aGVsbG8="; // "hello"
-        let port = spawn_test_server("session-abc", blob_b64);
+        let port = spawn_test_server(SESSION_ABC_TOKEN, blob_b64);
         let client = reqwest::Client::new();
 
         let blob = fetch_session_blob(&client, "127.0.0.1", port, "session-abc").await;
@@ -225,7 +334,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_session_blob_returns_none_on_wrong_session_id() {
-        let port = spawn_test_server("session-abc", "aGVsbG8=");
+        let port = spawn_test_server(SESSION_ABC_TOKEN, "aGVsbG8=");
         let client = reqwest::Client::new();
 
         let blob = fetch_session_blob(&client, "127.0.0.1", port, "session-xyz").await;
@@ -244,12 +353,10 @@ mod tests {
 
     // Servidor de teste real (não mock) que responde exatamente como
     // `RemoteSignerLanServer.receiveOnce` no Mobile: 1 PUT em
-    // `/session/<sessionId>/content` -> 200 vazio, capturando o corpo
+    // `/session/<código>/content` -> 200 vazio, capturando o corpo
     // recebido pra comparação — mesmo espírito "sempre I/O real" de
     // `spawn_test_server` acima.
-    fn spawn_test_put_server(
-        session_id: &'static str,
-    ) -> (u16, std::sync::mpsc::Receiver<Vec<u8>>) {
+    fn spawn_test_put_server(token: &'static str) -> (u16, std::sync::mpsc::Receiver<Vec<u8>>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().unwrap().port();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -266,7 +373,7 @@ mod tests {
                     header_buf.push(byte[0]);
                 }
                 let headers = String::from_utf8_lossy(&header_buf);
-                let expected_path = format!("PUT /session/{session_id}/content ");
+                let expected_path = format!("PUT /session/{token}/content ");
 
                 if !headers.starts_with(&expected_path) {
                     let response = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
@@ -299,7 +406,7 @@ mod tests {
 
     #[tokio::test]
     async fn push_session_content_delivers_the_exact_body() {
-        let (port, rx) = spawn_test_put_server("session-abc");
+        let (port, rx) = spawn_test_put_server(SESSION_ABC_TOKEN);
         let client = reqwest::Client::new();
         let payload = b"encrypted-pin-content-bytes".to_vec();
 
@@ -314,7 +421,7 @@ mod tests {
 
     #[tokio::test]
     async fn push_session_content_returns_false_on_wrong_session_id() {
-        let (port, _rx) = spawn_test_put_server("session-abc");
+        let (port, _rx) = spawn_test_put_server(SESSION_ABC_TOKEN);
         let client = reqwest::Client::new();
 
         let ok = push_session_content(&client, "127.0.0.1", port, "session-xyz", b"hello").await;

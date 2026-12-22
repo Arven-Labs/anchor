@@ -494,6 +494,9 @@ fn decrypt_and_parse_result(
     Ok(wire.into())
 }
 
+const PHONE_RESPOND_TIMEOUT: &str = "timed out waiting for the phone to respond";
+const PHONE_RECEIVE_TIMEOUT: &str = "timed out waiting for the phone to receive the content";
+
 /// Varre a LAN repetidamente (portas `lan_sweep::CANDIDATE_PORTS`, mesmo
 /// bloco que `RemoteSignerLanServer` do Mobile usa) e, em paralelo com
 /// cadência bem mais espaçada, tenta o dead-drop IPFS/IPNS
@@ -527,9 +530,7 @@ pub async fn await_cross_device_sign_request_response(
         }
 
         if now_ms() >= expires_at_ms {
-            return Err(AppError::TruthId(
-                "timed out waiting for the phone to respond".to_string(),
-            ));
+            return Err(AppError::TruthId(PHONE_RESPOND_TIMEOUT.to_string()));
         }
 
         tokio::time::sleep(SWEEP_RETRY_INTERVAL).await;
@@ -625,9 +626,7 @@ pub async fn await_cross_device_sign_message_response(
         }
 
         if now_ms() >= expires_at_ms {
-            return Err(AppError::TruthId(
-                "timed out waiting for the phone to respond".to_string(),
-            ));
+            return Err(AppError::TruthId(PHONE_RESPOND_TIMEOUT.to_string()));
         }
 
         tokio::time::sleep(SWEEP_RETRY_INTERVAL).await;
@@ -723,9 +722,7 @@ pub async fn push_pin_content(
         }
 
         if now_ms() >= expires_at_ms {
-            return Err(AppError::TruthId(
-                "timed out waiting for the phone to receive the content".to_string(),
-            ));
+            return Err(AppError::TruthId(PHONE_RECEIVE_TIMEOUT.to_string()));
         }
 
         tokio::time::sleep(SWEEP_RETRY_INTERVAL).await;
@@ -769,11 +766,25 @@ pub async fn await_cross_device_pin_response(
         }
 
         if now_ms() >= expires_at_ms {
-            return Err(AppError::TruthId(
-                "timed out waiting for the phone to respond".to_string(),
-            ));
+            return Err(AppError::TruthId(PHONE_RESPOND_TIMEOUT.to_string()));
         }
 
         tokio::time::sleep(SWEEP_RETRY_INTERVAL).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phone_timeout_messages_suggest_updating_the_truthid_app() {
+        assert_eq!(
+            (PHONE_RESPOND_TIMEOUT, PHONE_RECEIVE_TIMEOUT),
+            (
+                "timed out waiting for the phone to respond. If the phone is on the same network, check that the TruthID app is version 2.2.11 or newer.",
+                "timed out waiting for the phone to receive the content. If the phone is on the same network, check that the TruthID app is version 2.2.11 or newer."
+            )
+        );
     }
 }
