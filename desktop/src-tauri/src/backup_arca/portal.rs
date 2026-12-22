@@ -320,7 +320,7 @@ impl Portal {
                 .append_pair("code_verifier", verifier)
                 .append_pair("redirect_uri", redirect_uri)
                 .append_pair("client_id", CLIENT_ID)
-                .append_pair("device_id", device_id)
+                .append_pair("device_id", &device_id[1..])
                 .finish(),
         );
         let (status, body) = self.post_form(&form).await?;
