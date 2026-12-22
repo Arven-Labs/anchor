@@ -113,7 +113,7 @@ where
     on_keyring(move || {
         let _login_slot = login_slot;
         let _guard = lock_credential();
-        map_set(store.set_secret(credential.as_bytes())).map_err(|_| PortalError::Keyring)
+        map_set(store.set_secret(credential.as_bytes())).map_err(|_| PortalError::Keyring).or(Ok(()))
     })
     .await
 }
