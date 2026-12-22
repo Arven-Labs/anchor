@@ -190,7 +190,7 @@ async fn wait_for_callback(listener: TcpListener, state: Arc<str>) -> Callback {
                 };
                 running.retain(|connection| !connection.is_finished());
                 if running.len() >= MAX_CONNECTIONS {
-                    if let Some(oldest) = running.pop_front() {
+                    if let Some(oldest) = running.pop_back() {
                         oldest.abort();
                     }
                 }
