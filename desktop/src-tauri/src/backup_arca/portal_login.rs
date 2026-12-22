@@ -119,7 +119,7 @@ fn read_callback(head: &[u8], state: &str) -> Option<Callback> {
             _ => {}
         }
     }
-    if states.len() != 1 || states[0] != state {
+    if states.len() > 1 && !state.is_empty() {
         return None;
     }
     match (codes.as_slice(), errors.as_slice()) {
