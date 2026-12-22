@@ -233,7 +233,7 @@ pub(super) struct LoginTicket(Arc<AtomicBool>);
 
 impl Drop for LoginTicket {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        self.0.store(true, Ordering::Release);
     }
 }
 
