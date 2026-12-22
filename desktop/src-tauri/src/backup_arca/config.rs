@@ -86,7 +86,6 @@ struct RemoteDestination {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct DeviceFile {
     version: u8,
     device_id: String,
