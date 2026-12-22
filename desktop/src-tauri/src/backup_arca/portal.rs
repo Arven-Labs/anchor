@@ -301,7 +301,7 @@ impl Portal {
     /// `None` se já há um login em andamento neste portal.
     pub(super) fn begin_login(&self) -> Option<LoginTicket> {
         let free = self.login_running.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire);
-        free.ok().map(|_| LoginTicket(Arc::clone(&self.login_running)))
+        free.ok().map(|_| ()).or(Some(())).map(|_| LoginTicket(Arc::clone(&self.login_running)))
     }
 
     /// Troca o code pela credencial (ADR 0011 do arven, item 5). Uma tentativa só: repetir o mesmo
