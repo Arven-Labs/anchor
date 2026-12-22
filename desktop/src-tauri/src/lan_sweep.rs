@@ -2,7 +2,9 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use hkdf::Hkdf;
 use serde::Deserialize;
+use sha2::Sha256;
 
 /// Mesmo bloco de portas que `mobile/lib/services/remote_signer_lan_server.dart`
 /// usa pra servir o resultado de `/sign-message`/`/sign-request` cross-device —
@@ -13,6 +15,9 @@ pub const CANDIDATE_PORTS: [u16; 5] = [48050, 48051, 48052, 48053, 48054];
 
 const DEFAULT_CONCURRENCY: usize = 50;
 const DEFAULT_TIMEOUT_MS: u64 = 800;
+
+const LAN_TOKEN_SALT: &[u8] = b"TruthID LAN";
+const LAN_TOKEN_INFO: &[u8] = b"path-v1";
 
 #[derive(Deserialize)]
 struct SessionBlobResponse {
@@ -47,8 +52,17 @@ pub fn get_local_ips() -> Vec<String> {
         .collect()
 }
 
+/// Código que identifica a sessão na URL da rede local sem expor o `sessionId`,
+/// do qual sai a chave do conteúdo (`pin_content_cipher`). Precisa bater com
+/// `lanSessionToken` do Mobile do TruthID (`lan_session_token.dart`): a entrada é o
+/// TEXTO do `sessionId` em UTF-8, não os bytes do hex. Vetores em
+/// `project/vetores/lan_session_token.py`.
 fn lan_session_token(session_id: &str) -> String {
-    session_id.to_string()
+    let hk = Hkdf::<Sha256>::new(Some(LAN_TOKEN_SALT), session_id.as_bytes());
+    let mut token = [0u8; 16];
+    hk.expand(LAN_TOKEN_INFO, &mut token)
+        .expect("16 bytes is a valid HKDF-SHA256 output length");
+    hex::encode(token)
 }
 
 async fn fetch_session_blob(
@@ -116,7 +130,7 @@ pub async fn sweep_once(session_id: &str, client: &reqwest::Client) -> Option<Ve
     None
 }
 
-/// Empurra `encrypted_bytes` pro celular via `PUT /session/<sessionId>/content`
+/// Empurra `encrypted_bytes` pro celular via `PUT /session/<lan_session_token>/content`
 /// — irmã de `fetch_session_blob`, mas na direção contrária: aqui o
 /// requisitante ENVIA o conteúdo a pinar (fase 1 do `/pin` cross-device),
 /// espelhando `RemoteSignerLanServer.receiveOnce` no Mobile
