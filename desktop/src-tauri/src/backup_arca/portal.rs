@@ -19,7 +19,7 @@ use super::remote::TokenFuture;
 /// Host do portal, fixo no código: nunca vem de arquivo (ADR 0011 do arven, item 1).
 const PORTAL_ORIGIN: &str = "https://conta.arvenhub.com";
 const TOKEN_PATH: &str = "/oauth/token";
-const CLIENT_ID: &str = "anchor-desktop";
+const CLIENT_ID: &str = "anchor";
 /// Prazo total de um pedido ao portal. **Hipótese**, menor que `PROVIDER_DEADLINE`.
 pub(crate) const PORTAL_TIMEOUT: Duration = Duration::from_secs(20);
 /// Prazo por chamada que o `open_hub` deve receber com este provedor: o pedido mais o keyring.
