@@ -31,7 +31,7 @@ const CALLBACK_PATH: &str = "/callback";
 const CONNECTION_DEADLINE: Duration = Duration::from_secs(10);
 /// Teto da linha de pedido mais cabeçalhos. Folgado porque o navegador manda à porta local os
 /// cookies de qualquer servidor em `127.0.0.1`.
-const MAX_HEAD_BYTES: usize = 64 * 1024;
+const MAX_HEAD_BYTES: usize = 8 * 1024;
 /// Conexões locais simultâneas; a seguinte derruba a mais antiga.
 const MAX_CONNECTIONS: usize = 16;
 /// Teto do `code` recebido. **Hipótese**: o portal não existe.
