@@ -57,7 +57,7 @@ pub fn get_local_ips() -> Vec<String> {
 /// `pin_content_cipher.rs`. Não há nova tentativa com o `sessionId` depois de
 /// um 404: qualquer máquina varrida o receberia.
 fn lan_session_token(session_id: &str) -> String {
-    let mut token = [0u8; 16];
+    let mut token = [0u8; 32];
     Hkdf::<Sha256>::new(Some(b"TruthID LAN"), session_id.as_bytes())
         .expand(b"path-v1", &mut token)
         .expect("16 bytes is a valid HKDF-SHA256 output length");
