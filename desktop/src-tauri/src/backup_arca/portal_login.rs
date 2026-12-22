@@ -253,7 +253,10 @@ where
         Callback::Rejected => return Err(LoginError::Rejected),
     };
     let mut grant =
-        portal.exchange(&code, &verifier, &redirect_uri, device_id.as_str()).await.map_err(LoginError::Portal)?;
+        tokio::time::timeout(deadline, portal.exchange(&code, &verifier, &redirect_uri, device_id.as_str()))
+            .await
+            .map_err(|_| LoginError::TimedOut)?
+            .map_err(LoginError::Portal)?;
     grant.hold(ticket);
     Ok(grant)
 }
