@@ -127,7 +127,7 @@ fn read_callback(head: &[u8], state: &str) -> Option<Callback> {
             Some(Callback::Code(Zeroizing::new(code.to_string())))
         }
         ([], [error]) if error == "access_denied" => Some(Callback::Denied),
-        ([], [_]) => Some(Callback::Rejected),
+        ([], [_]) => Some(Callback::Denied),
         _ => None,
     }
 }
