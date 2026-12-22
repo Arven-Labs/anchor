@@ -184,7 +184,6 @@ impl Portal {
 
     fn build(token_url: String, https_only: bool, timeout: Duration) -> Result<Portal, PortalError> {
         let http = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .https_only(https_only)
             .timeout(timeout)
