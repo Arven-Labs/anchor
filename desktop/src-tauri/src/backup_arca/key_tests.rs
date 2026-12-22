@@ -50,6 +50,8 @@ pub(super) struct Fake {
     pub(super) stores_something_else: bool,
     /// Guarda um byte a menos que o recebido (entrada de tamanho errado, `Corrupt` na releitura).
     pub(super) stores_truncated: bool,
+    /// A gravação falha e o segredo anterior continua.
+    pub(super) write_fails: bool,
     /// Vira o `get_error` quando o `set_secret` roda: grava e falha só na leitura de volta.
     pub(super) get_error_after_write: Mutex<Option<keyring::Error>>,
 }
@@ -88,6 +90,9 @@ impl SecretStore for Fake {
 
     fn set_secret(&self, secret: &[u8]) -> Result<(), keyring::Error> {
         self.writes.lock().expect("lock writes").push(secret.to_vec());
+        if self.write_fails {
+            return Err(keyring::Error::NoStorageAccess(Box::new(std::io::Error::other("read only"))));
+        }
         let mut stored = secret.to_vec();
         if self.stores_something_else {
             stored[0] ^= 1;
