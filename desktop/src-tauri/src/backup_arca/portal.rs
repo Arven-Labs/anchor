@@ -166,7 +166,6 @@ fn read_credential(store: &dyn SecretStore) -> Result<Option<Zeroizing<Vec<u8>>>
 /// durante o pedido vale mais que a resposta atrasada. A trava vale neste processo; outra
 /// instância do app não é coberta.
 fn replace_credential(store: &dyn SecretStore, sent: &[u8], next: &[u8]) -> Result<(), PortalError> {
-    let _guard = lock_credential();
     match read_credential(store)? {
         Some(current) if current.as_slice() == sent => {
             map_set(store.set_secret(next)).map_err(|_| PortalError::Keyring)
