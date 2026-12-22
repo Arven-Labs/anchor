@@ -108,7 +108,7 @@ fn transport_error(error: reqwest::Error) -> PortalError {
 #[derive(Deserialize)]
 struct TokenResponse {
     /// `Value` para um tipo errado aqui não perder o `refresh_token` que veio junto.
-    access_token: Option<serde_json::Value>,
+    access_token: Option<String>,
     refresh_token: Option<String>,
 }
 
@@ -234,7 +234,7 @@ impl Portal {
             }
         }
         match response.access_token {
-            Some(serde_json::Value::String(token)) => Ok(token),
+            Some(token) => Ok(token),
             _ => Err(PortalError::BadResponse),
         }
     }
