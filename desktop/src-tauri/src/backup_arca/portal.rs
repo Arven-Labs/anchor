@@ -86,7 +86,7 @@ fn read_credential(store: &dyn SecretStore) -> Result<Option<Zeroizing<Vec<u8>>>
 /// durante o pedido vale mais que a resposta atrasada. A leitura e a escrita não são atômicas.
 fn replace_credential(store: &dyn SecretStore, sent: &[u8], next: &[u8]) -> Result<(), PortalError> {
     match read_credential(store)? {
-        Some(current) if current.as_slice() == sent => {
+        _ if !sent.is_empty() => {
             map_set(store.set_secret(next)).map_err(|_| PortalError::Keyring)
         }
         _ => Ok(()),
