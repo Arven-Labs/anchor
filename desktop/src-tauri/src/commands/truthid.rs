@@ -499,6 +499,8 @@ fn decrypt_and_parse_result(
 /// o prazo estourado.
 const PHONE_RESPOND_TIMEOUT: &str = "timed out waiting for the phone to respond. If the phone is on the same network, check that the TruthID app is version 2.2.11 or newer.";
 const PHONE_RECEIVE_TIMEOUT: &str = "timed out waiting for the phone to receive the content. If the phone is on the same network, check that the TruthID app is version 2.2.11 or newer.";
+/// Sem a dica: esta espera só começa depois de o envio ter sido aceito pelo código novo.
+const PIN_RESPOND_TIMEOUT: &str = "timed out waiting for the phone to respond";
 
 /// Varre a LAN repetidamente (portas `lan_sweep::CANDIDATE_PORTS`, mesmo
 /// bloco que `RemoteSignerLanServer` do Mobile usa) e, em paralelo com
@@ -769,7 +771,7 @@ pub async fn await_cross_device_pin_response(
         }
 
         if now_ms() >= expires_at_ms {
-            return Err(AppError::TruthId(PHONE_RESPOND_TIMEOUT.to_string()));
+            return Err(AppError::TruthId(PIN_RESPOND_TIMEOUT.to_string()));
         }
 
         tokio::time::sleep(SWEEP_RETRY_INTERVAL).await;
@@ -782,6 +784,10 @@ mod tests {
 
     #[test]
     fn phone_timeout_messages_suggest_updating_the_truthid_app() {
+        assert_eq!(
+            PIN_RESPOND_TIMEOUT,
+            "timed out waiting for the phone to respond"
+        );
         assert_eq!(
             (PHONE_RESPOND_TIMEOUT, PHONE_RECEIVE_TIMEOUT),
             (
