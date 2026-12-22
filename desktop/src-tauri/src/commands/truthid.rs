@@ -406,8 +406,7 @@ const SWEEP_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 /// 1ª espera de resposta; no envio do conteúdo, falha sempre.
 const RESPONSE_TIMEOUT_MESSAGE: &str = "timed out waiting for the phone to respond; \
      check that both are on the same network and that TruthID on the phone is 2.2.11 or newer";
-const PUSH_TIMEOUT_MESSAGE: &str = "timed out waiting for the phone to receive the content; \
-     check that both are on the same network and that TruthID on the phone is 2.2.11 or newer";
+const PUSH_TIMEOUT_MESSAGE: &str = "timed out waiting for the phone to receive the content";
 
 fn now_ms() -> i64 {
     SystemTime::now()
