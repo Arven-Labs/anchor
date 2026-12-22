@@ -29,8 +29,9 @@ pub(crate) const MAX_LOGIN_WAIT: Duration = Duration::from_secs(15 * 60);
 const CALLBACK_PATH: &str = "/callback";
 /// Prazo total de uma conexão local, do aceite à resposta.
 const CONNECTION_DEADLINE: Duration = Duration::from_secs(10);
-/// Teto da linha de pedido mais cabeçalhos.
-const MAX_HEAD_BYTES: usize = 8 * 1024;
+/// Teto da linha de pedido mais cabeçalhos. Folgado porque o navegador manda à porta local os
+/// cookies de qualquer servidor em `127.0.0.1`.
+const MAX_HEAD_BYTES: usize = 64 * 1024;
 /// Conexões locais simultâneas; a seguinte derruba a mais antiga.
 const MAX_CONNECTIONS: usize = 16;
 /// Teto do `code` recebido. **Hipótese**: o portal não existe.
@@ -96,7 +97,9 @@ pub(super) fn pkce_challenge(verifier: &str) -> String {
 
 /// Lê um pedido local. `None` é "não é o nosso retorno": a espera continua.
 fn read_callback(head: &[u8], state: &str) -> Option<Callback> {
-    let line = std::str::from_utf8(head).ok()?.split("\r\n").next()?;
+    // Só a primeira linha interessa: um cabeçalho fora de UTF-8 não invalida o retorno.
+    let end = head.windows(2).position(|window| window == b"\r\n")?;
+    let line = std::str::from_utf8(&head[..end]).ok()?;
     let mut parts = line.split(' ');
     let (Some("GET"), Some(target), Some(version), None) = (parts.next(), parts.next(), parts.next(), parts.next())
     else {
@@ -153,8 +156,10 @@ async fn read_head(stream: &mut TcpStream) -> Option<Zeroizing<Vec<u8>>> {
         if read == 0 {
             return None;
         }
+        // Procura só a partir do que chegou agora (o fim pode ter começado 3 bytes antes).
+        let from = len.saturating_sub(3);
         len += read;
-        if head[..len].windows(4).any(|window| window == b"\r\n\r\n") {
+        if head[from..len].windows(4).any(|window| window == b"\r\n\r\n") {
             head.truncate(len);
             return Some(head);
         }
@@ -205,6 +210,10 @@ async fn wait_for_callback(listener: TcpListener, state: Arc<str>) -> Callback {
 
 /// Abre o `authorize` no navegador, espera o retorno em `127.0.0.1` e troca o code.
 /// `deadline` vale só para a espera: cortar a troca perderia uma credencial já emitida.
+///
+/// Largar o futuro antes do retorno do navegador é seguro; durante a troca, a credencial já
+/// emitida se perde e ocupa uma vaga no portal até um novo login com o mesmo `device_id`.
+/// As opções de socket do RFC 8252 (apêndice B) não são ajustadas.
 pub(crate) async fn login<B>(
     portal: &Portal,
     device_id: &DeviceId,
@@ -217,7 +226,7 @@ where
     if deadline.is_zero() || deadline > MAX_LOGIN_WAIT {
         return Err(LoginError::InvalidDeadline);
     }
-    let _ticket = portal.begin_login().ok_or(LoginError::Busy)?;
+    let ticket = portal.begin_login().ok_or(LoginError::Busy)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.map_err(|_| LoginError::Listener)?;
     let port = listener.local_addr().map_err(|_| LoginError::Listener)?.port();
     let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
@@ -242,5 +251,8 @@ where
         Callback::Denied => return Err(LoginError::Denied),
         Callback::Rejected => return Err(LoginError::Rejected),
     };
-    portal.exchange(&code, &verifier, &redirect_uri, device_id.as_str()).await.map_err(LoginError::Portal)
+    let mut grant =
+        portal.exchange(&code, &verifier, &redirect_uri, device_id.as_str()).await.map_err(LoginError::Portal)?;
+    grant.hold(ticket);
+    Ok(grant)
 }

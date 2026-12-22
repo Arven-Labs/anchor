@@ -46,14 +46,22 @@ pub(crate) enum RefusalCode {
 }
 
 /// O que a troca do code devolve: de quem é a conta e a credencial a gravar. Sem `Debug`.
+/// Enquanto um `Grant` do `login` existe, o portal recusa outro login: assim uma gravação atrasada
+/// não passa por cima de uma credencial mais nova.
 pub(crate) struct Grant {
     account_id: String,
     credential: Zeroizing<String>,
+    login_slot: Option<Arc<LoginTicket>>,
 }
 
 impl Grant {
     pub(crate) fn account_id(&self) -> &str {
         &self.account_id
+    }
+
+    /// Passa a ocupação do login para o `Grant`, até ele ser largado.
+    pub(super) fn hold(&mut self, ticket: LoginTicket) {
+        self.login_slot = Some(Arc::new(ticket));
     }
 }
 
@@ -90,13 +98,19 @@ pub(super) fn holding_credential_lock() -> bool {
     HOLDS_CREDENTIAL_LOCK.get()
 }
 
-/// Grava a credencial recém-emitida. Separada do login para quem chama conferir a conta antes.
+/// Grava a credencial recém-emitida. Separada do login para quem chama conferir a conta antes;
+/// `store` tem de ser o do destino da conta do `Grant`.
+///
+/// Sem prazo (o keyring pode abrir um prompt). Largar o futuro não desfaz nem interrompe a
+/// gravação, que termina na thread dela.
 pub(crate) async fn save_credential<S>(store: Arc<S>, grant: &Grant) -> Result<(), PortalError>
 where
     S: SecretStore + Send + 'static,
 {
     let credential = grant.credential.clone();
+    let login_slot = grant.login_slot.clone();
     on_keyring(move || {
+        let _login_slot = login_slot;
         let _guard = lock_credential();
         map_set(store.set_secret(credential.as_bytes())).map_err(|_| PortalError::Keyring)
     })
@@ -214,9 +228,9 @@ struct GrantResponse {
 }
 
 /// A marca de "há um login em andamento"; solta ao ser largada, inclusive se o futuro é abandonado.
-pub(super) struct LoginTicket<'a>(&'a AtomicBool);
+pub(super) struct LoginTicket(Arc<AtomicBool>);
 
-impl Drop for LoginTicket<'_> {
+impl Drop for LoginTicket {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
@@ -252,7 +266,8 @@ pub(crate) struct Portal {
     http: reqwest::Client,
     token_url: String,
     authorize_url: String,
-    login_running: AtomicBool,
+    /// Vale por instância: o app tem de usar um `Portal` só.
+    login_running: Arc<AtomicBool>,
 }
 
 impl Portal {
@@ -283,9 +298,9 @@ impl Portal {
     }
 
     /// `None` se já há um login em andamento neste portal.
-    pub(super) fn begin_login(&self) -> Option<LoginTicket<'_>> {
+    pub(super) fn begin_login(&self) -> Option<LoginTicket> {
         let free = self.login_running.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire);
-        free.ok().map(|_| LoginTicket(&self.login_running))
+        free.ok().map(|_| LoginTicket(Arc::clone(&self.login_running)))
     }
 
     /// Troca o code pela credencial (ADR 0011 do arven, item 5). Uma tentativa só: repetir o mesmo
@@ -321,7 +336,7 @@ impl Portal {
         if !is_account_id(&response.account_id) || !is_credential(credential.as_bytes()) {
             return Err(PortalError::BadResponse);
         }
-        Ok(Grant { account_id: response.account_id, credential })
+        Ok(Grant { account_id: response.account_id, credential, login_slot: None })
     }
 
     fn build(origin: &str, https_only: bool, timeout: Duration) -> Result<Portal, PortalError> {
@@ -336,7 +351,7 @@ impl Portal {
             http,
             token_url: format!("{origin}{TOKEN_PATH}"),
             authorize_url: format!("{origin}{AUTHORIZE_PATH}"),
-            login_running: AtomicBool::new(false),
+            login_running: Arc::new(AtomicBool::new(false)),
         })
     }
 
