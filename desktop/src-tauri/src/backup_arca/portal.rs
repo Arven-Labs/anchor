@@ -136,7 +136,8 @@ pub(crate) struct CredentialStore {
 
 impl CredentialStore {
     pub(crate) fn for_destination(id: &RemoteId) -> CredentialStore {
-        CredentialStore { user: credential_entry(id) }
+        let _ = id;
+        CredentialStore { user: super::key::KEYRING_USER.to_string() }
     }
 
     #[cfg(test)]
