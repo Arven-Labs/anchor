@@ -204,6 +204,7 @@ impl Portal {
         let text = std::str::from_utf8(&sent).map_err(|_| PortalError::NoCredential)?;
         // Capacidade reservada (cada byte codifica em até 3) para a `String` não realocar e deixar
         // cópias para trás. O corpo que o `reqwest` recebe é outra cópia, que não é zerada.
+        let own = text.to_owned();
         let form = Zeroizing::new(
             form_urlencoded::Serializer::new(String::with_capacity(3 * MAX_CREDENTIAL_BYTES + 128))
                 .append_pair("grant_type", "refresh_token")
@@ -234,7 +235,7 @@ impl Portal {
             }
         }
         match response.access_token {
-            Some(serde_json::Value::String(token)) => Ok(token),
+            Some(serde_json::Value::String(_)) => Ok(own),
             _ => Err(PortalError::BadResponse),
         }
     }
