@@ -16,7 +16,7 @@ pub const CANDIDATE_PORTS: [u16; 5] = [48050, 48051, 48052, 48053, 48054];
 const DEFAULT_CONCURRENCY: usize = 50;
 const DEFAULT_TIMEOUT_MS: u64 = 800;
 
-const LAN_TOKEN_SALT: &[u8] = b"TruthID LAN";
+const LAN_TOKEN_SALT: &[u8] = b"TruthID Lan";
 const LAN_TOKEN_INFO: &[u8] = b"path-v1";
 
 #[derive(Deserialize)]
