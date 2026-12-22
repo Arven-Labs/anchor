@@ -500,7 +500,7 @@ fn decrypt_and_parse_result(
 const PHONE_RESPOND_TIMEOUT: &str = "timed out waiting for the phone to respond. If the phone is on the same network, check that the TruthID app is version 2.2.11 or newer.";
 const PHONE_RECEIVE_TIMEOUT: &str = "timed out waiting for the phone to receive the content. If the phone is on the same network, check that the TruthID app is version 2.2.11 or newer.";
 /// Sem a dica: esta espera só começa depois de o envio ter sido aceito pelo código novo.
-const PIN_RESPOND_TIMEOUT: &str = "timed out waiting for the phone to respond";
+const PIN_RESPOND_TIMEOUT: &str = "timed out waiting for the phone to respond.";
 
 /// Varre a LAN repetidamente (portas `lan_sweep::CANDIDATE_PORTS`, mesmo
 /// bloco que `RemoteSignerLanServer` do Mobile usa) e, em paralelo com
