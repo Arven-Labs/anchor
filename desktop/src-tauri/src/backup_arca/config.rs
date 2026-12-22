@@ -13,6 +13,7 @@ use std::path::{Component, Path};
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
+use super::portal_login::DeviceId;
 use super::BackupError;
 
 /// Nome do arquivo em `data_dir` (fora do filtro do backup). O tmp de gravação tem nome único
@@ -27,6 +28,14 @@ const MAX_CONFIG_BYTES: u64 = 4096;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum BackupConfig {
     Local { store_dir: String },
+    Remote { account_id: String },
+}
+
+/// Arquivo do `DeviceId` desta instalação em `data_dir` (fora do filtro do backup).
+pub(crate) const DEVICE_FILE: &str = "anchor-backup-device.json";
+
+pub(crate) fn device_id_or_create(_data_dir: &Path) -> Result<DeviceId, BackupError> {
+    Err(BackupError::ConfigUnavailable)
 }
 
 impl BackupConfig {
@@ -37,10 +46,8 @@ impl BackupConfig {
         Ok(BackupConfig::Local { store_dir: store_dir.to_owned() })
     }
 
-    pub(crate) fn store_dir(&self) -> &str {
-        match self {
-            BackupConfig::Local { store_dir } => store_dir,
-        }
+    pub(crate) fn remote(_account_id: &str) -> Result<Self, BackupError> {
+        Err(BackupError::ConfigUnavailable)
     }
 }
 
@@ -69,6 +76,7 @@ impl From<&BackupConfig> for DestinationFile {
             BackupConfig::Local { store_dir } => {
                 DestinationFile::Local(LocalDestination { store_dir: store_dir.clone() })
             }
+            BackupConfig::Remote { .. } => unreachable!("save refuses it first"),
         }
     }
 }
@@ -131,7 +139,10 @@ pub(crate) fn load(data_dir: &Path) -> Result<Option<BackupConfig>, BackupError>
 /// Grava a config local de forma atômica (tmp de nome único `create_new` 0600 + rename), sem
 /// seguir symlink no alvo final. Recusa um conteúdo acima do teto que o próprio `load` leria.
 pub(crate) fn save(data_dir: &Path, config: &BackupConfig) -> Result<(), BackupError> {
-    validate_store_dir(config.store_dir())?;
+    match config {
+        BackupConfig::Local { store_dir } => validate_store_dir(store_dir)?,
+        BackupConfig::Remote { .. } => return Err(BackupError::ConfigUnavailable),
+    }
     let path = data_dir.join(CONFIG_FILE);
     match fs::symlink_metadata(&path) {
         Ok(meta) if meta.is_file() => {}

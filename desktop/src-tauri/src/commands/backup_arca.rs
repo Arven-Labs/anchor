@@ -67,8 +67,8 @@ fn now_ms() -> u64 {
 /// pode ter sido editado por fora, então o caminho não vira confiança. Ausente é `Ok(None)`.
 fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig>, BackupError> {
     let config = config::load(data)?;
-    if let Some(config) = &config {
-        backup_arca::check_store_location(data, Some(db_path), Path::new(config.store_dir()))?;
+    if let Some(BackupConfig::Local { store_dir }) = &config {
+        backup_arca::check_store_location(data, Some(db_path), Path::new(store_dir))?;
     }
     Ok(config)
 }
@@ -483,6 +483,23 @@ mod tests {
         fs::create_dir_all(&data).expect("create data dir");
         let db_path = data.join("anchor.db");
         fs::write(data.join("anchor-backup-config.json"), b"{").expect("write corrupt config");
+        assert_eq!(load_backup_config(&data, &db_path), Err(BackupError::ConfigUnavailable));
+    }
+
+    #[test]
+    fn a_remote_destination_is_not_handed_to_the_screen_yet() {
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).expect("create data dir");
+        let db_path = data.join("anchor.db");
+        let account = "0190b3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b";
+        let text = format!(r#"{{"version":1,"destination":{{"type":"remote","account_id":"{account}"}}}}"#);
+        fs::write(data.join("anchor-backup-config.json"), text).expect("write remote config");
+        assert_eq!(
+            crate::backup_arca::config::load(&data),
+            Ok(Some(BackupConfig::Remote { account_id: account.to_owned() })),
+            "premise: the file is a valid remote config"
+        );
         assert_eq!(load_backup_config(&data, &db_path), Err(BackupError::ConfigUnavailable));
     }
 
