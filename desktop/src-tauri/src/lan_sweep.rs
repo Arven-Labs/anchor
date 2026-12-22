@@ -17,7 +17,7 @@ const DEFAULT_CONCURRENCY: usize = 50;
 const DEFAULT_TIMEOUT_MS: u64 = 800;
 
 const LAN_TOKEN_SALT: &[u8] = b"TruthID LAN";
-const LAN_TOKEN_INFO: &[u8] = b"path-v1";
+const LAN_TOKEN_INFO: &[u8] = b"path-v2";
 
 #[derive(Deserialize)]
 struct SessionBlobResponse {
