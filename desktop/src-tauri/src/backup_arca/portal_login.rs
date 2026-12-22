@@ -254,6 +254,5 @@ where
     };
     let mut grant =
         portal.exchange(&code, &verifier, &redirect_uri, device_id.as_str()).await.map_err(LoginError::Portal)?;
-    grant.hold(ticket);
     Ok(grant)
 }
