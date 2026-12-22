@@ -63,7 +63,7 @@ impl DeviceId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoginError {
-    /// Já há um login em andamento.
+    /// Há um login em andamento, um `Grant` não largado ou uma gravação presa no keyring.
     Busy,
     InvalidDeadline,
     Listener,
@@ -212,7 +212,8 @@ async fn wait_for_callback(listener: TcpListener, state: Arc<str>) -> Callback {
 /// `deadline` vale só para a espera: cortar a troca perderia uma credencial já emitida.
 ///
 /// Largar o futuro antes do retorno do navegador é seguro; durante a troca, a credencial já
-/// emitida se perde e ocupa uma vaga no portal até um novo login com o mesmo `device_id`.
+/// emitida se perde e ocupa uma vaga no portal até um novo login com o mesmo `device_id`, a
+/// revogação no portal ou a expiração por falta de uso (ADR 0011 do arven, itens 6 e 8).
 /// As opções de socket do RFC 8252 (apêndice B) não são ajustadas.
 pub(crate) async fn login<B>(
     portal: &Portal,

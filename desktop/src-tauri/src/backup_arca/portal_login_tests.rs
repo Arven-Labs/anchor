@@ -218,7 +218,7 @@ async fn a_second_login_while_one_waits_is_busy_and_the_portal_is_freed_after() 
         },
         Duration::from_secs(2),
     );
-    // Só começa depois de o primeiro estar esperando: sem depender do relógio.
+    // Só começa depois de o primeiro estar esperando (dentro dos 2 s dele).
     let second = async {
         while !opened.load(Ordering::SeqCst) {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -327,14 +327,28 @@ async fn silent_connections_do_not_block_the_return_and_the_oldest_is_dropped() 
 }
 
 #[tokio::test]
-async fn a_silent_connection_is_closed_after_its_deadline() {
+async fn a_dripping_connection_is_closed_after_its_total_deadline() {
     let server = token_server();
     let (open, done) = browser(|opened: &Opened| {
-        let mut silent = connect(opened.port()).expect("connect");
-        let _ = silent.set_read_timeout(Some(Duration::from_secs(13)));
+        let mut slow = connect(opened.port()).expect("connect");
+        let mut writer = slow.try_clone().expect("clone");
+        // Um byte por segundo: um prazo que reiniciasse a cada byte nunca fecharia.
+        thread::spawn(move || {
+            for _ in 0..15 {
+                if writer.write_all(b"G").is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_secs(1));
+            }
+        });
+        let _ = slow.set_read_timeout(Some(Duration::from_secs(13)));
         let since = Instant::now();
         let mut byte = [0u8; 1];
-        let closed = matches!(silent.read(&mut byte), Ok(0));
+        // Fechar com bytes por ler manda RST no lugar de FIN.
+        let closed = match slow.read(&mut byte) {
+            Ok(read) => read == 0,
+            Err(error) => error.kind() == std::io::ErrorKind::ConnectionReset,
+        };
         let waited = since.elapsed();
         approve(opened);
         (closed, waited)
@@ -347,12 +361,29 @@ async fn a_silent_connection_is_closed_after_its_deadline() {
 #[tokio::test]
 async fn the_deadline_of_the_wait_does_not_cut_the_exchange() {
     let server = serve(|_| {
-        thread::sleep(Duration::from_millis(1500));
+        thread::sleep(Duration::from_secs(3));
         Reply::Send(response(200, "", &token_body(ACCOUNT, "RT-1")))
     });
     let (open, _done) = browser(approve);
-    let result = login_with(&server, open, Duration::from_millis(700)).await;
+    let result = login_with(&server, open, Duration::from_secs(2)).await;
     assert_eq!(account_of(result), Ok(ACCOUNT.to_owned()));
+}
+
+/// O navegador pode partir o pedido em qualquer ponto, inclusive no meio da linha em branco.
+#[tokio::test]
+async fn a_return_split_inside_the_blank_line_is_read() {
+    let server = token_server();
+    let (open, _done) = browser(|opened: &Opened| {
+        let mut stream = connect(opened.port()).expect("connect");
+        let head = format!("GET /callback?code=CODE-1&state={} HTTP/1.1\r\n\r", opened.get("state"));
+        let _ = stream.write_all(head.as_bytes());
+        thread::sleep(Duration::from_millis(200));
+        let _ = stream.write_all(b"\n");
+        let _ = stream.set_read_timeout(Some(WAIT));
+        let mut answer = Vec::new();
+        let _ = stream.read_to_end(&mut answer);
+    });
+    assert_eq!(account_of(login_with(&server, open, Duration::from_secs(3)).await), Ok(ACCOUNT.to_owned()));
 }
 
 /// Só no Linux o `127.0.0.2` existe sem configuração.
@@ -413,9 +444,14 @@ async fn an_abandoned_save_keeps_the_login_slot_until_the_write_ends() {
     let during = login(&portal, &device(), |_: &str| Err(()), WAIT).await;
     release.send(()).expect("release");
     assert_eq!(account_of(during), Err(LoginError::Busy));
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let after = login(&portal, &device(), |_: &str| Err(()), WAIT).await;
-    assert_eq!(account_of(after), Err(LoginError::Browser));
+    // A thread solta o lugar quando acordar; repete até lá, com limite.
+    let since = Instant::now();
+    let mut after = account_of(login(&portal, &device(), |_: &str| Err(()), WAIT).await);
+    while after == Err(LoginError::Busy) && since.elapsed() < WAIT {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        after = account_of(login(&portal, &device(), |_: &str| Err(()), WAIT).await);
+    }
+    assert_eq!(after, Err(LoginError::Browser));
 }
 
 #[tokio::test]
