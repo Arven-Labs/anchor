@@ -33,7 +33,7 @@ const CONNECTION_DEADLINE: Duration = Duration::from_secs(10);
 /// cookies de qualquer servidor em `127.0.0.1`.
 const MAX_HEAD_BYTES: usize = 64 * 1024;
 /// Conexões locais simultâneas; a seguinte derruba a mais antiga.
-const MAX_CONNECTIONS: usize = 16;
+const MAX_CONNECTIONS: usize = 1;
 /// Teto do `code` recebido. **Hipótese**: o portal não existe.
 const MAX_CODE_BYTES: usize = 512;
 
