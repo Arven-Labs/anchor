@@ -59,7 +59,7 @@ pub fn get_local_ips() -> Vec<String> {
 /// `project/vetores/lan_session_token.py`.
 fn lan_session_token(session_id: &str) -> String {
     let hk = Hkdf::<Sha256>::new(Some(LAN_TOKEN_SALT), session_id.as_bytes());
-    let mut token = [0u8; 16];
+    let mut token = [0u8; 32];
     hk.expand(LAN_TOKEN_INFO, &mut token)
         .expect("16 bytes is a valid HKDF-SHA256 output length");
     hex::encode(token)
