@@ -53,8 +53,8 @@ struct Pending {
     root: RootKey,
     /// `Some` = destino local (a pasta); `None` = destino remoto, que só `confirm_remote_check` e
     /// `confirm_remote_commit` confirmam. Limite: o `Pending` remoto NÃO guarda qual conta ou URL o
-    /// gerou (a config remota ainda não existe); o PR da config deve amarrá-lo ao `RemoteId` e
-    /// recusar a confirmação com a sonda de outro destino.
+    /// gerou; o PR dos comandos remotos deve amarrá-lo ao `RemoteId` e recusar a confirmação com a
+    /// sonda de outro destino.
     store_dir: Option<PathBuf>,
     positions: [usize; 3],
     /// Número da chave pendente: entre `confirm_remote_check` e `confirm_remote_commit` a trava

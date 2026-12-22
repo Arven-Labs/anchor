@@ -1,7 +1,7 @@
-//! Destino do backup (ADR 0013): a pasta local ou o serviço Anchor. Nesta fatia (i) só a
-//! identidade do destino e o caminho do estado por destino existem; o provedor de token e a
-//! configuração persistida ficam para a fatia (ii). O `SwapMarker` grava esta identidade (nunca
-//! um caminho de pasta) para o `apply_pending_swap` resolver o estado sem depender da config.
+//! Destino do backup (ADR 0013): a pasta local ou o serviço Anchor. Aqui moram a identidade do
+//! destino e o caminho do estado por destino; a configuração persistida fica em `config.rs`. O
+//! `SwapMarker` grava esta identidade (nunca um caminho de pasta) para o `apply_pending_swap`
+//! resolver o estado sem depender da config.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};

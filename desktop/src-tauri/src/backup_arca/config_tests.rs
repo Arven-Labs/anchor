@@ -6,8 +6,23 @@ use std::path::{Path, PathBuf};
 
 use rand::{rngs::OsRng, RngCore};
 
-use super::config::{self, BackupConfig, CONFIG_FILE};
+use super::config::{self, device_id_or_create, BackupConfig, CONFIG_FILE, DEVICE_FILE};
 use super::BackupError;
+
+/// UUID v7 minúsculo, a forma do `account_id` do ADR 0011 do arven.
+const ACCOUNT: &str = "0190b3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b";
+
+fn remote_json(account_id: &str) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "destination": { "type": "remote", "account_id": account_id },
+    }))
+    .expect("serialize the remote fixture")
+}
+
+fn device_json(device_id: &str) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({ "version": 1, "device_id": device_id })).expect("serialize the device fixture")
+}
 
 struct TempDir(PathBuf);
 
@@ -117,7 +132,11 @@ fn invalid_config_files_are_errors_not_an_empty_folder() {
         ("top field", json(serde_json::json!({ "version": 1, "extra": true, "destination": local(&good) }))),
         (
             "dest type",
-            json(serde_json::json!({ "version": 1, "destination": { "type": "remote", "store_dir": good } })),
+            json(serde_json::json!({ "version": 1, "destination": { "type": "s3", "store_dir": good } })),
+        ),
+        (
+            "dest type with a valid account",
+            json(serde_json::json!({ "version": 1, "destination": { "type": "s3", "account_id": ACCOUNT } })),
         ),
         (
             "dest field",
@@ -245,4 +264,228 @@ fn saving_replaces_an_existing_config_and_ignores_stale_tmp_names() {
         .filter(|name| name.starts_with("anchor-backup-config.json.") && name.ends_with(".tmp"))
         .collect();
     assert_eq!(leftovers, vec!["anchor-backup-config.json.0.0.tmp".to_string()], "no new tmp left behind");
+}
+
+#[test]
+fn save_then_load_round_trips_the_remote_account_and_nothing_else() {
+    let dir = TempDir::new();
+    let config = BackupConfig::remote(ACCOUNT).expect("build remote config");
+    config::save(dir.path(), &config).expect("save config");
+
+    let bytes = fs::read(config_path(&dir)).expect("read the saved config");
+    let value: serde_json::Value = serde_json::from_slice(&bytes).expect("config is JSON");
+    assert_eq!(
+        value,
+        serde_json::json!({ "version": 1, "destination": { "type": "remote", "account_id": ACCOUNT } })
+    );
+    assert_eq!(config::load(dir.path()), Ok(Some(config)));
+}
+
+#[test]
+fn a_remote_config_only_takes_a_canonical_account_id() {
+    assert_eq!(
+        BackupConfig::remote(ACCOUNT),
+        Ok(BackupConfig::Remote { account_id: ACCOUNT.to_owned() })
+    );
+    let upper = ACCOUNT.to_uppercase();
+    let version_four = ACCOUNT.replace("-7f80-", "-4f80-");
+    let longer = format!("{ACCOUNT}b");
+    let mut accepted = Vec::new();
+    for raw in ["", upper.as_str(), version_four.as_str(), "../x", &ACCOUNT[..35], longer.as_str()] {
+        if BackupConfig::remote(raw) != Err(BackupError::ConfigUnavailable) {
+            accepted.push(raw.to_owned());
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:#?}");
+}
+
+#[test]
+fn invalid_remote_config_files_are_errors() {
+    let control = TempDir::new();
+    fs::write(config_path(&control), remote_json(ACCOUNT)).expect("write the control config");
+    assert_eq!(
+        config::load(control.path()),
+        Ok(Some(BackupConfig::Remote { account_id: ACCOUNT.to_owned() })),
+        "premise: the valid fixture is accepted"
+    );
+    let json = |value: serde_json::Value| serde_json::to_vec(&value).expect("serialize case");
+    let with = |key: &str, extra: &str| {
+        let mut value = serde_json::json!({ "version": 1, "destination": { "type": "remote", "account_id": ACCOUNT } });
+        value["destination"][key] = serde_json::Value::from(extra);
+        json(value)
+    };
+    let cases = [
+        ("account", remote_json("not-an-account")),
+        ("uppercase account", remote_json(&ACCOUNT.to_uppercase())),
+        ("url", with("url", "https://other.example")),
+        ("store_dir", with("store_dir", &abs("x"))),
+        ("missing account", json(serde_json::json!({ "version": 1, "destination": { "type": "remote" } }))),
+    ];
+    let mut accepted = Vec::new();
+    for (name, bytes) in cases {
+        let dir = TempDir::new();
+        fs::write(config_path(&dir), bytes).expect("write case");
+        let loaded = config::load(dir.path());
+        if loaded != Err(BackupError::ConfigUnavailable) {
+            accepted.push(format!("{name}: {loaded:?}"));
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:#?}");
+}
+
+#[test]
+fn saving_an_invalid_remote_account_keeps_the_previous_config() {
+    let dir = TempDir::new();
+    let valid = BackupConfig::Remote { account_id: ACCOUNT.to_owned() };
+    config::save(dir.path(), &valid).expect("save a valid remote config");
+    let before = fs::read(config_path(&dir)).expect("read the saved config");
+
+    let invalid = BackupConfig::Remote { account_id: "../x".to_owned() };
+    assert_eq!(config::save(dir.path(), &invalid), Err(BackupError::ConfigUnavailable));
+    assert_eq!(fs::read(config_path(&dir)).expect("read after the refusal"), before);
+}
+
+#[test]
+fn switching_between_local_and_remote_keeps_the_last_one() {
+    let dir = TempDir::new();
+    let local = BackupConfig::local(&abs("anchor-folder")).expect("build local config");
+    let remote = BackupConfig::remote(ACCOUNT).expect("build remote config");
+    for config in [&local, &remote, &local] {
+        config::save(dir.path(), config).expect("save config");
+        assert_eq!(config::load(dir.path()), Ok(Some(config.clone())));
+    }
+}
+
+#[test]
+fn the_device_id_is_created_once_and_reused() {
+    let dir = TempDir::new();
+    let first = device_id_or_create(dir.path()).expect("create the device id");
+    let bytes = fs::read(dir.path().join(DEVICE_FILE)).expect("read the device file");
+    let value: serde_json::Value = serde_json::from_slice(&bytes).expect("device file is JSON");
+    assert_eq!(value, serde_json::json!({ "version": 1, "device_id": first.as_str() }));
+    assert_eq!(first.as_str().len(), 32);
+    assert_eq!(device_id_or_create(dir.path()), Ok(first.clone()));
+    let other = TempDir::new();
+    let second = device_id_or_create(other.path()).expect("create in another installation");
+    assert_ne!(second, first, "each installation gets its own id");
+}
+
+#[test]
+fn a_device_id_that_could_not_be_saved_is_an_error() {
+    let dir = TempDir::new();
+    let missing = dir.path().join("missing");
+    assert_eq!(device_id_or_create(&missing), Err(BackupError::ConfigUnavailable));
+    assert!(!missing.exists(), "the data folder is not created on the side");
+}
+
+#[test]
+fn saving_a_destination_does_not_change_the_device_id() {
+    let dir = TempDir::new();
+    let id = device_id_or_create(dir.path()).expect("create the device id");
+    for config in [
+        BackupConfig::local(&abs("anchor-folder")).expect("build local config"),
+        BackupConfig::remote(ACCOUNT).expect("build remote config"),
+    ] {
+        config::save(dir.path(), &config).expect("save config");
+        assert_eq!(device_id_or_create(dir.path()), Ok(id.clone()));
+    }
+}
+
+#[test]
+fn invalid_device_files_are_errors_and_are_left_alone() {
+    let id = "0123456789abcdef0123456789abcdef";
+    let control = TempDir::new();
+    fs::write(control.path().join(DEVICE_FILE), device_json(id)).expect("write the control file");
+    assert_eq!(
+        device_id_or_create(control.path()).expect("premise: the valid fixture is accepted").as_str(),
+        id
+    );
+    let json = |value: serde_json::Value| serde_json::to_vec(&value).expect("serialize case");
+    // o enchimento é espaço depois do JSON válido: só o teto de tamanho pode recusar
+    let mut oversized = device_json(id);
+    oversized.resize(4097, b' ');
+    let cases = [
+        ("corrupt", b"{".to_vec()),
+        ("version", json(serde_json::json!({ "version": 2, "device_id": id }))),
+        ("extra field", json(serde_json::json!({ "version": 1, "device_id": id, "extra": true }))),
+        ("short id", device_json(&id[..31])),
+        ("uppercase id", device_json(&id.to_uppercase())),
+        ("oversized", oversized),
+    ];
+    let mut wrong = Vec::new();
+    for (name, bytes) in cases {
+        let dir = TempDir::new();
+        let path = dir.path().join(DEVICE_FILE);
+        fs::write(&path, &bytes).expect("write case");
+        let result = device_id_or_create(dir.path());
+        if result != Err(BackupError::ConfigUnavailable) {
+            wrong.push(format!("{name}: {result:?}"));
+        }
+        if fs::read(&path).expect("read the case back") != bytes {
+            wrong.push(format!("{name}: the file was overwritten"));
+        }
+    }
+    #[cfg(unix)]
+    {
+        let dir = TempDir::new();
+        let target = dir.path().join("real.json");
+        fs::write(&target, device_json(id)).expect("write a valid symlink target");
+        std::os::unix::fs::symlink(&target, dir.path().join(DEVICE_FILE)).expect("make the symlink");
+        let result = device_id_or_create(dir.path());
+        if result != Err(BackupError::ConfigUnavailable) {
+            wrong.push(format!("symlink: {result:?}"));
+        }
+        let meta = fs::symlink_metadata(dir.path().join(DEVICE_FILE)).expect("link metadata");
+        if !meta.file_type().is_symlink() || fs::read(&target).expect("read target") != device_json(id) {
+            wrong.push("symlink: the link or its target changed".to_string());
+        }
+    }
+    let dir = TempDir::new();
+    fs::create_dir(dir.path().join(DEVICE_FILE)).expect("make a directory at the device path");
+    let result = device_id_or_create(dir.path());
+    if result != Err(BackupError::ConfigUnavailable) {
+        wrong.push(format!("directory: {result:?}"));
+    }
+    if !dir.path().join(DEVICE_FILE).is_dir() {
+        wrong.push("directory: it was replaced".to_string());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn the_device_file_is_private_and_never_enters_the_backup() {
+    let dir = TempDir::new();
+    device_id_or_create(dir.path()).expect("create the device id");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = fs::metadata(dir.path().join(DEVICE_FILE)).expect("device file metadata");
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600, "the device file must be private");
+    }
+    assert!(!super::accept_in_backup(DEVICE_FILE), "the device file must stay out of the backup");
+}
+
+#[test]
+fn concurrent_callers_get_the_same_device_id() {
+    const THREADS: usize = 8;
+    let mut split_rounds = Vec::new();
+    for round in 0..200 {
+        let dir = TempDir::new();
+        let barrier = std::sync::Barrier::new(THREADS);
+        let ids: Vec<_> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..THREADS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        device_id_or_create(dir.path())
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|handle| handle.join().expect("thread")).collect()
+        });
+        if ids[0].is_err() || ids.iter().any(|id| *id != ids[0]) {
+            split_rounds.push(round);
+        }
+    }
+    assert!(split_rounds.is_empty(), "rounds with an error or different ids: {split_rounds:?}");
 }

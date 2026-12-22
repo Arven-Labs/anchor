@@ -1,7 +1,8 @@
 //! Fronteira com o `HubStore` do arca (ADR 0013 §5 e §8, fatia ii-a parte 1b). Só o que não
 //! depende do contrato do arven: abrir o `HubStore` com um provedor de token injetado e traduzir
 //! os erros dele para códigos estáveis do `BackupError`. Nada aqui tem chamador de produção ainda
-//! (sem comando Tauri, sem tela, sem config remota); o `allow(dead_code)` está no módulo pai.
+//! (sem comando Tauri nem tela; a config remota existe e nenhum comando a usa); o
+//! `allow(dead_code)` está no módulo pai.
 //!
 //! Limites desta fatia (também no PENDING P44): nenhum mapeador existente (`store_error`,
 //! `snapshot_error`, `heads_error`, `restore_error`) chama `remote_engine_error` ainda, então o
