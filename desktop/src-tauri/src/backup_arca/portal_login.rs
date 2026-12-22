@@ -46,7 +46,7 @@ pub(crate) struct DeviceId(String);
 
 impl DeviceId {
     pub(crate) fn parse(raw: &str) -> Option<DeviceId> {
-        let valid = raw.len() == 32 && raw.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        let valid = raw.len() == 32 && raw.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F'));
         valid.then(|| DeviceId(raw.to_owned()))
     }
 
