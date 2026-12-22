@@ -2,7 +2,9 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use hkdf::Hkdf;
 use serde::Deserialize;
+use sha2::Sha256;
 
 /// Mesmo bloco de portas que `mobile/lib/services/remote_signer_lan_server.dart`
 /// usa pra servir o resultado de `/sign-message`/`/sign-request` cross-device —
@@ -48,9 +50,18 @@ pub fn get_local_ips() -> Vec<String> {
 }
 
 /// Código que identifica a sessão na URL da rede local sem expor o `sessionId`,
-/// do qual sai a chave do conteúdo cifrado (P47).
-fn lan_session_token(_session_id: &str) -> String {
-    String::new()
+/// do qual sai a chave do conteúdo cifrado (P47). Mesma derivação do app do
+/// TruthID (`lan_session_token.dart`), que aceita o código desde a 2.2.11.
+///
+/// A entrada é o TEXTO do `sessionId` (UTF-8), não os bytes do hex como em
+/// `pin_content_cipher.rs`. Não há nova tentativa com o `sessionId` depois de
+/// um 404: qualquer máquina varrida o receberia.
+fn lan_session_token(session_id: &str) -> String {
+    let mut token = [0u8; 16];
+    Hkdf::<Sha256>::new(Some(b"TruthID LAN"), session_id.as_bytes())
+        .expand(b"path-v1", &mut token)
+        .expect("16 bytes is a valid HKDF-SHA256 output length");
+    hex::encode(token)
 }
 
 async fn fetch_session_blob(
@@ -59,7 +70,8 @@ async fn fetch_session_blob(
     port: u16,
     session_id: &str,
 ) -> Option<Vec<u8>> {
-    let url = format!("http://{host}:{port}/session/{session_id}");
+    let token = lan_session_token(session_id);
+    let url = format!("http://{host}:{port}/session/{token}");
     let resp = client
         .get(&url)
         .timeout(Duration::from_millis(DEFAULT_TIMEOUT_MS))
@@ -117,7 +129,7 @@ pub async fn sweep_once(session_id: &str, client: &reqwest::Client) -> Option<Ve
     None
 }
 
-/// Empurra `encrypted_bytes` pro celular via `PUT /session/<sessionId>/content`
+/// Empurra `encrypted_bytes` pro celular via `PUT /session/<código>/content`
 /// — irmã de `fetch_session_blob`, mas na direção contrária: aqui o
 /// requisitante ENVIA o conteúdo a pinar (fase 1 do `/pin` cross-device),
 /// espelhando `RemoteSignerLanServer.receiveOnce` no Mobile
@@ -130,7 +142,8 @@ async fn push_session_content(
     session_id: &str,
     encrypted_bytes: &[u8],
 ) -> bool {
-    let url = format!("http://{host}:{port}/session/{session_id}/content");
+    let token = lan_session_token(session_id);
+    let url = format!("http://{host}:{port}/session/{token}/content");
     match client
         .put(&url)
         .body(encrypted_bytes.to_vec())

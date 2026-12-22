@@ -403,7 +403,8 @@ const SWEEP_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Erro de quando o envio do conteúdo expira. Um app do TruthID anterior à
 /// 2.2.11 não entende o código da URL (P47) e cai aqui.
-const PUSH_TIMEOUT_MESSAGE: &str = "timed out waiting for the phone to receive the content";
+const PUSH_TIMEOUT_MESSAGE: &str = "timed out waiting for the phone to receive the content; \
+     check that both are on the same network and that TruthID on the phone is 2.2.11 or newer";
 
 fn now_ms() -> i64 {
     SystemTime::now()
