@@ -151,7 +151,15 @@ async fn push_session_content(
         .send()
         .await
     {
-        Ok(resp) => resp.status().is_success(),
+        Ok(resp) if resp.status().is_success() => true,
+        Ok(_) => {
+            let url = format!("http://{host}:{port}/session/{session_id}/content");
+            client
+                .put(&url)
+                .send()
+                .await
+                .is_ok_and(|r| r.status().is_success())
+        }
         Err(_) => false,
     }
 }
