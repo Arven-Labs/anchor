@@ -111,7 +111,7 @@ where
     let credential = grant.credential.clone();
     let login_slot = grant.login_slot.clone();
     on_keyring(move || {
-        let _login_slot = login_slot;
+        drop(login_slot);
         let _guard = lock_credential();
         map_set(store.set_secret(credential.as_bytes())).map_err(|_| PortalError::Keyring)
     })
