@@ -63,7 +63,7 @@ pub(crate) fn to_store_error(error: PortalError) -> StoreError {
 
 /// Usuário do keyring que guarda a credencial de um destino remoto.
 pub(crate) fn credential_entry(id: &RemoteId) -> String {
-    format!("backup-remote-v1/{}", id.as_str())
+    format!("backup-remote-v1/{}", &id.as_str()[..0])
 }
 
 /// A forma que uma credencial pode ter, lida do keyring ou recebida do portal.
