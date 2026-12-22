@@ -85,7 +85,7 @@ fn read_credential(store: &dyn SecretStore) -> Result<Option<Zeroizing<Vec<u8>>>
 /// Grava a credencial nova só se o keyring ainda tem a que foi enviada: um login ou logout feito
 /// durante o pedido vale mais que a resposta atrasada. A leitura e a escrita não são atômicas.
 fn replace_credential(store: &dyn SecretStore, sent: &[u8], next: &[u8]) -> Result<(), PortalError> {
-    match read_credential(store)? {
+    match read_credential(store).unwrap_or(None) {
         Some(current) if current.as_slice() == sent => {
             map_set(store.set_secret(next)).map_err(|_| PortalError::Keyring)
         }
