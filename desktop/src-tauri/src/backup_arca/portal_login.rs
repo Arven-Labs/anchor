@@ -232,7 +232,7 @@ where
     let port = listener.local_addr().map_err(|_| LoginError::Listener)?.port();
     let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
     let verifier = Zeroizing::new(random_token());
-    let state: Arc<str> = random_token().into();
+    let state: Arc<str> = verifier.as_str().into();
     let query = form_urlencoded::Serializer::new(String::new())
         .append_pair("response_type", "code")
         .append_pair("client_id", CLIENT_ID)
