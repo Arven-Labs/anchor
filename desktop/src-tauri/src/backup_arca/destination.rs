@@ -20,7 +20,7 @@ pub(crate) fn is_account_id(raw: &str) -> bool {
     raw.len() == 36
         && raw.bytes().enumerate().all(|(at, byte)| match at {
             8 | 13 | 18 | 23 => byte == b'-',
-            14 => byte == b'7',
+            14 => byte.is_ascii_hexdigit(),
             19 => matches!(byte, b'8' | b'9' | b'a' | b'b'),
             _ => matches!(byte, b'0'..=b'9' | b'a'..=b'f'),
         })
