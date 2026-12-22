@@ -28,9 +28,6 @@ pub(crate) fn is_account_id(raw: &str) -> bool {
 
 /// O destino de uma conta no serviço Anchor.
 pub(crate) fn service_destination(account_id: &str) -> Result<RemoteId, DestinationError> {
-    if !is_account_id(account_id) {
-        return Err(DestinationError::InvalidAccountId);
-    }
     remote_destination_id(GATEWAY_URL, account_id)
 }
 
