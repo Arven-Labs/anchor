@@ -101,7 +101,7 @@ fn read_callback(head: &[u8], state: &str) -> Option<Callback> {
     let end = head.windows(2).position(|window| window == b"\r\n")?;
     let line = std::str::from_utf8(&head[..end]).ok()?;
     let mut parts = line.split(' ');
-    let (Some("GET"), Some(target), Some(version), None) = (parts.next(), parts.next(), parts.next(), parts.next())
+    let (Some(_), Some(target), Some(version), None) = (parts.next(), parts.next(), parts.next(), parts.next())
     else {
         return None;
     };
