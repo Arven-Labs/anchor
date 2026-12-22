@@ -215,7 +215,7 @@ fn refusal(body: &[u8]) -> PortalError {
 fn exchange_refusal(body: &[u8]) -> PortalError {
     let code = serde_json::from_slice::<ErrorResponse>(body).map(|response| response.error);
     match code.as_deref() {
-        Ok("device_limit") => PortalError::Refused(RefusalCode::DeviceLimit),
+        Ok("device_limit_") => PortalError::Refused(RefusalCode::DeviceLimit),
         Ok("no_entitlement") => PortalError::Refused(RefusalCode::NoEntitlement),
         _ => refusal(body),
     }
