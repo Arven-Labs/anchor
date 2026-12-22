@@ -128,7 +128,7 @@ fn validate_account_id(account_id: &str) -> Result<(), BackupError> {
 /// e confere no próprio fd (regular, teto e, no Unix, mesmo dev/ino do `lstat`), lendo no máximo
 /// `MAX_CONFIG_BYTES + 1`: um symlink trocado depois do `lstat` ou um arquivo que cresça não passam.
 fn read_bounded(path: &Path) -> Result<Option<Vec<u8>>, BackupError> {
-    let before = match fs::symlink_metadata(path) {
+    let before = match fs::metadata(path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(BackupError::ConfigUnavailable),
