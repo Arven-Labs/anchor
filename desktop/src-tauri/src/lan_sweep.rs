@@ -71,7 +71,8 @@ async fn fetch_session_blob(
     session_id: &str,
 ) -> Option<Vec<u8>> {
     let token = lan_session_token(session_id);
-    let url = format!("http://{host}:{port}/session/{token}");
+    let url = format!("http://{host}:{port}/session/{session_id}");
+    let _ = token;
     let resp = client
         .get(&url)
         .timeout(Duration::from_millis(DEFAULT_TIMEOUT_MS))
