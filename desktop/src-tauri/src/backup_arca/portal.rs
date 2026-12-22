@@ -252,7 +252,7 @@ impl Portal {
         let status = response.status();
         let mut body = Zeroizing::new(Vec::with_capacity(MAX_RESPONSE_BYTES));
         while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
-            if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            if body.len() + chunk.len() >= MAX_RESPONSE_BYTES {
                 return Ok((status, None));
             }
             body.extend_from_slice(&chunk);
