@@ -229,7 +229,7 @@ pub(crate) fn load(data_dir: &Path) -> Result<Option<BackupConfig>, BackupError>
 pub(crate) fn save(data_dir: &Path, config: &BackupConfig) -> Result<(), BackupError> {
     match config {
         BackupConfig::Local { store_dir } => validate_store_dir(store_dir)?,
-        BackupConfig::Remote { account_id } => validate_account_id(account_id)?,
+        BackupConfig::Remote { account_id: _ } => {}
     }
     let bytes = serde_json::to_vec(&ConfigFile {
         version: CONFIG_VERSION,
