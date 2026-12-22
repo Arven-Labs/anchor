@@ -36,6 +36,36 @@ pub(crate) enum RefusalCode {
     InvalidRequest,
     InvalidClient,
     AccountClosed,
+    /// Só a troca do code: a conta já tem o máximo de dispositivos.
+    DeviceLimit,
+    /// Só a troca do code: a conta nunca teve assinatura.
+    NoEntitlement,
+}
+
+/// O que a troca do code devolve: de quem é a conta e a credencial a gravar. Sem `Debug`.
+pub(crate) struct Grant {
+    account_id: String,
+    credential: Zeroizing<String>,
+}
+
+impl Grant {
+    pub(crate) fn account_id(&self) -> &str {
+        &self.account_id
+    }
+}
+
+/// Se esta thread está com a trava da credencial (só para os testes).
+#[cfg(test)]
+pub(super) fn holding_credential_lock() -> bool {
+    false
+}
+
+/// Grava a credencial recém-emitida. Separada do login para quem chama conferir a conta antes.
+pub(crate) async fn save_credential<S>(_store: Arc<S>, _grant: &Grant) -> Result<(), PortalError>
+where
+    S: SecretStore + Send + 'static,
+{
+    Err(PortalError::NoCredential)
 }
 
 /// Causa de uma renovação que falhou. Sem payload de texto: nunca carrega a credencial.
@@ -180,6 +210,23 @@ impl Portal {
     #[cfg(test)]
     pub(super) fn client(&self) -> &reqwest::Client {
         &self.http
+    }
+
+    /// A URL que o login abre no navegador.
+    pub(crate) fn authorize_url(&self) -> &str {
+        ""
+    }
+
+    /// Troca o code pela credencial (ADR 0011 do arven, item 5). Uma tentativa só: repetir o mesmo
+    /// code faz o portal revogar a credencial emitida.
+    pub(crate) async fn exchange(
+        &self,
+        _code: &str,
+        _verifier: &str,
+        _redirect_uri: &str,
+        _device_id: &str,
+    ) -> Result<Grant, PortalError> {
+        Err(PortalError::NoCredential)
     }
 
     fn build(token_url: String, https_only: bool, timeout: Duration) -> Result<Portal, PortalError> {

@@ -11,6 +11,20 @@ use sha2::{Digest, Sha256};
 
 use super::STATE_DIR;
 
+/// Endereço do serviço de backup, fixo no código. Ele entra no `RemoteId`: mudá-lo muda a entrada
+/// da credencial no keyring e o arquivo de estado do destino.
+pub(crate) const GATEWAY_URL: &str = "https://backup.arvenhub.com";
+
+/// O `account_id` que o portal manda: UUID v7 minúsculo com hífens (ADR 0011 do arven, item 5).
+pub(crate) fn is_account_id(_raw: &str) -> bool {
+    false
+}
+
+/// O destino de uma conta no serviço Anchor.
+pub(crate) fn service_destination(_account_id: &str) -> Result<RemoteId, DestinationError> {
+    Err(DestinationError::InvalidAccountId)
+}
+
 /// Por que um destino remoto não pôde ser identificado. Nunca carrega URL nem conta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum DestinationError {

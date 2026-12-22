@@ -23,14 +23,14 @@ const SHORT: Duration = Duration::from_millis(300);
 const GUARD: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
-struct Request {
-    line: String,
+pub(super) struct Request {
+    pub(super) line: String,
     headers: Vec<(String, String)>,
-    body: String,
+    pub(super) body: String,
 }
 
 impl Request {
-    fn header(&self, name: &str) -> Option<&str> {
+    pub(super) fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
     }
 
@@ -39,7 +39,7 @@ impl Request {
     }
 }
 
-enum Reply {
+pub(super) enum Reply {
     /// Manda os bytes e fecha.
     Send(Vec<u8>),
     /// Manda os bytes (talvez nenhum) e segura a conexão aberta.
@@ -51,13 +51,13 @@ enum Reply {
 const DRIP_EVERY: Duration = Duration::from_millis(100);
 const DRIP_BYTES: usize = 30;
 
-struct Server {
-    origin: String,
+pub(super) struct Server {
+    pub(super) origin: String,
     seen: Arc<Mutex<Vec<Request>>>,
 }
 
 impl Server {
-    fn requests(&self) -> Vec<Request> {
+    pub(super) fn requests(&self) -> Vec<Request> {
         self.seen.lock().expect("lock requests").clone()
     }
 }
@@ -92,7 +92,7 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
     }
 }
 
-fn serve(handler: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
+pub(super) fn serve(handler: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let origin = format!("http://{}", listener.local_addr().expect("local addr"));
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -126,12 +126,12 @@ fn serve(handler: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
     Server { origin, seen }
 }
 
-fn response(status: u16, extra: &str, body: &str) -> Vec<u8> {
+pub(super) fn response(status: u16, extra: &str, body: &str) -> Vec<u8> {
     let length = body.len();
     format!("HTTP/1.1 {status} X\r\n{extra}Content-Length: {length}\r\nConnection: close\r\n\r\n{body}").into_bytes()
 }
 
-fn answering(status: u16, body: impl Into<String>) -> Server {
+pub(super) fn answering(status: u16, body: impl Into<String>) -> Server {
     let body = body.into();
     serve(move |_| Reply::Send(response(status, "", &body)))
 }
@@ -152,7 +152,7 @@ fn destination(account: &str) -> RemoteId {
 }
 
 /// Um JSON com exatamente `size` bytes, a partir de um objeto sem o `}` final.
-fn padded(open_object: &str, size: usize) -> String {
+pub(super) fn padded(open_object: &str, size: usize) -> String {
     let frame = format!("{open_object},\"pad\":\"\"}}");
     let body = format!("{open_object},\"pad\":\"{}\"}}", "a".repeat(size - frame.len()));
     assert_eq!(body.len(), size, "premise: the body has the wanted size");
@@ -262,7 +262,10 @@ async fn each_portal_status_has_its_cause_and_the_credential_stays() {
         }
     }
     let grant = "{\"error\":\"invalid_grant\"}";
-    let unavailable: [(u16, &str); 14] = [
+    let unavailable: [(u16, &str); 16] = [
+        // Códigos que são só da troca do code.
+        (400, "{\"error\":\"device_limit\"}"),
+        (400, "{\"error\":\"no_entitlement\"}"),
         (403, "<html>blocked</html>"),
         (401, ""),
         (400, "{\"error\":\"rate_limited\"}"),
