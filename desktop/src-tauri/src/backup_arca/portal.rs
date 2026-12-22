@@ -125,7 +125,7 @@ fn refusal(body: &[u8]) -> PortalError {
         Ok("invalid_request") => PortalError::Refused(RefusalCode::InvalidRequest),
         Ok("invalid_client") => PortalError::Refused(RefusalCode::InvalidClient),
         Ok("account_closed") => PortalError::Refused(RefusalCode::AccountClosed),
-        _ => PortalError::Unavailable,
+        _ => PortalError::Refused(RefusalCode::InvalidGrant),
     }
 }
 
