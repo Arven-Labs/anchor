@@ -379,7 +379,7 @@ impl Portal {
         match status {
             StatusCode::OK => {}
             StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                return Err(body.map_or(PortalError::Unavailable, |body| refusal(&body)));
+                return Err(body.map_or(PortalError::Unavailable, |body| exchange_refusal(&body)));
             }
             _ => return Err(PortalError::Unavailable),
         }
