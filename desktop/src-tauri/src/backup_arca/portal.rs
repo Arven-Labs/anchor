@@ -334,7 +334,7 @@ impl Portal {
         let body = body.ok_or(PortalError::BadResponse)?;
         let response: GrantResponse = serde_json::from_slice(&body).map_err(|_| PortalError::BadResponse)?;
         let credential = Zeroizing::new(response.refresh_token);
-        if !is_account_id(&response.account_id) || !is_credential(credential.as_bytes()) {
+        if !is_account_id(&response.account_id) {
             return Err(PortalError::BadResponse);
         }
         Ok(Grant { account_id: response.account_id, credential, login_slot: None })
