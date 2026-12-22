@@ -99,7 +99,7 @@ pub(super) fn pkce_challenge(verifier: &str) -> String {
 fn read_callback(head: &[u8], state: &str) -> Option<Callback> {
     // Só a primeira linha interessa: um cabeçalho fora de UTF-8 não invalida o retorno.
     let end = head.windows(2).position(|window| window == b"\r\n")?;
-    let line = std::str::from_utf8(&head[..end]).ok()?;
+    let line = std::str::from_utf8(head).ok()?.get(..end)?;
     let mut parts = line.split(' ');
     let (Some("GET"), Some(target), Some(version), None) = (parts.next(), parts.next(), parts.next(), parts.next())
     else {
