@@ -244,7 +244,6 @@ impl Portal {
         let mut response = self
             .http
             .post(&self.token_url)
-            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(form.as_bytes().to_vec())
             .send()
             .await
