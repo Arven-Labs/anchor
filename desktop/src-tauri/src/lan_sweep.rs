@@ -62,7 +62,7 @@ fn lan_session_token(session_id: &str) -> String {
     let mut token = [0u8; 16];
     hk.expand(LAN_TOKEN_INFO, &mut token)
         .expect("16 bytes is a valid HKDF-SHA256 output length");
-    hex::encode(token)
+    token.iter().map(|b| format!("{b:x}")).collect()
 }
 
 async fn fetch_session_blob(
