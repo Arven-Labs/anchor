@@ -495,7 +495,8 @@ fn decrypt_and_parse_result(
 }
 
 /// A dica do app existe porque um celular anterior à 2.2.11 não atende o código que a URL da
-/// rede local leva (`lan_sweep::lan_session_token`), e o sintoma é só o prazo estourado.
+/// rede local leva (`lan_sweep::lan_session_token`): sem resposta pelo dead-drop, o sintoma é só
+/// o prazo estourado.
 const PHONE_RESPOND_TIMEOUT: &str = "timed out waiting for the phone to respond. If the phone is on the same network, check that the TruthID app is version 2.2.11 or newer.";
 const PHONE_RECEIVE_TIMEOUT: &str = "timed out waiting for the phone to receive the content. If the phone is on the same network, check that the TruthID app is version 2.2.11 or newer.";
 

@@ -219,8 +219,8 @@ mod tests {
         );
     }
 
-    // Celular anterior à 2.2.11: só atende o caminho com o `sessionId`. Guarda o
-    // pedido inteiro (linha e cabeçalhos) de até 2 conexões, para ver uma 2ª tentativa.
+    // Celular anterior à 2.2.11: só atende o caminho com o `sessionId`. Guarda a linha
+    // e os cabeçalhos de até 2 conexões, para ver uma 2ª tentativa.
     fn spawn_old_phone(old_request_line: String) -> (u16, std::sync::mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().unwrap().port();
@@ -306,8 +306,8 @@ mod tests {
         assert!(!ok);
     }
 
-    // Servidor de teste real (não mock) que responde exatamente como
-    // `RemoteSignerLanServer.serveOnce` no Mobile: 1 GET em
+    // Servidor de teste real (não mock) no formato de
+    // `RemoteSignerLanServer.serveOnce` no Mobile, aceitando só o código: 1 GET em
     // `/session/<código>` -> `{"blob": "<base64>"}`, mesmo espírito
     // "sempre I/O real" que `remote_signer_lan_server_test.dart` já segue.
     fn spawn_test_server(token: &'static str, blob_b64: &'static str) -> u16 {
@@ -365,8 +365,8 @@ mod tests {
         assert_eq!(blob, None);
     }
 
-    // Servidor de teste real (não mock) que responde exatamente como
-    // `RemoteSignerLanServer.receiveOnce` no Mobile: 1 PUT em
+    // Servidor de teste real (não mock) no formato de
+    // `RemoteSignerLanServer.receiveOnce` no Mobile, aceitando só o código: 1 PUT em
     // `/session/<código>/content` -> 200 vazio, capturando o corpo
     // recebido pra comparação — mesmo espírito "sempre I/O real" de
     // `spawn_test_server` acima.
