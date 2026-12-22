@@ -218,7 +218,7 @@ impl Portal {
             StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 return Err(body.map_or(PortalError::Unavailable, |body| refusal(&body)));
             }
-            _ => return Err(PortalError::Unavailable),
+            _ => return Err(body.map_or(PortalError::Unavailable, |body| refusal(&body))),
         }
         let body = body.ok_or(PortalError::BadResponse)?;
         let response: TokenResponse = serde_json::from_slice(&body).map_err(|_| PortalError::BadResponse)?;
