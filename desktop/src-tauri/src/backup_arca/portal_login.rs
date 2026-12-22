@@ -85,8 +85,8 @@ enum Callback {
 /// 32 bytes do CSPRNG em base64url sem padding (43 caracteres): o `state` e o `code_verifier`.
 fn random_token() -> String {
     let mut bytes = Zeroizing::new([0u8; 32]);
-    OsRng.fill_bytes(bytes.as_mut());
-    URL_SAFE_NO_PAD.encode(bytes.as_ref())
+    OsRng.fill_bytes(&mut bytes[..]);
+    URL_SAFE_NO_PAD.encode(&bytes[..])
 }
 
 /// O `code_challenge` `S256` de um verifier (RFC 7636 §4.2).
