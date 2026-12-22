@@ -187,7 +187,7 @@ impl Portal {
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .https_only(https_only)
-            .timeout(timeout)
+            .read_timeout(timeout)
             .build()
             .map_err(|_| PortalError::Unavailable)?;
         Ok(Portal { http, token_url })
