@@ -242,7 +242,7 @@ where
         .append_pair("state", &state)
         .append_pair("device_id", device_id.as_str())
         .finish();
-    open_browser(&format!("{}?{query}", portal.authorize_url())).map_err(|()| LoginError::Browser)?;
+    let _ = open_browser(&format!("{}?{query}", portal.authorize_url()));
 
     let callback = tokio::time::timeout(deadline, wait_for_callback(listener, state))
         .await
