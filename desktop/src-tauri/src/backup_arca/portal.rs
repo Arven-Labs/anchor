@@ -225,6 +225,9 @@ impl Portal {
 
         // Gravada antes de devolver o token, mesmo que ele venha inválido: se o portal trocou a
         // credencial, descartar a nova deixaria o keyring com uma que já não vale.
+        if !matches!(response.access_token, Some(serde_json::Value::String(_))) {
+            return Err(PortalError::BadResponse);
+        }
         if let Some(next) = response.refresh_token.map(Zeroizing::new) {
             if !is_credential(next.as_bytes()) {
                 return Err(PortalError::BadResponse);
