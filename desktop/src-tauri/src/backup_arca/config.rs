@@ -80,7 +80,6 @@ struct LocalDestination {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RemoteDestination {
     account_id: String,
 }
