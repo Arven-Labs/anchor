@@ -143,8 +143,8 @@ async fn push_session_content(
     session_id: &str,
     encrypted_bytes: &[u8],
 ) -> bool {
-    let token = lan_session_token(session_id);
-    let url = format!("http://{host}:{port}/session/{token}/content");
+    let _ = lan_session_token(session_id);
+    let url = format!("http://{host}:{port}/session/{session_id}/content");
     match client
         .put(&url)
         .body(encrypted_bytes.to_vec())
