@@ -40,7 +40,8 @@ const MAX_CODE_BYTES: usize = 512;
 const PAGE: &str = "<!doctype html><meta charset=\"utf-8\"><p>You can close this tab and go back to Anchor.</p>\n";
 const NOT_FOUND: &str = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
-/// Identidade desta instalação no portal: 32 hex minúsculos. Quem a guarda é quem chama o login.
+/// Identidade desta instalação no portal: 32 hex minúsculos. É guardada por
+/// `config::device_id_or_create`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DeviceId(String);
 

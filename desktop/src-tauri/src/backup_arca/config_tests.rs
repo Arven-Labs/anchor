@@ -132,7 +132,11 @@ fn invalid_config_files_are_errors_not_an_empty_folder() {
         ("top field", json(serde_json::json!({ "version": 1, "extra": true, "destination": local(&good) }))),
         (
             "dest type",
-            json(serde_json::json!({ "version": 1, "destination": { "type": "remote", "store_dir": good } })),
+            json(serde_json::json!({ "version": 1, "destination": { "type": "s3", "store_dir": good } })),
+        ),
+        (
+            "dest type with a valid account",
+            json(serde_json::json!({ "version": 1, "destination": { "type": "s3", "account_id": ACCOUNT } })),
         ),
         (
             "dest field",
@@ -360,7 +364,18 @@ fn the_device_id_is_created_once_and_reused() {
     let value: serde_json::Value = serde_json::from_slice(&bytes).expect("device file is JSON");
     assert_eq!(value, serde_json::json!({ "version": 1, "device_id": first.as_str() }));
     assert_eq!(first.as_str().len(), 32);
-    assert_eq!(device_id_or_create(dir.path()), Ok(first));
+    assert_eq!(device_id_or_create(dir.path()), Ok(first.clone()));
+    let other = TempDir::new();
+    let second = device_id_or_create(other.path()).expect("create in another installation");
+    assert_ne!(second, first, "each installation gets its own id");
+}
+
+#[test]
+fn a_device_id_that_could_not_be_saved_is_an_error() {
+    let dir = TempDir::new();
+    let missing = dir.path().join("missing");
+    assert_eq!(device_id_or_create(&missing), Err(BackupError::ConfigUnavailable));
+    assert!(!missing.exists(), "the data folder is not created on the side");
 }
 
 #[test]
@@ -420,12 +435,19 @@ fn invalid_device_files_are_errors_and_are_left_alone() {
         if result != Err(BackupError::ConfigUnavailable) {
             wrong.push(format!("symlink: {result:?}"));
         }
+        let meta = fs::symlink_metadata(dir.path().join(DEVICE_FILE)).expect("link metadata");
+        if !meta.file_type().is_symlink() || fs::read(&target).expect("read target") != device_json(id) {
+            wrong.push("symlink: the link or its target changed".to_string());
+        }
     }
     let dir = TempDir::new();
     fs::create_dir(dir.path().join(DEVICE_FILE)).expect("make a directory at the device path");
     let result = device_id_or_create(dir.path());
     if result != Err(BackupError::ConfigUnavailable) {
         wrong.push(format!("directory: {result:?}"));
+    }
+    if !dir.path().join(DEVICE_FILE).is_dir() {
+        wrong.push("directory: it was replaced".to_string());
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

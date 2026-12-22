@@ -161,7 +161,8 @@ fn read_bounded(path: &Path) -> Result<Option<Vec<u8>>, BackupError> {
 
 /// Grava um arquivo pequeno de `data_dir` de forma atômica (tmp de nome único `create_new` 0600 +
 /// rename), sem seguir symlink no alvo final. Recusa um conteúdo acima do teto que o próprio
-/// `read_bounded` leria.
+/// `read_bounded` leria. Limite: a pasta não recebe `fsync` depois do `rename`, então uma queda de
+/// energia pode perder a última gravação.
 fn write_private(data_dir: &Path, file_name: &str, bytes: &[u8]) -> Result<(), BackupError> {
     let path = data_dir.join(file_name);
     match fs::symlink_metadata(&path) {
@@ -239,7 +240,13 @@ pub(crate) fn save(data_dir: &Path, config: &BackupConfig) -> Result<(), BackupE
 }
 
 /// O `DeviceId` desta instalação: lê o gravado ou, sem arquivo, gera e grava um. Um arquivo
-/// inválido é erro e não é sobrescrito (um id novo gastaria outra das vagas da conta no portal).
+/// inválido é erro e não é sobrescrito (um id novo gastaria outra das vagas da conta no portal); a
+/// saída hoje é apagá-lo à mão.
+///
+/// Limites: **não** gera outro id ao trocar de conta (o ADR 0011 do arven pede; o arquivo não diz a
+/// que conta o id foi ligado, e o formato pode mudar quando os comandos decidirem isso). Faz I/O
+/// sob um `Mutex` de processo (chamar em `spawn_blocking`). Com duas instâncias, vale o último
+/// `rename`, e copiar o `data_dir` para outro PC copia o id.
 pub(crate) fn device_id_or_create(data_dir: &Path) -> Result<DeviceId, BackupError> {
     let _guard = DEVICE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(bytes) = read_bounded(&data_dir.join(DEVICE_FILE))? {
