@@ -7154,3 +7154,15 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** portal real, navegador real (cabeçalhos, página), keyring real, TLS; o prazo de 5 min é da fatia 3; a injeção de code por quem lê a URL não foi medida.
 - **Também:** PR de docs no arven (arven#70).
 - **Próximo (fonte: PENDING P44, "Requisitos para a fatia 3"):** configuração do destino, comandos e tela; o dono precisa decidir o identificador legível da conta antes da tela.
+
+---
+
+### Sessão 515 — P44: config do destino remoto e `DeviceId` persistido (PR #1237)
+
+- **Data:** 2026-12-22.
+- **Feito:** `BackupConfig::Remote { account_id }` na config local (validado na construção, no `save` e no `load`; a URL continua fixa no código) e `device_id_or_create` em arquivo separado, `anchor-backup-device.json`; `get_backup_config` recusa config remota com `ConfigUnavailable`; ADR 0013 §4 e §9 corrigidos. Sem chamador de produção; nada muda na tela.
+- **Rodada vermelha:** `926bdf0` (run `51119662257`), 11 testes novos caíram no Linux e no Windows; o `e2e` teve 1 falha de busca de ativo (PETR4, rede), e passou nos runs seguintes. Depois da revisão entrou mais 1 teste e outros foram reforçados: a versão final não teve rodada vermelha medida (as mutações a cobrem).
+- **Revisões** (sobre `0211390`): `security-auditor` 0 críticos/altos/médios, 4 baixos; `adversarial-reviewer` 0 críticos, 4 importantes, 7 sugestões. Aplicados em `f1d9f14` só em testes e comentários; o que ficou de fora virou requisito (viii a xii) no P44.
+- **Mutações** (base `f1d9f14`, run `51130304356`; PRs #1239 a #1251 fechados): 13 de 13 caíram no `rust / test` (Linux), nos testes previstos; a de "id sempre regenerado" derrubou também `invalid_device_files_are_errors_and_are_left_alone`.
+- **Limite:** macOS e Windows reais com o app não foram exercidos; o resultado do `cross` no macOS está no PR.
+- **Próximo (fonte: PENDING P44, requisitos viii a xii):** comandos e tela do destino remoto; o formato do `DeviceId` na troca de conta e o identificador legível da conta são decisões do dono.
