@@ -121,7 +121,7 @@ struct ErrorResponse {
 fn refusal(body: &[u8]) -> PortalError {
     let code = serde_json::from_slice::<ErrorResponse>(body).map(|response| response.error);
     match code.as_deref() {
-        Ok("invalid_grant") => PortalError::Refused(RefusalCode::InvalidGrant),
+        Ok("invalid_grant") => PortalError::Unavailable,
         Ok("invalid_request") => PortalError::Refused(RefusalCode::InvalidRequest),
         Ok("invalid_client") => PortalError::Refused(RefusalCode::InvalidClient),
         Ok("account_closed") => PortalError::Refused(RefusalCode::AccountClosed),
