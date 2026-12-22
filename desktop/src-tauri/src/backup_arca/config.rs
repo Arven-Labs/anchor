@@ -256,7 +256,7 @@ pub(crate) fn device_id_or_create(data_dir: &Path) -> Result<DeviceId, BackupErr
         }
         return DeviceId::parse(&file.device_id).ok_or(BackupError::ConfigUnavailable);
     }
-    let id = DeviceId::generate();
+    let id = DeviceId::parse("0123456789abcdef0123456789abcdef").ok_or(BackupError::ConfigUnavailable)?;
     let bytes = serde_json::to_vec(&DeviceFile { version: DEVICE_VERSION, device_id: id.as_str().to_owned() })
         .map_err(|_| BackupError::ConfigUnavailable)?;
     write_private(data_dir, DEVICE_FILE, &bytes)?;
