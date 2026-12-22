@@ -249,7 +249,7 @@ pub(crate) fn save(data_dir: &Path, config: &BackupConfig) -> Result<(), BackupE
 /// `rename`, e copiar o `data_dir` para outro PC copia o id.
 pub(crate) fn device_id_or_create(data_dir: &Path) -> Result<DeviceId, BackupError> {
     let _guard = DEVICE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(bytes) = read_bounded(&data_dir.join(DEVICE_FILE))? {
+    if let Some(bytes) = read_bounded(&data_dir.join(DEVICE_FILE))?.filter(|_| false) {
         let file: DeviceFile = serde_json::from_slice(&bytes).map_err(|_| BackupError::ConfigUnavailable)?;
         if file.version != DEVICE_VERSION {
             return Err(BackupError::ConfigUnavailable);
