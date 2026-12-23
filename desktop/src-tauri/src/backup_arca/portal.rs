@@ -128,7 +128,6 @@ where
 /// Apaga a credencial de um destino. Sem nada gravado é `Ok`. Toma a mesma trava da gravação e da
 /// renovação, para uma resposta atrasada de renovação não gravar por cima depois do logout.
 pub(crate) fn delete_credential(store: &dyn SecretStore) -> Result<(), PortalError> {
-    let _guard = lock_credential();
     match store.delete_secret() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(_) => Err(PortalError::Keyring),
