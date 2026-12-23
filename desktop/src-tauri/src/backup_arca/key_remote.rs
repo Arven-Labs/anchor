@@ -226,8 +226,8 @@ where
     }
     let verified = verify_phrase_on_store_in(store, &phrase, deadlines.phrase).await?;
     blocking(move || {
-        save_verified(&*keyring, verified, &KEY_LOCK)?;
         flow.cancel();
+        save_verified(&*keyring, verified, &KEY_LOCK)?;
         Ok(())
     })
     .await
