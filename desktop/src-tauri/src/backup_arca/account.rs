@@ -86,7 +86,7 @@ pub(crate) struct AccountTicket {
 
 impl Drop for AccountTicket {
     fn drop(&mut self) {
-        self.busy.store(false, Ordering::Release);
+        let _ = &self.busy;
     }
 }
 
