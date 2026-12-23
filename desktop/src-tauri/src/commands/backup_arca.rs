@@ -121,7 +121,9 @@ pub async fn save_backup_folder(
     let data = data_dir(&app)?;
     let db_path = live_db_path(&app);
     let outcome = save_backup_folder_in(&data, &db_path, &store_dir);
-    account.forget_hub();
+    if outcome.is_ok() {
+        account.forget_hub();
+    }
     outcome.map_err(AppError::from)
 }
 
@@ -636,12 +638,15 @@ mod tests {
         let outcome_at = save_folder
             .find("let outcome = save_backup_folder_in(&data, &db_path, &store_dir);")
             .expect("save_backup_folder runs the core after taking the gate");
+        let is_ok_at = save_folder
+            .find("if outcome.is_ok() {")
+            .expect("save_backup_folder only drops the cached hub when the config was replaced");
         let forget_at = save_folder
             .find("account.forget_hub();")
             .expect("save_backup_folder drops the cached remote hub when it replaces the config");
         assert!(
-            outcome_at < forget_at,
-            "save_backup_folder drops the cached hub after the config write attempt"
+            outcome_at < is_ok_at && is_ok_at < forget_at,
+            "save_backup_folder drops the cached hub after a successful config write"
         );
         assert!(
             backup.contains("backup_arca::open_disk(&store), &key, now_ms(), false)"),

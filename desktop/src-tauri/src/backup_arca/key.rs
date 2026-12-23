@@ -343,10 +343,11 @@ pub(crate) fn first_use_remote(
 /// A loja remota tem algum manifest? Sem chave, só `list`. Qualquer erro do armazenamento, ou o
 /// prazo estourado, é erro (nunca "vazio"): o motivo (cota, permissão, TLS, rede) não é
 /// distinguido aqui, todos viram `RemoteUnreadable` (nunca `StoreUnreadable`, que é o código da
-/// pasta local). Limite do rev fixado do arca: no `HubStore` o `404` da listagem não vira erro
-/// (o `check_status` devolve `false` e o booleano é ignorado antes de ler o corpo como página);
-/// uma página JSON vazia (ou um gateway hostil que responde "vazio" a tudo) dá `Probed(false)` — a
-/// presença de objetos no hub é só alegada.
+/// pasta local). Limite do rev fixado do arca: no `HubStore` o `404` da listagem só vira página
+/// vazia quando o corpo é um `ListPage` válido (`check_status` devolve `false` e o booleano é
+/// ignorado antes de ler o corpo como página); um `404` com outro corpo vira `InvalidData` e cai
+/// em `RemoteUnreadable`; uma página JSON vazia (ou um gateway hostil que responde "vazio" a tudo)
+/// dá `Probed(false)` — a presença de objetos no hub é só alegada.
 pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Duration) -> Result<Probed, KeyError> {
     match tokio::time::timeout(deadline, store.list(ObjectKind::Manifest)).await {
         Ok(Ok(ids)) => Ok(Probed(!ids.is_empty())),
@@ -519,8 +520,9 @@ pub(super) async fn verify_phrase_on_store_in<S: BlobStore>(
 }
 
 /// Grava `K` depois de a frase ter aberto a loja remota (`VerifiedRoot`): toma a trava e nunca
-/// sobrescreve (`store_checked`). `pub(super)`: só `key_remote` (dentro de `backup_arca`) o
-/// alcança; uma frase digitada sem `VerifiedRoot` não tem como chegar aqui.
+/// sobrescreve (`store_checked`). `pub(super)` (visível em `backup_arca` e descendentes, fora de
+/// `commands`); a garantia é o campo privado de `VerifiedRoot` e o único construtor dele
+/// (`verify_phrase_on_store_in`): uma frase digitada sem `VerifiedRoot` não tem como chegar aqui.
 pub(super) fn save_verified(
     store: &dyn SecretStore,
     verified: VerifiedRoot,

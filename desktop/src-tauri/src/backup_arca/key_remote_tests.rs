@@ -8,7 +8,7 @@
 use std::fs;
 use std::future::{pending, ready, Future};
 use std::io;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -185,18 +185,22 @@ impl BlobStore for HalfHanging {
     }
 }
 
-/// Keyring falso que só mostra uma chave a partir da `reveal_at`-ésima leitura (a chave aparece
-/// entre a decisão de primeiro uso e a gravação).
+/// Keyring falso que só mostra uma chave depois de `reveal` (o evento é disparado pela leitura de
+/// um manifest na conferência da frase, não por um número fixo de leituras).
 struct LateKey {
-    reads: AtomicUsize,
-    reveal_at: usize,
+    revealed: AtomicBool,
     writes: Mutex<Vec<Vec<u8>>>,
+}
+
+impl LateKey {
+    fn reveal(&self) {
+        self.revealed.store(true, Ordering::SeqCst);
+    }
 }
 
 impl SecretStore for LateKey {
     fn get_secret(&self) -> Result<Vec<u8>, keyring::Error> {
-        let read = self.reads.fetch_add(1, Ordering::SeqCst) + 1;
-        if read >= self.reveal_at {
+        if self.revealed.load(Ordering::SeqCst) {
             Ok(vec![9u8; 32])
         } else {
             Err(keyring::Error::NoEntry)
@@ -210,6 +214,41 @@ impl SecretStore for LateKey {
 
     fn delete_secret(&self) -> Result<(), keyring::Error> {
         Ok(())
+    }
+}
+
+/// `FakeStore` que revela a chave no keyring no `get` (a leitura do manifest dentro da conferência
+/// da frase): a chave aparece entre a decisão de primeiro uso e a gravação.
+#[derive(Clone)]
+struct RevealOnGet {
+    inner: FakeStore,
+    key: Arc<LateKey>,
+}
+
+impl BlobStore for RevealOnGet {
+    fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.put(id, bytes)
+    }
+
+    fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        self.key.reveal();
+        self.inner.get(id)
+    }
+
+    fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        self.inner.has(id)
+    }
+
+    fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        self.inner.list(kind)
+    }
+
+    fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.delete(id)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
     }
 }
 
@@ -911,17 +950,45 @@ async fn a_failed_restore_keeps_the_pending_key_and_writes_nothing() {
 
 // 18
 #[tokio::test]
-async fn a_key_that_appears_before_the_save_is_not_overwritten_by_the_remote_restore() {
-    let (phrase, key) = new_phrase();
-    let (store, _sealed) = store_sealed_with(&key).await;
+async fn a_key_that_appears_before_the_save_is_not_overwritten_and_keeps_the_pending_key() {
     let dirs = Dirs::new();
-    let late = Arc::new(LateKey { reads: AtomicUsize::new(0), reveal_at: 3, writes: Mutex::new(Vec::new()) });
+    let empty = FakeStore::new();
+    let late = Arc::new(LateKey { revealed: AtomicBool::new(false), writes: Mutex::new(Vec::new()) });
     let keyring = keyring_of(Arc::clone(&late));
     let flow = Arc::new(KeyFlow::default());
-    let got = key_remote::restore(flow, keyring, &dirs.data, &destination(), phrase, SHORT, |_| Ok(store.clone())).await;
+    let begun = key_remote::begin(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        SHORT,
+        |_| Ok(empty.clone()),
+    )
+    .await
+    .expect("begin on the empty store");
+    assert!(late.writes.lock().expect("lock writes").is_empty(), "premise: nothing written by begin");
+
+    // durante a conferência da frase (o `get` do manifest) a chave "aparece" no keyring
+    let (phrase, key) = new_phrase();
+    let (sealed, _d) = store_sealed_with(&key).await;
+    let store = RevealOnGet { inner: sealed, key: Arc::clone(&late) };
+    let got = key_remote::restore(
+        Arc::clone(&flow),
+        keyring,
+        &dirs.data,
+        &destination(),
+        phrase,
+        SHORT,
+        |_| Ok(store.clone()),
+    )
+    .await;
     assert_eq!(got, Err(RemoteKeyError::Key(KeyError::AlreadyConfigured)));
-    assert_eq!(late.reads.load(Ordering::SeqCst), 3, "premise: the third read is the one inside save_verified");
+    assert!(late.revealed.load(Ordering::SeqCst), "premise: the store read happened before the save");
     assert!(late.writes.lock().expect("lock writes").is_empty(), "the existing key is never overwritten");
+    assert!(
+        flow.confirm_remote_check(&destination(), &right_answers(&begun)).is_ok(),
+        "a failure inside the save keeps the pending key"
+    );
 }
 
 // 19

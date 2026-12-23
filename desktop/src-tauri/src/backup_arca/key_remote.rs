@@ -14,13 +14,17 @@
 //! manifest nela, já anotada em `key_flow.rs`); os 4 comandos tomam `RemoteAccount::try_begin()`
 //! (o mesmo portão de login/desconexão/`save_backup_folder`), então a config não muda no meio de um
 //! comando e um clone do `HubStore`/token em voo não sobrevive a um logout que só começa depois de
-//! o portão ser solto — com o custo de login/desconexão receberem `AccountBusy` enquanto um comando
-//! da chave roda (até os prazos abaixo, se a sonda/conferência usar todo o tempo); abandono do
-//! comando no Tauri com `spawn_blocking` vivo solta o portão antes de a thread terminar (mesmo
-//! limite de `AccountTicket`); duas instâncias do app não são cobertas; os prazos são hipótese; o
-//! `HubStore`/portal/keyring reais não são exercidos por teste (a fiação fica em
-//! `RemoteAccount::hub`); `WrongPhrase`/`NoBackupsToCheck` reutilizam os códigos/mensagens locais
-//! ("folder") — a tela decide os textos remotos no PR da tela, como decidiu os dois textos novos.
+//! o portão ser solto. **Quem chama estas funções mantém esse ticket do começo ao fim.** Custo:
+//! login/desconexão/`save_backup_folder` recebem `AccountBusy` enquanto um comando da chave roda
+//! (e os comandos da chave recebem `AccountBusy` enquanto um login — até `MAX_LOGIN_WAIT`, 15 min —
+//! ou desconexão/troca de pasta roda). Os prazos abaixo cobrem só a sonda e a conferência da frase;
+//! as operações de keyring rodam em `spawn_blocking` **sem prazo** (um prompt de desbloqueio ou um
+//! serviço preso prende o portão indefinidamente). Abandono do comando no Tauri com `spawn_blocking`
+//! vivo solta o portão antes de a thread terminar (mesmo limite de `AccountTicket`). Duas instâncias
+//! do app não são cobertas; os prazos são hipótese; o `HubStore`/portal/keyring reais não são
+//! exercidos por teste (a fiação fica em `RemoteAccount::hub`); `WrongPhrase`/`NoBackupsToCheck`
+//! reutilizam os códigos/mensagens locais ("folder") — a tela decide os textos remotos no PR da
+//! tela, como decidiu os dois textos novos.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -104,7 +108,7 @@ async fn stage(keyring: &Keyring, data_dir: &Path) -> Result<Stage, RemoteKeyErr
 }
 
 /// `status`: com chave guardada ou estado local, decide sem tocar na rede; só sonda a loja quando
-/// `first_use_stage` pediu (sem chave e sem estado).
+/// `first_use_stage` pediu (sem chave e sem estado). O chamador mantém `RemoteAccount::try_begin()`.
 pub(crate) async fn status<S, O>(
     keyring: Keyring,
     data_dir: &Path,
@@ -131,7 +135,8 @@ where
 
 /// `begin`: decide sem rede; só sonda a loja e gera a chave quando não há chave nem estado local.
 /// O `Probed` é consumido aqui (a decisão é refeita sob a trava do `Pending` no `begin_remote`) e
-/// não é guardado para o `confirm`. `destination` é o `RemoteId` que fica no `Pending`.
+/// não é guardado para o `confirm`. `destination` é o `RemoteId` que fica no `Pending`. O chamador
+/// mantém `RemoteAccount::try_begin()`.
 pub(crate) async fn begin<S, O>(
     flow: Arc<KeyFlow>,
     keyring: Keyring,
@@ -162,7 +167,7 @@ where
 /// `confirm`: confere as palavras e o destino (recusa com `WrongWords`/`NoPendingKey` sem tocar no
 /// `Pending`, nem rede), sonda a loja de novo com a trava do `Pending` solta e só então grava. Se
 /// a sonda falhar, o `Pending` fica para um retry; se o commit decidir (gravando ou recusando), o
-/// `Pending` é descartado.
+/// `Pending` é descartado. O chamador mantém `RemoteAccount::try_begin()`.
 pub(crate) async fn confirm<S, O>(
     flow: Arc<KeyFlow>,
     keyring: Keyring,
@@ -192,7 +197,7 @@ where
 /// `NoBackupsToCheck`, `WrongPhrase`, `RemoteBackupMissing`, `RemoteUnreadable`, `Phrase`) não grava
 /// nada nem mexe no `Pending`; falha dentro da gravação depois do `set` pode ter deixado a chave
 /// gravada (`StoredUnverified`/`NotStored`, contrato de `store_checked`) e também não descarta o
-/// `Pending`.
+/// `Pending`. O chamador mantém `RemoteAccount::try_begin()`.
 pub(crate) async fn restore<S, O>(
     flow: Arc<KeyFlow>,
     keyring: Keyring,
