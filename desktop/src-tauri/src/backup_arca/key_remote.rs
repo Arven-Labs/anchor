@@ -125,7 +125,7 @@ where
         // `Decided(MayGenerate)` futuro é tratado como sonda (nunca diz "pode gerar" sem a loja).
         Stage::NeedsStoreProbe | Stage::Decided(FirstUse::MayGenerate) => {
             let store = open(destination)?;
-            let probed = remote_has_manifests(&store, deadlines.probe).await?;
+            let probed = remote_has_manifests(&store, std::time::Duration::from_secs(3600)).await?;
             let data = data_dir.to_path_buf();
             blocking(move || Ok(status_remote(&*keyring, &data, probed)?)).await
         }
