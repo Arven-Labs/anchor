@@ -4,17 +4,53 @@
 // ainda: o front não chama nenhum destes comandos. `cancel` reusa o `cancel_backup_key` local (o
 // `Pending` é o mesmo e não depende de destino). Guardados pelo módulo `backup` (ADR 0009):
 // desligado, nenhum deles faz nada; `require_backup` é a PRIMEIRA instrução de cada um (o vigia de
-// `boundary_tests.rs` confere). Esqueleto: os corpos serão ligados a `key_remote`.
-use sea_orm::DatabaseConnection;
-use tauri::{AppHandle, State};
+// `boundary_tests.rs` confere). O keyring roda atrás de `key_remote` em `spawn_blocking`; a rede,
+// na sonda e na conferência da frase, com o `HubStore` único por destino de `RemoteAccount`.
+use std::path::PathBuf;
+use std::sync::Arc;
 
-use crate::backup_arca::key::KeyError;
-use crate::backup_arca::key_flow::{BegunKey, KeyStatus};
+use arca_core::hub::HubStore;
+use sea_orm::DatabaseConnection;
+use tauri::{AppHandle, Manager, State};
+
+use crate::backup_arca::account::RemoteAccount;
+use crate::backup_arca::destination::RemoteId;
+use crate::backup_arca::key::{KeyError, KeyringStore};
+use crate::backup_arca::key_flow::{BegunKey, KeyFlow, KeyStatus};
+use crate::backup_arca::key_remote::{self, Deadlines, Keyring, RemoteKeyError};
+use crate::backup_arca::BackupError;
 use crate::error::AppError;
 
 /// ADR 0009: com o módulo Backup desligado nenhum dos comandos faz nada; é a PRIMEIRA instrução.
 async fn require_backup(db: &DatabaseConnection) -> Result<(), AppError> {
     crate::modules::require_enabled(db, crate::modules::Module::Backup).await
+}
+
+impl From<RemoteKeyError> for AppError {
+    fn from(error: RemoteKeyError) -> AppError {
+        match error {
+            RemoteKeyError::Key(error) => AppError::from(error),
+            RemoteKeyError::Backup(error) => AppError::from(error),
+        }
+    }
+}
+
+fn data_dir(app: &AppHandle) -> Result<PathBuf, KeyError> {
+    app.path().app_data_dir().map_err(|_| KeyError::StateUnreadable)
+}
+
+fn keyring() -> Keyring {
+    Arc::new(KeyringStore)
+}
+
+/// A abertura da loja do destino: o `HubStore` único do `RemoteAccount` (ADR 0013 §5), clonado
+/// (o clone compartilha token e `401`); o `Arc` só existe para o estado guardar um por destino.
+fn open_hub(account: &RemoteAccount) -> impl FnOnce(&RemoteId) -> Result<HubStore, BackupError> + '_ {
+    move |destination| account.hub(destination).map(|hub| (*hub).clone())
+}
+
+fn current_flow(app: &AppHandle) -> Arc<KeyFlow> {
+    app.state::<Arc<KeyFlow>>().inner().clone()
 }
 
 #[tauri::command]
@@ -23,8 +59,11 @@ pub async fn backup_key_status_remote(
     db: State<'_, DatabaseConnection>,
 ) -> Result<KeyStatus, AppError> {
     require_backup(db.inner()).await?;
-    let _ = &app;
-    Err(KeyError::Random.into())
+    let data = data_dir(&app)?;
+    let destination = key_remote::configured_destination(&data)?;
+    let account = app.state::<RemoteAccount>();
+    let open = open_hub(&account);
+    key_remote::status(keyring(), &data, &destination, Deadlines::DEFAULT, open).await.map_err(AppError::from)
 }
 
 #[tauri::command]
@@ -33,8 +72,12 @@ pub async fn begin_backup_key_remote(
     db: State<'_, DatabaseConnection>,
 ) -> Result<BegunKey, AppError> {
     require_backup(db.inner()).await?;
-    let _ = &app;
-    Err(KeyError::Random.into())
+    let data = data_dir(&app)?;
+    let destination = key_remote::configured_destination(&data)?;
+    let account = app.state::<RemoteAccount>();
+    let open = open_hub(&account);
+    let flow = current_flow(&app);
+    key_remote::begin(flow, keyring(), &data, &destination, Deadlines::DEFAULT, open).await.map_err(AppError::from)
 }
 
 #[tauri::command]
@@ -44,8 +87,14 @@ pub async fn confirm_backup_key_remote(
     answers: Vec<String>,
 ) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
-    let _ = (&app, answers);
-    Err(KeyError::Random.into())
+    let data = data_dir(&app)?;
+    let destination = key_remote::configured_destination(&data)?;
+    let account = app.state::<RemoteAccount>();
+    let open = open_hub(&account);
+    let flow = current_flow(&app);
+    key_remote::confirm(flow, keyring(), &data, &destination, answers, Deadlines::DEFAULT, open)
+        .await
+        .map_err(AppError::from)
 }
 
 #[tauri::command]
@@ -55,8 +104,14 @@ pub async fn restore_backup_key_remote(
     phrase: String,
 ) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
-    let _ = (&app, phrase);
-    Err(KeyError::Random.into())
+    let data = data_dir(&app)?;
+    let destination = key_remote::configured_destination(&data)?;
+    let account = app.state::<RemoteAccount>();
+    let open = open_hub(&account);
+    let flow = current_flow(&app);
+    key_remote::restore(flow, keyring(), &data, &destination, phrase, Deadlines::DEFAULT, open)
+        .await
+        .map_err(AppError::from)
 }
 
 #[cfg(test)]

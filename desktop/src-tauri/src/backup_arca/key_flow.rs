@@ -20,6 +20,7 @@ use arca_core::recovery::RecoveryPhrase;
 use rand::{rngs::OsRng, Rng};
 use serde::Serialize;
 
+use super::destination::RemoteId;
 use super::key::{
     first_use, first_use_remote, save_generated, save_generated_decided, save_typed, store_has_manifests, FirstUse,
     KeyError, Probed, RootKey, SecretStore, KEY_LOCK,
@@ -47,24 +48,31 @@ impl fmt::Debug for BegunKey {
     }
 }
 
+/// Destino a que a chave pendente pertence: a pasta local ou o serviço remoto (o `RemoteId` da
+/// conta que a gerou). Confirmar num destino diferente do que gerou é recusado.
+enum PendingDest {
+    Local(PathBuf),
+    Remote(RemoteId),
+}
+
 /// A chave gerada que espera a confirmação. Sem `Debug`: nada daqui chega a um log.
 struct Pending {
     phrase: RecoveryPhrase,
     root: RootKey,
-    /// `Some` = destino local (a pasta); `None` = destino remoto, que só `confirm_remote_check` e
-    /// `confirm_remote_commit` confirmam. Limite: o `Pending` remoto NÃO guarda qual conta ou URL o
-    /// gerou; o PR dos comandos remotos deve amarrá-lo ao `RemoteId` e recusar a confirmação com a
-    /// sonda de outro destino.
-    store_dir: Option<PathBuf>,
+    destination: PendingDest,
     positions: [usize; 3],
     /// Número da chave pendente: entre `confirm_remote_check` e `confirm_remote_commit` a trava
     /// fica solta (a rede roda no meio), e só se grava se o `Pending` ainda for o mesmo.
     id: u64,
 }
 
-/// O comprovante de `confirm_remote_check`: o número do `Pending` cujas palavras foram conferidas.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Ticket(u64);
+/// O comprovante de `confirm_remote_check`: o número do `Pending` e o destino cujas palavras foram
+/// conferidas. O `commit` exige o mesmo destino (sonda de outro destino não confirma).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ticket {
+    id: u64,
+    destination: RemoteId,
+}
 
 #[derive(Default)]
 pub(crate) struct KeyFlow {
@@ -155,7 +163,7 @@ impl KeyFlow {
         let (root, phrase) = RootKey::generate()?;
         let begun = BegunKey { phrase: phrase.expose().to_string(), positions: positions.to_vec() };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        *pending = Some(Box::new(Pending { phrase, root, store_dir: Some(store_dir), positions, id }));
+        *pending = Some(Box::new(Pending { phrase, root, destination: PendingDest::Local(store_dir), positions, id }));
         Ok(begun)
     }
 
@@ -170,14 +178,17 @@ impl KeyFlow {
     ) -> Result<(), KeyError> {
         let mut pending = lock(&self.pending);
         // Um `Pending` remoto não é deste caminho: não confere palavras nem é descartado aqui.
-        let current = pending.as_ref().filter(|current| current.store_dir.is_some()).ok_or(KeyError::NoPendingKey)?;
+        let current = pending
+            .as_ref()
+            .filter(|current| matches!(&current.destination, PendingDest::Local(_)))
+            .ok_or(KeyError::NoPendingKey)?;
         if !answers_are_right(current, answers) {
             return Err(KeyError::WrongWords);
         }
-        let Some(store_dir) = current.store_dir.as_deref() else {
-            return Err(KeyError::NoPendingKey);
+        let saved = match &current.destination {
+            PendingDest::Local(store_dir) => save_generated(store, data_dir, store_dir, &current.root, &KEY_LOCK),
+            PendingDest::Remote(_) => return Err(KeyError::NoPendingKey),
         };
-        let saved = save_generated(store, data_dir, store_dir, &current.root, &KEY_LOCK);
         *pending = None;
         saved
     }
@@ -188,23 +199,24 @@ impl KeyFlow {
     }
 
     /// `begin` do destino remoto: `probed` é o resultado da sonda da loja (feita antes, fora de
-    /// qualquer trava, e só quando `first_use_stage` pediu). Esqueleto: ainda ignora o destino.
+    /// qualquer trava, e só quando `first_use_stage` pediu). O `Pending` guarda o `RemoteId` que o
+    /// gerou; só esse destino confirma depois.
     pub(crate) fn begin_remote(
         &self,
         store: &dyn SecretStore,
         data_dir: &Path,
-        _destination: &super::destination::RemoteId,
+        destination: &RemoteId,
         probed: Probed,
     ) -> Result<BegunKey, KeyError> {
-        self.begin_remote_with(store, data_dir, _destination, probed, draw_positions(&mut OsRng))
+        self.begin_remote_with(store, data_dir, destination, probed, draw_positions(&mut OsRng))
     }
 
-    /// `begin_remote` com as posições dadas (os testes as fixam). Esqueleto: ignora o destino.
+    /// `begin_remote` com as posições dadas (os testes as fixam).
     pub(super) fn begin_remote_with(
         &self,
         store: &dyn SecretStore,
         data_dir: &Path,
-        _destination: &super::destination::RemoteId,
+        destination: &RemoteId,
         probed: Probed,
         positions: [usize; 3],
     ) -> Result<BegunKey, KeyError> {
@@ -219,26 +231,36 @@ impl KeyFlow {
         let (root, phrase) = RootKey::generate()?;
         let begun = BegunKey { phrase: phrase.expose().to_string(), positions: positions.to_vec() };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        *pending = Some(Box::new(Pending { phrase, root, store_dir: None, positions, id }));
+        *pending = Some(Box::new(Pending {
+            phrase,
+            root,
+            destination: PendingDest::Remote(destination.clone()),
+            positions,
+            id,
+        }));
         Ok(begun)
     }
 
     /// `confirm` do destino remoto, 1ª metade (síncrona): confere as palavras e devolve o `Ticket`
-    /// do `Pending`. NÃO mexe no `Pending` nem toca a rede. O comando então sonda a loja de novo
-    /// (minutos se passaram desde o `begin`), com a trava solta, e chama `confirm_remote_commit`.
-    /// As duas metades são síncronas para o comando rodar o keyring em `spawn_blocking` e a rede
-    /// fora dele.
+    /// do `Pending` se ele for do mesmo destino (`destination`); outro destino, ou um `Pending`
+    /// local, é `NoPendingKey` (não confere palavras nem gasta o `Pending`). NÃO mexe no `Pending`
+    /// nem toca a rede. O comando então sonda a loja de novo (minutos se passaram desde o `begin`),
+    /// com a trava solta, e chama `confirm_remote_commit`. As duas metades são síncronas para o
+    /// comando rodar o keyring em `spawn_blocking` e a rede fora dele.
     pub(crate) fn confirm_remote_check(
         &self,
-        _destination: &super::destination::RemoteId,
+        destination: &RemoteId,
         answers: &[String],
     ) -> Result<Ticket, KeyError> {
         let pending = lock(&self.pending);
-        let current = pending.as_ref().filter(|current| current.store_dir.is_none()).ok_or(KeyError::NoPendingKey)?;
+        let current = pending
+            .as_ref()
+            .filter(|current| matches!(&current.destination, PendingDest::Remote(id) if id == destination))
+            .ok_or(KeyError::NoPendingKey)?;
         if !answers_are_right(current, answers) {
             return Err(KeyError::WrongWords);
         }
-        Ok(Ticket(current.id))
+        Ok(Ticket { id: current.id, destination: destination.clone() })
     }
 
     /// 2ª metade (síncrona): com a sonda NOVA em mãos, grava a chave se o `Pending` ainda é o do
@@ -251,14 +273,18 @@ impl KeyFlow {
         &self,
         store: &dyn SecretStore,
         data_dir: &Path,
-        _destination: &super::destination::RemoteId,
+        destination: &RemoteId,
         ticket: &Ticket,
         probed: Probed,
     ) -> Result<(), KeyError> {
         let mut pending = lock(&self.pending);
         let current = pending
             .as_ref()
-            .filter(|current| current.id == ticket.0 && current.store_dir.is_none())
+            .filter(|current| {
+                current.id == ticket.id
+                    && ticket.destination == *destination
+                    && matches!(&current.destination, PendingDest::Remote(id) if id == destination)
+            })
             .ok_or(KeyError::NoPendingKey)?;
         let saved = save_generated_decided(store, data_dir, probed, &current.root, &KEY_LOCK);
         *pending = None;

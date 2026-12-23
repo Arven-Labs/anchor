@@ -40,6 +40,7 @@ pub async fn connect_backup_account(
     let stores: Arc<dyn CredentialStores> = Arc::new(SystemCredentialStores);
     let result = account::connect(portal, data, stores, open_browser, MAX_LOGIN_WAIT, receiver).await;
     state.finish_cancel();
+    state.forget_hub();
     result.map_err(AppError::from)
 }
 
@@ -68,7 +69,9 @@ pub async fn disconnect_backup_account(
     let _ticket = state.try_begin()?;
     let data = data_dir(&app)?;
     let stores: Arc<dyn CredentialStores> = Arc::new(SystemCredentialStores);
-    let outcome = account::disconnect(|| state.portal(), data, stores).await?;
+    let outcome = account::disconnect(|| state.portal(), data, stores).await;
+    state.forget_hub();
+    let outcome = outcome?;
     Ok(BackupDisconnectView { revoked: outcome.revoked })
 }
 

@@ -29,12 +29,17 @@ use std::time::Duration;
 use tokio::sync::watch;
 use zeroize::Zeroizing;
 
-use super::config::{self, BackupConfig};
-use super::destination::{service_destination, RemoteId};
 use arca_core::hub::HubStore;
+
+use super::config::{self, BackupConfig};
+use super::destination::{service_destination, RemoteId, GATEWAY_URL};
 use super::key::{map_get, KeyError, SecretStore, KEYRING_SERVICE, KEYRING_USER};
-use super::portal::{self, is_credential, save_credential, CredentialStore, Grant, Portal, PortalError, RefusalCode};
+use super::portal::{
+    self, is_credential, save_credential, token_provider, CredentialStore, Grant, Portal, PortalError, RefusalCode,
+    PROVIDER_DEADLINE,
+};
 use super::portal_login::{login, DeviceId, LoginError};
+use super::remote::open_hub;
 use super::BackupError;
 
 /// O cofre da credencial de cada destino e a sonda do keyring.
@@ -113,13 +118,30 @@ impl RemoteAccount {
         Ok(portal)
     }
 
-    /// O `HubStore` único do destino em memória. Esqueleto: ainda não abre.
-    pub(crate) fn hub(&self, _destination: &RemoteId) -> Result<Arc<HubStore>, BackupError> {
-        Err(BackupError::ConfigUnavailable)
+    /// O `HubStore` do destino, um por processo (ADR 0013 §5): o `Arc` devolvido é o mesmo entre
+    /// comandos, então o clone do `HubStore` compartilha o token e o single-flight do `401`. A
+    /// credencial é lida do keyring do destino a cada renovação (`token_provider`), então uma
+    /// credencial nova vale na próxima renovação; `forget_hub` descarta o estado em memória ao
+    /// conectar/desconectar. O `Portal` é o único do `RemoteAccount`; falha ao abrir não fica
+    /// guardada (a próxima chamada tenta de novo).
+    pub(crate) fn hub(&self, destination: &RemoteId) -> Result<Arc<HubStore>, BackupError> {
+        let mut slot = self.hub.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((cached, hub)) = slot.as_ref() {
+            if cached == destination {
+                return Ok(Arc::clone(hub));
+            }
+        }
+        let portal = self.portal()?;
+        let credential = Arc::new(CredentialStore::for_destination(destination));
+        let hub = Arc::new(open_hub(GATEWAY_URL, token_provider(portal, credential), PROVIDER_DEADLINE)?);
+        *slot = Some((destination.clone(), Arc::clone(&hub)));
+        Ok(hub)
     }
 
-    /// Esquece o `HubStore` em memória. Esqueleto: ainda não faz nada.
-    pub(crate) fn forget_hub(&self) {}
+    /// Esquece o `HubStore` em memória (o próximo comando abre outro e renova o token no portal).
+    pub(crate) fn forget_hub(&self) {
+        *self.hub.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
 
     /// Instala o canal de cancelamento do login que acabou de começar.
     pub(crate) fn attach_cancel(&self, sender: watch::Sender<bool>) {
