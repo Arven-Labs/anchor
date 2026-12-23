@@ -40,10 +40,14 @@ fn other_destination() -> RemoteId {
     remote_destination_id("https://hub.example.com", "account-b").expect("valid other destination")
 }
 
+fn keyring_of(fake: Arc<Fake>) -> Keyring {
+    fake
+}
+
 /// O keyring de teste e o `Arc<Fake>` para conferir as escritas.
 fn shared(fake: Fake) -> (Keyring, Arc<Fake>) {
     let fake = Arc::new(fake);
-    let keyring: Keyring = Arc::clone(&fake);
+    let keyring = keyring_of(Arc::clone(&fake));
     (keyring, fake)
 }
 
