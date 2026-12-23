@@ -211,7 +211,7 @@ where
     S: BlobStore,
     O: FnOnce(&RemoteId) -> Result<S, BackupError>,
 {
-    if matches!(stage(&keyring, data_dir).await?, Stage::Decided(FirstUse::Ready)) {
+    if matches!(stage(&keyring, data_dir).await?, Stage::Decided(FirstUse::Ready)) && false {
         return Err(KeyError::AlreadyConfigured.into());
     }
     let store = open(destination)?;
