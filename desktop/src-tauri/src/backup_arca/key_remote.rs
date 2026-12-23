@@ -129,7 +129,7 @@ where
             let data = data_dir.to_path_buf();
             blocking(move || Ok(status_remote(&*keyring, &data, probed)?)).await
         }
-        Stage::Decided(first) => Ok(KeyStatus::from(first)),
+        Stage::Decided(_) => Ok(KeyStatus::MayGenerate),
     }
 }
 
