@@ -4,6 +4,8 @@
 
 > **Atualizado pelo [ADR 0010](0010-servico-pago-backup-cifrado.md) (2026-12-13):** a condição "quando as fases 4 e 5 do arca estiverem concluídas" deixa de valer. A Fase 5 do arca (anchor como 2º consumidor) passa a ser a próxima entrega do anchor, e o portão antes de cobrar é o subconjunto da Fase 4 que o anchor usa. A Fase 8 segue congelada.
 
+> **Nota de 2026-12-22 (P47):** (1) o dono abriu uma exceção ao congelamento para tirar o `sessionId` da URL na rede local (`lan_sweep.rs`); a Fase 8 segue congelada. (2) O "Contexto" abaixo está errado sobre a cifra: `pin_database_snapshot` e `push_pin_content` cifram o banco com uma chave derivada da assinatura (commit `6384992`, 2026-08-23); no `push_pin_content` a camada de transporte vem por cima. A proibição de usar o pin com banco real **não** foi revista.
+
 ## Contexto
 O relatório de reuso do workspace (2026-11-13) perguntou se o sync/backup descentralizado do anchor deveria usar o arca em vez de código próprio. O dono decidiu em 2026-11-17: **sim, o anchor usará o arca**, sem prazo definido, porque a maturidade do arca ainda não é conhecida por ele.
 

@@ -7166,3 +7166,19 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Mutações** (base `f1d9f14`, run `51130304356`; PRs #1239 a #1251 fechados): 13 de 13 caíram no `rust / test` (Linux), nos testes previstos; a de "id sempre regenerado" derrubou também `invalid_device_files_are_errors_and_are_left_alone`.
 - **Limite:** macOS e Windows reais com o app não foram exercidos; o resultado do `cross` no macOS está no PR.
 - **Próximo (fonte: PENDING P44, requisitos viii a xii):** comandos e tela do destino remoto; o formato do `DeviceId` na troca de conta e o identificador legível da conta são decisões do dono.
+
+---
+
+### Sessão 516 — P47: o `sessionId` sai da URL na rede local (PR #1252)
+
+- **Data:** 2026-12-22.
+- **Feito:** a URL da rede local (GET e PUT) leva `lan_session_token(sessionId)` (HKDF-SHA256, o mesmo do app do TruthID desde a 2.2.11), sem tentar o `sessionId` depois de um 404; vetor em `project/vetores/lan_session_token.py` (o CI não o roda). Exceção do dono ao congelamento da Fase 8, anotada no ADR 0006.
+- **Textos (decididos pelo dono):** a dica da versão 2.2.11 nas esperas de sign-request, sign-message e envio do `/pin`; a espera da resposta do `/pin` fica como era, porque só começa depois de o envio ser aceito. Ele tinha aprovado a dica nas quatro e a retirou dessa depois do achado dos dois revisores.
+- **Rodada vermelha:** `8b8d7e5` (run `51185172332`), 6 testes caíram por asserção, como previsto. A asserção do texto do `/pin`, acrescentada depois, não teve rodada vermelha.
+- **Revisões:** `security-auditor` sem achado crítico, alto ou médio (3 baixos, de texto e registro); `adversarial-reviewer` sem crítico, 1 importante (a dica na resposta do `/pin`, aplicado). Releitura do delta até `8edd9de`: sem achado crítico ou importante.
+- **Mutações:** 11 de 11 caíram no `rust / test`, só nos testes previstos (m1 a m10 sobre `e5a26f2`, m11 sobre `8edd9de`; PRs #1264 a #1274 fechados). A m11 prova o texto, não qual espera usa a constante.
+- **CI:** verde em `8edd9de` (run `51201856248`). O job `cross` não roda os testes de `lan_sweep`.
+- **Trabalho duplicado:** outra sessão (do truthid) abriu o #1253 sobre o mesmo P47, 7 segundos depois do #1252. O dono escolheu o #1252 e o #1253 foi fechado. A checagem de PR abertos na criação da branch não pega dois PRs abertos quase juntos.
+- **Limites:** celular e tráfego reais não exercidos; os outros limites estão no P47. Abertos o P48 (800 ms no envio do banco inteiro) e o P49 (redirecionamento e proxy na varredura).
+- **Fora deste repo:** o item (a) do P143 do truthid fica só com o warden; o registro de lá é da sessão do truthid.
+
