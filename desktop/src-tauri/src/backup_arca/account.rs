@@ -240,7 +240,6 @@ pub(super) async fn store_grant(
 ) -> Result<(), BackupError> {
     if cancelled {
         // Cancelou depois de o portal já ter emitido a credencial: larga e tenta revogar.
-        let _ = grant.revoke(portal).await;
         return Err(BackupError::AccountCancelled);
     }
     if let Some(account) = connected_account {
