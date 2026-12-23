@@ -1,20 +1,26 @@
 //! Núcleo dos comandos Tauri da chave do backup no destino remoto (P44, fatia depois dos comandos
 //! da conta remota). Orquestra `key.rs`/`key_flow.rs` sobre a loja remota do destino configurado;
-//! a camada Tauri (`commands/backup_key_remote.rs`) só resolve `data_dir`, o estado e o `HubStore`.
+//! a camada Tauri (`commands/backup_key_remote.rs`) só resolve `data_dir`, o estado, o portão da
+//! conta e o `HubStore`, e repassa.
 //!
 //! Regras: a decisão de "pode gerar chave nova" é refeita sob a trava do `Pending` no `begin` e no
 //! `commit`, com a sonda FRESCA feita entre `confirm_remote_check` e `confirm_remote_commit` (a do
 //! `begin` é descartada); o `Pending` remoto guarda o `RemoteId` que o gerou e a confirmação exige
 //! esse mesmo destino; a sonda e a conferência da frase usam um prazo total (constantes abaixo,
 //! hipótese); qualquer erro de leitura da loja sai como erro, nunca "vazio"; `restore` só grava a
-//! chave depois de a frase abrir uma ponta da loja remota.
+//! chave depois de a frase abrir uma ponta da loja remota (`VerifiedRoot`).
 //!
 //! Limites: entre a sonda e a gravação de `confirm` há uma janela (outro aparelho pode criar o 1º
-//! manifest nela, já anotada em `key_flow.rs`); a config pode ser trocada por
-//! `connect_backup_account`/`disconnect_backup_account` no meio de um comando (a `destination` é
-//! lida uma vez no começo, o `Ticket` amarra o `check`/`commit`, mas não trava a troca de conta);
-//! duas instâncias do app não são cobertas; os prazos são hipótese; o `HubStore`/portal/keyring
-//! reais não são exercidos por teste (a fiação fica em `RemoteAccount::hub`).
+//! manifest nela, já anotada em `key_flow.rs`); os 4 comandos tomam `RemoteAccount::try_begin()`
+//! (o mesmo portão de login/desconexão/`save_backup_folder`), então a config não muda no meio de um
+//! comando e um clone do `HubStore`/token em voo não sobrevive a um logout que só começa depois de
+//! o portão ser solto — com o custo de login/desconexão receberem `AccountBusy` enquanto um comando
+//! da chave roda (até os prazos abaixo, se a sonda/conferência usar todo o tempo); abandono do
+//! comando no Tauri com `spawn_blocking` vivo solta o portão antes de a thread terminar (mesmo
+//! limite de `AccountTicket`); duas instâncias do app não são cobertas; os prazos são hipótese; o
+//! `HubStore`/portal/keyring reais não são exercidos por teste (a fiação fica em
+//! `RemoteAccount::hub`); `WrongPhrase`/`NoBackupsToCheck` reutilizam os códigos/mensagens locais
+//! ("folder") — a tela decide os textos remotos no PR da tela, como decidiu os dois textos novos.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -25,10 +31,10 @@ use arca_core::store::BlobStore;
 use super::config::{self, BackupConfig};
 use super::destination::{service_destination, RemoteId};
 use super::key::{
-    backup_key, first_use_remote, first_use_stage, phrase_opens_store_in, remote_has_manifests, save_typed_checked,
-    FirstUse, KeyError, RootKey, SecretStore, Stage, KEY_LOCK,
+    first_use_remote, first_use_stage, remote_has_manifests, save_verified, verify_phrase_on_store_in, FirstUse,
+    KeyError, Keyring, SecretStore, Stage, KEY_LOCK,
 };
-use super::key_flow::{status_remote, BegunKey, KeyFlow, KeyStatus};
+use super::key_flow::{restore_may_continue, status_remote, BegunKey, KeyFlow, KeyStatus};
 use super::BackupError;
 
 /// Prazo total da sonda da loja (`list` de manifests). **Hipótese**.
@@ -68,10 +74,6 @@ impl From<BackupError> for RemoteKeyError {
     }
 }
 
-/// O privilégio de keyring que o fluxo usa (o do sistema nos comandos, um fake nos testes), já
-/// atrás de `Arc` para cruzar `spawn_blocking`.
-pub(crate) type Keyring = Arc<dyn SecretStore + Send + Sync>;
-
 /// O destino remoto da config salva. Sem conta remota conectada (config ausente ou local) é
 /// `RemoteConfigInvalid`; o arquivo ilegível é `ConfigUnavailable`.
 pub(crate) fn configured_destination(data_dir: &Path) -> Result<RemoteId, RemoteKeyError> {
@@ -80,14 +82,6 @@ pub(crate) fn configured_destination(data_dir: &Path) -> Result<RemoteId, Remote
             service_destination(&account_id).map_err(|_| RemoteKeyError::Backup(BackupError::RemoteConfigInvalid))
         }
         _ => Err(RemoteKeyError::Backup(BackupError::RemoteConfigInvalid)),
-    }
-}
-
-fn status_of(first: FirstUse) -> KeyStatus {
-    match first {
-        FirstUse::Ready => KeyStatus::Ready,
-        FirstUse::MayGenerate => KeyStatus::MayGenerate,
-        FirstUse::MustTypePhrase => KeyStatus::MustTypePhrase,
     }
 }
 
@@ -123,13 +117,15 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError>,
 {
     match stage(&keyring, data_dir).await? {
-        Stage::Decided(first) => Ok(status_of(first)),
-        Stage::NeedsStoreProbe => {
+        // `first_use_stage` só devolve `NeedsStoreProbe` fora de `Ready`/`MustTypePhrase`; um
+        // `Decided(MayGenerate)` futuro é tratado como sonda (nunca diz "pode gerar" sem a loja).
+        Stage::NeedsStoreProbe | Stage::Decided(FirstUse::MayGenerate) => {
             let store = open(destination)?;
             let probed = remote_has_manifests(&store, deadlines.probe).await?;
             let data = data_dir.to_path_buf();
             blocking(move || Ok(status_remote(&*keyring, &data, probed)?)).await
         }
+        Stage::Decided(first) => Ok(KeyStatus::from(first)),
     }
 }
 
@@ -163,9 +159,10 @@ where
     blocking(move || Ok(flow.begin_remote(&*keyring, &data, &destination, probed)?)).await
 }
 
-/// `confirm`: confere as palavras e o destino (troca a chave se não forem certas, sem rede), sonda
-/// a loja de novo com a trava do `Pending` solta e só então grava. Se a sonda falhar, o `Pending`
-/// fica para um retry; se o commit decidir (gravando ou recusando), o `Pending` é descartado.
+/// `confirm`: confere as palavras e o destino (recusa com `WrongWords`/`NoPendingKey` sem tocar no
+/// `Pending`, nem rede), sonda a loja de novo com a trava do `Pending` solta e só então grava. Se
+/// a sonda falhar, o `Pending` fica para um retry; se o commit decidir (gravando ou recusando), o
+/// `Pending` é descartado.
 pub(crate) async fn confirm<S, O>(
     flow: Arc<KeyFlow>,
     keyring: Keyring,
@@ -190,8 +187,12 @@ where
 }
 
 /// `restore` (digitar a frase): com chave guardada recusa sem rede; senão sonda a loja e, com
-/// backup presente, só grava a chave depois de a frase abrir uma ponta da loja remota. Sucesso
-/// descarta o `Pending`; qualquer falha não grava nada nem mexe no `Pending`.
+/// backup presente, só grava a chave depois de a frase abrir uma ponta da loja remota
+/// (`VerifiedRoot`). Sucesso descarta o `Pending`. Recusa antes da gravação (`AlreadyConfigured`,
+/// `NoBackupsToCheck`, `WrongPhrase`, `RemoteBackupMissing`, `RemoteUnreadable`, `Phrase`) não grava
+/// nada nem mexe no `Pending`; falha dentro da gravação depois do `set` pode ter deixado a chave
+/// gravada (`StoredUnverified`/`NotStored`, contrato de `store_checked`) e também não descarta o
+/// `Pending`.
 pub(crate) async fn restore<S, O>(
     flow: Arc<KeyFlow>,
     keyring: Keyring,
@@ -214,21 +215,13 @@ where
     let decision_keyring = Arc::clone(&keyring);
     let decision_data = data_dir.to_path_buf();
     let decision = blocking(move || Ok(first_use_remote(&*decision_keyring, &decision_data, probed)?)).await?;
-    match decision {
-        FirstUse::Ready => return Err(KeyError::AlreadyConfigured.into()),
-        FirstUse::MayGenerate => return Err(KeyError::NoBackupsToCheck.into()),
-        FirstUse::MustTypePhrase => {}
-    }
+    restore_may_continue(decision)?;
     if !has_manifests {
         return Err(KeyError::NoBackupsToCheck.into());
     }
-    let root = RootKey::from_phrase(&phrase)?;
-    let key = backup_key(&root);
-    if !phrase_opens_store_in(store, &key, deadlines.phrase).await? {
-        return Err(KeyError::WrongPhrase.into());
-    }
+    let verified = verify_phrase_on_store_in(store, &phrase, deadlines.phrase).await?;
     blocking(move || {
-        save_typed_checked(&*keyring, &root, &KEY_LOCK)?;
+        save_verified(&*keyring, verified, &KEY_LOCK)?;
         flow.cancel();
         Ok(())
     })

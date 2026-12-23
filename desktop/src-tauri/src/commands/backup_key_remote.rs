@@ -5,20 +5,21 @@
 // `Pending` é o mesmo e não depende de destino). Guardados pelo módulo `backup` (ADR 0009):
 // desligado, nenhum deles faz nada; `require_backup` é a PRIMEIRA instrução de cada um (o vigia de
 // `boundary_tests.rs` confere). O keyring roda atrás de `key_remote` em `spawn_blocking`; a rede,
-// na sonda e na conferência da frase, com o `HubStore` único por destino de `RemoteAccount`.
+// na sonda e na conferência da frase, com o `HubStore` único por destino de `RemoteAccount`. Cada
+// comando toma o portão da conta (`RemoteAccount::try_begin()`, o mesmo de login/desconexão/
+// `save_backup_folder`) do começo ao fim: a config não troca no meio e um `HubStore`/token em voo
+// não sobrevive a um logout (que espera o portão ou recebe `AccountBusy`).
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use arca_core::hub::HubStore;
 use sea_orm::DatabaseConnection;
 use tauri::{AppHandle, Manager, State};
 
 use crate::backup_arca::account::RemoteAccount;
 use crate::backup_arca::destination::RemoteId;
-use crate::backup_arca::key::{KeyError, KeyringStore};
+use crate::backup_arca::key::{KeyError, Keyring, KeyringStore};
 use crate::backup_arca::key_flow::{BegunKey, KeyFlow, KeyStatus};
-use crate::backup_arca::key_remote::{self, Deadlines, Keyring, RemoteKeyError};
-use crate::backup_arca::BackupError;
+use crate::backup_arca::key_remote::{self, Deadlines, RemoteKeyError};
 use crate::error::AppError;
 
 /// ADR 0009: com o módulo Backup desligado nenhum dos comandos faz nada; é a PRIMEIRA instrução.
@@ -43,12 +44,6 @@ fn keyring() -> Keyring {
     Arc::new(KeyringStore)
 }
 
-/// A abertura da loja do destino: o `HubStore` único do `RemoteAccount` (ADR 0013 §5), clonado
-/// (o clone compartilha token e `401`); o `Arc` só existe para o estado guardar um por destino.
-fn open_hub(account: &RemoteAccount) -> impl FnOnce(&RemoteId) -> Result<HubStore, BackupError> + '_ {
-    move |destination| account.hub(destination).map(|hub| (*hub).clone())
-}
-
 fn current_flow(app: &AppHandle) -> Arc<KeyFlow> {
     app.state::<Arc<KeyFlow>>().inner().clone()
 }
@@ -59,10 +54,11 @@ pub async fn backup_key_status_remote(
     db: State<'_, DatabaseConnection>,
 ) -> Result<KeyStatus, AppError> {
     require_backup(db.inner()).await?;
+    let account = app.state::<RemoteAccount>();
+    let _ticket = account.try_begin()?;
     let data = data_dir(&app)?;
     let destination = key_remote::configured_destination(&data)?;
-    let account = app.state::<RemoteAccount>();
-    let open = open_hub(&account);
+    let open = |id: &RemoteId| account.hub(id);
     key_remote::status(keyring(), &data, &destination, Deadlines::DEFAULT, open).await.map_err(AppError::from)
 }
 
@@ -72,10 +68,11 @@ pub async fn begin_backup_key_remote(
     db: State<'_, DatabaseConnection>,
 ) -> Result<BegunKey, AppError> {
     require_backup(db.inner()).await?;
+    let account = app.state::<RemoteAccount>();
+    let _ticket = account.try_begin()?;
     let data = data_dir(&app)?;
     let destination = key_remote::configured_destination(&data)?;
-    let account = app.state::<RemoteAccount>();
-    let open = open_hub(&account);
+    let open = |id: &RemoteId| account.hub(id);
     let flow = current_flow(&app);
     key_remote::begin(flow, keyring(), &data, &destination, Deadlines::DEFAULT, open).await.map_err(AppError::from)
 }
@@ -87,10 +84,11 @@ pub async fn confirm_backup_key_remote(
     answers: Vec<String>,
 ) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
+    let account = app.state::<RemoteAccount>();
+    let _ticket = account.try_begin()?;
     let data = data_dir(&app)?;
     let destination = key_remote::configured_destination(&data)?;
-    let account = app.state::<RemoteAccount>();
-    let open = open_hub(&account);
+    let open = |id: &RemoteId| account.hub(id);
     let flow = current_flow(&app);
     key_remote::confirm(flow, keyring(), &data, &destination, answers, Deadlines::DEFAULT, open)
         .await
@@ -104,10 +102,11 @@ pub async fn restore_backup_key_remote(
     phrase: String,
 ) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
+    let account = app.state::<RemoteAccount>();
+    let _ticket = account.try_begin()?;
     let data = data_dir(&app)?;
     let destination = key_remote::configured_destination(&data)?;
-    let account = app.state::<RemoteAccount>();
-    let open = open_hub(&account);
+    let open = |id: &RemoteId| account.hub(id);
     let flow = current_flow(&app);
     key_remote::restore(flow, keyring(), &data, &destination, phrase, Deadlines::DEFAULT, open)
         .await
@@ -206,5 +205,42 @@ mod tests {
         }
         set_enabled(&db, Module::Backup, true).await.unwrap();
         require_backup(&db).await.expect("ligado o backup, a guarda deixa passar");
+    }
+
+    #[test]
+    fn the_four_commands_take_the_account_gate_before_reading_the_destination_and_call_the_core() {
+        let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
+        let code = without_line_comments(production);
+        let cases = [
+            ("backup_key_status_remote", "key_remote::status("),
+            ("begin_backup_key_remote", "key_remote::begin("),
+            ("confirm_backup_key_remote", "key_remote::confirm("),
+            ("restore_backup_key_remote", "key_remote::restore("),
+        ];
+        let mut wrong = Vec::new();
+        for (name, call) in cases {
+            let at = code.find(&format!("pub async fn {name}")).unwrap_or_else(|| panic!("missing {name}"));
+            let tail = &code[at..];
+            let end = tail.find("\n}").unwrap_or(tail.len());
+            let body = &tail[..end];
+            let positions = (
+                body.find("let account = app.state::<RemoteAccount>();"),
+                body.find("let _ticket = account.try_begin()?;"),
+                body.find("key_remote::configured_destination(&data)?;"),
+                body.find(call),
+            );
+            match positions {
+                (Some(account), Some(gate), Some(destination), Some(call_at))
+                    if account < gate && gate < destination && destination < call_at => {}
+                other => wrong.push(format!("{name}: {other:?}")),
+            }
+            if !body.contains("Deadlines::DEFAULT") {
+                wrong.push(format!("{name}: no default deadlines"));
+            }
+            if !body.contains("let open = |id: &RemoteId| account.hub(id);") {
+                wrong.push(format!("{name}: hub not opened from the account state"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

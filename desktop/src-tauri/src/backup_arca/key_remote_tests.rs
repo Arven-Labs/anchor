@@ -9,7 +9,7 @@ use std::fs;
 use std::future::{pending, ready, Future};
 use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use arca_core::engine::{Engine, Roots, Snapshot};
@@ -20,10 +20,10 @@ use arca_core::{EpochKeys, VaultKey};
 use super::config::{self, BackupConfig};
 use super::destination::{remote_destination_id, RemoteId};
 use super::generic_tests::FakeStore;
-use super::key::{backup_key, load, KeyError, RootKey};
+use super::key::{backup_key, load, KeyError, Keyring, RootKey, SecretStore};
 use super::key_flow::{BegunKey, KeyFlow, KeyStatus};
-use super::key_remote::{self, Deadlines, Keyring};
 use super::key_remote::RemoteKeyError;
+use super::key_remote::{self, Deadlines};
 use super::key_tests::{state_folder, Dirs, Fake};
 use super::BackupError;
 
@@ -40,7 +40,7 @@ fn other_destination() -> RemoteId {
     remote_destination_id("https://hub.example.com", "account-b").expect("valid other destination")
 }
 
-fn keyring_of(fake: Arc<Fake>) -> Keyring {
+fn keyring_of<T: SecretStore + Send + Sync + 'static>(fake: Arc<T>) -> Keyring {
     fake
 }
 
@@ -182,6 +182,34 @@ impl BlobStore for HalfHanging {
 
     fn capabilities(&self) -> Capabilities {
         Capabilities::new(true)
+    }
+}
+
+/// Keyring falso que só mostra uma chave a partir da `reveal_at`-ésima leitura (a chave aparece
+/// entre a decisão de primeiro uso e a gravação).
+struct LateKey {
+    reads: AtomicUsize,
+    reveal_at: usize,
+    writes: Mutex<Vec<Vec<u8>>>,
+}
+
+impl SecretStore for LateKey {
+    fn get_secret(&self) -> Result<Vec<u8>, keyring::Error> {
+        let read = self.reads.fetch_add(1, Ordering::SeqCst) + 1;
+        if read >= self.reveal_at {
+            Ok(vec![9u8; 32])
+        } else {
+            Err(keyring::Error::NoEntry)
+        }
+    }
+
+    fn set_secret(&self, secret: &[u8]) -> Result<(), keyring::Error> {
+        self.writes.lock().expect("lock writes").push(secret.to_vec());
+        Ok(())
+    }
+
+    fn delete_secret(&self) -> Result<(), keyring::Error> {
+        Ok(())
     }
 }
 
@@ -780,6 +808,210 @@ async fn a_hanging_store_ends_the_probe_and_the_phrase_check_at_the_given_deadli
 }
 
 // 17
+#[tokio::test]
+async fn a_failed_restore_keeps_the_pending_key_and_writes_nothing() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let empty = FakeStore::new();
+    let flow = Arc::new(KeyFlow::default());
+    let begun = key_remote::begin(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        SHORT,
+        |_| Ok(empty.clone()),
+    )
+    .await
+    .expect("begin on an empty installation");
+    assert!(fake_keyring.writes().is_empty());
+
+    // frase válida que não abre uma loja selada por outra chave
+    let (_, sealing_key) = new_phrase();
+    let (other_phrase, _) = new_phrase();
+    let (sealed, _d) = store_sealed_with(&sealing_key).await;
+    let refused = key_remote::restore(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        other_phrase.clone(),
+        SHORT,
+        |_| Ok(sealed.clone()),
+    )
+    .await;
+    assert_eq!(refused, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
+    assert!(fake_keyring.writes().is_empty());
+
+    // sonda que falha
+    let broken = FakeStore::new();
+    broken.set_list_error(Some(StoreError::Unavailable(io::ErrorKind::TimedOut)));
+    let failed = key_remote::restore(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        other_phrase.clone(),
+        SHORT,
+        |_| Ok(broken.clone()),
+    )
+    .await;
+    assert_eq!(failed, Err(RemoteKeyError::Key(KeyError::RemoteUnreadable)));
+    assert!(fake_keyring.writes().is_empty());
+
+    // manifest listado mas ausente
+    let ghost = FakeStore::new();
+    ghost.add_ghost(ObjectId::of(ObjectKind::Manifest, b"listed but not there"));
+    let missing = key_remote::restore(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        other_phrase,
+        SHORT,
+        |_| Ok(ghost.clone()),
+    )
+    .await;
+    assert_eq!(missing, Err(RemoteKeyError::Key(KeyError::RemoteBackupMissing)));
+    assert!(fake_keyring.writes().is_empty());
+
+    // frase fora da forma BIP-39
+    let invalid = key_remote::restore(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        "abandon".into(),
+        SHORT,
+        |_| Ok(sealed.clone()),
+    )
+    .await;
+    assert!(matches!(invalid, Err(RemoteKeyError::Key(KeyError::Phrase(_)))), "{invalid:?}");
+    assert!(fake_keyring.writes().is_empty());
+
+    // nenhuma dessas falhas tocou no pendente: o confirm do mesmo pendente ainda funciona
+    assert!(
+        flow.confirm_remote_check(&destination(), &right_answers(&begun)).is_ok(),
+        "a failed restore must keep the pending key"
+    );
+    assert!(fake_keyring.writes().is_empty(), "still nothing written");
+    let confirmed = key_remote::confirm(
+        flow,
+        keyring,
+        &dirs.data,
+        &destination(),
+        right_answers(&begun),
+        SHORT,
+        |_| Ok(empty.clone()),
+    )
+    .await;
+    assert_eq!(confirmed, Ok(()), "the pending survived the failed restores");
+    assert_eq!(fake_keyring.writes().len(), 1);
+}
+
+// 18
+#[tokio::test]
+async fn a_key_that_appears_before_the_save_is_not_overwritten_by_the_remote_restore() {
+    let (phrase, key) = new_phrase();
+    let (store, _sealed) = store_sealed_with(&key).await;
+    let dirs = Dirs::new();
+    let late = Arc::new(LateKey { reads: AtomicUsize::new(0), reveal_at: 3, writes: Mutex::new(Vec::new()) });
+    let keyring = keyring_of(Arc::clone(&late));
+    let flow = Arc::new(KeyFlow::default());
+    let got = key_remote::restore(flow, keyring, &dirs.data, &destination(), phrase, SHORT, |_| Ok(store.clone())).await;
+    assert_eq!(got, Err(RemoteKeyError::Key(KeyError::AlreadyConfigured)));
+    assert_eq!(late.reads.load(Ordering::SeqCst), 3, "premise: the third read is the one inside save_verified");
+    assert!(late.writes.lock().expect("lock writes").is_empty(), "the existing key is never overwritten");
+}
+
+// 19
+#[tokio::test]
+async fn every_store_open_receives_the_configured_destination() {
+    let wanted = destination();
+    let fake = FakeStore::new();
+
+    // status: sem chave e sem estado -> sonda
+    let dirs = Dirs::new();
+    let (keyring, _) = shared(Fake::default());
+    let mut opened_status: Vec<RemoteId> = Vec::new();
+    let got = key_remote::status(keyring, &dirs.data, &wanted, SHORT, |dest: &RemoteId| {
+        opened_status.push(dest.clone());
+        Ok(fake.clone())
+    })
+    .await;
+    assert_eq!(got, Ok(KeyStatus::MayGenerate));
+    assert_eq!(opened_status, vec![wanted.clone()], "status opens the configured destination");
+
+    // begin
+    let dirs = Dirs::new();
+    let (keyring, _) = shared(Fake::default());
+    let flow = Arc::new(KeyFlow::default());
+    let mut opened_begin: Vec<RemoteId> = Vec::new();
+    let begun = key_remote::begin(flow, keyring, &dirs.data, &wanted, SHORT, |dest: &RemoteId| {
+        opened_begin.push(dest.clone());
+        Ok(fake.clone())
+    })
+    .await
+    .expect("begin");
+    assert_eq!(opened_begin, vec![wanted.clone()], "begin opens the configured destination");
+
+    // confirm: sonda o mesmo destino do pending
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let flow = Arc::new(KeyFlow::default());
+    let begun = key_remote::begin(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &wanted,
+        SHORT,
+        |_| Ok(fake.clone()),
+    )
+    .await
+    .expect("begin for confirm");
+    let mut opened_confirm: Vec<RemoteId> = Vec::new();
+    let confirmed = key_remote::confirm(
+        flow,
+        keyring,
+        &dirs.data,
+        &wanted,
+        right_answers(&begun),
+        SHORT,
+        |dest: &RemoteId| {
+            opened_confirm.push(dest.clone());
+            Ok(fake.clone())
+        },
+    )
+    .await;
+    assert_eq!(confirmed, Ok(()));
+    assert_eq!(opened_confirm, vec![wanted.clone()], "confirm opens the configured destination");
+    assert_eq!(fake_keyring.writes().len(), 1);
+    let _ = begun;
+
+    // restore
+    let (phrase, key) = new_phrase();
+    let (sealed, _d) = store_sealed_with(&key).await;
+    let dirs = Dirs::new();
+    let (keyring, _) = shared(Fake::default());
+    let flow = Arc::new(KeyFlow::default());
+    let mut opened_restore: Vec<RemoteId> = Vec::new();
+    let restored = key_remote::restore(
+        flow,
+        keyring,
+        &dirs.data,
+        &wanted,
+        phrase,
+        SHORT,
+        |dest: &RemoteId| {
+            opened_restore.push(dest.clone());
+            Ok(sealed.clone())
+        },
+    )
+    .await;
+    assert_eq!(restored, Ok(()));
+    assert_eq!(opened_restore, vec![wanted], "restore opens the configured destination");
+}
+
+// 20
 #[test]
 fn the_remote_key_futures_can_cross_threads() {
     let dirs = Dirs::new();

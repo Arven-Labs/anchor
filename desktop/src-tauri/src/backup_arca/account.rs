@@ -29,8 +29,6 @@ use std::time::Duration;
 use tokio::sync::watch;
 use zeroize::Zeroizing;
 
-use arca_core::hub::HubStore;
-
 use super::config::{self, BackupConfig};
 use super::destination::{service_destination, RemoteId, GATEWAY_URL};
 use super::key::{map_get, KeyError, SecretStore, KEYRING_SERVICE, KEYRING_USER};
@@ -39,7 +37,7 @@ use super::portal::{
     PROVIDER_DEADLINE,
 };
 use super::portal_login::{login, DeviceId, LoginError};
-use super::remote::open_hub;
+use super::remote::{open_hub, SharedHub};
 use super::BackupError;
 
 /// O cofre da credencial de cada destino e a sonda do keyring.
@@ -64,11 +62,12 @@ impl CredentialStores for SystemCredentialStores {
     }
 }
 
-/// Estado da conta remota no app: um `Portal` só (o "um login por vez" vale por instância) e a
-/// trava de uma operação exclusiva (login ou desconexão).
+/// Estado da conta remota no app: um `Portal` só (o "um login por vez" vale por instância), o
+/// `HubStore` único do destino e a trava de uma operação exclusiva (login, desconexão, troca de
+/// pasta e os comandos remotos da chave).
 pub(crate) struct RemoteAccount {
     portal: Mutex<Option<Arc<Portal>>>,
-    hub: Mutex<Option<(RemoteId, Arc<HubStore>)>>,
+    hub: Mutex<Option<(RemoteId, SharedHub)>>,
     busy: Arc<AtomicBool>,
     cancel: Mutex<Option<watch::Sender<bool>>>,
 }
@@ -118,27 +117,33 @@ impl RemoteAccount {
         Ok(portal)
     }
 
-    /// O `HubStore` do destino, um por processo (ADR 0013 §5): o `Arc` devolvido é o mesmo entre
-    /// comandos, então o clone do `HubStore` compartilha o token e o single-flight do `401`. A
-    /// credencial é lida do keyring do destino a cada renovação (`token_provider`), então uma
-    /// credencial nova vale na próxima renovação; `forget_hub` descarta o estado em memória ao
-    /// conectar/desconectar. O `Portal` é o único do `RemoteAccount`; falha ao abrir não fica
-    /// guardada (a próxima chamada tenta de novo).
-    pub(crate) fn hub(&self, destination: &RemoteId) -> Result<Arc<HubStore>, BackupError> {
+    /// O `HubStore` único do destino, um por processo (ADR 0013 §5), devolvido como `SharedHub`
+    /// (`Arc<HubStore>` + `BlobStore`): o mesmo valor entre comandos, e o `HubStore` também
+    /// compartilha token e single-flight do `401` pelo `Clone`. A credencial é lida do keyring do
+    /// destino a cada renovação (`token_provider`), então uma credencial nova vale na próxima
+    /// renovação. O `Portal` é o único do `RemoteAccount`; falha ao abrir não fica guardada (a
+    /// próxima chamada tenta de novo). **Portão:** quem usa o hub ou lê/grava a config toma
+    /// `try_begin()` (connect, disconnect, `save_backup_folder` e os 4 comandos da chave remota):
+    /// a config não muda no meio de um comando, e um `HubStore`/token em uso não sobrevive a um
+    /// logout que só começa depois de o portão ser solto. Todo caminho novo que troque a
+    /// credencial ou a config precisa chamar `forget_hub()` sob o mesmo portão.
+    pub(crate) fn hub(&self, destination: &RemoteId) -> Result<SharedHub, BackupError> {
         let mut slot = self.hub.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((cached, hub)) = slot.as_ref() {
             if cached == destination {
-                return Ok(Arc::clone(hub));
+                return Ok(hub.clone());
             }
         }
         let portal = self.portal()?;
         let credential = Arc::new(CredentialStore::for_destination(destination));
-        let hub = Arc::new(open_hub(GATEWAY_URL, token_provider(portal, credential), PROVIDER_DEADLINE)?);
-        *slot = Some((destination.clone(), Arc::clone(&hub)));
+        let hub =
+            SharedHub::new(Arc::new(open_hub(GATEWAY_URL, token_provider(portal, credential), PROVIDER_DEADLINE)?));
+        *slot = Some((destination.clone(), hub.clone()));
         Ok(hub)
     }
 
     /// Esquece o `HubStore` em memória (o próximo comando abre outro e renova o token no portal).
+    /// Chamado por `connect_backup_account`, `disconnect_backup_account` e `save_backup_folder`.
     pub(crate) fn forget_hub(&self) {
         *self.hub.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
