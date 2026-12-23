@@ -482,6 +482,35 @@ mod tests {
     }
 
     #[test]
+    fn saving_a_backup_folder_is_refused_while_a_remote_account_is_connected() {
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).expect("create data dir");
+        let db_path = data.join("anchor.db");
+        let account = "0190b3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b";
+        let remote = BackupConfig::remote(account).expect("build remote config");
+        crate::backup_arca::config::save(&data, &remote).expect("save remote config");
+
+        let folder = dir.path().join("backups");
+        assert_eq!(
+            save_backup_folder_in(&data, &db_path, folder.to_str().expect("utf8 folder path")),
+            Err(BackupError::RemoteConnected)
+        );
+        assert_eq!(
+            crate::backup_arca::config::load(&data),
+            Ok(Some(remote)),
+            "the remote config must be left in place"
+        );
+        assert!(!folder.exists(), "nothing should be created for the refused folder");
+        let shown = serde_json::to_value(AppError::from(BackupError::RemoteConnected)).expect("serialize");
+        assert_eq!(shown["code"], "BACKUP_REMOTE_CONNECTED");
+        assert_eq!(
+            shown["message"],
+            "Disconnect the Anchor backup service before choosing a local backup folder."
+        );
+    }
+
+    #[test]
     fn loading_a_corrupt_config_is_an_error_not_no_folder() {
         let dir = TempDir::new();
         let data = dir.path().join("data");

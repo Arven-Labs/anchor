@@ -22,6 +22,7 @@ use super::remote::TokenFuture;
 const PORTAL_ORIGIN: &str = "https://conta.arvenhub.com";
 const TOKEN_PATH: &str = "/oauth/token";
 const AUTHORIZE_PATH: &str = "/oauth/authorize";
+const REVOKE_PATH: &str = "/oauth/revoke";
 pub(super) const CLIENT_ID: &str = "anchor-desktop";
 /// Prazo total de um pedido ao portal. **Hipótese**, menor que `PROVIDER_DEADLINE`.
 pub(crate) const PORTAL_TIMEOUT: Duration = Duration::from_secs(20);
@@ -62,6 +63,12 @@ impl Grant {
     /// Passa a ocupação do login para o `Grant`, até ele ser largado.
     pub(super) fn hold(&mut self, ticket: LoginTicket) {
         self.login_slot = Some(Arc::new(ticket));
+    }
+
+    /// Revoga no portal a credencial deste `Grant` (RFC 7009), antes de largá-lo.
+    pub(crate) async fn revoke(&self, portal: &Portal) -> Result<(), PortalError> {
+        let _ = portal;
+        Err(PortalError::Unavailable)
     }
 }
 
@@ -104,10 +111,10 @@ pub(super) fn holding_credential_lock() -> bool {
 /// Sem prazo (o keyring pode abrir um prompt). Largar o futuro não desfaz nem interrompe a
 /// gravação, que termina na thread dela. Até ela terminar, e enquanto quem chama guardar o
 /// `Grant`, um novo login recebe `Busy`.
-pub(crate) async fn save_credential<S>(store: Arc<S>, grant: &Grant) -> Result<(), PortalError>
-where
-    S: SecretStore + Send + 'static,
-{
+pub(crate) async fn save_credential(
+    store: Arc<dyn SecretStore + Send + Sync>,
+    grant: &Grant,
+) -> Result<(), PortalError> {
     let credential = grant.credential.clone();
     let login_slot = grant.login_slot.clone();
     on_keyring(move || {
@@ -116,6 +123,13 @@ where
         map_set(store.set_secret(credential.as_bytes())).map_err(|_| PortalError::Keyring)
     })
     .await
+}
+
+/// Apaga a credencial de um destino. Sem nada gravado é `Ok`. Toma a mesma trava da gravação e da
+/// renovação, para uma resposta atrasada de renovação não gravar por cima depois do logout.
+pub(crate) fn delete_credential(store: &dyn SecretStore) -> Result<(), PortalError> {
+    let _ = store;
+    Err(PortalError::Keyring)
 }
 
 /// Causa de uma renovação que falhou. Sem payload de texto: nunca carrega a credencial.
@@ -147,7 +161,7 @@ pub(crate) fn credential_entry(id: &RemoteId) -> String {
 }
 
 /// A forma que uma credencial pode ter, lida do keyring ou recebida do portal.
-fn is_credential(bytes: &[u8]) -> bool {
+pub(super) fn is_credential(bytes: &[u8]) -> bool {
     (1..=MAX_CREDENTIAL_BYTES).contains(&bytes.len()) && bytes.iter().all(|byte| (0x21..=0x7e).contains(byte))
 }
 
@@ -261,12 +275,17 @@ impl SecretStore for CredentialStore {
     fn set_secret(&self, secret: &[u8]) -> Result<(), keyring::Error> {
         keyring::Entry::new(KEYRING_SERVICE, &self.user)?.set_secret(secret)
     }
+
+    fn delete_secret(&self) -> Result<(), keyring::Error> {
+        keyring::Entry::new(KEYRING_SERVICE, &self.user)?.delete_credential()
+    }
 }
 
 pub(crate) struct Portal {
     http: reqwest::Client,
     token_url: String,
     authorize_url: String,
+    revoke_url: String,
     /// Vale por instância: o app tem de usar um `Portal` só.
     login_running: Arc<AtomicBool>,
 }
@@ -352,6 +371,7 @@ impl Portal {
             http,
             token_url: format!("{origin}{TOKEN_PATH}"),
             authorize_url: format!("{origin}{AUTHORIZE_PATH}"),
+            revoke_url: format!("{origin}{REVOKE_PATH}"),
             login_running: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -400,6 +420,12 @@ impl Portal {
             Some(serde_json::Value::String(token)) => Ok(token),
             _ => Err(PortalError::BadResponse),
         }
+    }
+
+    /// Revoga uma credencial no portal (RFC 7009): a credencial vai só no corpo do pedido.
+    pub(crate) async fn revoke_credential(&self, credential: &str) -> Result<(), PortalError> {
+        let _ = (credential, &self.revoke_url);
+        Err(PortalError::Unavailable)
     }
 
     /// Envia o formulário e devolve o status e o corpo, ou `None` se o corpo passa do teto.

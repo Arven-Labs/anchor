@@ -117,6 +117,7 @@ impl KeyError {
 pub(crate) trait SecretStore: Sync {
     fn get_secret(&self) -> Result<Vec<u8>, keyring::Error>;
     fn set_secret(&self, secret: &[u8]) -> Result<(), keyring::Error>;
+    fn delete_secret(&self) -> Result<(), keyring::Error>;
 }
 
 /// O keyring do sistema. Fiação só por leitura: nenhum teste a alcança.
@@ -129,6 +130,10 @@ impl SecretStore for KeyringStore {
 
     fn set_secret(&self, secret: &[u8]) -> Result<(), keyring::Error> {
         keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)?.set_secret(secret)
+    }
+
+    fn delete_secret(&self) -> Result<(), keyring::Error> {
+        keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)?.delete_credential()
     }
 }
 

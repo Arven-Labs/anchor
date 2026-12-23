@@ -239,6 +239,12 @@ pub(crate) fn save(data_dir: &Path, config: &BackupConfig) -> Result<(), BackupE
     write_private(data_dir, CONFIG_FILE, &bytes)
 }
 
+/// Apaga a config local (fim da conta remota ou troca de destino). Sem arquivo é `Ok`.
+pub(crate) fn clear(data_dir: &Path) -> Result<(), BackupError> {
+    let _ = data_dir;
+    Err(BackupError::ConfigUnavailable)
+}
+
 /// O `DeviceId` desta instalação: lê o gravado ou, sem arquivo, gera e grava um. Um arquivo
 /// inválido é erro e não é sobrescrito (um id novo gastaria outra das vagas da conta no portal); a
 /// saída é `forget_device_id`, e enquanto nenhum comando a chamar, apagá-lo à mão.

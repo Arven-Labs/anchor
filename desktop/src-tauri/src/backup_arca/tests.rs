@@ -1849,6 +1849,19 @@ fn backup_error_codes_are_stable_and_unique() {
         (BackupError::StoreObjectTooLarge, "BACKUP_STORE_OBJECT_TOO_LARGE"),
         (BackupError::StoreExchangeInvalid, "BACKUP_STORE_EXCHANGE_INVALID"),
         (BackupError::RemoteConfigInvalid, "BACKUP_REMOTE_CONFIG_INVALID"),
+        (BackupError::RemoteConnected, "BACKUP_REMOTE_CONNECTED"),
+        (BackupError::DeviceIdUnavailable, "BACKUP_DEVICE_ID_UNAVAILABLE"),
+        (BackupError::AccountBusy, "BACKUP_ACCOUNT_BUSY"),
+        (BackupError::AccountBrowser, "BACKUP_ACCOUNT_BROWSER"),
+        (BackupError::AccountListener, "BACKUP_ACCOUNT_LISTENER"),
+        (BackupError::AccountTimedOut, "BACKUP_ACCOUNT_TIMED_OUT"),
+        (BackupError::AccountCancelled, "BACKUP_ACCOUNT_CANCELLED"),
+        (BackupError::AccountDenied, "BACKUP_ACCOUNT_DENIED"),
+        (BackupError::AccountRejected, "BACKUP_ACCOUNT_REJECTED"),
+        (BackupError::AccountMismatch, "BACKUP_ACCOUNT_MISMATCH"),
+        (BackupError::AccountKeyringUnavailable, "BACKUP_ACCOUNT_KEYRING_UNAVAILABLE"),
+        (BackupError::AccountServiceUnavailable, "BACKUP_ACCOUNT_SERVICE_UNAVAILABLE"),
+        (BackupError::AccountExchangeInvalid, "BACKUP_ACCOUNT_EXCHANGE_INVALID"),
     ];
     let mut seen = BTreeSet::new();
     let mut wrong = Vec::new();

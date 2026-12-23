@@ -106,6 +106,11 @@ impl SecretStore for Fake {
         }
         Ok(())
     }
+
+    fn delete_secret(&self) -> Result<(), keyring::Error> {
+        *self.secret.lock().expect("lock secret") = None;
+        Ok(())
+    }
 }
 
 pub(super) struct Dirs {
