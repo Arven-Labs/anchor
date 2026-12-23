@@ -111,7 +111,7 @@ impl KeyError {
             KeyError::Random => "BACKUP_KEY_RANDOM",
             KeyError::StoreUnreadable => "BACKUP_KEY_STORE_UNREADABLE",
             KeyError::RemoteUnreadable => "BACKUP_KEY_REMOTE_UNREADABLE",
-            KeyError::RemoteBackupMissing => "BACKUP_KEY_REMOTE_BACKUP_MISSING",
+            KeyError::RemoteBackupMissing => "BACKUP_KEY_REMOTE_UNREADABLE",
             KeyError::StateUnreadable => "BACKUP_KEY_STATE_UNREADABLE",
             KeyError::NotNewInstallation => "BACKUP_KEY_NOT_NEW_INSTALLATION",
             KeyError::WrongPhrase => "BACKUP_KEY_WRONG_PHRASE",
