@@ -277,7 +277,7 @@ pub(crate) fn forget_device_id(data_dir: &Path) -> Result<(), BackupError> {
     let _guard = DEVICE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     match fs::remove_file(data_dir.join(DEVICE_FILE)) {
         Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(()),
         Err(_) => Err(BackupError::ConfigUnavailable),
     }
 }
