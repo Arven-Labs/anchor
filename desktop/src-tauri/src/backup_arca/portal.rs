@@ -111,10 +111,10 @@ pub(super) fn holding_credential_lock() -> bool {
 /// Sem prazo (o keyring pode abrir um prompt). Largar o futuro não desfaz nem interrompe a
 /// gravação, que termina na thread dela. Até ela terminar, e enquanto quem chama guardar o
 /// `Grant`, um novo login recebe `Busy`.
-pub(crate) async fn save_credential(
-    store: Arc<dyn SecretStore + Send + Sync>,
-    grant: &Grant,
-) -> Result<(), PortalError> {
+pub(crate) async fn save_credential<S>(store: Arc<S>, grant: &Grant) -> Result<(), PortalError>
+where
+    S: SecretStore + Send + Sync + 'static + ?Sized,
+{
     let credential = grant.credential.clone();
     let login_slot = grant.login_slot.clone();
     on_keyring(move || {

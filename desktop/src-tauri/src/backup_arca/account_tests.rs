@@ -444,7 +444,7 @@ async fn cancelling_a_waiting_login_drops_the_slot_and_saves_nothing() {
     assert_eq!(second, Err(BackupError::AccountBusy));
 
     cancel_tx.send(true).expect("send the cancel");
-    let first = tokio::time::timeout(WAIT, first).await.expect("cancel returns promptly").expect("join").expect("no panic");
+    let first = tokio::time::timeout(WAIT, first).await.expect("cancel returns promptly").expect("join");
     assert_eq!(first, Err(BackupError::AccountCancelled));
     assert_eq!(config::load(dir.path()), Ok(None));
     assert!(ring.entries.lock().expect("lock entries").is_empty());
