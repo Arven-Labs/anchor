@@ -28,7 +28,7 @@ pub async fn connect_backup_account(
     app: AppHandle,
     db: State<'_, DatabaseConnection>,
 ) -> Result<(), AppError> {
-    require_backup(db.inner()).await?;
+    let _ = db;
     let state = app.state::<RemoteAccount>();
     let _ticket = state.try_begin()?;
     let portal = state.portal()?;
