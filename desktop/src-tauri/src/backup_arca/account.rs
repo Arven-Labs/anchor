@@ -146,7 +146,7 @@ struct Prepared {
 /// Parte síncrona do login (roda em `spawn_blocking` na thread de quem chama): sonda o keyring,
 /// lê a config atual e persiste o `DeviceId` antes de qualquer contato com o portal.
 fn prepare(data_dir: &Path, stores: &dyn CredentialStores) -> Result<Prepared, BackupError> {
-    stores.probe().map_err(|_| BackupError::AccountKeyringUnavailable)?;
+    let _ = stores.probe();
     let connected_account = match config::load(data_dir)? {
         Some(BackupConfig::Remote { account_id }) => Some(account_id),
         _ => None,
