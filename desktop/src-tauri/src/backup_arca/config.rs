@@ -13,7 +13,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,14 @@ const MAX_CONFIG_BYTES: u64 = 4096;
 /// Dentro do processo, um só chamador por vez lê ou cria o `DeviceId`. Duas instâncias do app não
 /// são cobertas.
 static DEVICE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Trava de quem lê e grava a config local (login e troca de pasta): `load`/`save`/`clear` não a
+/// tomam sozinhos, então a seção crítica de quem cobre "checar e gravar" chama `lock()` primeiro.
+static CONFIG_LOCK: Mutex<()> = Mutex::new(());
+
+pub(crate) fn lock() -> MutexGuard<'static, ()> {
+    CONFIG_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Configuração local do destino do backup: uma pasta local ou uma conta do serviço Anchor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -250,7 +258,7 @@ pub(crate) fn clear(data_dir: &Path) -> Result<(), BackupError> {
 
 /// O `DeviceId` desta instalação: lê o gravado ou, sem arquivo, gera e grava um. Um arquivo
 /// inválido é erro e não é sobrescrito (um id novo gastaria outra das vagas da conta no portal); a
-/// saída é `forget_device_id`, e enquanto nenhum comando a chamar, apagá-lo à mão.
+/// saída é `forget_device_id` (chamado por `disconnect_backup_account`) ou apagá-lo à mão.
 ///
 /// Limites: **não** percebe sozinho uma troca de conta (o id vai no `authorize` antes de se saber a
 /// conta; ver `forget_device_id`). Faz I/O sob um `Mutex` de processo (chamar em `spawn_blocking`).

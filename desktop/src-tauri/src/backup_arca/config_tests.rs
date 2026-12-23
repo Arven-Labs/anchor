@@ -393,6 +393,16 @@ fn clearing_the_config_removes_it_and_is_ok_without_a_config() {
 }
 
 #[test]
+fn clearing_the_config_refuses_a_directory_and_leaves_it() {
+    let dir = TempDir::new();
+    let path = dir.path().join(CONFIG_FILE);
+    fs::create_dir(&path).expect("directory at the config path");
+    fs::write(path.join("keep"), b"keep").expect("write inside");
+    assert_eq!(config::clear(dir.path()), Err(BackupError::ConfigUnavailable));
+    assert!(path.is_dir() && path.join("keep").exists(), "the directory must stay");
+}
+
+#[test]
 fn saving_a_destination_does_not_change_the_device_id() {
     let dir = TempDir::new();
     let id = device_id_or_create(dir.path()).expect("create the device id");

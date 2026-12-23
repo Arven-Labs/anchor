@@ -83,6 +83,7 @@ fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig
 /// Limite: `pending_swap` e a gravação não compartilham trava; chamadas IPC concorrentes ou duas
 /// instâncias podem correr entre a checagem e o `save` (a UI serializa por `restoreBackupMutation`).
 fn save_backup_folder_in(data: &Path, db_path: &Path, store_dir: &str) -> Result<(), BackupError> {
+    let _guard = config::lock();
     if matches!(config::load(data)?, Some(BackupConfig::Remote { .. })) {
         return Err(BackupError::RemoteConnected);
     }
@@ -112,6 +113,8 @@ pub async fn save_backup_folder(
     store_dir: String,
 ) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
+    let account = app.state::<crate::backup_arca::account::RemoteAccount>();
+    let _ticket = account.try_begin()?;
     let data = data_dir(&app)?;
     let db_path = live_db_path(&app);
     save_backup_folder_in(&data, &db_path, &store_dir).map_err(AppError::from)
@@ -514,6 +517,23 @@ mod tests {
     }
 
     #[test]
+    fn saving_a_backup_folder_refuses_a_corrupt_config_without_writing() {
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).expect("create data dir");
+        let db_path = data.join("anchor.db");
+        let config_path = data.join("anchor-backup-config.json");
+        fs::write(&config_path, b"{").expect("write corrupt config");
+        let folder = dir.path().join("backups");
+        assert_eq!(
+            save_backup_folder_in(&data, &db_path, folder.to_str().expect("utf8 folder path")),
+            Err(BackupError::ConfigUnavailable)
+        );
+        assert_eq!(fs::read(&config_path).expect("read the config back"), b"{");
+        assert!(!folder.exists());
+    }
+
+    #[test]
     fn loading_a_corrupt_config_is_an_error_not_no_folder() {
         let dir = TempDir::new();
         let data = dir.path().join("data");
@@ -571,6 +591,11 @@ mod tests {
             tail[..end].to_string()
         };
         let backup = slice("pub async fn run_encrypted_backup", Some("pub async fn list_encrypted_backups"));
+        let save_folder = slice("pub async fn save_backup_folder", Some("pub struct BackupRunView"));
+        assert!(
+            save_folder.contains("let _ticket = account.try_begin()?;"),
+            "a troca de pasta local usa o mesmo portão da conta remota (config serializada)"
+        );
         assert!(
             backup.contains("backup_arca::open_disk(&store), &key, now_ms(), false)"),
             "o backup nunca deve passar adopt=true"

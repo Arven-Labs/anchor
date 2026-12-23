@@ -13,8 +13,13 @@
 //!
 //! Limites: duas instâncias do app não são cobertas (o `DeviceId` tem só a trava de processo);
 //! cancelar durante a troca do code perde a credencial já emitida (ela ocupa uma vaga até ser
-//! revogada no portal ou vencer); `revoke` é melhor esforço e a falha não bloqueia a limpeza
-//! local; o portal, o navegador e o keyring reais não são exercidos por teste.
+//! revogada no portal ou vencer); cancelar depois de o portal já ter emitido a credencial e antes
+//! da gravação tenta revogá-la, mas não há como saber pelo portal falso se o pedido chegou; uma
+//! renovação em voo durante a desconexão pode rotacionar a credencial no portal e deixar a nova
+//! sem cópia local (limite até o provedor real ser ligado); `revoke` é melhor esforço e a falha
+//! não bloqueia a limpeza local; o portal, o navegador e o keyring reais não são exercidos por
+//! teste. O `Portal` é criado sob demanda; se a desconexão não precisa revogar (sem credencial
+//! válida), a falha de construir o cliente não impede a limpeza local.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,7 +32,7 @@ use zeroize::Zeroizing;
 use super::config::{self, BackupConfig};
 use super::destination::{service_destination, RemoteId};
 use super::key::{map_get, KeyError, SecretStore, KEYRING_SERVICE, KEYRING_USER};
-use super::portal::{self, is_credential, save_credential, CredentialStore, Portal, PortalError, RefusalCode};
+use super::portal::{self, is_credential, save_credential, CredentialStore, Grant, Portal, PortalError, RefusalCode};
 use super::portal_login::{login, DeviceId, LoginError};
 use super::BackupError;
 
@@ -112,10 +117,14 @@ impl RemoteAccount {
         *self.cancel.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
-    /// Pede para o login em voo parar; sem login em voo não faz nada.
-    pub(crate) fn cancel_login(&self) {
+    /// Pede para o login em voo parar; sem login em voo não faz nada. Devolve se havia um login
+    /// para cancelar.
+    pub(crate) fn cancel_login(&self) -> bool {
         if let Some(sender) = self.cancel.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
             sender.send_replace(true);
+            true
+        } else {
+            false
         }
     }
 }
@@ -212,6 +221,8 @@ where
         Err(error) => return Err(map_login_error(error)),
     };
     if *cancel.borrow() {
+        // Cancelou depois de o portal já ter emitido a credencial: larga e tenta revogar.
+        let _ = grant.revoke(&portal).await;
         return Err(BackupError::AccountCancelled);
     }
     if let Some(account) = prepared.connected_account.as_deref() {
@@ -221,14 +232,59 @@ where
             return Err(BackupError::AccountMismatch);
         }
     }
-    let id = service_destination(grant.account_id()).map_err(|_| BackupError::RemoteConfigInvalid)?;
+    let id = match service_destination(grant.account_id()) {
+        Ok(id) => id,
+        Err(_) => {
+            let _ = grant.revoke(&portal).await;
+            return Err(BackupError::RemoteConfigInvalid);
+        }
+    };
+    let same_connected_account = prepared.connected_account.as_deref() == Some(grant.account_id());
     let store = stores.store(&id);
-    save_credential(store, &grant).await.map_err(map_portal_error)?;
-    let next = BackupConfig::remote(grant.account_id())?;
-    tokio::task::spawn_blocking(move || config::save(&data_dir, &next))
-        .await
-        .map_err(|_| BackupError::ConfigUnavailable)??;
-    Ok(())
+    if let Err(error) = save_credential(Arc::clone(&store), &grant).await {
+        let _ = grant.revoke(&portal).await;
+        return Err(map_portal_error(error));
+    }
+    let next = match BackupConfig::remote(grant.account_id()) {
+        Ok(next) => next,
+        Err(error) => {
+            if !same_connected_account {
+                discard_new_credential(&portal, &grant, store).await;
+            }
+            return Err(error);
+        }
+    };
+    let for_save = data_dir;
+    let saved = tokio::task::spawn_blocking(move || {
+        let _guard = config::lock();
+        config::save(&for_save, &next)
+    })
+    .await;
+    match saved {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => {
+            if !same_connected_account {
+                discard_new_credential(&portal, &grant, store).await;
+            }
+            Err(error)
+        }
+        Err(_) => {
+            if !same_connected_account {
+                discard_new_credential(&portal, &grant, store).await;
+            }
+            Err(BackupError::ConfigUnavailable)
+        }
+    }
+}
+
+/// A config não foi gravada: tira do keyring a credencial recém-gravada (só quando não havia uma
+/// conexão da mesma conta antes) e tenta revogá-la no portal.
+async fn discard_new_credential(portal: &Portal, grant: &Grant, store: Arc<dyn SecretStore + Send + Sync>) {
+    let _ = tokio::task::spawn_blocking(move || {
+        let _ = portal::delete_credential(store.as_ref());
+    })
+    .await;
+    let _ = grant.revoke(portal).await;
 }
 
 enum StoredCredential {
@@ -260,13 +316,18 @@ fn read_remote_config(
 
 /// Desliga a conta remota: tenta revogar a credencial no portal (melhor esforço), apaga a
 /// credencial local, esquece o `DeviceId` e limpa a config. Sem conta remota configurada é um
-/// no-op. Erro de gravação/apagamento local interrompe a sequência e é devolvido; a falha de
-/// `forget_device_id` vem depois de a credencial ter sido apagada e antes de a config sair.
-pub(crate) async fn disconnect(
-    portal: Arc<Portal>,
+/// no-op. `open_portal` só é chamado quando há credencial válida para revogar; se o `Portal` não
+/// puder ser criado ou a revogação falhar, a limpeza local segue e `revoked` volta `false`. Erro de
+/// gravação/apagamento local interrompe a sequência e é devolvido; a falha de `forget_device_id`
+/// vem depois de a credencial ter sido apagada e antes de a config sair.
+pub(crate) async fn disconnect<F>(
+    open_portal: F,
     data_dir: PathBuf,
     stores: Arc<dyn CredentialStores>,
-) -> Result<DisconnectOutcome, BackupError> {
+) -> Result<DisconnectOutcome, BackupError>
+where
+    F: FnOnce() -> Result<Arc<Portal>, BackupError>,
+{
     let for_read = data_dir.clone();
     let stores_for_read = Arc::clone(&stores);
     let found = tokio::task::spawn_blocking(move || read_remote_config(&for_read, stores_for_read.as_ref()))
@@ -278,7 +339,10 @@ pub(crate) async fn disconnect(
     let revoked = match credential {
         StoredCredential::Absent => true,
         StoredCredential::Invalid => false,
-        StoredCredential::Valid(credential) => portal.revoke_credential(&credential).await.is_ok(),
+        StoredCredential::Valid(credential) => match open_portal() {
+            Ok(portal) => portal.revoke_credential(&credential).await.is_ok(),
+            Err(_) => false,
+        },
     };
     let stores_for_delete = Arc::clone(&stores);
     tokio::task::spawn_blocking(move || {
@@ -291,8 +355,11 @@ pub(crate) async fn disconnect(
     tokio::task::spawn_blocking(move || config::forget_device_id(&for_forget))
         .await
         .map_err(|_| BackupError::DeviceIdUnavailable)??;
-    tokio::task::spawn_blocking(move || config::clear(&data_dir))
-        .await
-        .map_err(|_| BackupError::ConfigUnavailable)??;
+    tokio::task::spawn_blocking(move || {
+        let _guard = config::lock();
+        config::clear(&data_dir)
+    })
+    .await
+    .map_err(|_| BackupError::ConfigUnavailable)??;
     Ok(DisconnectOutcome { revoked })
 }

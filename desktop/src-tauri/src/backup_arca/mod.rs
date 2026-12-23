@@ -6,8 +6,9 @@
 //! `HubStore` remoto entra na fatia (ii)), cifrada pelo arca. O estado do dispositivo é por destino
 //! (`destination::state_path_for`): o local continua em `anchor-backup-state/state.json` e o remoto
 //! usa `remote-<id>.json`. Os comandos Tauri ficam em `commands/backup_arca.rs`
-//! (`backup`/`list_backups`/`prepare_swap`) e `commands/backup_key.rs` (registrados e guardados pelo
-//! módulo `backup`); `restore_to` só é chamado pelos testes, por isso o `allow(dead_code)`.
+//! (`backup`/`list_backups`/`prepare_swap`), `commands/backup_key.rs` e `commands/backup_remote.rs`
+//! (login, cancelar e desconectar a conta remota), registrados e guardados pelo módulo `backup`;
+//! `restore_to` só é chamado pelos testes, por isso o `allow(dead_code)`.
 //!
 //! O que ele recusa em vez de seguir: banco acima do teto de um arquivo do arca (o snapshot grava
 //! o manifest ANTES de devolver `skipped`, então a checagem de tamanho vem antes); loja que já

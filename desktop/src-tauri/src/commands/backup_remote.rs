@@ -49,7 +49,7 @@ pub async fn cancel_backup_login(
     db: State<'_, DatabaseConnection>,
 ) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
-    app.state::<RemoteAccount>().cancel_login();
+    let _ = app.state::<RemoteAccount>().cancel_login();
     Ok(())
 }
 
@@ -66,10 +66,9 @@ pub async fn disconnect_backup_account(
     require_backup(db.inner()).await?;
     let state = app.state::<RemoteAccount>();
     let _ticket = state.try_begin()?;
-    let portal = state.portal()?;
     let data = data_dir(&app)?;
     let stores: Arc<dyn CredentialStores> = Arc::new(SystemCredentialStores);
-    let outcome = account::disconnect(portal, data, stores).await?;
+    let outcome = account::disconnect(|| state.portal(), data, stores).await?;
     Ok(BackupDisconnectView { revoked: outcome.revoked })
 }
 
@@ -164,26 +163,54 @@ mod tests {
 
     #[test]
     fn account_errors_reach_the_screen_with_stable_codes_and_messages() {
-        let denied = serde_json::to_value(AppError::from(crate::backup_arca::BackupError::AccountDenied))
-            .expect("serialize");
-        assert_eq!(denied["code"], "BACKUP_ACCOUNT_DENIED");
-        assert_eq!(
-            denied["message"],
-            "the backup account sign-in was denied or the account cannot use the backup service"
-        );
-        let mismatch = serde_json::to_value(AppError::from(crate::backup_arca::BackupError::AccountMismatch))
-            .expect("serialize");
-        assert_eq!(mismatch["code"], "BACKUP_ACCOUNT_MISMATCH");
-        let refusal = serde_json::to_value(AppError::from(crate::backup_arca::BackupError::RemoteConnected))
-            .expect("serialize");
-        assert_eq!(refusal["code"], "BACKUP_REMOTE_CONNECTED");
-        assert_eq!(
-            refusal["message"],
-            "Disconnect the Anchor backup service before choosing a local backup folder."
-        );
-        let device = serde_json::to_value(AppError::from(crate::backup_arca::BackupError::DeviceIdUnavailable))
-            .expect("serialize");
-        assert_eq!(device["code"], "BACKUP_DEVICE_ID_UNAVAILABLE");
+        use crate::backup_arca::BackupError;
+        let cases = [
+            (
+                BackupError::RemoteConnected,
+                "BACKUP_REMOTE_CONNECTED",
+                "Disconnect the Anchor backup service before choosing a local backup folder.",
+            ),
+            (BackupError::DeviceIdUnavailable, "BACKUP_DEVICE_ID_UNAVAILABLE", "the backup device id could not be read or saved"),
+            (BackupError::AccountBusy, "BACKUP_ACCOUNT_BUSY", "another backup account operation is already running"),
+            (BackupError::AccountBrowser, "BACKUP_ACCOUNT_BROWSER", "could not open the browser for the backup account sign-in"),
+            (BackupError::AccountListener, "BACKUP_ACCOUNT_LISTENER", "could not listen for the backup account sign-in return"),
+            (BackupError::AccountTimedOut, "BACKUP_ACCOUNT_TIMED_OUT", "the backup account sign-in was not completed in time"),
+            (BackupError::AccountCancelled, "BACKUP_ACCOUNT_CANCELLED", "the backup account sign-in was cancelled"),
+            (
+                BackupError::AccountDenied,
+                "BACKUP_ACCOUNT_DENIED",
+                "the backup account sign-in was denied or the account cannot use the backup service",
+            ),
+            (BackupError::AccountRejected, "BACKUP_ACCOUNT_REJECTED", "the backup service portal rejected the sign-in"),
+            (
+                BackupError::AccountMismatch,
+                "BACKUP_ACCOUNT_MISMATCH",
+                "the account approved in the browser is not the connected backup account",
+            ),
+            (
+                BackupError::AccountKeyringUnavailable,
+                "BACKUP_ACCOUNT_KEYRING_UNAVAILABLE",
+                "the system keyring could not be read or written",
+            ),
+            (
+                BackupError::AccountServiceUnavailable,
+                "BACKUP_ACCOUNT_SERVICE_UNAVAILABLE",
+                "the backup account sign-in service is not available",
+            ),
+            (
+                BackupError::AccountExchangeInvalid,
+                "BACKUP_ACCOUNT_EXCHANGE_INVALID",
+                "the backup account sign-in exchange was invalid or refused",
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (error, code, message) in cases {
+            let shown = serde_json::to_value(AppError::from(error)).expect("serialize");
+            if shown["code"] != code || shown["message"] != message {
+                wrong.push(format!("{code}: got {shown}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
@@ -197,18 +224,24 @@ mod tests {
             tail[..end].to_string()
         };
         let connect = slice("pub async fn connect_backup_account", Some("pub async fn cancel_backup_login"));
-        assert!(connect.contains("let _ticket = state.try_begin()?;"), "connect takes the account gate");
+        let ticket_at = connect.find("let _ticket = state.try_begin()?;").expect("connect takes the account gate");
+        let portal_at = connect.find("let portal = state.portal()?;").expect("connect uses the single portal");
+        let attach_at = connect.find("state.attach_cancel(sender);").expect("connect attaches the cancel channel");
+        let call_at = connect
+            .find("account::connect(portal, data, stores, open_browser, MAX_LOGIN_WAIT, receiver)")
+            .expect("connect calls the core with the fixed login wait");
+        let finish_at = connect.find("state.finish_cancel();").expect("connect releases the cancel channel");
         assert!(
-            connect.contains("account::connect(portal, data, stores, open_browser, MAX_LOGIN_WAIT, receiver)"),
-            "connect calls the core with the fixed login wait"
+            ticket_at < portal_at && portal_at < attach_at && attach_at < call_at && call_at < finish_at,
+            "connect order: ticket, portal, attach_cancel, core, finish_cancel"
         );
         let cancel = slice("pub async fn cancel_backup_login", Some("pub struct BackupDisconnectView"));
         assert!(cancel.contains("cancel_login()"), "cancel signals the login in flight");
         let disconnect = slice("pub async fn disconnect_backup_account", None);
         assert!(disconnect.contains("let _ticket = state.try_begin()?;"), "disconnect takes the account gate");
         assert!(
-            disconnect.contains("account::disconnect(portal, data, stores).await?"),
-            "disconnect calls the core"
+            disconnect.contains("account::disconnect(|| state.portal(), data, stores).await?"),
+            "disconnect calls the core lazily with the single portal"
         );
     }
 }

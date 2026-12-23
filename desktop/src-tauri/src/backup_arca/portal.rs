@@ -1,7 +1,8 @@
 //! O endpoint `token` do portal do arven (ADR 0011 do arven) e a credencial no keyring: a troca do
-//! code do login (item 5), a renovação do token curto que o `HubStore` usa (item 9) e a gravação da
-//! credencial. Sem chamador de produção (a config do destino e os comandos vêm depois); o
-//! `allow(dead_code)` está no módulo pai.
+//! code do login (item 5), a renovação do token curto que o `HubStore` usa (item 9), a gravação e a
+//! remoção da credencial e a revogação (`/oauth/revoke`). Quem chama em produção é
+//! `backup_arca/account.rs` (pelos comandos de `commands/backup_remote.rs`); a renovação ainda não
+//! tem chamador de produção. O `allow(dead_code)` está no módulo pai.
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};

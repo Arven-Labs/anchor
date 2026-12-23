@@ -53,6 +53,7 @@ struct Ring {
     entries: Mutex<HashMap<String, Vec<u8>>>,
     log: Mutex<Vec<String>>,
     probe_fails: AtomicBool,
+    get_fails: AtomicBool,
     write_fails: AtomicBool,
     delete_fails: AtomicBool,
 }
@@ -111,6 +112,9 @@ struct Slot {
 impl SecretStore for Slot {
     fn get_secret(&self) -> Result<Vec<u8>, keyring::Error> {
         self.ring.note(format!("get {}", self.key));
+        if self.ring.get_fails.load(Ordering::SeqCst) {
+            return Err(keyring::Error::NoStorageAccess(Box::new(std::io::Error::other("locked"))));
+        }
         self.ring.entries.lock().expect("lock entries").get(&self.key).cloned().ok_or(keyring::Error::NoEntry)
     }
 
@@ -128,8 +132,11 @@ impl SecretStore for Slot {
         if self.ring.delete_fails.load(Ordering::SeqCst) {
             return Err(keyring::Error::NoStorageAccess(Box::new(std::io::Error::other("read only"))));
         }
-        self.ring.entries.lock().expect("lock entries").remove(&self.key);
-        Ok(())
+        // Como o keyring real: apagar entrada ausente é `NoEntry`.
+        match self.ring.entries.lock().expect("lock entries").remove(&self.key) {
+            Some(_) => Ok(()),
+            None => Err(keyring::Error::NoEntry),
+        }
     }
 }
 
@@ -243,7 +250,15 @@ async fn run_connect(
 
 async fn run_disconnect(origin: &str, data: &Path, ring: &Arc<Ring>) -> Result<DisconnectOutcome, BackupError> {
     let portal = Arc::new(Portal::loopback(origin, WAIT));
-    account::disconnect(portal, data.to_path_buf(), stores(ring)).await
+    account::disconnect(move || Ok(Arc::clone(&portal)), data.to_path_buf(), stores(ring)).await
+}
+
+#[test]
+fn the_remote_account_keeps_a_single_portal() {
+    let state = RemoteAccount::default();
+    let first = state.portal().expect("the production portal builds");
+    let second = state.portal().expect("the second call reuses it");
+    assert!(Arc::ptr_eq(&first, &second));
 }
 
 #[tokio::test]
@@ -321,12 +336,15 @@ async fn login_failures_map_to_stable_codes_and_save_nothing() {
         if !ring.entries.lock().expect("lock entries").is_empty() {
             wrong.push(format!("{name}: saved a credential"));
         }
+        if !dir.path().join(DEVICE_FILE).is_file() {
+            wrong.push(format!("{name}: the device id was not persisted before login"));
+        }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[tokio::test]
-async fn a_refused_credential_write_saves_no_config() {
+async fn a_refused_credential_write_saves_no_config_and_revokes_the_grant() {
     let dir = TempDir::new();
     let ring = Ring::new();
     ring.write_fails.store(true, Ordering::SeqCst);
@@ -338,10 +356,14 @@ async fn a_refused_credential_write_saves_no_config() {
     let id = service_destination(ACCOUNT_A).expect("destination id");
     assert_eq!(ring.get(&id), None);
     assert!(ring.log().iter().any(|entry| entry.starts_with("set ")), "the write was attempted");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2, "token exchange then revoke");
+    assert_eq!(requests[1].line, "POST /oauth/revoke HTTP/1.1");
+    assert_eq!(form(&requests[1].body)["token"], "RT-1");
 }
 
 #[tokio::test]
-async fn a_failed_config_save_happens_after_the_credential_was_saved() {
+async fn a_failed_config_save_deletes_and_revokes_the_new_credential() {
     let dir = TempDir::new();
     let ring = Ring::new();
     let server = portal_server(200, token_body(ACCOUNT_A, "RT-1"), 200);
@@ -356,8 +378,72 @@ async fn a_failed_config_save_happens_after_the_credential_was_saved() {
     let result = run_connect(&server, dir.path(), &ring, browser).await;
     assert_eq!(result, Err(BackupError::ConfigUnavailable));
     let id = service_destination(ACCOUNT_A).expect("destination id");
-    assert_eq!(ring.get(&id), Some(b"RT-1".to_vec()), "the credential was saved before the config");
+    assert_eq!(ring.get(&id), None, "the orphan credential is deleted when the config cannot be saved");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2, "token exchange then revoke");
+    assert_eq!(requests[1].line, "POST /oauth/revoke HTTP/1.1");
+    assert_eq!(form(&requests[1].body)["token"], "RT-1");
     assert!(dir.path().join(config::CONFIG_FILE).is_dir(), "premise: the config path is a directory");
+}
+
+#[tokio::test]
+async fn a_failed_config_save_on_reconnect_keeps_the_replaced_credential() {
+    let dir = TempDir::new();
+    let ring = Ring::new();
+    config::device_id_or_create(dir.path()).expect("device id");
+    let id = put_remote(dir.path(), &ring, ACCOUNT_A, "old-cred");
+    let server = portal_server(200, token_body(ACCOUNT_A, "RT-2"), 200);
+    let data = dir.path().to_path_buf();
+    let browser: Box<dyn FnOnce(&str) -> Result<(), ()> + Send> = Box::new(move |url: &str| {
+        let config_path = data.join(config::CONFIG_FILE);
+        fs::remove_file(&config_path).expect("remove the saved config");
+        fs::create_dir(&config_path).expect("block the config path");
+        let (redirect, state) = callback_parts(url);
+        send_callback(&redirect, format!("code=CODE-1&state={state}"));
+        Ok(())
+    });
+
+    let result = run_connect(&server, dir.path(), &ring, browser).await;
+    assert_eq!(result, Err(BackupError::ConfigUnavailable));
+    assert_eq!(ring.get(&id), Some(b"RT-2".to_vec()), "the same account keeps the replaced credential");
+    assert_eq!(server.requests().len(), 1, "nothing is revoked for the same account");
+}
+
+#[tokio::test]
+async fn a_browser_that_cannot_open_is_reported_and_saves_nothing() {
+    let dir = TempDir::new();
+    let ring = Ring::new();
+    let server = portal_server(200, token_body(ACCOUNT_A, "RT-1"), 200);
+    let browser: Box<dyn FnOnce(&str) -> Result<(), ()> + Send> = Box::new(|_: &str| Err(()));
+
+    let result = run_connect(&server, dir.path(), &ring, browser).await;
+    assert_eq!(result, Err(BackupError::AccountBrowser));
+    assert_eq!(config::load(dir.path()), Ok(None));
+    assert!(ring.entries.lock().expect("lock entries").is_empty());
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_login_that_times_out_is_reported_and_saves_nothing() {
+    let dir = TempDir::new();
+    let ring = Ring::new();
+    let server = portal_server(200, token_body(ACCOUNT_A, "RT-1"), 200);
+    let portal = portal_for(&server);
+    let browser: Box<dyn FnOnce(&str) -> Result<(), ()> + Send> = Box::new(|_: &str| Ok(()));
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    let result = account::connect(
+        portal,
+        dir.path().to_path_buf(),
+        stores(&ring),
+        browser,
+        Duration::from_millis(80),
+        rx,
+    )
+    .await;
+    assert_eq!(result, Err(BackupError::AccountTimedOut));
+    assert_eq!(config::load(dir.path()), Ok(None));
+    assert!(ring.entries.lock().expect("lock entries").is_empty());
+    assert!(server.requests().is_empty());
 }
 
 #[tokio::test]
@@ -465,14 +551,13 @@ fn the_remote_account_state_runs_one_operation_at_a_time_and_cancels_the_login_i
     assert_eq!(state.try_begin().err(), Some(BackupError::AccountBusy));
     let (sender, receiver) = tokio::sync::watch::channel(false);
     state.attach_cancel(sender);
-    state.cancel_login();
+    assert!(state.cancel_login(), "there was a login channel to cancel");
     assert!(*receiver.borrow(), "cancel reaches the login channel");
-    drop(ticket);
-    let ticket = state.try_begin().expect("the gate is free after the ticket is dropped");
     state.finish_cancel();
-    state.cancel_login();
-    assert!(*receiver.borrow(), "a cancel after finish does not panic or reset");
+    assert!(!state.cancel_login(), "a cancel after finish finds no login channel");
+    assert!(*receiver.borrow(), "the old channel keeps its value");
     drop(ticket);
+    state.try_begin().expect("the gate is free after the ticket is dropped");
 }
 
 #[tokio::test]
@@ -607,4 +692,50 @@ async fn a_malformed_stored_credential_is_not_sent_and_the_disconnect_still_fini
     assert_eq!(ring.get(&id), None);
     assert!(!dir.path().join(DEVICE_FILE).exists());
     assert!(server.requests().is_empty(), "a malformed credential is never sent");
+}
+
+#[tokio::test]
+async fn disconnect_with_remote_config_and_no_credential_needs_no_portal_and_clears_everything() {
+    let dir = TempDir::new();
+    let ring = Ring::new();
+    let remote = BackupConfig::remote(ACCOUNT_A).expect("remote config");
+    config::save(dir.path(), &remote).expect("save remote config");
+    config::device_id_or_create(dir.path()).expect("device id");
+    let stores: Arc<dyn CredentialStores> = stores(&ring);
+
+    let outcome = account::disconnect(
+        || Err(BackupError::AccountServiceUnavailable),
+        dir.path().to_path_buf(),
+        stores,
+    )
+    .await;
+    assert_eq!(outcome, Ok(DisconnectOutcome { revoked: true }));
+    assert_eq!(config::load(dir.path()), Ok(None));
+    assert!(!dir.path().join(DEVICE_FILE).exists());
+    assert!(ring.log().iter().any(|entry| entry.starts_with("delete ")), "delete was attempted");
+}
+
+#[tokio::test]
+async fn a_credential_that_cannot_be_read_aborts_the_disconnect_without_touching_anything() {
+    let dir = TempDir::new();
+    let ring = Ring::new();
+    let id = put_remote(dir.path(), &ring, ACCOUNT_A, "RT-1");
+    config::device_id_or_create(dir.path()).expect("device id");
+    ring.get_fails.store(true, Ordering::SeqCst);
+    let server = portal_server(200, String::new(), 200);
+
+    let outcome = run_disconnect(&server.origin, dir.path(), &ring).await;
+    assert_eq!(outcome, Err(BackupError::AccountKeyringUnavailable));
+    assert_eq!(config::load(dir.path()), Ok(Some(BackupConfig::remote(ACCOUNT_A).expect("remote config"))));
+    assert_eq!(ring.get(&id), Some(b"RT-1".to_vec()));
+    assert!(dir.path().join(DEVICE_FILE).exists());
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_revoke_refuses_a_malformed_credential_without_sending_anything() {
+    let server = portal_server(200, String::new(), 200);
+    let portal = portal_for(&server);
+    assert_eq!(portal.revoke_credential("bad credential").await, Err(super::portal::PortalError::NoCredential));
+    assert!(server.requests().is_empty());
 }

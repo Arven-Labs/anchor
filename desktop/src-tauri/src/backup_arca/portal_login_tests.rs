@@ -758,6 +758,44 @@ fn deleting_a_credential_takes_the_same_lock_as_saving_and_rotating() {
     assert!(saved.secret.lock().expect("lock").is_empty(), "the credential must be removed");
 }
 
+struct MissingCredential;
+
+impl SecretStore for MissingCredential {
+    fn get_secret(&self) -> Result<Vec<u8>, keyring::Error> {
+        Err(keyring::Error::NoEntry)
+    }
+
+    fn set_secret(&self, _secret: &[u8]) -> Result<(), keyring::Error> {
+        Ok(())
+    }
+
+    fn delete_secret(&self) -> Result<(), keyring::Error> {
+        Err(keyring::Error::NoEntry)
+    }
+}
+
+struct BrokenDelete;
+
+impl SecretStore for BrokenDelete {
+    fn get_secret(&self) -> Result<Vec<u8>, keyring::Error> {
+        Err(keyring::Error::NoEntry)
+    }
+
+    fn set_secret(&self, _secret: &[u8]) -> Result<(), keyring::Error> {
+        Ok(())
+    }
+
+    fn delete_secret(&self) -> Result<(), keyring::Error> {
+        Err(keyring::Error::NoStorageAccess(Box::new(std::io::Error::other("read only"))))
+    }
+}
+
+#[test]
+fn deleting_a_missing_credential_is_ok_and_other_errors_are_keyring_errors() {
+    assert_eq!(delete_credential(&MissingCredential), Ok(()));
+    assert_eq!(delete_credential(&BrokenDelete), Err(PortalError::Keyring));
+}
+
 #[test]
 fn a_device_id_is_32_lowercase_hex_digits() {
     let wrong: Vec<String> = [
