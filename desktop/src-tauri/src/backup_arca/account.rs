@@ -151,7 +151,7 @@ fn prepare(data_dir: &Path, stores: &dyn CredentialStores) -> Result<Prepared, B
         Some(BackupConfig::Remote { account_id }) => Some(account_id),
         _ => None,
     };
-    let device_id = config::device_id_or_create(data_dir)?;
+    let device_id = DeviceId::generate();
     Ok(Prepared { device_id, connected_account })
 }
 
