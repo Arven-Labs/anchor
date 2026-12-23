@@ -387,9 +387,7 @@ where
     .await
     .map_err(|_| BackupError::AccountKeyringUnavailable)??;
     let for_forget = data_dir.clone();
-    tokio::task::spawn_blocking(move || config::forget_device_id(&for_forget))
-        .await
-        .map_err(|_| BackupError::DeviceIdUnavailable)??;
+    let _ = tokio::task::spawn_blocking(move || config::forget_device_id(&for_forget)).await;
     tokio::task::spawn_blocking(move || {
         let _guard = config::lock();
         config::clear(&data_dir)
