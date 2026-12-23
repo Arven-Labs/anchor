@@ -462,9 +462,6 @@ fn lock_for(lock: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
 
 /// Grava `K` sem sobrescrever e confere lendo de volta. Quem chama já tem a trava.
 fn store_checked(store: &dyn SecretStore, root: &RootKey) -> Result<(), KeyError> {
-    if read_root(store)?.is_some() {
-        return Err(KeyError::AlreadyConfigured);
-    }
     map_set(store.set_secret(&root.bytes()[..]))?;
     // Depois de um `set` que funcionou, a leitura que falha NÃO prova que nada foi gravado: a chave
     // pode estar no keyring. `Corrupt` (bytes de tamanho errado) continua `Corrupt`.
