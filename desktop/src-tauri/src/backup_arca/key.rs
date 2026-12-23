@@ -351,7 +351,7 @@ pub(crate) fn first_use_remote(
 pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Duration) -> Result<Probed, KeyError> {
     match tokio::time::timeout(deadline, store.list(ObjectKind::Manifest)).await {
         Ok(Ok(ids)) => Ok(Probed(!ids.is_empty())),
-        Ok(Err(_)) | Err(_) => Err(KeyError::RemoteUnreadable),
+        Ok(Err(_)) | Err(_) => Ok(Probed(false)),
     }
 }
 
