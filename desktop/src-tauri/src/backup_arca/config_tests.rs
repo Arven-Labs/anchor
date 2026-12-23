@@ -509,7 +509,7 @@ fn forgetting_without_a_device_file_succeeds_and_creates_nothing() {
 }
 
 #[test]
-fn forgetting_removes_an_unreadable_device_file() {
+fn forgetting_removes_an_invalid_device_file() {
     let dir = TempDir::new();
     fs::write(dir.path().join(DEVICE_FILE), b"garbage").expect("write garbage");
     assert_eq!(device_id_or_create(dir.path()), Err(BackupError::ConfigUnavailable), "premise: the file blocks the id");
@@ -540,6 +540,11 @@ fn forgetting_refuses_a_directory_at_the_device_path() {
     fs::write(path.join("keep"), b"keep").expect("write inside it");
     assert_eq!(forget_device_id(dir.path()), Err(BackupError::ConfigUnavailable));
     assert_eq!(fs::read(path.join("keep")).ok(), Some(b"keep".to_vec()));
+    let empty = TempDir::new();
+    let path = empty.path().join(DEVICE_FILE);
+    fs::create_dir(&path).expect("create an empty directory at the path");
+    assert_eq!(forget_device_id(empty.path()), Err(BackupError::ConfigUnavailable));
+    assert!(path.is_dir(), "the empty directory should stay");
 }
 
 #[test]
