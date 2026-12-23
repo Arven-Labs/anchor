@@ -641,12 +641,17 @@ mod tests {
         let is_ok_at = save_folder
             .find("if outcome.is_ok() {")
             .expect("save_backup_folder only drops the cached hub when the config was replaced");
-        let forget_at = save_folder
-            .find("account.forget_hub();")
-            .expect("save_backup_folder drops the cached remote hub when it replaces the config");
+        assert!(outcome_at < is_ok_at, "the success check comes after the config write attempt");
+        let after_if = &save_folder[is_ok_at..];
+        let block_end = after_if.find('}').expect("the if block closes");
+        let block = &after_if[..block_end];
         assert!(
-            outcome_at < is_ok_at && is_ok_at < forget_at,
-            "save_backup_folder drops the cached hub after a successful config write"
+            block.contains("account.forget_hub();"),
+            "save_backup_folder drops the cached hub inside the success branch"
+        );
+        assert!(
+            !after_if[block_end + 1..].contains("account.forget_hub();"),
+            "save_backup_folder must not drop the cached hub when the config was not replaced"
         );
         assert!(
             backup.contains("backup_arca::open_disk(&store), &key, now_ms(), false)"),
