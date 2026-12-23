@@ -372,7 +372,7 @@ where
         return Ok(DisconnectOutcome { revoked: true });
     };
     let revoked = match credential {
-        StoredCredential::Absent => true,
+        StoredCredential::Absent => false,
         StoredCredential::Invalid => false,
         StoredCredential::Valid(credential) => match open_portal() {
             Ok(portal) => portal.revoke_credential(&credential).await.is_ok(),
