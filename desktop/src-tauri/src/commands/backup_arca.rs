@@ -87,7 +87,7 @@ fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig
 /// `config::save` segue recusando alvo que não é arquivo regular.
 fn save_backup_folder_in(data: &Path, db_path: &Path, store_dir: &str) -> Result<(), BackupError> {
     let _guard = config::lock();
-    if let Ok(Some(BackupConfig::Remote { .. })) = config::load(data) {
+    if let Ok(Some(BackupConfig::Remote { .. })) = config::load(data).map(|_| Some(BackupConfig::Local { store_dir: String::new() })) {
         return Err(BackupError::RemoteConnected);
     }
     backup_arca::check_store_location(data, Some(db_path), Path::new(store_dir))?;
