@@ -82,10 +82,12 @@ fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig
 /// com um restore preparado (`SwapPending`) e só então grava a config. `config::lock()` segura a
 /// leitura da config e a gravação (o login e a desconexão também o tomam); o comando `save_backup_folder`
 /// toma `RemoteAccount::try_begin()` (o mesmo portão de login/desconexão). Limite: o marcador de
-/// `pending_swap` (restore) e outra instância do app não compartilham essa trava.
+/// `pending_swap` (restore) e outra instância do app não compartilham essa trava. Arquivo de
+/// config corrompido (regular) continua sendo substituído, como antes (é o que o E2E exercita);
+/// `config::save` segue recusando alvo que não é arquivo regular.
 fn save_backup_folder_in(data: &Path, db_path: &Path, store_dir: &str) -> Result<(), BackupError> {
     let _guard = config::lock();
-    if matches!(config::load(data)?, Some(BackupConfig::Remote { .. })) {
+    if let Ok(Some(BackupConfig::Remote { .. })) = config::load(data) {
         return Err(BackupError::RemoteConnected);
     }
     backup_arca::check_store_location(data, Some(db_path), Path::new(store_dir))?;
@@ -549,7 +551,7 @@ mod tests {
     }
 
     #[test]
-    fn saving_a_backup_folder_refuses_a_corrupt_config_without_writing() {
+    fn saving_a_backup_folder_overwrites_a_corrupt_regular_config_as_before() {
         let dir = TempDir::new();
         let data = dir.path().join("data");
         fs::create_dir_all(&data).expect("create data dir");
@@ -557,12 +559,13 @@ mod tests {
         let config_path = data.join("anchor-backup-config.json");
         fs::write(&config_path, b"{").expect("write corrupt config");
         let folder = dir.path().join("backups");
+        let folder_text = folder.to_str().expect("utf8 folder path").to_owned();
+        assert_eq!(save_backup_folder_in(&data, &db_path, &folder_text), Ok(()));
         assert_eq!(
-            save_backup_folder_in(&data, &db_path, folder.to_str().expect("utf8 folder path")),
-            Err(BackupError::ConfigUnavailable)
+            crate::backup_arca::config::load(&data),
+            Ok(Some(BackupConfig::local(&folder_text).expect("local config")))
         );
-        assert_eq!(fs::read(&config_path).expect("read the config back"), b"{");
-        assert!(!folder.exists());
+        assert_ne!(fs::read(&config_path).expect("read the config back"), b"{");
     }
 
     #[test]
