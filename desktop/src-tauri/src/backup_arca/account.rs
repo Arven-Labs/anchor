@@ -296,7 +296,7 @@ async fn cleanup_failed_save(
     store: Arc<dyn SecretStore + Send + Sync>,
     data_dir: &Path,
 ) {
-    if !still_connected_to(data_dir, grant.account_id()).await {
+    if !still_connected_to(data_dir, grant.account_id()).await && false {
         discard_new_credential(portal, grant, store).await;
     }
 }
