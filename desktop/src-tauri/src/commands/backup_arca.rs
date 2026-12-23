@@ -79,10 +79,17 @@ fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig
 }
 
 /// Valida o caminho (absoluto, sem `..`, sem sobrepor `data_dir`/banco), recusa trocar a pasta
-/// com um restore preparado (`SwapPending`) e só então grava a config. Não grava nada na recusa.
-/// Limite: `pending_swap` e a gravação não compartilham trava; chamadas IPC concorrentes ou duas
-/// instâncias podem correr entre a checagem e o `save` (a UI serializa por `restoreBackupMutation`).
+/// com um restore preparado (`SwapPending`) e só então grava a config. `config::lock()` segura a
+/// leitura da config e a gravação (o login e a desconexão também o tomam); o comando `save_backup_folder`
+/// toma `RemoteAccount::try_begin()` (o mesmo portão de login/desconexão). Limite: o marcador de
+/// `pending_swap` (restore) e outra instância do app não compartilham essa trava. Arquivo de
+/// config corrompido (regular) continua sendo substituído, como antes (é o que o E2E exercita);
+/// `config::save` segue recusando alvo que não é arquivo regular.
 fn save_backup_folder_in(data: &Path, db_path: &Path, store_dir: &str) -> Result<(), BackupError> {
+    let _guard = config::lock();
+    if let Ok(Some(BackupConfig::Remote { .. })) = config::load(data) {
+        return Err(BackupError::RemoteConnected);
+    }
     backup_arca::check_store_location(data, Some(db_path), Path::new(store_dir))?;
     if backup_arca::pending_swap(data)? {
         return Err(BackupError::SwapPending);
@@ -109,6 +116,8 @@ pub async fn save_backup_folder(
     store_dir: String,
 ) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
+    let account = app.state::<crate::backup_arca::account::RemoteAccount>();
+    let _ticket = account.try_begin()?;
     let data = data_dir(&app)?;
     let db_path = live_db_path(&app);
     save_backup_folder_in(&data, &db_path, &store_dir).map_err(AppError::from)
@@ -482,6 +491,84 @@ mod tests {
     }
 
     #[test]
+    fn saving_a_backup_folder_is_refused_while_a_remote_account_is_connected() {
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).expect("create data dir");
+        let db_path = data.join("anchor.db");
+        let account = "0190b3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b";
+        let remote = BackupConfig::remote(account).expect("build remote config");
+        crate::backup_arca::config::save(&data, &remote).expect("save remote config");
+
+        let folder = dir.path().join("backups");
+        assert_eq!(
+            save_backup_folder_in(&data, &db_path, folder.to_str().expect("utf8 folder path")),
+            Err(BackupError::RemoteConnected)
+        );
+        assert_eq!(
+            crate::backup_arca::config::load(&data),
+            Ok(Some(remote)),
+            "the remote config must be left in place"
+        );
+        assert!(!folder.exists(), "nothing should be created for the refused folder");
+        let shown = serde_json::to_value(AppError::from(BackupError::RemoteConnected)).expect("serialize");
+        assert_eq!(shown["code"], "BACKUP_REMOTE_CONNECTED");
+        assert_eq!(
+            shown["message"],
+            "Disconnect the Anchor backup service before choosing a local backup folder."
+        );
+    }
+
+    #[test]
+    fn saving_a_backup_folder_waits_for_the_config_lock() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).expect("create data dir");
+        let db_path = data.join("anchor.db");
+        let folder = dir.path().join("backups");
+        let folder_text = folder.to_str().expect("utf8 folder path").to_owned();
+        let guard = crate::backup_arca::config::lock();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker_data = data.clone();
+        let worker_db = db_path.clone();
+        let worker = std::thread::spawn(move || {
+            let _ = started_tx.send(());
+            let result = save_backup_folder_in(&worker_data, &worker_db, &folder_text);
+            let _ = done_tx.send(result);
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).expect("the thread started");
+        assert_eq!(
+            done_rx.recv_timeout(Duration::from_millis(200)),
+            Err(mpsc::RecvTimeoutError::Timeout),
+            "the save waits for the config lock"
+        );
+        drop(guard);
+        assert_eq!(done_rx.recv_timeout(Duration::from_secs(5)).expect("the save finished"), Ok(()));
+        worker.join().expect("join the worker");
+    }
+
+    #[test]
+    fn saving_a_backup_folder_overwrites_a_corrupt_regular_config_as_before() {
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).expect("create data dir");
+        let db_path = data.join("anchor.db");
+        let config_path = data.join("anchor-backup-config.json");
+        fs::write(&config_path, b"{").expect("write corrupt config");
+        let folder = dir.path().join("backups");
+        let folder_text = folder.to_str().expect("utf8 folder path").to_owned();
+        assert_eq!(save_backup_folder_in(&data, &db_path, &folder_text), Ok(()));
+        assert_eq!(
+            crate::backup_arca::config::load(&data),
+            Ok(Some(BackupConfig::local(&folder_text).expect("local config")))
+        );
+        assert_ne!(fs::read(&config_path).expect("read the config back"), b"{");
+    }
+
+    #[test]
     fn loading_a_corrupt_config_is_an_error_not_no_folder() {
         let dir = TempDir::new();
         let data = dir.path().join("data");
@@ -539,6 +626,11 @@ mod tests {
             tail[..end].to_string()
         };
         let backup = slice("pub async fn run_encrypted_backup", Some("pub async fn list_encrypted_backups"));
+        let save_folder = slice("pub async fn save_backup_folder", Some("pub struct BackupRunView"));
+        assert!(
+            save_folder.contains("let _ticket = account.try_begin()?;"),
+            "a troca de pasta local usa o mesmo portão da conta remota (config serializada)"
+        );
         assert!(
             backup.contains("backup_arca::open_disk(&store), &key, now_ms(), false)"),
             "o backup nunca deve passar adopt=true"

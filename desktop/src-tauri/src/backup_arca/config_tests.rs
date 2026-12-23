@@ -374,8 +374,32 @@ fn the_device_id_is_created_once_and_reused() {
 fn a_device_id_that_could_not_be_saved_is_an_error() {
     let dir = TempDir::new();
     let missing = dir.path().join("missing");
-    assert_eq!(device_id_or_create(&missing), Err(BackupError::ConfigUnavailable));
+    assert_eq!(device_id_or_create(&missing), Err(BackupError::DeviceIdUnavailable));
     assert!(!missing.exists(), "the data folder is not created on the side");
+}
+
+#[test]
+fn clearing_the_config_removes_it_and_is_ok_without_a_config() {
+    let dir = TempDir::new();
+    assert_eq!(config::clear(dir.path()), Ok(()));
+    assert_eq!(config::load(dir.path()), Ok(None));
+
+    let remote = BackupConfig::remote(ACCOUNT).expect("remote config");
+    config::save(dir.path(), &remote).expect("save a config");
+    assert_eq!(config::load(dir.path()), Ok(Some(remote)));
+    assert_eq!(config::clear(dir.path()), Ok(()));
+    assert_eq!(config::load(dir.path()), Ok(None));
+    assert!(!config_path(&dir).exists(), "the config file should be gone");
+}
+
+#[test]
+fn clearing_the_config_refuses_a_directory_and_leaves_it() {
+    let dir = TempDir::new();
+    let path = dir.path().join(CONFIG_FILE);
+    fs::create_dir(&path).expect("directory at the config path");
+    fs::write(path.join("keep"), b"keep").expect("write inside");
+    assert_eq!(config::clear(dir.path()), Err(BackupError::ConfigUnavailable));
+    assert!(path.is_dir() && path.join("keep").exists(), "the directory must stay");
 }
 
 #[test]
@@ -418,7 +442,7 @@ fn invalid_device_files_are_errors_and_are_left_alone() {
         let path = dir.path().join(DEVICE_FILE);
         fs::write(&path, &bytes).expect("write case");
         let result = device_id_or_create(dir.path());
-        if result != Err(BackupError::ConfigUnavailable) {
+        if result != Err(BackupError::DeviceIdUnavailable) {
             wrong.push(format!("{name}: {result:?}"));
         }
         if fs::read(&path).expect("read the case back") != bytes {
@@ -432,7 +456,7 @@ fn invalid_device_files_are_errors_and_are_left_alone() {
         fs::write(&target, device_json(id)).expect("write a valid symlink target");
         std::os::unix::fs::symlink(&target, dir.path().join(DEVICE_FILE)).expect("make the symlink");
         let result = device_id_or_create(dir.path());
-        if result != Err(BackupError::ConfigUnavailable) {
+        if result != Err(BackupError::DeviceIdUnavailable) {
             wrong.push(format!("symlink: {result:?}"));
         }
         let meta = fs::symlink_metadata(dir.path().join(DEVICE_FILE)).expect("link metadata");
@@ -443,7 +467,7 @@ fn invalid_device_files_are_errors_and_are_left_alone() {
     let dir = TempDir::new();
     fs::create_dir(dir.path().join(DEVICE_FILE)).expect("make a directory at the device path");
     let result = device_id_or_create(dir.path());
-    if result != Err(BackupError::ConfigUnavailable) {
+    if result != Err(BackupError::DeviceIdUnavailable) {
         wrong.push(format!("directory: {result:?}"));
     }
     if !dir.path().join(DEVICE_FILE).is_dir() {
@@ -512,7 +536,7 @@ fn forgetting_without_a_device_file_succeeds_and_creates_nothing() {
 fn forgetting_removes_an_invalid_device_file() {
     let dir = TempDir::new();
     fs::write(dir.path().join(DEVICE_FILE), b"garbage").expect("write garbage");
-    assert_eq!(device_id_or_create(dir.path()), Err(BackupError::ConfigUnavailable), "premise: the file blocks the id");
+    assert_eq!(device_id_or_create(dir.path()), Err(BackupError::DeviceIdUnavailable), "premise: the file blocks the id");
     assert_eq!(forget_device_id(dir.path()), Ok(()));
     assert!(device_id_or_create(dir.path()).is_ok());
 }
@@ -538,12 +562,12 @@ fn forgetting_refuses_a_directory_at_the_device_path() {
     let path = dir.path().join(DEVICE_FILE);
     fs::create_dir(&path).expect("create a directory at the path");
     fs::write(path.join("keep"), b"keep").expect("write inside it");
-    assert_eq!(forget_device_id(dir.path()), Err(BackupError::ConfigUnavailable));
+    assert_eq!(forget_device_id(dir.path()), Err(BackupError::DeviceIdUnavailable));
     assert_eq!(fs::read(path.join("keep")).ok(), Some(b"keep".to_vec()));
     let empty = TempDir::new();
     let path = empty.path().join(DEVICE_FILE);
     fs::create_dir(&path).expect("create an empty directory at the path");
-    assert_eq!(forget_device_id(empty.path()), Err(BackupError::ConfigUnavailable));
+    assert_eq!(forget_device_id(empty.path()), Err(BackupError::DeviceIdUnavailable));
     assert!(path.is_dir(), "the empty directory should stay");
 }
 

@@ -238,6 +238,10 @@ impl SecretStore for PanickingStore {
     fn set_secret(&self, _secret: &[u8]) -> Result<(), keyring::Error> {
         Ok(())
     }
+
+    fn delete_secret(&self) -> Result<(), keyring::Error> {
+        Ok(())
+    }
 }
 
 #[tokio::test]

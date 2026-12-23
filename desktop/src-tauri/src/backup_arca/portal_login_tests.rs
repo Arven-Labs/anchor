@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use super::destination::{service_destination, GATEWAY_URL};
 use super::key::SecretStore;
 use super::key_tests::Fake;
-use super::portal::{holding_credential_lock, save_credential, Grant, Portal, PortalError, RefusalCode};
+use super::portal::{delete_credential, holding_credential_lock, save_credential, Grant, Portal, PortalError, RefusalCode};
 use super::portal::{MAX_CREDENTIAL_BYTES, MAX_RESPONSE_BYTES};
 use super::portal_login::{login, pkce_challenge, DeviceId, LoginError, MAX_LOGIN_WAIT};
 use super::portal_tests::{answering, padded, response, serve, Reply, Server};
@@ -427,6 +427,10 @@ impl SecretStore for SlowStore {
         let _ = self.release.lock().expect("lock").recv_timeout(WAIT);
         Ok(())
     }
+
+    fn delete_secret(&self) -> Result<(), keyring::Error> {
+        Ok(())
+    }
 }
 
 /// Abandonar `save_credential` não para a thread que grava: o lugar do login segue ocupado.
@@ -720,6 +724,12 @@ impl SecretStore for LockSpy {
         *self.secret.lock().expect("lock") = secret.to_vec();
         Ok(())
     }
+
+    fn delete_secret(&self) -> Result<(), keyring::Error> {
+        self.seen.lock().expect("lock").push(("delete", holding_credential_lock()));
+        self.secret.lock().expect("lock").clear();
+        Ok(())
+    }
 }
 
 fn spy() -> Arc<LockSpy> {
@@ -738,6 +748,52 @@ async fn saving_and_rotating_write_under_the_same_lock() {
     assert_eq!(portal.renew(Arc::clone(&rotated)).await, Ok("AT-1".to_owned()));
     // A leitura antes do pedido fica fora; a releitura e a gravação, dentro.
     assert_eq!(*rotated.seen.lock().expect("lock"), vec![("get", false), ("get", true), ("set", true)]);
+}
+
+#[test]
+fn deleting_a_credential_takes_the_same_lock_as_saving_and_rotating() {
+    let saved = spy();
+    assert_eq!(delete_credential(saved.as_ref()), Ok(()));
+    assert_eq!(*saved.seen.lock().expect("lock"), vec![("delete", true)]);
+    assert!(saved.secret.lock().expect("lock").is_empty(), "the credential must be removed");
+}
+
+struct MissingCredential;
+
+impl SecretStore for MissingCredential {
+    fn get_secret(&self) -> Result<Vec<u8>, keyring::Error> {
+        Err(keyring::Error::NoEntry)
+    }
+
+    fn set_secret(&self, _secret: &[u8]) -> Result<(), keyring::Error> {
+        Ok(())
+    }
+
+    fn delete_secret(&self) -> Result<(), keyring::Error> {
+        Err(keyring::Error::NoEntry)
+    }
+}
+
+struct BrokenDelete;
+
+impl SecretStore for BrokenDelete {
+    fn get_secret(&self) -> Result<Vec<u8>, keyring::Error> {
+        Err(keyring::Error::NoEntry)
+    }
+
+    fn set_secret(&self, _secret: &[u8]) -> Result<(), keyring::Error> {
+        Ok(())
+    }
+
+    fn delete_secret(&self) -> Result<(), keyring::Error> {
+        Err(keyring::Error::NoStorageAccess(Box::new(std::io::Error::other("read only"))))
+    }
+}
+
+#[test]
+fn deleting_a_missing_credential_is_ok_and_other_errors_are_keyring_errors() {
+    assert_eq!(delete_credential(&MissingCredential), Ok(()));
+    assert_eq!(delete_credential(&BrokenDelete), Err(PortalError::Keyring));
 }
 
 #[test]

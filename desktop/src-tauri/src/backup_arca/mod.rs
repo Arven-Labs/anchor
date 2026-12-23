@@ -6,8 +6,9 @@
 //! `HubStore` remoto entra na fatia (ii)), cifrada pelo arca. O estado do dispositivo é por destino
 //! (`destination::state_path_for`): o local continua em `anchor-backup-state/state.json` e o remoto
 //! usa `remote-<id>.json`. Os comandos Tauri ficam em `commands/backup_arca.rs`
-//! (`backup`/`list_backups`/`prepare_swap`) e `commands/backup_key.rs` (registrados e guardados pelo
-//! módulo `backup`); `restore_to` só é chamado pelos testes, por isso o `allow(dead_code)`.
+//! (`backup`/`list_backups`/`prepare_swap`), `commands/backup_key.rs` e `commands/backup_remote.rs`
+//! (login, cancelar e desconectar a conta remota), registrados e guardados pelo módulo `backup`;
+//! `restore_to` só é chamado pelos testes, por isso o `allow(dead_code)`.
 //!
 //! O que ele recusa em vez de seguir: banco acima do teto de um arquivo do arca (o snapshot grava
 //! o manifest ANTES de devolver `skipped`, então a checagem de tamanho vem antes); loja que já
@@ -177,6 +178,33 @@ pub enum BackupError {
     StoreExchangeInvalid,
     #[error("the backup service could not be configured")]
     RemoteConfigInvalid,
+    // conta remota do backup (ADR 0013 §4/§5, comandos da fatia 3)
+    #[error("Disconnect the Anchor backup service before choosing a local backup folder.")]
+    RemoteConnected,
+    #[error("the backup device id could not be read or saved")]
+    DeviceIdUnavailable,
+    #[error("another backup account operation is already running")]
+    AccountBusy,
+    #[error("could not open the browser for the backup account sign-in")]
+    AccountBrowser,
+    #[error("could not listen for the backup account sign-in return")]
+    AccountListener,
+    #[error("the backup account sign-in was not completed in time")]
+    AccountTimedOut,
+    #[error("the backup account sign-in was cancelled")]
+    AccountCancelled,
+    #[error("the backup account sign-in was denied or the account cannot use the backup service")]
+    AccountDenied,
+    #[error("the backup service portal rejected the sign-in")]
+    AccountRejected,
+    #[error("the account approved in the browser is not the connected backup account")]
+    AccountMismatch,
+    #[error("the system keyring could not be read or written")]
+    AccountKeyringUnavailable,
+    #[error("the backup account sign-in service is not available")]
+    AccountServiceUnavailable,
+    #[error("the backup account sign-in exchange was invalid or refused")]
+    AccountExchangeInvalid,
 }
 
 impl BackupError {
@@ -226,6 +254,19 @@ impl BackupError {
             BackupError::StoreObjectTooLarge => "BACKUP_STORE_OBJECT_TOO_LARGE",
             BackupError::StoreExchangeInvalid => "BACKUP_STORE_EXCHANGE_INVALID",
             BackupError::RemoteConfigInvalid => "BACKUP_REMOTE_CONFIG_INVALID",
+            BackupError::RemoteConnected => "BACKUP_REMOTE_CONNECTED",
+            BackupError::DeviceIdUnavailable => "BACKUP_DEVICE_ID_UNAVAILABLE",
+            BackupError::AccountBusy => "BACKUP_ACCOUNT_BUSY",
+            BackupError::AccountBrowser => "BACKUP_ACCOUNT_BROWSER",
+            BackupError::AccountListener => "BACKUP_ACCOUNT_LISTENER",
+            BackupError::AccountTimedOut => "BACKUP_ACCOUNT_TIMED_OUT",
+            BackupError::AccountCancelled => "BACKUP_ACCOUNT_CANCELLED",
+            BackupError::AccountDenied => "BACKUP_ACCOUNT_DENIED",
+            BackupError::AccountRejected => "BACKUP_ACCOUNT_REJECTED",
+            BackupError::AccountMismatch => "BACKUP_ACCOUNT_MISMATCH",
+            BackupError::AccountKeyringUnavailable => "BACKUP_ACCOUNT_KEYRING_UNAVAILABLE",
+            BackupError::AccountServiceUnavailable => "BACKUP_ACCOUNT_SERVICE_UNAVAILABLE",
+            BackupError::AccountExchangeInvalid => "BACKUP_ACCOUNT_EXCHANGE_INVALID",
         }
     }
 }
@@ -972,6 +1013,7 @@ where
 
 pub(crate) use swap::{apply_pending_swap, pending_swap, prepare_swap, verify_pending_swap, SwapApplied};
 
+pub(crate) mod account;
 pub(crate) mod config;
 pub(crate) mod destination;
 pub(crate) mod key;
@@ -981,6 +1023,8 @@ pub(crate) mod portal_login;
 pub(crate) mod remote;
 pub(crate) mod swap;
 
+#[cfg(test)]
+mod account_tests;
 #[cfg(test)]
 mod config_tests;
 #[cfg(test)]

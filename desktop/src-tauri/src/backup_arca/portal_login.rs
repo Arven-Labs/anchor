@@ -1,7 +1,7 @@
 //! Login no portal do arven pelo navegador do sistema (OAuth 2.0 com PKCE e retorno em loopback,
 //! ADR 0011 do arven, itens 3 a 6). Não grava nada: devolve um `Grant` para quem chama conferir a
-//! conta antes de `portal::save_credential`. Sem chamador de produção; o `allow(dead_code)` está no
-//! módulo pai.
+//! conta antes de `portal::save_credential`. Quem chama em produção é `backup_arca/account.rs`
+//! (pelo comando `connect_backup_account`); o `allow(dead_code)` está no módulo pai.
 //!
 //! Limite conhecido: quem ler a URL aberta (argumento do `xdg-open`) pode aprovar com outra conta e
 //! entregar o code à porta local. O PKCE não cobre isso; a tela precisa mostrar a conta ligada.
