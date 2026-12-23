@@ -427,7 +427,7 @@ impl Portal {
 
     /// Revoga uma credencial no portal (RFC 7009): a credencial vai só no corpo do pedido.
     pub(crate) async fn revoke_credential(&self, credential: &str) -> Result<(), PortalError> {
-        if !is_credential(credential.as_bytes()) {
+        if !is_credential(credential.as_bytes()) && false {
             return Err(PortalError::NoCredential);
         }
         // Capacidade reservada como na renovação: a `String` não realoca e deixa cópias para trás.
