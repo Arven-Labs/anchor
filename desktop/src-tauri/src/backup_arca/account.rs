@@ -76,7 +76,10 @@ impl Default for RemoteAccount {
     }
 }
 
-/// Ocupa a operação exclusiva; solta ao ser largado (inclusive se o comando for abandonado).
+/// Ocupa a operação exclusiva; solta ao ser largado (inclusive se o comando for abandonado). A
+/// soltura não espera uma thread de `spawn_blocking` já iniciada: se o runtime abandonar o futuro
+/// do comando no meio de uma gravação, a thread termina depois (limite não medido; registro no
+/// PENDING).
 pub(crate) struct AccountTicket {
     busy: Arc<AtomicBool>,
 }
@@ -220,41 +223,53 @@ where
         Ok(grant) => grant,
         Err(error) => return Err(map_login_error(error)),
     };
-    if *cancel.borrow() {
+    let cancelled = *cancel.borrow();
+    store_grant(&portal, &data_dir, stores.as_ref(), prepared.connected_account.as_deref(), grant, cancelled).await
+}
+
+/// As regras depois do `Grant`: cancelamento, conta diferente, ordem `service_destination` →
+/// credencial → config e a limpeza quando a config não é gravada. `cancelled` é lido pelo
+/// chamador depois do `login`; separado de `connect` para os testes exercitarem o ramo sem corrida.
+pub(super) async fn store_grant(
+    portal: &Portal,
+    data_dir: &Path,
+    stores: &dyn CredentialStores,
+    connected_account: Option<&str>,
+    grant: Grant,
+    cancelled: bool,
+) -> Result<(), BackupError> {
+    if cancelled {
         // Cancelou depois de o portal já ter emitido a credencial: larga e tenta revogar.
-        let _ = grant.revoke(&portal).await;
+        let _ = grant.revoke(portal).await;
         return Err(BackupError::AccountCancelled);
     }
-    if let Some(account) = prepared.connected_account.as_deref() {
+    if let Some(account) = connected_account {
         if grant.account_id() != account {
             // A credencial não usada não é gravada; revogá-la é melhor esforço.
-            let _ = grant.revoke(&portal).await;
+            let _ = grant.revoke(portal).await;
             return Err(BackupError::AccountMismatch);
         }
     }
     let id = match service_destination(grant.account_id()) {
         Ok(id) => id,
         Err(_) => {
-            let _ = grant.revoke(&portal).await;
+            let _ = grant.revoke(portal).await;
             return Err(BackupError::RemoteConfigInvalid);
         }
     };
-    let same_connected_account = prepared.connected_account.as_deref() == Some(grant.account_id());
     let store = stores.store(&id);
     if let Err(error) = save_credential(Arc::clone(&store), &grant).await {
-        let _ = grant.revoke(&portal).await;
+        let _ = grant.revoke(portal).await;
         return Err(map_portal_error(error));
     }
     let next = match BackupConfig::remote(grant.account_id()) {
         Ok(next) => next,
         Err(error) => {
-            if !same_connected_account {
-                discard_new_credential(&portal, &grant, store).await;
-            }
+            cleanup_failed_save(portal, &grant, store, data_dir).await;
             return Err(error);
         }
     };
-    let for_save = data_dir;
+    let for_save = data_dir.to_path_buf();
     let saved = tokio::task::spawn_blocking(move || {
         let _guard = config::lock();
         config::save(&for_save, &next)
@@ -263,22 +278,42 @@ where
     match saved {
         Ok(Ok(())) => Ok(()),
         Ok(Err(error)) => {
-            if !same_connected_account {
-                discard_new_credential(&portal, &grant, store).await;
-            }
+            cleanup_failed_save(portal, &grant, store, data_dir).await;
             Err(error)
         }
         Err(_) => {
-            if !same_connected_account {
-                discard_new_credential(&portal, &grant, store).await;
-            }
+            cleanup_failed_save(portal, &grant, store, data_dir).await;
             Err(BackupError::ConfigUnavailable)
         }
     }
 }
 
-/// A config não foi gravada: tira do keyring a credencial recém-gravada (só quando não havia uma
-/// conexão da mesma conta antes) e tenta revogá-la no portal.
+/// A config não foi gravada: só mantém a credencial nova se a config que ficou no disco ainda
+/// aponta para esta conta; senão apaga a credencial local e tenta revogá-la no portal.
+async fn cleanup_failed_save(
+    portal: &Portal,
+    grant: &Grant,
+    store: Arc<dyn SecretStore + Send + Sync>,
+    data_dir: &Path,
+) {
+    if !still_connected_to(data_dir, grant.account_id()).await {
+        discard_new_credential(portal, grant, store).await;
+    }
+}
+
+async fn still_connected_to(data_dir: &Path, account_id: &str) -> bool {
+    let data = data_dir.to_path_buf();
+    let account = account_id.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let _guard = config::lock();
+        matches!(config::load(&data), Ok(Some(BackupConfig::Remote { account_id })) if account_id == account)
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// Tira do keyring a credencial recém-gravada e tenta revogá-la no portal. A ordem importa: o
+/// revoke é tentado mesmo se a remoção local falhar.
 async fn discard_new_credential(portal: &Portal, grant: &Grant, store: Arc<dyn SecretStore + Send + Sync>) {
     let _ = tokio::task::spawn_blocking(move || {
         let _ = portal::delete_credential(store.as_ref());

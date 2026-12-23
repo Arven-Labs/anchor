@@ -79,9 +79,10 @@ fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig
 }
 
 /// Valida o caminho (absoluto, sem `..`, sem sobrepor `data_dir`/banco), recusa trocar a pasta
-/// com um restore preparado (`SwapPending`) e só então grava a config. Não grava nada na recusa.
-/// Limite: `pending_swap` e a gravação não compartilham trava; chamadas IPC concorrentes ou duas
-/// instâncias podem correr entre a checagem e o `save` (a UI serializa por `restoreBackupMutation`).
+/// com um restore preparado (`SwapPending`) e só então grava a config. `config::lock()` segura a
+/// leitura da config e a gravação (o login e a desconexão também o tomam); o comando `save_backup_folder`
+/// toma `RemoteAccount::try_begin()` (o mesmo portão de login/desconexão). Limite: o marcador de
+/// `pending_swap` (restore) e outra instância do app não compartilham essa trava.
 fn save_backup_folder_in(data: &Path, db_path: &Path, store_dir: &str) -> Result<(), BackupError> {
     let _guard = config::lock();
     if matches!(config::load(data)?, Some(BackupConfig::Remote { .. })) {

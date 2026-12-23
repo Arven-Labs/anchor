@@ -56,6 +56,7 @@ struct Ring {
     get_fails: AtomicBool,
     write_fails: AtomicBool,
     delete_fails: AtomicBool,
+    block_config_on_get: Mutex<Option<PathBuf>>,
 }
 
 impl Ring {
@@ -115,7 +116,15 @@ impl SecretStore for Slot {
         if self.ring.get_fails.load(Ordering::SeqCst) {
             return Err(keyring::Error::NoStorageAccess(Box::new(std::io::Error::other("locked"))));
         }
-        self.ring.entries.lock().expect("lock entries").get(&self.key).cloned().ok_or(keyring::Error::NoEntry)
+        let value = self.ring.entries.lock().expect("lock entries").get(&self.key).cloned();
+        if value.is_some() {
+            if let Some(data) = self.ring.block_config_on_get.lock().expect("lock hook").take() {
+                let path = data.join(config::CONFIG_FILE);
+                fs::remove_file(&path).expect("remove the config for the hook");
+                fs::create_dir(&path).expect("block the config path for the hook");
+            }
+        }
+        value.ok_or(keyring::Error::NoEntry)
     }
 
     fn set_secret(&self, secret: &[u8]) -> Result<(), keyring::Error> {
@@ -387,7 +396,7 @@ async fn a_failed_config_save_deletes_and_revokes_the_new_credential() {
 }
 
 #[tokio::test]
-async fn a_failed_config_save_on_reconnect_keeps_the_replaced_credential() {
+async fn a_failed_config_save_on_reconnect_deletes_and_revokes_when_the_config_is_not_readable_anymore() {
     let dir = TempDir::new();
     let ring = Ring::new();
     config::device_id_or_create(dir.path()).expect("device id");
@@ -405,8 +414,101 @@ async fn a_failed_config_save_on_reconnect_keeps_the_replaced_credential() {
 
     let result = run_connect(&server, dir.path(), &ring, browser).await;
     assert_eq!(result, Err(BackupError::ConfigUnavailable));
+    assert_eq!(ring.get(&id), None, "the new credential is deleted when no config points to it");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2, "token exchange then revoke");
+    assert_eq!(requests[1].line, "POST /oauth/revoke HTTP/1.1");
+    assert_eq!(form(&requests[1].body)["token"], "RT-2");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_config_save_on_reconnect_keeps_the_credential_when_the_old_config_survives() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new();
+    let ring = Ring::new();
+    config::device_id_or_create(dir.path()).expect("device id");
+    let id = put_remote(dir.path(), &ring, ACCOUNT_A, "old-cred");
+    let server = portal_server(200, token_body(ACCOUNT_A, "RT-2"), 200);
+    let data = dir.path().to_path_buf();
+    let hook_data = data.clone();
+    let browser: Box<dyn FnOnce(&str) -> Result<(), ()> + Send> = Box::new(move |url: &str| {
+        fs::set_permissions(&hook_data, fs::Permissions::from_mode(0o555)).expect("make data dir read only");
+        let (redirect, state) = callback_parts(url);
+        send_callback(&redirect, format!("code=CODE-1&state={state}"));
+        Ok(())
+    });
+
+    let result = run_connect(&server, dir.path(), &ring, browser).await;
+    fs::set_permissions(&data, fs::Permissions::from_mode(0o755)).expect("restore data dir permissions");
+    assert_eq!(result, Err(BackupError::ConfigUnavailable));
+    assert_eq!(config::load(dir.path()), Ok(Some(BackupConfig::remote(ACCOUNT_A).expect("remote config"))));
     assert_eq!(ring.get(&id), Some(b"RT-2".to_vec()), "the same account keeps the replaced credential");
     assert_eq!(server.requests().len(), 1, "nothing is revoked for the same account");
+}
+
+#[tokio::test]
+async fn a_rejected_callback_is_reported_as_account_rejected() {
+    let dir = TempDir::new();
+    let ring = Ring::new();
+    let server = portal_server(200, token_body(ACCOUNT_A, "RT-1"), 200);
+    let browser: Box<dyn FnOnce(&str) -> Result<(), ()> + Send> = Box::new(|url: &str| {
+        let (redirect, state) = callback_parts(url);
+        send_callback(&redirect, format!("error=server_error&state={state}"));
+        Ok(())
+    });
+
+    let result = run_connect(&server, dir.path(), &ring, browser).await;
+    assert_eq!(result, Err(BackupError::AccountRejected));
+    assert_eq!(config::load(dir.path()), Ok(None));
+    assert!(ring.entries.lock().expect("lock entries").is_empty());
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_cancel_after_the_portal_issued_the_grant_revokes_it_and_saves_nothing() {
+    let dir = TempDir::new();
+    let ring = Ring::new();
+    let server = portal_server(200, token_body(ACCOUNT_A, "RT-1"), 200);
+    let portal = portal_for(&server);
+    let device = super::portal_login::DeviceId::parse("0123456789abcdef0123456789abcdef").expect("device id");
+    let grant = super::portal_login::login(&portal, &device, approving_browser(), WAIT)
+        .await
+        .ok()
+        .expect("the portal issued the grant");
+    let stores = stores(&ring);
+
+    let result = account::store_grant(&portal, dir.path(), stores.as_ref(), None, grant, true).await;
+    assert_eq!(result, Err(BackupError::AccountCancelled));
+    assert_eq!(config::load(dir.path()), Ok(None));
+    assert!(ring.entries.lock().expect("lock entries").is_empty());
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2, "token exchange then revoke");
+    assert_eq!(requests[1].line, "POST /oauth/revoke HTTP/1.1");
+    assert_eq!(form(&requests[1].body)["token"], "RT-1");
+}
+
+#[tokio::test]
+async fn a_failed_config_save_still_revokes_when_deleting_the_local_credential_fails() {
+    let dir = TempDir::new();
+    let ring = Ring::new();
+    ring.delete_fails.store(true, Ordering::SeqCst);
+    let server = portal_server(200, token_body(ACCOUNT_A, "RT-1"), 200);
+    let data = dir.path().to_path_buf();
+    let browser: Box<dyn FnOnce(&str) -> Result<(), ()> + Send> = Box::new(move |url: &str| {
+        fs::create_dir(data.join(config::CONFIG_FILE)).expect("block the config path");
+        let (redirect, state) = callback_parts(url);
+        send_callback(&redirect, format!("code=CODE-1&state={state}"));
+        Ok(())
+    });
+
+    let result = run_connect(&server, dir.path(), &ring, browser).await;
+    assert_eq!(result, Err(BackupError::ConfigUnavailable));
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2, "the portal revoke is still attempted");
+    assert_eq!(requests[1].line, "POST /oauth/revoke HTTP/1.1");
+    assert_eq!(form(&requests[1].body)["token"], "RT-1");
 }
 
 #[tokio::test]
@@ -702,17 +804,66 @@ async fn disconnect_with_remote_config_and_no_credential_needs_no_portal_and_cle
     config::save(dir.path(), &remote).expect("save remote config");
     config::device_id_or_create(dir.path()).expect("device id");
     let stores: Arc<dyn CredentialStores> = stores(&ring);
+    let asked = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&asked);
 
     let outcome = account::disconnect(
-        || Err(BackupError::AccountServiceUnavailable),
+        move || {
+            flag.store(true, Ordering::SeqCst);
+            Err(BackupError::AccountServiceUnavailable)
+        },
         dir.path().to_path_buf(),
         stores,
     )
     .await;
     assert_eq!(outcome, Ok(DisconnectOutcome { revoked: true }));
+    assert!(!asked.load(Ordering::SeqCst), "no portal is built when there is no credential to revoke");
     assert_eq!(config::load(dir.path()), Ok(None));
     assert!(!dir.path().join(DEVICE_FILE).exists());
     assert!(ring.log().iter().any(|entry| entry.starts_with("delete ")), "delete was attempted");
+}
+
+#[tokio::test]
+async fn disconnect_with_a_valid_credential_still_cleans_up_when_the_portal_cannot_be_built() {
+    let dir = TempDir::new();
+    let ring = Ring::new();
+    let id = put_remote(dir.path(), &ring, ACCOUNT_A, "RT-1");
+    config::device_id_or_create(dir.path()).expect("device id");
+    let stores: Arc<dyn CredentialStores> = stores(&ring);
+    let asked = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&asked);
+
+    let outcome = account::disconnect(
+        move || {
+            flag.store(true, Ordering::SeqCst);
+            Err(BackupError::AccountServiceUnavailable)
+        },
+        dir.path().to_path_buf(),
+        stores,
+    )
+    .await;
+    assert_eq!(outcome, Ok(DisconnectOutcome { revoked: false }));
+    assert!(asked.load(Ordering::SeqCst), "the portal was tried for the stored credential");
+    assert_eq!(config::load(dir.path()), Ok(None));
+    assert_eq!(ring.get(&id), None);
+    assert!(!dir.path().join(DEVICE_FILE).exists());
+}
+
+#[tokio::test]
+async fn a_failed_config_clear_is_returned_after_deleting_the_credential_and_forgetting_the_device_id() {
+    let dir = TempDir::new();
+    let ring = Ring::new();
+    let id = put_remote(dir.path(), &ring, ACCOUNT_A, "RT-1");
+    config::device_id_or_create(dir.path()).expect("device id");
+    *ring.block_config_on_get.lock().expect("lock hook") = Some(dir.path().to_path_buf());
+    let server = portal_server(200, String::new(), 200);
+
+    let outcome = run_disconnect(&server.origin, dir.path(), &ring).await;
+    assert_eq!(outcome, Err(BackupError::ConfigUnavailable));
+    assert_eq!(ring.get(&id), None, "the credential was deleted before the clear failed");
+    assert!(!dir.path().join(DEVICE_FILE).exists(), "the device id was forgotten before the clear");
+    assert!(dir.path().join(config::CONFIG_FILE).is_dir(), "premise: the clear hit a directory");
+    assert_eq!(server.requests().len(), 1, "the revoke was still attempted first");
 }
 
 #[tokio::test]
