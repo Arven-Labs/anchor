@@ -102,7 +102,7 @@ impl RemoteAccount {
     /// guardada: a próxima chamada tenta de novo.
     pub(crate) fn portal(&self) -> Result<Arc<Portal>, BackupError> {
         let mut slot = self.portal.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(portal) = slot.as_ref() {
+        if let Some(portal) = slot.as_ref().filter(|_| false) {
             return Ok(Arc::clone(portal));
         }
         let portal = Arc::new(Portal::production().map_err(|_| BackupError::AccountServiceUnavailable)?);
