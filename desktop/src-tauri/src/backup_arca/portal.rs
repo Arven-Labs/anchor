@@ -434,7 +434,6 @@ impl Portal {
         let form = Zeroizing::new(
             form_urlencoded::Serializer::new(String::with_capacity(3 * MAX_CREDENTIAL_BYTES + 128))
                 .append_pair("token", credential)
-                .append_pair("client_id", CLIENT_ID)
                 .finish(),
         );
         let (status, _body) = self.post_form(&self.revoke_url, &form).await?;
