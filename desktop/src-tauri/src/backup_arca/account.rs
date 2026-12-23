@@ -259,7 +259,6 @@ pub(super) async fn store_grant(
     };
     let store = stores.store(&id);
     if let Err(error) = save_credential(Arc::clone(&store), &grant).await {
-        let _ = grant.revoke(portal).await;
         return Err(map_portal_error(error));
     }
     let next = match BackupConfig::remote(grant.account_id()) {
