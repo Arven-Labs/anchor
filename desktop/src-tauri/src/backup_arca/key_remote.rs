@@ -151,7 +151,7 @@ where
 {
     let probed = match stage(&keyring, data_dir).await? {
         Stage::Decided(FirstUse::Ready) => return Err(KeyError::AlreadyConfigured.into()),
-        Stage::Decided(FirstUse::MustTypePhrase) => return Err(KeyError::NotNewInstallation.into()),
+        Stage::Decided(FirstUse::MustTypePhrase) => return Err(KeyError::AlreadyConfigured.into()),
         // `first_use_stage` só devolve `NeedsStoreProbe` fora desses dois; se um dia devolver um
         // `Decided(MayGenerate)`, sondar de novo é o caminho seguro (a decisão é refeita embaixo).
         Stage::Decided(FirstUse::MayGenerate) | Stage::NeedsStoreProbe => {
