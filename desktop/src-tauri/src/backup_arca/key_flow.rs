@@ -269,7 +269,7 @@ impl KeyFlow {
         let pending = lock(&self.pending);
         let current = pending
             .as_ref()
-            .filter(|current| matches!(&current.destination, PendingDest::Remote(id) if id == destination))
+            .filter(|current| matches!(&current.destination, PendingDest::Remote(_)))
             .ok_or(KeyError::NoPendingKey)?;
         if !answers_are_right(current, answers) {
             return Err(KeyError::WrongWords);
