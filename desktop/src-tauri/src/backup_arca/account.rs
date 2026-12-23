@@ -31,6 +31,7 @@ use zeroize::Zeroizing;
 
 use super::config::{self, BackupConfig};
 use super::destination::{service_destination, RemoteId};
+use arca_core::hub::HubStore;
 use super::key::{map_get, KeyError, SecretStore, KEYRING_SERVICE, KEYRING_USER};
 use super::portal::{self, is_credential, save_credential, CredentialStore, Grant, Portal, PortalError, RefusalCode};
 use super::portal_login::{login, DeviceId, LoginError};
@@ -62,6 +63,7 @@ impl CredentialStores for SystemCredentialStores {
 /// trava de uma operação exclusiva (login ou desconexão).
 pub(crate) struct RemoteAccount {
     portal: Mutex<Option<Arc<Portal>>>,
+    hub: Mutex<Option<(RemoteId, Arc<HubStore>)>>,
     busy: Arc<AtomicBool>,
     cancel: Mutex<Option<watch::Sender<bool>>>,
 }
@@ -70,6 +72,7 @@ impl Default for RemoteAccount {
     fn default() -> Self {
         RemoteAccount {
             portal: Mutex::new(None),
+            hub: Mutex::new(None),
             busy: Arc::new(AtomicBool::new(false)),
             cancel: Mutex::new(None),
         }
@@ -109,6 +112,14 @@ impl RemoteAccount {
         *slot = Some(Arc::clone(&portal));
         Ok(portal)
     }
+
+    /// O `HubStore` único do destino em memória. Esqueleto: ainda não abre.
+    pub(crate) fn hub(&self, _destination: &RemoteId) -> Result<Arc<HubStore>, BackupError> {
+        Err(BackupError::ConfigUnavailable)
+    }
+
+    /// Esquece o `HubStore` em memória. Esqueleto: ainda não faz nada.
+    pub(crate) fn forget_hub(&self) {}
 
     /// Instala o canal de cancelamento do login que acabou de começar.
     pub(crate) fn attach_cancel(&self, sender: watch::Sender<bool>) {

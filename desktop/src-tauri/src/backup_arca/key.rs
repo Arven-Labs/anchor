@@ -69,6 +69,14 @@ pub enum KeyError {
     Random,
     #[error("the backup folder could not be inspected")]
     StoreUnreadable,
+    /// O destino remoto não pôde ser inspecionado (rede, prazo, cota, permissão, resposta
+    /// inválida): a sonda e a conferência da frase no remoto nunca usam o código da pasta local.
+    #[error("the backups on the Anchor backup service could not be checked")]
+    RemoteUnreadable,
+    /// A listagem remota trouxe um manifest que o `get` não devolveu: não diz se a frase está
+    /// certa (com frase errada o resultado é o mesmo); o texto de tela fica para o PR da tela.
+    #[error("the Anchor backup service listed a backup that it could not return")]
+    RemoteBackupMissing,
     #[error("the data folder could not be inspected")]
     StateUnreadable,
     #[error("this installation already has a backup state or backups: type the recovery phrase")]
@@ -100,6 +108,8 @@ impl KeyError {
             KeyError::StoredUnverified => "BACKUP_KEY_STORED_UNVERIFIED",
             KeyError::Random => "BACKUP_KEY_RANDOM",
             KeyError::StoreUnreadable => "BACKUP_KEY_STORE_UNREADABLE",
+            KeyError::RemoteUnreadable => "BACKUP_KEY_REMOTE_UNREADABLE",
+            KeyError::RemoteBackupMissing => "BACKUP_KEY_REMOTE_BACKUP_MISSING",
             KeyError::StateUnreadable => "BACKUP_KEY_STATE_UNREADABLE",
             KeyError::NotNewInstallation => "BACKUP_KEY_NOT_NEW_INSTALLATION",
             KeyError::WrongPhrase => "BACKUP_KEY_WRONG_PHRASE",

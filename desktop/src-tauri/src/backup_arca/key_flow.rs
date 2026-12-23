@@ -188,21 +188,23 @@ impl KeyFlow {
     }
 
     /// `begin` do destino remoto: `probed` é o resultado da sonda da loja (feita antes, fora de
-    /// qualquer trava, e só quando `first_use_stage` pediu).
+    /// qualquer trava, e só quando `first_use_stage` pediu). Esqueleto: ainda ignora o destino.
     pub(crate) fn begin_remote(
         &self,
         store: &dyn SecretStore,
         data_dir: &Path,
+        _destination: &super::destination::RemoteId,
         probed: Probed,
     ) -> Result<BegunKey, KeyError> {
-        self.begin_remote_with(store, data_dir, probed, draw_positions(&mut OsRng))
+        self.begin_remote_with(store, data_dir, _destination, probed, draw_positions(&mut OsRng))
     }
 
-    /// `begin_remote` com as posições dadas (os testes as fixam).
+    /// `begin_remote` com as posições dadas (os testes as fixam). Esqueleto: ignora o destino.
     pub(super) fn begin_remote_with(
         &self,
         store: &dyn SecretStore,
         data_dir: &Path,
+        _destination: &super::destination::RemoteId,
         probed: Probed,
         positions: [usize; 3],
     ) -> Result<BegunKey, KeyError> {
@@ -226,7 +228,11 @@ impl KeyFlow {
     /// (minutos se passaram desde o `begin`), com a trava solta, e chama `confirm_remote_commit`.
     /// As duas metades são síncronas para o comando rodar o keyring em `spawn_blocking` e a rede
     /// fora dele.
-    pub(crate) fn confirm_remote_check(&self, answers: &[String]) -> Result<Ticket, KeyError> {
+    pub(crate) fn confirm_remote_check(
+        &self,
+        _destination: &super::destination::RemoteId,
+        answers: &[String],
+    ) -> Result<Ticket, KeyError> {
         let pending = lock(&self.pending);
         let current = pending.as_ref().filter(|current| current.store_dir.is_none()).ok_or(KeyError::NoPendingKey)?;
         if !answers_are_right(current, answers) {
@@ -245,7 +251,8 @@ impl KeyFlow {
         &self,
         store: &dyn SecretStore,
         data_dir: &Path,
-        ticket: Ticket,
+        _destination: &super::destination::RemoteId,
+        ticket: &Ticket,
         probed: Probed,
     ) -> Result<(), KeyError> {
         let mut pending = lock(&self.pending);

@@ -1018,6 +1018,7 @@ pub(crate) mod config;
 pub(crate) mod destination;
 pub(crate) mod key;
 pub(crate) mod key_flow;
+pub(crate) mod key_remote;
 pub(crate) mod portal;
 pub(crate) mod portal_login;
 pub(crate) mod remote;
@@ -1033,6 +1034,8 @@ mod destination_tests;
 mod generic_tests;
 #[cfg(test)]
 mod key_flow_tests;
+#[cfg(test)]
+mod key_remote_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]

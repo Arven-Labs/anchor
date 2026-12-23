@@ -1,0 +1,819 @@
+//! Testes do núcleo dos comandos remotos da chave (`key_remote.rs`, P44). O keyring é o `Fake`
+//! de `key_tests.rs`; a loja remota é o `FakeStore` de `generic_tests.rs`, com um wrapper que conta
+//! `list`. Nada aqui fala a rede nem toca o `HubStore`/portal reais: a fiação deles fica em
+//! `RemoteAccount::hub` (teste em `account_tests.rs`). Limites: os prazos de produção são
+//! hipótese; as chamadas `#[tauri::command]` em si só são lidas (registro/guarda em
+//! `commands/backup_key_remote.rs`).
+
+use std::fs;
+use std::future::{pending, ready, Future};
+use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use arca_core::engine::{Engine, Roots, Snapshot};
+use arca_core::object::{ObjectId, ObjectKind};
+use arca_core::store::{BlobStore, Capabilities, StoreError};
+use arca_core::{EpochKeys, VaultKey};
+
+use super::config::{self, BackupConfig};
+use super::destination::{remote_destination_id, RemoteId};
+use super::generic_tests::FakeStore;
+use super::key::{backup_key, load, KeyError, RootKey};
+use super::key_flow::{BegunKey, KeyFlow, KeyStatus};
+use super::key_remote::{self, Deadlines, Keyring};
+use super::key_remote::RemoteKeyError;
+use super::key_tests::{state_folder, Dirs, Fake};
+use super::BackupError;
+
+const ACCOUNT: &str = "0190b7a2-0000-7000-8000-000000000001";
+/// `service_destination(ACCOUNT)`, calculado fora do Rust (`portal_login_tests.rs`).
+const ACCOUNT_DESTINATION: &str = "2cf7890543b29c7d3038b926bd7d41b12cbfd5281fcdb98267b8b424eaac7c54";
+const SHORT: Deadlines = Deadlines { probe: Duration::from_millis(50), phrase: Duration::from_millis(50) };
+
+fn destination() -> RemoteId {
+    remote_destination_id("https://hub.example.com", "account-a").expect("valid destination")
+}
+
+fn other_destination() -> RemoteId {
+    remote_destination_id("https://hub.example.com", "account-b").expect("valid other destination")
+}
+
+/// O keyring de teste e o `Arc<Fake>` para conferir as escritas.
+fn shared(fake: Fake) -> (Keyring, Arc<Fake>) {
+    let fake = Arc::new(fake);
+    let keyring: Keyring = Arc::clone(&fake);
+    (keyring, fake)
+}
+
+fn right_answers(begun: &BegunKey) -> Vec<String> {
+    let all: Vec<&str> = begun.phrase.split_whitespace().collect();
+    begun.positions.iter().map(|p| all[p - 1].to_string()).collect()
+}
+
+fn wrong_words() -> Vec<String> {
+    vec!["x".to_string(), "y".to_string(), "z".to_string()]
+}
+
+/// Uma frase válida nova e a `VaultKey` derivada dela (a que sela a loja).
+fn new_phrase() -> (String, VaultKey) {
+    let (root, phrase) = RootKey::generate().expect("generate");
+    (phrase.expose().to_string(), backup_key(&root))
+}
+
+/// Uma loja remota falsa com um backup de verdade selado com `key`.
+async fn store_sealed_with(key: &VaultKey) -> (FakeStore, Dirs) {
+    let dirs = Dirs::new();
+    let source = dirs.root.join("source");
+    fs::create_dir_all(&source).expect("create source");
+    fs::write(source.join("a.txt"), b"x").expect("write source file");
+    let store = FakeStore::new();
+    let engine = Engine::new(store.clone(), EpochKeys::derive(key, 0), "key-remote-test").expect("build engine");
+    let roots = Roots { vault: Some(source), ..Roots::default() };
+    match engine.snapshot(&roots, 1_000).await.expect("snapshot") {
+        Snapshot::Created { .. } => {}
+        Snapshot::Unchanged { .. } => panic!("premise: the snapshot wrote a manifest"),
+    }
+    assert!(!store.manifest_ids().is_empty(), "premise: the store has a manifest");
+    (store, dirs)
+}
+
+/// `FakeStore` que conta as chamadas a `list` (prova da sonda fresca e da sonda ausente).
+#[derive(Clone)]
+struct CountingStore {
+    inner: FakeStore,
+    lists: Arc<AtomicUsize>,
+}
+
+impl CountingStore {
+    fn new(inner: FakeStore) -> CountingStore {
+        CountingStore { inner, lists: Arc::new(AtomicUsize::new(0)) }
+    }
+
+    fn lists(&self) -> usize {
+        self.lists.load(Ordering::SeqCst)
+    }
+}
+
+impl BlobStore for CountingStore {
+    fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.put(id, bytes)
+    }
+
+    fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        self.inner.get(id)
+    }
+
+    fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        self.inner.has(id)
+    }
+
+    fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        self.lists.fetch_add(1, Ordering::SeqCst);
+        self.inner.list(kind)
+    }
+
+    fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.delete(id)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+}
+
+/// Loja que nunca responde a nada (gateway pendurado).
+struct Hanging;
+
+impl BlobStore for Hanging {
+    fn put(&self, _: &ObjectId, _: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        ready(Err(StoreError::Unavailable(io::ErrorKind::Other)))
+    }
+
+    fn get(&self, _: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        ready(Err(StoreError::Unavailable(io::ErrorKind::Other)))
+    }
+
+    fn has(&self, _: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        ready(Err(StoreError::Unavailable(io::ErrorKind::Other)))
+    }
+
+    fn list(&self, _: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        pending()
+    }
+
+    fn delete(&self, _: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        ready(Err(StoreError::Unavailable(io::ErrorKind::Other)))
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::new(true)
+    }
+}
+
+/// Lista um manifest mas nunca responde o `get` dele (a sonda passa, a conferência da frase pendura).
+struct HalfHanging(ObjectId);
+
+impl BlobStore for HalfHanging {
+    fn put(&self, _: &ObjectId, _: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        ready(Err(StoreError::Unavailable(io::ErrorKind::Other)))
+    }
+
+    fn get(&self, _: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        pending()
+    }
+
+    fn has(&self, _: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        ready(Ok(true))
+    }
+
+    fn list(&self, _: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        ready(Ok(vec![self.0]))
+    }
+
+    fn delete(&self, _: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        ready(Err(StoreError::Unavailable(io::ErrorKind::Other)))
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::new(true)
+    }
+}
+
+async fn put_opaque_manifest(store: &FakeStore) -> ObjectId {
+    let bytes = b"opaque manifest bytes".to_vec();
+    let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+    store.put(&id, &bytes).await.expect("put the opaque manifest");
+    id
+}
+
+fn assert_send<T: Send>(_: &T) {}
+
+// 1
+#[test]
+fn configured_destination_follows_the_saved_remote_config() {
+    let dirs = Dirs::new();
+    let missing = key_remote::configured_destination(&dirs.data);
+    assert_eq!(missing, Err(RemoteKeyError::Backup(BackupError::RemoteConfigInvalid)));
+
+    let local = BackupConfig::local("/tmp/anchor-local-backup").expect("local config");
+    config::save(&dirs.data, &local).expect("save local config");
+    let from_local = key_remote::configured_destination(&dirs.data);
+    assert_eq!(from_local, Err(RemoteKeyError::Backup(BackupError::RemoteConfigInvalid)));
+
+    let remote = BackupConfig::remote(ACCOUNT).expect("remote config");
+    config::save(&dirs.data, &remote).expect("save remote config");
+    let from_remote = key_remote::configured_destination(&dirs.data).expect("remote destination");
+    assert_eq!(from_remote.as_str(), ACCOUNT_DESTINATION);
+
+    fs::write(dirs.data.join(config::CONFIG_FILE), b"{not json").expect("write corrupt config");
+    let corrupt = key_remote::configured_destination(&dirs.data);
+    assert_eq!(corrupt, Err(RemoteKeyError::Backup(BackupError::ConfigUnavailable)));
+}
+
+// 2
+#[tokio::test]
+async fn status_decides_from_keyring_and_state_without_asking_the_store() {
+    let dirs = Dirs::new();
+    let (keyring, _) = shared(Fake::with_secret(&[7u8; 32]));
+    let store = CountingStore::new(FakeStore::new());
+    let opened = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::clone(&opened);
+    let got = key_remote::status(keyring, &dirs.data, &destination(), SHORT, |_| {
+        opens.fetch_add(1, Ordering::SeqCst);
+        Ok(store.clone())
+    })
+    .await;
+    assert_eq!(got, Ok(KeyStatus::Ready));
+    assert_eq!(store.lists(), 0, "a stored key decides without the store");
+    assert_eq!(opened.load(Ordering::SeqCst), 0, "the store is not even opened");
+
+    let dirs = Dirs::new();
+    fs::create_dir_all(state_folder(&dirs)).expect("create state folder");
+    let (keyring, _) = shared(Fake::default());
+    let store = CountingStore::new(FakeStore::new());
+    let opened = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::clone(&opened);
+    let got = key_remote::status(keyring, &dirs.data, &destination(), SHORT, |_| {
+        opens.fetch_add(1, Ordering::SeqCst);
+        Ok(store.clone())
+    })
+    .await;
+    assert_eq!(got, Ok(KeyStatus::MustTypePhrase));
+    assert_eq!(store.lists(), 0, "local state decides without the store");
+    assert_eq!(opened.load(Ordering::SeqCst), 0, "the store is not even opened");
+}
+
+// 3
+#[tokio::test]
+async fn status_probes_the_store_when_there_is_no_key_and_no_state() {
+    let dirs = Dirs::new();
+    let (keyring, _) = shared(Fake::default());
+    let fake = FakeStore::new();
+    let store = CountingStore::new(fake.clone());
+    let first = key_remote::status(keyring.clone(), &dirs.data, &destination(), SHORT, |_| Ok(store.clone())).await;
+    assert_eq!(first, Ok(KeyStatus::MayGenerate));
+    assert_eq!(store.lists(), 1, "one probe for an empty store");
+
+    put_opaque_manifest(&fake).await;
+    let second = key_remote::status(keyring, &dirs.data, &destination(), SHORT, |_| Ok(store.clone())).await;
+    assert_eq!(second, Ok(KeyStatus::MustTypePhrase));
+    assert_eq!(store.lists(), 2, "a second status probes again, not a cached answer");
+}
+
+// 4
+#[tokio::test]
+async fn any_store_error_in_the_probe_is_a_remote_error_never_an_empty_store() {
+    let errors = [
+        StoreError::Unavailable(io::ErrorKind::TimedOut),
+        StoreError::Unavailable(io::ErrorKind::PermissionDenied),
+        StoreError::Unavailable(io::ErrorKind::InvalidData),
+        StoreError::Unavailable(io::ErrorKind::Other),
+        StoreError::QuotaExceeded,
+        StoreError::Corrupt,
+    ];
+    let mut wrong = Vec::new();
+    for error in errors {
+        let dirs = Dirs::new();
+        let (keyring, fake_keyring) = shared(Fake::default());
+        let fake = FakeStore::new();
+        fake.set_list_error(Some(error.clone()));
+        let got = key_remote::status(keyring, &dirs.data, &destination(), SHORT, |_| Ok(fake.clone())).await;
+        if got != Err(RemoteKeyError::Key(KeyError::RemoteUnreadable)) || !fake_keyring.writes().is_empty() {
+            wrong.push(format!("{error:?}: got {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+// 5
+#[tokio::test]
+async fn a_keyring_error_is_reported_before_any_probe() {
+    let dirs = Dirs::new();
+    let broken =
+        keyring::Error::NoStorageAccess(Box::new(io::Error::other("denied")));
+    let (keyring, _) = shared(Fake::failing_with(broken));
+    let opened = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::clone(&opened);
+    let got = key_remote::status(keyring, &dirs.data, &destination(), SHORT, |_| {
+        opens.fetch_add(1, Ordering::SeqCst);
+        Ok(FakeStore::new())
+    })
+    .await;
+    assert_eq!(got, Err(RemoteKeyError::Key(KeyError::KeyringUnavailable)));
+    assert_eq!(opened.load(Ordering::SeqCst), 0, "an unreadable keyring never opens the store");
+}
+
+// 6
+#[tokio::test]
+async fn begin_generates_only_on_a_new_installation_with_an_empty_store() {
+    let cases = [
+        (false, false, false, None),
+        (false, false, true, Some(KeyError::NotNewInstallation)),
+        (false, true, false, Some(KeyError::NotNewInstallation)),
+        (true, false, false, Some(KeyError::AlreadyConfigured)),
+        (true, false, true, Some(KeyError::AlreadyConfigured)),
+    ];
+    let mut wrong = Vec::new();
+    for (stored, state, manifests, expected) in cases {
+        let dirs = Dirs::new();
+        let (keyring, fake_keyring) = shared(if stored { Fake::with_secret(&[7u8; 32]) } else { Fake::default() });
+        if state {
+            fs::create_dir_all(state_folder(&dirs)).expect("create state folder");
+        }
+        let fake = FakeStore::new();
+        if manifests {
+            put_opaque_manifest(&fake).await;
+        }
+        let flow = Arc::new(KeyFlow::default());
+        let opened = Arc::new(AtomicUsize::new(0));
+        let opens = Arc::clone(&opened);
+        let got = key_remote::begin(flow, keyring, &dirs.data, &destination(), SHORT, |_| {
+            opens.fetch_add(1, Ordering::SeqCst);
+            Ok(fake.clone())
+        })
+        .await;
+        let label = format!("stored={stored} state={state} manifests={manifests}");
+        match (&got, &expected) {
+            (Ok(begun), None) => {
+                let words: Vec<&str> = begun.phrase.split_whitespace().collect();
+                let sorted: Vec<usize> = begun.positions.iter().copied().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+                if words.len() != 24
+                    || begun.positions.len() != 3
+                    || begun.positions != sorted
+                    || begun.positions.iter().any(|p| !(1..=24).contains(p))
+                    || !fake_keyring.writes().is_empty()
+                {
+                    wrong.push(format!("{label}: bad begun {:?} or writes {}", begun.positions, fake_keyring.writes().len()));
+                }
+                if opened.load(Ordering::SeqCst) != 1 {
+                    wrong.push(format!("{label}: the store was opened {} times (expected 1)", opened.load(Ordering::SeqCst)));
+                }
+            }
+            (Err(error), Some(want)) => {
+                if error != &RemoteKeyError::Key(want.clone()) {
+                    wrong.push(format!("{label}: got {error:?}, expected {want:?}"));
+                }
+            }
+            _ => wrong.push(format!("{label}: got {got:?}, expected {expected:?}")),
+        }
+        if (stored || state) && opened.load(Ordering::SeqCst) != 0 {
+            wrong.push(format!("{label}: a local decision opened the store"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+// 7
+#[tokio::test]
+async fn a_manifest_that_appears_after_begin_refuses_the_confirmation_with_a_fresh_probe() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let fake = FakeStore::new();
+    let store = CountingStore::new(fake.clone());
+    let flow = Arc::new(KeyFlow::default());
+    let begun = key_remote::begin(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        SHORT,
+        |_| Ok(store.clone()),
+    )
+    .await
+    .expect("begin");
+    assert_eq!(store.lists(), 1, "premise: the begin probed the store once");
+
+    put_opaque_manifest(&fake).await;
+    let refused = key_remote::confirm(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        right_answers(&begun),
+        SHORT,
+        |_| Ok(store.clone()),
+    )
+    .await;
+    assert_eq!(refused, Err(RemoteKeyError::Key(KeyError::NotNewInstallation)));
+    assert_eq!(store.lists(), 2, "the confirm probes again instead of reusing the begin probe");
+    assert!(fake_keyring.writes().is_empty(), "the refused key never reaches the keyring");
+
+    let after = key_remote::confirm(
+        flow,
+        keyring,
+        &dirs.data,
+        &destination(),
+        right_answers(&begun),
+        SHORT,
+        |_| Ok(store.clone()),
+    )
+    .await;
+    assert_eq!(after, Err(RemoteKeyError::Key(KeyError::NoPendingKey)));
+    assert_eq!(store.lists(), 2, "no pending key refuses before probing");
+}
+
+// 8
+#[tokio::test]
+async fn confirm_refuses_a_foreign_destination_without_probing_and_keeps_the_right_one_working() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let fake = FakeStore::new();
+    let store = CountingStore::new(fake.clone());
+    let flow = Arc::new(KeyFlow::default());
+    let begun = key_remote::begin(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        SHORT,
+        |_| Ok(store.clone()),
+    )
+    .await
+    .expect("begin");
+    let lists_before = store.lists();
+
+    let wrong_destination = key_remote::confirm(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &other_destination(),
+        right_answers(&begun),
+        SHORT,
+        |_| Ok(store.clone()),
+    )
+    .await;
+    assert_eq!(wrong_destination, Err(RemoteKeyError::Key(KeyError::NoPendingKey)));
+    assert_eq!(store.lists(), lists_before, "the foreign destination refuses before probing");
+    assert!(fake_keyring.writes().is_empty());
+
+    let right = key_remote::confirm(
+        flow,
+        keyring,
+        &dirs.data,
+        &destination(),
+        right_answers(&begun),
+        SHORT,
+        |_| Ok(store.clone()),
+    )
+    .await;
+    assert_eq!(right, Ok(()));
+    assert_eq!(fake_keyring.writes().len(), 1, "exactly one key write");
+    let expected = backup_key(&RootKey::from_phrase(&begun.phrase).expect("valid phrase"));
+    let stored = load(&*fake_keyring).expect("read keyring").expect("a key is stored");
+    assert_eq!(stored.export_bytes().to_vec(), expected.export_bytes().to_vec());
+    assert_eq!(store.lists(), lists_before + 1, "exactly one fresh probe on the right destination");
+}
+
+// 9
+#[tokio::test]
+async fn confirm_refuses_wrong_words_before_probing_and_keeps_the_pending() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let fake = FakeStore::new();
+    let store = CountingStore::new(fake.clone());
+    let flow = Arc::new(KeyFlow::default());
+    let begun = key_remote::begin(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        SHORT,
+        |_| Ok(store.clone()),
+    )
+    .await
+    .expect("begin");
+    let lists_before = store.lists();
+
+    let got = key_remote::confirm(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        wrong_words(),
+        SHORT,
+        |_| Ok(store.clone()),
+    )
+    .await;
+    assert_eq!(got, Err(RemoteKeyError::Key(KeyError::WrongWords)));
+    assert_eq!(store.lists(), lists_before, "wrong words refuse before probing");
+    assert!(fake_keyring.writes().is_empty());
+
+    let right = key_remote::confirm(
+        flow,
+        keyring,
+        &dirs.data,
+        &destination(),
+        right_answers(&begun),
+        SHORT,
+        |_| Ok(store.clone()),
+    )
+    .await;
+    assert_eq!(right, Ok(()), "the pending survived the wrong words");
+}
+
+// 10
+#[tokio::test]
+async fn a_probe_error_during_confirm_keeps_the_pending_for_a_retry() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let fake = FakeStore::new();
+    let flow = Arc::new(KeyFlow::default());
+    let begun = key_remote::begin(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        SHORT,
+        |_| Ok(fake.clone()),
+    )
+    .await
+    .expect("begin");
+    fake.set_list_error(Some(StoreError::Unavailable(io::ErrorKind::TimedOut)));
+
+    let failed = key_remote::confirm(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        right_answers(&begun),
+        SHORT,
+        |_| Ok(fake.clone()),
+    )
+    .await;
+    assert_eq!(failed, Err(RemoteKeyError::Key(KeyError::RemoteUnreadable)));
+    assert!(fake_keyring.writes().is_empty(), "a failed probe stores nothing");
+
+    fake.set_list_error(None);
+    let retried = key_remote::confirm(
+        flow,
+        keyring,
+        &dirs.data,
+        &destination(),
+        right_answers(&begun),
+        SHORT,
+        |_| Ok(fake.clone()),
+    )
+    .await;
+    assert_eq!(retried, Ok(()), "the pending survived the probe error and confirms on the retry");
+    assert_eq!(fake_keyring.writes().len(), 1);
+}
+
+// 11
+#[tokio::test]
+async fn restore_refuses_an_already_configured_key_without_asking_the_store() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::with_secret(&[7u8; 32]));
+    let store = CountingStore::new(FakeStore::new());
+    let opened = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::clone(&opened);
+    let flow = Arc::new(KeyFlow::default());
+    let got = key_remote::restore(flow, keyring, &dirs.data, &destination(), "abandon".into(), SHORT, |_| {
+        opens.fetch_add(1, Ordering::SeqCst);
+        Ok(store.clone())
+    })
+    .await;
+    assert_eq!(got, Err(RemoteKeyError::Key(KeyError::AlreadyConfigured)));
+    assert_eq!(opened.load(Ordering::SeqCst), 0, "a stored key refuses before opening the store");
+    assert_eq!(store.lists(), 0);
+    assert!(fake_keyring.writes().is_empty());
+}
+
+// 12
+#[tokio::test]
+async fn restore_without_a_backup_to_check_writes_nothing() {
+    // (estado local?, frase válida) -> NoBackupsToCheck com a loja vazia
+    for state in [false, true] {
+        let dirs = Dirs::new();
+        if state {
+            fs::create_dir_all(state_folder(&dirs)).expect("create state folder");
+        }
+        let (keyring, fake_keyring) = shared(Fake::default());
+        let fake = FakeStore::new();
+        let store = CountingStore::new(fake.clone());
+        let (phrase, _) = new_phrase();
+        let flow = Arc::new(KeyFlow::default());
+        let got = key_remote::restore(
+            flow,
+            keyring,
+            &dirs.data,
+            &destination(),
+            phrase,
+            SHORT,
+            |_| Ok(store.clone()),
+        )
+        .await;
+        let label = format!("state={state}");
+        assert_eq!(got, Err(RemoteKeyError::Key(KeyError::NoBackupsToCheck)), "{label}");
+        assert_eq!(store.lists(), 1, "{label}: the empty store is probed once");
+        assert!(fake_keyring.writes().is_empty(), "{label}: nothing is written");
+    }
+}
+
+// 13
+#[tokio::test]
+async fn restore_stores_the_key_only_after_the_phrase_opens_the_remote_store() {
+    let (phrase, key) = new_phrase();
+    let (store, _sealed) = store_sealed_with(&key).await;
+
+    // outra frase válida: não abre a loja, nada é gravado
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let (other_phrase, _) = new_phrase();
+    let flow = Arc::new(KeyFlow::default());
+    let refused = key_remote::restore(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        other_phrase,
+        SHORT,
+        |_| Ok(store.clone()),
+    )
+    .await;
+    assert_eq!(refused, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
+    assert!(fake_keyring.writes().is_empty(), "a phrase that opens nothing never reaches the keyring");
+
+    // frase fora da forma BIP-39: erro de frase, nada gravado
+    let invalid = key_remote::restore(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        "abandon".into(),
+        SHORT,
+        |_| Ok(store.clone()),
+    )
+    .await;
+    assert!(matches!(invalid, Err(RemoteKeyError::Key(KeyError::Phrase(_)))), "{invalid:?}");
+    assert!(fake_keyring.writes().is_empty());
+
+    // com um pendente remoto de uma chave gerada: o restore certo grava a chave e descarta o pendente
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let empty = FakeStore::new();
+    let flow = Arc::new(KeyFlow::default());
+    let begun = key_remote::begin(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        SHORT,
+        |_| Ok(empty.clone()),
+    )
+    .await
+    .expect("begin on an empty store");
+    let accepted = key_remote::restore(
+        Arc::clone(&flow),
+        keyring,
+        &dirs.data,
+        &destination(),
+        phrase.clone(),
+        SHORT,
+        |_| Ok(store.clone()),
+    )
+    .await;
+    assert_eq!(accepted, Ok(()));
+    assert_eq!(fake_keyring.writes().len(), 1, "exactly one key write");
+    let expected = backup_key(&RootKey::from_phrase(&phrase).expect("valid phrase"));
+    let stored = load(&*fake_keyring).expect("read keyring").expect("a key is stored");
+    assert_eq!(stored.export_bytes().to_vec(), expected.export_bytes().to_vec());
+    assert_eq!(
+        flow.confirm_remote_check(&destination(), &right_answers(&begun)),
+        Err(KeyError::NoPendingKey),
+        "the success discarded the generated pending key"
+    );
+}
+
+// 14
+#[tokio::test]
+async fn restore_reports_a_listed_but_missing_backup_separately_and_never_writes() {
+    let (phrase, key) = new_phrase();
+    let (other_phrase, _) = new_phrase();
+    let ghost = ObjectId::of(ObjectKind::Manifest, b"listed but not there");
+    let mut wrong = Vec::new();
+    for (label, input) in [("right phrase", phrase.clone()), ("other phrase", other_phrase)] {
+        let dirs = Dirs::new();
+        let (keyring, fake_keyring) = shared(Fake::default());
+        let store = FakeStore::new();
+        store.add_ghost(ghost);
+        let flow = Arc::new(KeyFlow::default());
+        let got = key_remote::restore(
+            flow,
+            keyring,
+            &dirs.data,
+            &destination(),
+            input,
+            SHORT,
+            |_| Ok(store.clone()),
+        )
+        .await;
+        if got != Err(RemoteKeyError::Key(KeyError::RemoteBackupMissing)) || !fake_keyring.writes().is_empty() {
+            wrong.push(format!("{label}: got {got:?}, writes {}", fake_keyring.writes().len()));
+        }
+    }
+    // falha do get (um manifest real que a loja recusa ao ler): erro genérico, 0 escrita
+    let (sealed, _d) = store_sealed_with(&key).await;
+    sealed.fail_every_get(StoreError::Unavailable(io::ErrorKind::InvalidData));
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let flow = Arc::new(KeyFlow::default());
+    let failed = key_remote::restore(flow, keyring, &dirs.data, &destination(), phrase, SHORT, |_| Ok(sealed.clone())).await;
+    if failed != Err(RemoteKeyError::Key(KeyError::RemoteUnreadable)) || !fake_keyring.writes().is_empty() {
+        wrong.push(format!("get failure: got {failed:?}, writes {}", fake_keyring.writes().len()));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+// 15
+#[tokio::test]
+async fn restore_probe_errors_are_remote_errors_and_write_nothing() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let fake = FakeStore::new();
+    fake.set_list_error(Some(StoreError::Unavailable(io::ErrorKind::TimedOut)));
+    let (phrase, _) = new_phrase();
+    let flow = Arc::new(KeyFlow::default());
+    let got = key_remote::restore(flow, keyring, &dirs.data, &destination(), phrase, SHORT, |_| Ok(fake.clone())).await;
+    assert_eq!(got, Err(RemoteKeyError::Key(KeyError::RemoteUnreadable)));
+    assert!(fake_keyring.writes().is_empty());
+}
+
+// 16
+#[tokio::test]
+async fn a_hanging_store_ends_the_probe_and_the_phrase_check_at_the_given_deadline() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let started = Instant::now();
+    let probe = tokio::time::timeout(
+        Duration::from_secs(10),
+        key_remote::status(keyring.clone(), &dirs.data, &destination(), SHORT, |_| Ok(Hanging)),
+    )
+    .await;
+    match probe {
+        Ok(result) => assert_eq!(result, Err(RemoteKeyError::Key(KeyError::RemoteUnreadable))),
+        Err(_) => panic!("status did not end at the probe deadline"),
+    }
+    assert!(started.elapsed() < Duration::from_secs(3), "the probe deadline was ignored");
+
+    let dirs = Dirs::new();
+    let (phrase, _) = new_phrase();
+    let flow = Arc::new(KeyFlow::default());
+    let manifest = ObjectId::of(ObjectKind::Manifest, b"listed but never read");
+    let started = Instant::now();
+    let check = tokio::time::timeout(
+        Duration::from_secs(10),
+        key_remote::restore(flow, keyring, &dirs.data, &destination(), phrase, SHORT, |_| Ok(HalfHanging(manifest))),
+    )
+    .await;
+    match check {
+        Ok(result) => assert_eq!(result, Err(RemoteKeyError::Key(KeyError::RemoteUnreadable))),
+        Err(_) => panic!("restore did not end at the phrase-check deadline"),
+    }
+    assert!(started.elapsed() < Duration::from_secs(3), "the phrase-check deadline was ignored");
+    assert!(fake_keyring.writes().is_empty());
+}
+
+// 17
+#[test]
+fn the_remote_key_futures_can_cross_threads() {
+    let dirs = Dirs::new();
+    let (keyring, _) = shared(Fake::default());
+    let flow = Arc::new(KeyFlow::default());
+    let destination = destination();
+    let fake = FakeStore::new();
+    assert_send(&key_remote::status::<FakeStore, _>(
+        keyring.clone(),
+        &dirs.data,
+        &destination,
+        SHORT,
+        |_dest: &RemoteId| Ok(fake.clone()),
+    ));
+    assert_send(&key_remote::begin::<FakeStore, _>(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination,
+        SHORT,
+        |_dest: &RemoteId| Ok(fake.clone()),
+    ));
+    assert_send(&key_remote::confirm::<FakeStore, _>(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination,
+        vec!["x".into(), "y".into(), "z".into()],
+        SHORT,
+        |_dest: &RemoteId| Ok(fake.clone()),
+    ));
+    assert_send(&key_remote::restore::<FakeStore, _>(
+        flow,
+        keyring,
+        &dirs.data,
+        &destination,
+        new_phrase().0,
+        SHORT,
+        |_dest: &RemoteId| Ok(fake.clone()),
+    ));
+}
