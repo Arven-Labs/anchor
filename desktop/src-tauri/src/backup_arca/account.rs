@@ -132,7 +132,7 @@ impl RemoteAccount {
     pub(crate) fn hub(&self, destination: &RemoteId) -> Result<SharedHub, BackupError> {
         let mut slot = self.hub.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((cached, hub)) = slot.as_ref() {
-            if cached == destination {
+            if cached != destination {
                 return Ok(hub.clone());
             }
         }
