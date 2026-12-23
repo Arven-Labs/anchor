@@ -268,7 +268,8 @@ fn configured_destination_follows_the_saved_remote_config() {
     let missing = key_remote::configured_destination(&dirs.data);
     assert_eq!(missing, Err(RemoteKeyError::Backup(BackupError::RemoteConfigInvalid)));
 
-    let local = BackupConfig::local("/tmp/anchor-local-backup").expect("local config");
+    let local_path = dirs.root.join("local-backup");
+    let local = BackupConfig::local(&local_path.to_string_lossy()).expect("local config");
     config::save(&dirs.data, &local).expect("save local config");
     let from_local = key_remote::configured_destination(&dirs.data);
     assert_eq!(from_local, Err(RemoteKeyError::Backup(BackupError::RemoteConfigInvalid)));
