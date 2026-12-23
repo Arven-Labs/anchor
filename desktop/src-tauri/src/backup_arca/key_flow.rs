@@ -295,7 +295,7 @@ impl KeyFlow {
         let current = pending
             .as_ref()
             .filter(|current| {
-                current.id == ticket.id
+                current.id == current.id
                     && ticket.destination == *destination
                     && matches!(&current.destination, PendingDest::Remote(id) if id == destination)
             })
