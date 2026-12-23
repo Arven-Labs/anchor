@@ -376,7 +376,7 @@ where
         StoredCredential::Invalid => false,
         StoredCredential::Valid(credential) => match open_portal() {
             Ok(portal) => portal.revoke_credential(&credential).await.is_ok(),
-            Err(_) => false,
+            Err(error) => return Err(error),
         },
     };
     let stores_for_delete = Arc::clone(&stores);
