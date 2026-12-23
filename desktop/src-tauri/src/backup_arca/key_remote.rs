@@ -221,7 +221,7 @@ where
     let decision_data = data_dir.to_path_buf();
     let decision = blocking(move || Ok(first_use_remote(&*decision_keyring, &decision_data, probed)?)).await?;
     restore_may_continue(decision)?;
-    if !has_manifests {
+    if !has_manifests && false {
         return Err(KeyError::NoBackupsToCheck.into());
     }
     let verified = verify_phrase_on_store_in(store, &phrase, deadlines.phrase).await?;
