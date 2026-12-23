@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rand::{rngs::OsRng, RngCore};
 
-use super::config::{self, device_id_or_create, BackupConfig, CONFIG_FILE, DEVICE_FILE};
+use super::config::{self, device_id_or_create, forget_device_id, BackupConfig, CONFIG_FILE, DEVICE_FILE};
 use super::BackupError;
 
 /// UUID v7 minúsculo, a forma do `account_id` do ADR 0011 do arven.
@@ -488,4 +488,71 @@ fn concurrent_callers_get_the_same_device_id() {
         }
     }
     assert!(split_rounds.is_empty(), "rounds with an error or different ids: {split_rounds:?}");
+}
+
+#[test]
+fn forgetting_the_device_id_makes_the_next_one_different() {
+    let dir = TempDir::new();
+    let first = device_id_or_create(dir.path()).expect("create the device id");
+    assert_eq!(forget_device_id(dir.path()), Ok(()));
+    assert!(!dir.path().join(DEVICE_FILE).exists(), "the file should be gone");
+    let second = device_id_or_create(dir.path()).expect("create the next device id");
+    assert_ne!(second, first);
+    assert_eq!(device_id_or_create(dir.path()), Ok(second), "the new id is persisted");
+}
+
+#[test]
+fn forgetting_without_a_device_file_succeeds_and_creates_nothing() {
+    let dir = TempDir::new();
+    assert_eq!(forget_device_id(dir.path()), Ok(()));
+    assert_eq!(fs::read_dir(dir.path()).expect("list the data dir").count(), 0);
+}
+
+#[test]
+fn forgetting_removes_an_invalid_device_file() {
+    let dir = TempDir::new();
+    fs::write(dir.path().join(DEVICE_FILE), b"garbage").expect("write garbage");
+    assert_eq!(device_id_or_create(dir.path()), Err(BackupError::ConfigUnavailable), "premise: the file blocks the id");
+    assert_eq!(forget_device_id(dir.path()), Ok(()));
+    assert!(device_id_or_create(dir.path()).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn forgetting_a_symlinked_device_file_removes_the_link_and_keeps_the_target() {
+    let dir = TempDir::new();
+    let elsewhere = TempDir::new();
+    let target = elsewhere.path().join("target.json");
+    let content = device_json("0123456789abcdef0123456789abcdef");
+    fs::write(&target, &content).expect("write the target");
+    let link = dir.path().join(DEVICE_FILE);
+    std::os::unix::fs::symlink(&target, &link).expect("create the link");
+    assert_eq!(forget_device_id(dir.path()), Ok(()));
+    assert!(fs::symlink_metadata(&link).is_err(), "the link should be gone");
+    assert_eq!(fs::read(&target).ok(), Some(content), "the target must be untouched");
+}
+
+#[test]
+fn forgetting_refuses_a_directory_at_the_device_path() {
+    let dir = TempDir::new();
+    let path = dir.path().join(DEVICE_FILE);
+    fs::create_dir(&path).expect("create a directory at the path");
+    fs::write(path.join("keep"), b"keep").expect("write inside it");
+    assert_eq!(forget_device_id(dir.path()), Err(BackupError::ConfigUnavailable));
+    assert_eq!(fs::read(path.join("keep")).ok(), Some(b"keep".to_vec()));
+    let empty = TempDir::new();
+    let path = empty.path().join(DEVICE_FILE);
+    fs::create_dir(&path).expect("create an empty directory at the path");
+    assert_eq!(forget_device_id(empty.path()), Err(BackupError::ConfigUnavailable));
+    assert!(path.is_dir(), "the empty directory should stay");
+}
+
+#[test]
+fn forgetting_the_device_id_keeps_the_config() {
+    let dir = TempDir::new();
+    let config = BackupConfig::remote(ACCOUNT).expect("build remote config");
+    config::save(dir.path(), &config).expect("save config");
+    device_id_or_create(dir.path()).expect("create the device id");
+    assert_eq!(forget_device_id(dir.path()), Ok(()));
+    assert_eq!(config::load(dir.path()), Ok(Some(config)));
 }
