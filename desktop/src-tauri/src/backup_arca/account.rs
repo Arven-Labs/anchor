@@ -147,7 +147,8 @@ impl RemoteAccount {
     /// Esquece o `HubStore` em memória (o próximo comando abre outro e renova o token no portal).
     /// Chamado por `connect_backup_account`, `disconnect_backup_account` e `save_backup_folder`.
     pub(crate) fn forget_hub(&self) {
-        *self.hub.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let guard = self.hub.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(guard);
     }
 
     /// Instala o canal de cancelamento do login que acabou de começar.
