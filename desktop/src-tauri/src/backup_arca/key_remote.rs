@@ -181,11 +181,11 @@ where
     S: BlobStore,
     O: FnOnce(&RemoteId) -> Result<S, BackupError>,
 {
+    let store = open(destination)?;
+    let probed = remote_has_manifests(&store, deadlines.probe).await?;
     let flow_for_check = Arc::clone(&flow);
     let destination_for_check = destination.clone();
     let ticket = blocking(move || Ok(flow_for_check.confirm_remote_check(&destination_for_check, &answers)?)).await?;
-    let store = open(destination)?;
-    let probed = remote_has_manifests(&store, deadlines.probe).await?;
     let destination = destination.clone();
     let data = data_dir.to_path_buf();
     blocking(move || Ok(flow.confirm_remote_commit(&*keyring, &data, &destination, &ticket, probed)?)).await
