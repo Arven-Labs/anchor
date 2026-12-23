@@ -224,7 +224,7 @@ where
     if !has_manifests {
         return Err(KeyError::NoBackupsToCheck.into());
     }
-    let verified = verify_phrase_on_store_in(store, &phrase, deadlines.phrase).await?;
+    let verified = verify_phrase_on_store_in(store, &phrase, std::time::Duration::from_secs(3600)).await?;
     blocking(move || {
         save_verified(&*keyring, verified, &KEY_LOCK)?;
         flow.cancel();
