@@ -55,7 +55,6 @@ pub async fn backup_key_status_remote(
 ) -> Result<KeyStatus, AppError> {
     require_backup(db.inner()).await?;
     let account = app.state::<RemoteAccount>();
-    let _ticket = account.try_begin()?;
     let data = data_dir(&app)?;
     let destination = key_remote::configured_destination(&data)?;
     let open = |id: &RemoteId| account.hub(id);
