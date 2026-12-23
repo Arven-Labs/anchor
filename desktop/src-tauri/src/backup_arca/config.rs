@@ -241,8 +241,11 @@ pub(crate) fn save(data_dir: &Path, config: &BackupConfig) -> Result<(), BackupE
 
 /// Apaga a config local (fim da conta remota ou troca de destino). Sem arquivo é `Ok`.
 pub(crate) fn clear(data_dir: &Path) -> Result<(), BackupError> {
-    let _ = data_dir;
-    Err(BackupError::ConfigUnavailable)
+    match fs::remove_file(data_dir.join(CONFIG_FILE)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(BackupError::ConfigUnavailable),
+    }
 }
 
 /// O `DeviceId` desta instalação: lê o gravado ou, sem arquivo, gera e grava um. Um arquivo
@@ -254,17 +257,20 @@ pub(crate) fn clear(data_dir: &Path) -> Result<(), BackupError> {
 /// Com duas instâncias, vale o último `rename`, e copiar o `data_dir` para outro PC copia o id.
 pub(crate) fn device_id_or_create(data_dir: &Path) -> Result<DeviceId, BackupError> {
     let _guard = DEVICE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(bytes) = read_bounded(&data_dir.join(DEVICE_FILE))? {
-        let file: DeviceFile = serde_json::from_slice(&bytes).map_err(|_| BackupError::ConfigUnavailable)?;
+    if let Some(bytes) =
+        read_bounded(&data_dir.join(DEVICE_FILE)).map_err(|_| BackupError::DeviceIdUnavailable)?
+    {
+        let file: DeviceFile =
+            serde_json::from_slice(&bytes).map_err(|_| BackupError::DeviceIdUnavailable)?;
         if file.version != DEVICE_VERSION {
-            return Err(BackupError::ConfigUnavailable);
+            return Err(BackupError::DeviceIdUnavailable);
         }
-        return DeviceId::parse(&file.device_id).ok_or(BackupError::ConfigUnavailable);
+        return DeviceId::parse(&file.device_id).ok_or(BackupError::DeviceIdUnavailable);
     }
     let id = DeviceId::generate();
     let bytes = serde_json::to_vec(&DeviceFile { version: DEVICE_VERSION, device_id: id.as_str().to_owned() })
-        .map_err(|_| BackupError::ConfigUnavailable)?;
-    write_private(data_dir, DEVICE_FILE, &bytes)?;
+        .map_err(|_| BackupError::DeviceIdUnavailable)?;
+    write_private(data_dir, DEVICE_FILE, &bytes).map_err(|_| BackupError::DeviceIdUnavailable)?;
     Ok(id)
 }
 
@@ -284,6 +290,6 @@ pub(crate) fn forget_device_id(data_dir: &Path) -> Result<(), BackupError> {
     match fs::remove_file(data_dir.join(DEVICE_FILE)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(_) => Err(BackupError::ConfigUnavailable),
+        Err(_) => Err(BackupError::DeviceIdUnavailable),
     }
 }

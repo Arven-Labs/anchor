@@ -67,8 +67,7 @@ impl Grant {
 
     /// Revoga no portal a credencial deste `Grant` (RFC 7009), antes de largá-lo.
     pub(crate) async fn revoke(&self, portal: &Portal) -> Result<(), PortalError> {
-        let _ = portal;
-        Err(PortalError::Unavailable)
+        portal.revoke_credential(&self.credential).await
     }
 }
 
@@ -128,8 +127,11 @@ where
 /// Apaga a credencial de um destino. Sem nada gravado é `Ok`. Toma a mesma trava da gravação e da
 /// renovação, para uma resposta atrasada de renovação não gravar por cima depois do logout.
 pub(crate) fn delete_credential(store: &dyn SecretStore) -> Result<(), PortalError> {
-    let _ = store;
-    Err(PortalError::Keyring)
+    let _guard = lock_credential();
+    match store.delete_secret() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err(PortalError::Keyring),
+    }
 }
 
 /// Causa de uma renovação que falhou. Sem payload de texto: nunca carrega a credencial.
@@ -342,7 +344,7 @@ impl Portal {
                 .append_pair("device_id", device_id)
                 .finish(),
         );
-        let (status, body) = self.post_form(&form).await?;
+        let (status, body) = self.post_form(&self.token_url, &form).await?;
         match status {
             StatusCode::OK => {}
             StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
@@ -395,7 +397,7 @@ impl Portal {
                 .finish(),
         );
 
-        let (status, body) = self.post_form(&form).await?;
+        let (status, body) = self.post_form(&self.token_url, &form).await?;
         match status {
             StatusCode::OK => {}
             StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
@@ -424,15 +426,33 @@ impl Portal {
 
     /// Revoga uma credencial no portal (RFC 7009): a credencial vai só no corpo do pedido.
     pub(crate) async fn revoke_credential(&self, credential: &str) -> Result<(), PortalError> {
-        let _ = (credential, &self.revoke_url);
-        Err(PortalError::Unavailable)
+        if !is_credential(credential.as_bytes()) {
+            return Err(PortalError::NoCredential);
+        }
+        // Capacidade reservada como na renovação: a `String` não realoca e deixa cópias para trás.
+        let form = Zeroizing::new(
+            form_urlencoded::Serializer::new(String::with_capacity(3 * MAX_CREDENTIAL_BYTES + 128))
+                .append_pair("token", credential)
+                .append_pair("client_id", CLIENT_ID)
+                .finish(),
+        );
+        let (status, _body) = self.post_form(&self.revoke_url, &form).await?;
+        if status.is_success() {
+            Ok(())
+        } else {
+            Err(PortalError::Unavailable)
+        }
     }
 
-    /// Envia o formulário e devolve o status e o corpo, ou `None` se o corpo passa do teto.
-    async fn post_form(&self, form: &str) -> Result<(StatusCode, Option<Zeroizing<Vec<u8>>>), PortalError> {
+    /// Envia o formulário para `url` e devolve o status e o corpo, ou `None` se o corpo passa do teto.
+    async fn post_form(
+        &self,
+        url: &str,
+        form: &str,
+    ) -> Result<(StatusCode, Option<Zeroizing<Vec<u8>>>), PortalError> {
         let mut response = self
             .http
-            .post(&self.token_url)
+            .post(url)
             .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(form.as_bytes().to_vec())
             .send()
