@@ -36,7 +36,7 @@ use super::config::{self, BackupConfig};
 use super::destination::{service_destination, RemoteId};
 use super::key::{
     first_use_remote, first_use_stage, remote_has_manifests, save_verified, verify_phrase_on_store_in, FirstUse,
-    KeyError, Keyring, SecretStore, Stage, KEY_LOCK,
+    KeyError, Keyring, Stage, KEY_LOCK,
 };
 use super::key_flow::{restore_may_continue, status_remote, BegunKey, KeyFlow, KeyStatus};
 use super::BackupError;

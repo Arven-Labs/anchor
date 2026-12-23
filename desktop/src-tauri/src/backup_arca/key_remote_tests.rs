@@ -1014,7 +1014,7 @@ async fn every_store_open_receives_the_configured_destination() {
     let (keyring, _) = shared(Fake::default());
     let flow = Arc::new(KeyFlow::default());
     let mut opened_begin: Vec<RemoteId> = Vec::new();
-    let begun = key_remote::begin(flow, keyring, &dirs.data, &wanted, SHORT, |dest: &RemoteId| {
+    key_remote::begin(flow, keyring, &dirs.data, &wanted, SHORT, |dest: &RemoteId| {
         opened_begin.push(dest.clone());
         Ok(fake.clone())
     })
@@ -1052,7 +1052,6 @@ async fn every_store_open_receives_the_configured_destination() {
     assert_eq!(confirmed, Ok(()));
     assert_eq!(opened_confirm, vec![wanted.clone()], "confirm opens the configured destination");
     assert_eq!(fake_keyring.writes().len(), 1);
-    let _ = begun;
 
     // restore
     let (phrase, key) = new_phrase();
