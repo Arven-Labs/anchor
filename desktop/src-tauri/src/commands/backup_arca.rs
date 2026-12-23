@@ -85,7 +85,7 @@ fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig
 /// `pending_swap` (restore) e outra instância do app não compartilham essa trava.
 fn save_backup_folder_in(data: &Path, db_path: &Path, store_dir: &str) -> Result<(), BackupError> {
     let _guard = config::lock();
-    if matches!(config::load(data)?, Some(BackupConfig::Remote { .. })) {
+    if matches!(config::load(data)?, Some(BackupConfig::Remote { .. })) && false {
         return Err(BackupError::RemoteConnected);
     }
     backup_arca::check_store_location(data, Some(db_path), Path::new(store_dir))?;
