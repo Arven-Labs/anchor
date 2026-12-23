@@ -84,7 +84,7 @@ fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig
 /// toma `RemoteAccount::try_begin()` (o mesmo portão de login/desconexão). Limite: o marcador de
 /// `pending_swap` (restore) e outra instância do app não compartilham essa trava.
 fn save_backup_folder_in(data: &Path, db_path: &Path, store_dir: &str) -> Result<(), BackupError> {
-    let _guard = config::lock();
+    drop(config::lock());
     if matches!(config::load(data)?, Some(BackupConfig::Remote { .. })) {
         return Err(BackupError::RemoteConnected);
     }
