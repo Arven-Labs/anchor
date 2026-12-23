@@ -243,10 +243,9 @@ pub(crate) fn save(data_dir: &Path, config: &BackupConfig) -> Result<(), BackupE
 /// inválido é erro e não é sobrescrito (um id novo gastaria outra das vagas da conta no portal); a
 /// saída hoje é apagá-lo à mão.
 ///
-/// Limites: **não** gera outro id ao trocar de conta (o ADR 0011 do arven pede; o arquivo não diz a
-/// que conta o id foi ligado, e o formato pode mudar quando os comandos decidirem isso). Faz I/O
-/// sob um `Mutex` de processo (chamar em `spawn_blocking`). Com duas instâncias, vale o último
-/// `rename`, e copiar o `data_dir` para outro PC copia o id.
+/// Limites: **não** percebe sozinho uma troca de conta (o id vai no `authorize` antes de se saber a
+/// conta; ver `forget_device_id`). Faz I/O sob um `Mutex` de processo (chamar em `spawn_blocking`).
+/// Com duas instâncias, vale o último `rename`, e copiar o `data_dir` para outro PC copia o id.
 pub(crate) fn device_id_or_create(data_dir: &Path) -> Result<DeviceId, BackupError> {
     let _guard = DEVICE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(bytes) = read_bounded(&data_dir.join(DEVICE_FILE))? {
@@ -263,7 +262,18 @@ pub(crate) fn device_id_or_create(data_dir: &Path) -> Result<DeviceId, BackupErr
     Ok(id)
 }
 
-/// Esquece o `DeviceId` desta instalação (a ação de desconectar do serviço).
-pub(crate) fn forget_device_id(_data_dir: &Path) -> Result<(), BackupError> {
-    Ok(())
+/// Esquece o `DeviceId` desta instalação: o próximo `device_id_or_create` gera outro. É a saída da
+/// troca de conta (ADR 0011 do arven): quem desconectar do serviço chama isto. Sem arquivo, não faz
+/// nada. Um link no lugar do arquivo é removido sem tocar no alvo; uma pasta é erro e fica.
+///
+/// Limites: a troca de conta feita no navegador, sem desconectar, reusa o id. Um `login` em voo
+/// ainda usa o id antigo, então o chamador tem de serializar os dois. Sem `fsync` da pasta. Faz
+/// I/O sob o mesmo `Mutex` (chamar em `spawn_blocking`).
+pub(crate) fn forget_device_id(data_dir: &Path) -> Result<(), BackupError> {
+    let _guard = DEVICE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    match fs::remove_file(data_dir.join(DEVICE_FILE)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(BackupError::ConfigUnavailable),
+    }
 }
