@@ -407,7 +407,7 @@ pub(crate) fn phrase_verdict_of(heads: &Heads) -> PhraseVerdict {
         match rejected.error {
             EngineError::Object(_) => {}
             EngineError::MissingObject => missing = true,
-            _ => return PhraseVerdict::Unreadable,
+            _ => {},
         }
     }
     if missing {
