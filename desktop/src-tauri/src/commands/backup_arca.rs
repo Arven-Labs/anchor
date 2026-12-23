@@ -518,6 +518,37 @@ mod tests {
     }
 
     #[test]
+    fn saving_a_backup_folder_waits_for_the_config_lock() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).expect("create data dir");
+        let db_path = data.join("anchor.db");
+        let folder = dir.path().join("backups");
+        let folder_text = folder.to_str().expect("utf8 folder path").to_owned();
+        let guard = crate::backup_arca::config::lock();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker_data = data.clone();
+        let worker_db = db_path.clone();
+        let worker = std::thread::spawn(move || {
+            let _ = started_tx.send(());
+            let result = save_backup_folder_in(&worker_data, &worker_db, &folder_text);
+            let _ = done_tx.send(result);
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).expect("the thread started");
+        assert_eq!(
+            done_rx.recv_timeout(Duration::from_millis(200)),
+            Err(mpsc::RecvTimeoutError::Timeout),
+            "the save waits for the config lock"
+        );
+        drop(guard);
+        assert_eq!(done_rx.recv_timeout(Duration::from_secs(5)).expect("the save finished"), Ok(()));
+        worker.join().expect("join the worker");
+    }
+
+    #[test]
     fn saving_a_backup_folder_refuses_a_corrupt_config_without_writing() {
         let dir = TempDir::new();
         let data = dir.path().join("data");
