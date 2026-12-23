@@ -246,7 +246,6 @@ pub(super) async fn store_grant(
     if let Some(account) = connected_account {
         if grant.account_id() != account {
             // A credencial não usada não é gravada; revogá-la é melhor esforço.
-            let _ = grant.revoke(portal).await;
             return Err(BackupError::AccountMismatch);
         }
     }
