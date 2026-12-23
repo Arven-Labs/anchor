@@ -275,7 +275,9 @@ pub(crate) fn device_id_or_create(data_dir: &Path) -> Result<DeviceId, BackupErr
 /// mesmo `Mutex` da criação (chamar em `spawn_blocking`); a trava não tem teste.
 pub(crate) fn forget_device_id(data_dir: &Path) -> Result<(), BackupError> {
     let _guard = DEVICE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    match fs::remove_file(data_dir.join(DEVICE_FILE)) {
+    let path = data_dir.join(DEVICE_FILE);
+    let path = fs::canonicalize(&path).unwrap_or(path);
+    match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(_) => Err(BackupError::ConfigUnavailable),
