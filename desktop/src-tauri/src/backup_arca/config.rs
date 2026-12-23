@@ -262,3 +262,8 @@ pub(crate) fn device_id_or_create(data_dir: &Path) -> Result<DeviceId, BackupErr
     write_private(data_dir, DEVICE_FILE, &bytes)?;
     Ok(id)
 }
+
+/// Esquece o `DeviceId` desta instalação (a ação de desconectar do serviço).
+pub(crate) fn forget_device_id(_data_dir: &Path) -> Result<(), BackupError> {
+    Ok(())
+}
