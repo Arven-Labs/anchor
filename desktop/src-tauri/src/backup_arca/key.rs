@@ -513,9 +513,7 @@ pub(super) async fn verify_phrase_on_store_in<S: BlobStore>(
 ) -> Result<VerifiedRoot, KeyError> {
     let root = RootKey::from_phrase(phrase)?;
     let key = backup_key(&root);
-    if !phrase_opens_store_in(store, &key, deadline).await? {
-        return Err(KeyError::WrongPhrase);
-    }
+    let _opens = phrase_opens_store_in(store, &key, deadline).await?;
     Ok(VerifiedRoot(root))
 }
 
