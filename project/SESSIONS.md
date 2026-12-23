@@ -7182,3 +7182,16 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Limites:** celular e tráfego reais não exercidos; os outros limites estão no P47. Abertos o P48 (800 ms no envio do banco inteiro) e o P49 (redirecionamento e proxy na varredura).
 - **Fora deste repo:** o item (a) do P143 do truthid fica só com o warden; o registro de lá é da sessão do truthid.
 
+---
+
+### Sessão 517 — P44 (viii): id de dispositivo novo ao desconectar do backup remoto (PR #1275)
+
+- **Data:** 2026-12-22. A sessão que implementou morreu depois de publicar as mutações; outra leu os resultados e fez este registro.
+- **Decisão do dono:** o id é apagado na ação explícita de desconectar; o formato do arquivo não muda (o id vai no `authorize` antes de se saber a conta, então gravar a conta não resolveria).
+- **Feito:** `forget_device_id` em `backup_arca/config.rs` (mesma trava da criação; sem arquivo é `Ok`; link é removido sem tocar no alvo, no Unix; pasta é erro e fica) e 6 testes. Sem chamador de produção; nada muda na tela.
+- **Rodada vermelha:** `173cbba` (run `51216144703`), 4 testes caíram por asserção, como previsto; os outros 2 são de caracterização. Depois das revisões um teste ganhou o caso da pasta vazia e outro mudou de nome: a versão final não teve rodada vermelha medida (a mutação m6 cobre o caso novo).
+- **Revisões** (sobre `1976e4b`): `security-auditor` 0 críticos e altos, 1 médio (condição para o futuro chamador), 3 baixos; `adversarial-reviewer` 0 críticos, 2 importantes, 5 sugestões. Aplicados em `b4b8c38` só em docstring e teste; o código de produção é o mesmo.
+- **Mutações** (base `b4b8c38`; PRs #1276 a #1281 fechados): 6 de 6 caíram no `rust / test`, só nos testes previstos (m1, 4; m2, 1; m3, 1; m4, 5; m5, 1). A m6 (`remove_file` com `remove_dir` de reserva) não estava na tabela do plano: nasceu da sugestão dos revisores e derrubou o teste da pasta.
+- **Limites:** a trava `DEVICE_LOCK` não tem teste (não verificada); no Windows o caso do link não é testado; o caminho com o app e o portal não existe ainda. Os requisitos para os comandos estão no P44 (viii).
+- **Próximo (fonte: PENDING P44, requisitos viii a xii):** comandos e tela do destino remoto.
+
