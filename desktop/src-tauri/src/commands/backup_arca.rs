@@ -122,8 +122,8 @@ pub async fn save_backup_folder(
     let db_path = live_db_path(&app);
     let outcome = save_backup_folder_in(&data, &db_path, &store_dir);
     if outcome.is_ok() {
-        account.forget_hub();
     }
+    account.forget_hub();
     outcome.map_err(AppError::from)
 }
 
