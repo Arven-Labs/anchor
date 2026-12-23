@@ -130,7 +130,7 @@ where
 pub(crate) fn delete_credential(store: &dyn SecretStore) -> Result<(), PortalError> {
     let _guard = lock_credential();
     match store.delete_secret() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Ok(()) => Ok(()),
         Err(_) => Err(PortalError::Keyring),
     }
 }
