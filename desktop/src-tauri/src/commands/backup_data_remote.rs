@@ -40,7 +40,6 @@ pub async fn run_encrypted_backup_remote(
 ) -> Result<BackupRunView, AppError> {
     require_backup(db.inner()).await?;
     let account = app.state::<RemoteAccount>();
-    let _ticket = account.try_begin()?;
     let data = data_dir(&app)?;
     let destination = config::remote_destination(&data)?;
     let key = load_key_blocking().await?;
