@@ -257,6 +257,85 @@ async fn run_connect(
     account::connect(portal_for(server), data.to_path_buf(), stores(ring), browser, WAIT, rx).await
 }
 
+/// Um marcador de troca preparada válido (`pending_swap` = true), com o `db_path` absoluto da
+/// plataforma: `/tmp/anchor.db` não é absoluto no Windows e viraria `SwapMarkerUnreadable`.
+fn write_pending_swap(data: &Path) {
+    let swap = data.join("anchor-backup-swap-v1");
+    fs::create_dir_all(&swap).expect("create the swap dir");
+    let db_path = data.join("anchor.db").to_string_lossy().into_owned();
+    let marker = serde_json::json!({
+        "version": 2,
+        "destination": "local",
+        "restored_id": "00".repeat(32),
+        "db_sha256": "00".repeat(32),
+        "db_path": db_path,
+        "expected_state": null,
+        "state_after": null,
+        "asset_attachments": null,
+        "thesis_attachments": null,
+    });
+    fs::write(swap.join("pending.json"), serde_json::to_vec(&marker).expect("serialize the marker"))
+        .expect("write the pending marker");
+}
+
+#[tokio::test]
+async fn connect_is_refused_while_a_restore_is_prepared() {
+    let dir = TempDir::new();
+    let ring = Ring::new();
+    let server = portal_server(200, token_body(ACCOUNT_A, "RT-1"), 200);
+    let local = BackupConfig::local(
+        std::env::temp_dir().join("anchor-account-local").to_string_lossy().as_ref(),
+    )
+    .expect("build local config");
+    config::save(dir.path(), &local).expect("save a local config");
+    write_pending_swap(dir.path());
+    let opened = Arc::new(AtomicBool::new(false));
+    let saw = Arc::clone(&opened);
+    let browser: Box<dyn FnOnce(&str) -> Result<(), ()> + Send> = Box::new(move |_: &str| {
+        saw.store(true, Ordering::SeqCst);
+        Err(())
+    });
+
+    let result = run_connect(&server, dir.path(), &ring, browser).await;
+
+    assert_eq!(result, Err(BackupError::SwapPending));
+    assert!(!opened.load(Ordering::SeqCst), "the browser must not open before the pending check");
+    assert!(!dir.path().join(DEVICE_FILE).exists(), "no device id is created on refusal");
+    assert!(ring.entries.lock().expect("lock entries").is_empty(), "no credential is stored");
+    assert_eq!(config::load(dir.path()), Ok(Some(local)), "the previous local config stays");
+    assert!(server.requests().is_empty(), "no request reaches the portal");
+}
+
+#[tokio::test]
+async fn a_restore_prepared_during_login_is_refused_without_saving_the_connection() {
+    let dir = TempDir::new();
+    let ring = Ring::new();
+    let local = BackupConfig::local(
+        std::env::temp_dir().join("anchor-account-local").to_string_lossy().as_ref(),
+    )
+    .expect("build local config");
+    config::save(dir.path(), &local).expect("save a local config");
+    let server = portal_server(200, token_body(ACCOUNT_A, "RT-2"), 200);
+    let data = dir.path().to_path_buf();
+    let browser: Box<dyn FnOnce(&str) -> Result<(), ()> + Send> = Box::new(move |url: &str| {
+        write_pending_swap(&data);
+        let (redirect, state) = callback_parts(url);
+        send_callback(&redirect, format!("code=CODE-1&state={state}"));
+        Ok(())
+    });
+
+    let result = run_connect(&server, dir.path(), &ring, browser).await;
+
+    assert_eq!(result, Err(BackupError::SwapPending));
+    assert_eq!(config::load(dir.path()), Ok(Some(local)), "the config must not become remote");
+    assert!(ring.entries.lock().expect("lock entries").is_empty(), "the new credential is deleted");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2, "exchange then revoke");
+    assert_eq!(requests[0].line, "POST /oauth/token HTTP/1.1");
+    assert_eq!(requests[1].line, "POST /oauth/revoke HTTP/1.1");
+    assert_eq!(form(&requests[1].body)["token"], "RT-2");
+}
+
 async fn run_disconnect(origin: &str, data: &Path, ring: &Arc<Ring>) -> Result<DisconnectOutcome, BackupError> {
     let portal = Arc::new(Portal::loopback(origin, WAIT));
     account::disconnect(move || Ok(Arc::clone(&portal)), data.to_path_buf(), stores(ring)).await

@@ -117,6 +117,135 @@ async function restoreFetch() {
   });
 }
 
+const REMOTE_ACCOUNT = "0190b3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b";
+const REMOTE_VERSION_ID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+function backupConfigPath() {
+  return path.join(appDataDir, "anchor-backup-config.json");
+}
+
+// Estado limpo entre os casos remotos: sem config, sem marcador de restore pendente e sem o
+// estado local dos casos anteriores (os dois primeiros criam uma troca pendente de propósito).
+function cleanBackupFixtureForRemote() {
+  for (const name of ["anchor-backup-config.json", "anchor-backup-device.json"]) {
+    fs.rmSync(path.join(appDataDir, name), { force: true });
+  }
+  fs.rmSync(swapDir, { recursive: true, force: true });
+  fs.rmSync(stateDir, { recursive: true, force: true });
+}
+
+function writeRemoteBackupConfig() {
+  fs.mkdirSync(appDataDir, { recursive: true });
+  fs.writeFileSync(
+    backupConfigPath(),
+    JSON.stringify({ version: 1, destination: { type: "remote", account_id: REMOTE_ACCOUNT } }),
+  );
+}
+
+function writeLocalBackupConfig(folder) {
+  fs.mkdirSync(appDataDir, { recursive: true });
+  fs.writeFileSync(
+    backupConfigPath(),
+    JSON.stringify({ version: 1, destination: { type: "local", store_dir: folder } }),
+  );
+}
+
+// Marcador de troca preparada válido (o prompt de reinício só aparece com ele no disco).
+function writePendingRestoreMarker() {
+  fs.mkdirSync(swapDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(swapDir, "pending.json"),
+    JSON.stringify({
+      version: 2,
+      destination: "local",
+      restored_id: "00".repeat(32),
+      db_sha256: "00".repeat(32),
+      db_path: fs.realpathSync(process.env.ANCHOR_DB_PATH),
+      expected_state: null,
+      state_after: null,
+      asset_attachments: null,
+      thesis_attachments: null,
+    }),
+  );
+}
+
+async function remountBackupSection() {
+  await openSettingsSection("Backup");
+  await byId("settings-section-Modules").click();
+  await byId("settings-section-Backup").click();
+  await byId("backup-key-section").waitForDisplayed({ timeout: 20_000 });
+}
+
+// Stub dos comandos do app na borda do IPC (`window.fetch` do protocolo `ipc`, o mesmo ponto do
+// stub do diálogo): devolve `value`, rejeita com o `AppError` `{code,message}` ou fica pendente,
+// sem chamar o Rust. Comandos fora da tabela seguem reais (o `get_backup_config`, o
+// `encrypted_restore_pending` e a desconexão sem credencial no keyring são exercidos de verdade).
+// `keepCalls` preserva o registro das chamadas de uma troca de tabela no meio do mesmo caso.
+async function stubIpc(handlers, keepCalls = false) {
+  await browser.execute(
+    (table, keep) => {
+      if (!window.__anchorOriginalFetch) window.__anchorOriginalFetch = window.fetch;
+      const originalFetch = window.__anchorOriginalFetch;
+      if (!keep) {
+        window.__anchorIpcCalls = [];
+        window.__anchorIpcCounts = {};
+      }
+      window.__anchorIpcStubs = table;
+      window.fetch = function (input, init) {
+        const url = typeof input === "string" ? input : input?.url ?? "";
+        let command = "";
+        try {
+          command = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
+        } catch {
+          command = "";
+        }
+        const stub =
+          window.__anchorIpcStubs &&
+          Object.prototype.hasOwnProperty.call(window.__anchorIpcStubs, command)
+            ? window.__anchorIpcStubs[command]
+            : undefined;
+        if (stub === undefined) return originalFetch.call(window, input, init);
+        let entry = stub;
+        if (Array.isArray(stub.sequence)) {
+          const turn = window.__anchorIpcCounts[command] ?? 0;
+          window.__anchorIpcCounts[command] = turn + 1;
+          entry = stub.sequence[Math.min(turn, stub.sequence.length - 1)];
+        }
+        let body = null;
+        try {
+          body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+        } catch {
+          body = null;
+        }
+        window.__anchorIpcCalls.push({ command, body });
+        if (entry.pending) return new Promise(() => {});
+        const ok = entry.error === undefined;
+        const payload = ok ? (entry.value ?? null) : entry.error;
+        const response = {
+          headers: {
+            get(name) {
+              const key = String(name).toLowerCase();
+              if (key === "tauri-response") return ok ? "ok" : "err";
+              if (key === "content-type") return "application/json";
+              return null;
+            },
+          },
+          json: () => Promise.resolve(payload),
+        };
+        const delay = entry.delayMs ?? 0;
+        if (delay > 0) return new Promise((resolve) => setTimeout(() => resolve(response), delay));
+        return Promise.resolve(response);
+      };
+    },
+    handlers,
+    keepCalls,
+  );
+}
+
+async function ipcCalls() {
+  return browser.execute(() => window.__anchorIpcCalls ?? []);
+}
+
 (disposableKeyring ? describe : describe.skip)("Anchor — chave do backup cifrado", () => {
   after(() => {
     // remove também o preparo do swap (cópia do banco em claro) e o que mais o teste criou sob o
@@ -317,7 +446,7 @@ async function restoreFetch() {
     await byId("backup-key-folder").waitForDisplayed({ timeout: 15_000 });
     await waitForText(
       byId("backup-key-error"),
-      (text) => text.includes("could not read or save the backup folder setting"),
+      (text) => text.includes("could not read or save the backup settings"),
       "config corrompida deveria mostrar o erro de BACKUP_CONFIG_UNAVAILABLE",
     );
     await useFolder(folder);
@@ -429,6 +558,406 @@ async function restoreFetch() {
     );
     expect(fs.existsSync(markerPath)).toBe(true);
     await byId("backup-restart-now").waitForEnabled({ timeout: 15_000 });
+  });
+
+  it("remoto: a config remota real mostra a conta conectada e usa só os comandos remotos", async () => {
+    cleanBackupFixtureForRemote();
+    writeRemoteBackupConfig();
+    // Recarrega a janela para começar os casos remotos sem o cache das queries dos casos locais
+    // (config/tela anterior) e com o fetch do IPC virgem para o stub.
+    await browser.refresh();
+    const remoteWorkspace = await $(`//button[normalize-space(.)="${WORKSPACE}"]`);
+    await remoteWorkspace.waitForDisplayed({ timeout: 60_000 });
+    await remoteWorkspace.click();
+    await byId("nav-home").waitForDisplayed({ timeout: 30_000 });
+    await stubIpc({
+      backup_key_status: { value: "must_type_phrase" },
+      list_encrypted_backups: { value: { versions: [], unreadable: 0 } },
+      backup_key_status_remote: { value: "ready" },
+      list_encrypted_backups_remote: { value: { versions: [], unreadable: 0 } },
+    });
+    await openSettingsSection("Backup");
+    await waitForText(
+      byId("backup-remote-account-id"),
+      (text) => text === `Connected account: ${REMOTE_ACCOUNT}`,
+      "a conta ligada deveria aparecer na tela",
+    );
+    await waitForText(
+      byId("backup-empty"),
+      (text) => text === "No backups on the Anchor backup service yet.",
+      "a lista vazia remota deveria ter o texto do serviço",
+    );
+    expect(await byId("backup-destination-local").isEnabled()).toBe(false);
+    expect(await textOf(byId("backup-local-needs-disconnect"))).toBe(
+      "Disconnect the Anchor backup service before choosing a local backup folder.",
+    );
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+    const calls = (await ipcCalls()).map((call) => call.command);
+    expect(calls).toContain("backup_key_status_remote");
+    expect(calls).toContain("list_encrypted_backups_remote");
+    expect(calls).not.toContain("backup_key_status");
+    expect(calls).not.toContain("list_encrypted_backups");
+  });
+
+  it("remoto: trocar de pasta local para o serviço avisa que os backups não são copiados", async () => {
+    cleanBackupFixtureForRemote();
+    writeLocalBackupConfig(tempFolder());
+    await stubIpc({
+      connect_backup_account: { value: null },
+      backup_key_status_remote: { value: "must_type_phrase" },
+    });
+    await remountBackupSection();
+    await byId("backup-key-folder").waitForDisplayed({ timeout: 15_000 });
+    await clickCentered(byId("backup-destination-remote"));
+    await byId("backup-switch-warning").waitForDisplayed({ timeout: 15_000 });
+    expect(await textOf(byId("backup-switch-warning"))).toContain(
+      "Your current backups are stored in the local folder and are not copied to the Anchor backup service. They stay in that folder, and new backups go to the Anchor backup service only.",
+    );
+    await clickCentered(byId("backup-switch-cancel"));
+    await byId("backup-key-folder").waitForDisplayed({ timeout: 15_000 });
+    expect(await byId("backup-switch-warning").isExisting()).toBe(false);
+    await clickCentered(byId("backup-destination-remote"));
+    await byId("backup-switch-warning").waitForDisplayed({ timeout: 15_000 });
+    await clickCentered(byId("backup-switch-continue"));
+    await byId("backup-remote-connect-button").waitForDisplayed({ timeout: 15_000 });
+    const calls = (await ipcCalls()).map((call) => call.command);
+    expect(calls).not.toContain("connect_backup_account");
+  });
+
+  it("remoto: clicar no serviço enquanto a config ainda recarrega espera a leitura fresca e avisa", async () => {
+    cleanBackupFixtureForRemote();
+    const folder = tempFolder();
+    await stubIpc({
+      get_backup_config: {
+        sequence: [
+          { value: null },
+          { value: { type: "local", store_dir: folder }, delayMs: 600 },
+        ],
+      },
+      save_backup_folder: { value: null },
+      backup_key_status: { value: "must_type_phrase" },
+      backup_key_status_remote: { value: "must_type_phrase" },
+      list_encrypted_backups: { value: { versions: [], unreadable: 0 } },
+    });
+    await remountBackupSection();
+    await byId("backup-key-folder").waitForDisplayed({ timeout: 15_000 });
+    await byId("backup-key-folder").setValue(folder);
+    await clickCentered(byId("backup-key-use-folder"));
+    await browser.waitUntil(
+      async () => (await ipcCalls()).filter((call) => call.command === "get_backup_config").length >= 2,
+      { timeout: 10_000, timeoutMsg: "salvar a pasta deveria invalidar a config e refazê-la" },
+    );
+    // A segunda leitura ainda está em voo (delayMs): o aviso não pode ser decidido pelo cache null.
+    await clickCentered(byId("backup-destination-remote"));
+    await byId("backup-switch-warning").waitForDisplayed({ timeout: 15_000 });
+    expect(await textOf(byId("backup-switch-warning"))).toContain(
+      "Your current backups are stored in the local folder and are not copied to the Anchor backup service. They stay in that folder, and new backups go to the Anchor backup service only.",
+    );
+    expect(await byId("backup-remote-connect-button").isExisting()).toBe(false);
+  });
+
+  it("remoto: conectar espera o navegador e Cancelar chama cancel_backup_login", async () => {
+    cleanBackupFixtureForRemote();
+    await stubIpc({
+      connect_backup_account: { pending: true },
+      cancel_backup_login: { value: null },
+    });
+    await remountBackupSection();
+    await clickCentered(byId("backup-destination-remote"));
+    await byId("backup-remote-connect-button").waitForDisplayed({ timeout: 15_000 });
+    await clickCentered(byId("backup-remote-connect-button"));
+    await waitForText(
+      byId("backup-remote-connect-button"),
+      (text) => text === "Waiting for the browser sign-in...",
+      "o botão deveria mostrar a espera do navegador",
+    );
+    await clickCentered(byId("backup-remote-cancel-login"));
+    await browser.waitUntil(
+      async () => (await ipcCalls()).some((call) => call.command === "cancel_backup_login"),
+      { timeout: 10_000, timeoutMsg: "Cancelar deveria chamar cancel_backup_login" },
+    );
+    const calls = (await ipcCalls()).map((call) => call.command);
+    expect(calls).toContain("connect_backup_account");
+  });
+
+  it("remoto: recusa do login mostra o texto aprovado de BACKUP_ACCOUNT_DENIED", async () => {
+    cleanBackupFixtureForRemote();
+    await stubIpc({
+      connect_backup_account: { error: { code: "BACKUP_ACCOUNT_DENIED", message: "denied" } },
+    });
+    await remountBackupSection();
+    await clickCentered(byId("backup-destination-remote"));
+    await byId("backup-remote-connect-button").waitForDisplayed({ timeout: 15_000 });
+    await clickCentered(byId("backup-remote-connect-button"));
+    await waitForText(
+      byId("backup-key-error"),
+      (text) =>
+        text === "The backup service sign-in was denied, or this account cannot use the backup service.",
+      "o erro de conta recusada deveria usar o texto aprovado",
+    );
+  });
+
+  it("remoto: SwapPending ao conectar reabre o pedido de reinício", async () => {
+    cleanBackupFixtureForRemote();
+    await stubIpc({
+      connect_backup_account: { error: { code: "BACKUP_SWAP_PENDING", message: "swap pending" } },
+    });
+    await remountBackupSection();
+    await clickCentered(byId("backup-destination-remote"));
+    await byId("backup-remote-connect-button").waitForDisplayed({ timeout: 15_000 });
+    // O marcador aparece depois da leitura inicial de `encrypted_restore_pending` (cache false);
+    // o erro do connect tem de invalidar essa leitura para o prompt de reinício aparecer.
+    writePendingRestoreMarker();
+    await clickCentered(byId("backup-remote-connect-button"));
+    await byId("backup-restart-prompt").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-restart-now").isExisting()).toBe(true);
+    await waitForText(
+      byId("backup-key-error"),
+      (text) => text === "A restore is already waiting for Anchor to restart. Restart Anchor to finish it.",
+      "o erro de SwapPending mantém o texto que aponta o reinício",
+    );
+  });
+
+  it("remoto: gerar a chave, fazer backup, listar e preparar o restore usam só comandos remotos", async () => {
+    cleanBackupFixtureForRemote();
+    writeRemoteBackupConfig();
+    const phrase = Array.from({ length: 24 }, (_, index) => `word${index + 1}`).join(" ");
+    const prepared = {
+      id: REMOTE_VERSION_ID,
+      created_at: 1766000000000,
+      counter: 1,
+      files: 2,
+      skipped_attachments: 0,
+    };
+    const version = {
+      id: REMOTE_VERSION_ID,
+      created_at: 1766000000000,
+      counter: 1,
+      has_database: true,
+      is_tip: true,
+    };
+    await stubIpc({
+      backup_key_status_remote: { value: "may_generate" },
+      list_encrypted_backups_remote: { value: { versions: [], unreadable: 0 } },
+      begin_backup_key_remote: { value: { phrase, positions: [1, 2, 3] } },
+    });
+    await remountBackupSection();
+    await byId("backup-key-create").waitForDisplayed({ timeout: 20_000 });
+    await clickCentered(byId("backup-key-create"));
+    await byId("backup-key-phrase").waitForDisplayed({ timeout: 20_000 });
+    await clickCentered(byId("backup-key-wrote-phrase"));
+    await byId("backup-key-answer-1").waitForDisplayed({ timeout: 15_000 });
+    await byId("backup-key-answer-1").setValue("word1");
+    await byId("backup-key-answer-2").setValue("word2");
+    await byId("backup-key-answer-3").setValue("word3");
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "ready" },
+        list_encrypted_backups_remote: { value: { versions: [version], unreadable: 0 } },
+        confirm_backup_key_remote: { value: null },
+        run_encrypted_backup_remote: {
+          value: { new_blobs: 1, unchanged: false, skipped_attachments: 0, skipped_reasons: [] },
+        },
+        restore_encrypted_backup_remote: { value: prepared },
+      },
+      true,
+    );
+    await clickCentered(byId("backup-key-confirm-submit"));
+    await byId("backup-key-ready").waitForDisplayed({ timeout: 20_000 });
+    await byId("backup-version-row").waitForDisplayed({ timeout: 20_000 });
+    await clickCentered(byId("backup-now"));
+    await waitForText(
+      byId("backup-report"),
+      (text) => text === "Backup complete — new encrypted data stored.",
+      "o backup remoto deveria mostrar o relatório",
+    );
+    await clickCentered(byId("backup-version-restore"));
+    await byId("backup-restore-confirm").waitForDisplayed({ timeout: 15_000 });
+    writePendingRestoreMarker();
+    await clickCentered(byId("backup-restore-confirm-submit"));
+    await byId("backup-restart-prompt").waitForDisplayed({ timeout: 20_000 });
+    const calls = await ipcCalls();
+    const byName = (name) => calls.filter((call) => call.command === name);
+    expect(byName("begin_backup_key_remote")).toHaveLength(1);
+    expect(byName("confirm_backup_key_remote")[0].body).toEqual({
+      answers: ["word1", "word2", "word3"],
+    });
+    expect(byName("run_encrypted_backup_remote")).toHaveLength(1);
+    expect(byName("run_encrypted_backup_remote")[0].body.storeDir).toBeUndefined();
+    expect(byName("list_encrypted_backups_remote").length).toBeGreaterThan(0);
+    expect(byName("restore_encrypted_backup_remote")).toHaveLength(1);
+    expect(byName("restore_encrypted_backup_remote")[0].body).toEqual({ id: REMOTE_VERSION_ID });
+  });
+
+  it("remoto: erros de frase usam os textos remotos (unreadable, backup missing e frase errada)", async () => {
+    cleanBackupFixtureForRemote();
+    writeRemoteBackupConfig();
+    await stubIpc({
+      backup_key_status_remote: { value: "must_type_phrase" },
+      restore_backup_key_remote: {
+        error: { code: "BACKUP_KEY_REMOTE_UNREADABLE", message: "unreadable" },
+      },
+    });
+    await remountBackupSection();
+    await byId("backup-key-restore-phrase").waitForDisplayed({ timeout: 20_000 });
+    await byId("backup-key-restore-phrase").setValue("abandon");
+    await clickCentered(byId("backup-key-restore-submit"));
+    await waitForText(
+      byId("backup-key-error"),
+      (text) =>
+        text ===
+        "Anchor could not check the backups stored on the Anchor service, so nothing was saved. This does not say whether your recovery phrase is right. You can try again later.",
+      "REMOTE_UNREADABLE deveria usar o texto decidido em 2026-12-21",
+    );
+    expect(await byId("backup-key-restore-phrase").getValue()).toBe("");
+
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "must_type_phrase" },
+        restore_backup_key_remote: {
+          error: { code: "BACKUP_KEY_REMOTE_BACKUP_MISSING", message: "missing" },
+        },
+      },
+      true,
+    );
+    await byId("backup-key-restore-phrase").setValue("abandon");
+    await clickCentered(byId("backup-key-restore-submit"));
+    await waitForText(
+      byId("backup-key-error"),
+      (text) =>
+        text ===
+        "The Anchor service lists a backup that it could not return, so Anchor cannot check your recovery phrase against it. Nothing was saved. You can try again later.",
+      "REMOTE_BACKUP_MISSING deveria usar o segundo texto decidido",
+    );
+
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "must_type_phrase" },
+        restore_backup_key_remote: {
+          error: { code: "BACKUP_KEY_WRONG_PHRASE", message: "wrong" },
+        },
+      },
+      true,
+    );
+    await byId("backup-key-restore-phrase").setValue("abandon");
+    await clickCentered(byId("backup-key-restore-submit"));
+    await waitForText(
+      byId("backup-key-error"),
+      (text) => text === "That recovery phrase does not open the backups in your Anchor account.",
+      "frase errada no remoto não pode dizer folder",
+    );
+    expect(await byId("backup-key-restore-phrase").getValue()).toBe("abandon");
+
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "ready" },
+        list_encrypted_backups_remote: { value: { versions: [], unreadable: 0 } },
+        restore_backup_key_remote: { value: null },
+      },
+      true,
+    );
+    await clickCentered(byId("backup-key-restore-submit"));
+    await byId("backup-key-ready").waitForDisplayed({ timeout: 20_000 });
+    const calls = (await ipcCalls()).filter(
+      (call) => call.command === "restore_backup_key_remote",
+    );
+    expect(calls.length).toBeGreaterThanOrEqual(4);
+    expect(calls.every((call) => call.body.phrase === "abandon")).toBe(true);
+  });
+
+  it("remoto: erros do serviço usam os textos aprovados de cota e acesso", async () => {
+    cleanBackupFixtureForRemote();
+    writeRemoteBackupConfig();
+    await stubIpc({
+      backup_key_status_remote: { value: "ready" },
+      list_encrypted_backups_remote: { value: { versions: [], unreadable: 0 } },
+      run_encrypted_backup_remote: {
+        error: { code: "BACKUP_STORE_QUOTA_EXCEEDED", message: "quota" },
+      },
+    });
+    await remountBackupSection();
+    await byId("backup-now").waitForDisplayed({ timeout: 20_000 });
+    await clickCentered(byId("backup-now"));
+    await waitForText(
+      byId("backup-key-error"),
+      (text) =>
+        text ===
+        "The backup did not fit in the Anchor backup service storage quota. Nothing was deleted.",
+      "cota cheia deveria mostrar o texto aprovado",
+    );
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "ready" },
+        list_encrypted_backups_remote: { value: { versions: [], unreadable: 0 } },
+        run_encrypted_backup_remote: {
+          error: { code: "BACKUP_STORE_ACCESS_DENIED", message: "denied" },
+        },
+      },
+      true,
+    );
+    await clickCentered(byId("backup-now"));
+    await waitForText(
+      byId("backup-key-error"),
+      (text) =>
+        text ===
+        "The Anchor backup service refused access for this account. The account may not be able to save backups, or the connection may need attention. Nothing was deleted.",
+      "acesso recusado deveria mostrar o texto aprovado",
+    );
+  });
+
+  it("remoto: pasta local fica bloqueada e desconectar limpa a config (aviso quando não revogou)", async () => {
+    cleanBackupFixtureForRemote();
+    writeRemoteBackupConfig();
+    await stubIpc({
+      backup_key_status_remote: { value: "ready" },
+      list_encrypted_backups_remote: { value: { versions: [], unreadable: 0 } },
+      save_backup_folder: { value: null },
+    });
+    await remountBackupSection();
+    await byId("backup-remote-account-id").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-destination-local").isEnabled()).toBe(false);
+    expect(await textOf(byId("backup-local-needs-disconnect"))).toBe(
+      "Disconnect the Anchor backup service before choosing a local backup folder.",
+    );
+    expect((await ipcCalls()).some((call) => call.command === "save_backup_folder")).toBe(false);
+
+    await clickCentered(byId("backup-remote-disconnect"));
+    await byId("backup-remote-disconnect-confirm").waitForDisplayed({ timeout: 15_000 });
+    expect(await textOf(byId("backup-remote-disconnect-confirm"))).toContain(
+      "Disconnect the Anchor backup service? This removes the connection from this computer; backups already on the service are not deleted.",
+    );
+    await clickCentered(byId("backup-remote-disconnect-cancel"));
+    expect(await byId("backup-remote-disconnect-confirm").isExisting()).toBe(false);
+    expect(fs.existsSync(backupConfigPath())).toBe(true);
+
+    // Desconexão real (sem credencial no keyring descartável, não fala com o portal): apaga a
+    // config e volta ao botão de conectar; nada foi revogado para avisar.
+    await clickCentered(byId("backup-remote-disconnect"));
+    await byId("backup-remote-disconnect-submit").waitForDisplayed({ timeout: 15_000 });
+    await clickCentered(byId("backup-remote-disconnect-submit"));
+    await byId("backup-remote-connect-button").waitForDisplayed({ timeout: 20_000 });
+    expect(fs.existsSync(backupConfigPath())).toBe(false);
+    expect(await byId("backup-disconnect-notice").isExisting()).toBe(false);
+
+    // Aviso de desconexão sem revogação no portal (stub): a tela diz que o sign-in fica ativo.
+    writeRemoteBackupConfig();
+    await stubIpc({
+      backup_key_status_remote: { value: "ready" },
+      list_encrypted_backups_remote: { value: { versions: [], unreadable: 0 } },
+      disconnect_backup_account: { value: { revoked: false } },
+    });
+    await remountBackupSection();
+    await byId("backup-remote-account-id").waitForDisplayed({ timeout: 20_000 });
+    await clickCentered(byId("backup-remote-disconnect"));
+    await byId("backup-remote-disconnect-submit").waitForDisplayed({ timeout: 15_000 });
+    await clickCentered(byId("backup-remote-disconnect-submit"));
+    await waitForText(
+      byId("backup-disconnect-notice"),
+      (text) =>
+        text ===
+        "Anchor could not tell the backup service to cancel this sign-in. It stays active there until it expires by disuse.",
+      "a desconexão sem revogação deveria mostrar o aviso aprovado",
+    );
   });
 });
 

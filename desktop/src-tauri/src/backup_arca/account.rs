@@ -1,6 +1,6 @@
-//! Conta do serviço Anchor no backup (ADR 0013 §4 e §5; P44, fatia 3). Sem tela: os comandos de
+//! Conta do serviço Anchor no backup (ADR 0013 §4 e §5; P44, fatia 3). Os comandos de
 //! `commands/backup_remote.rs` executam um fluxo por vez (login ou desconexão), com um `Portal`
-//! único no estado do app.
+//! único no estado do app; a tela é `desktop/src/settings/BackupKeySection.tsx`.
 //!
 //! Regras que o fluxo guarda: o keyring é sondado ANTES de abrir o navegador (sem Secret Service
 //! cada tentativa emitiria uma credencial à toa); o `DeviceId` é persistido antes do login e
@@ -184,9 +184,14 @@ struct Prepared {
     connected_account: Option<String>,
 }
 
-/// Parte síncrona do login (roda em `spawn_blocking` na thread de quem chama): sonda o keyring,
-/// lê a config atual e persiste o `DeviceId` antes de qualquer contato com o portal.
+/// Parte síncrona do login (roda em `spawn_blocking` na thread de quem chama): recusa com um
+/// restore preparado ANTES de sondar o keyring, abrir o navegador ou gravar o `DeviceId`; depois
+/// sonda o keyring, lê a config atual e persiste o `DeviceId` antes de qualquer contato com o
+/// portal.
 fn prepare(data_dir: &Path, stores: &dyn CredentialStores) -> Result<Prepared, BackupError> {
+    if super::pending_swap(data_dir)? {
+        return Err(BackupError::SwapPending);
+    }
     stores.probe().map_err(|_| BackupError::AccountKeyringUnavailable)?;
     let connected_account = match config::load(data_dir)? {
         Some(BackupConfig::Remote { account_id }) => Some(account_id),
@@ -313,6 +318,12 @@ pub(super) async fn store_grant(
     let for_save = data_dir.to_path_buf();
     let saved = tokio::task::spawn_blocking(move || {
         let _guard = config::lock();
+        // Um restore preparado durante o login vence a troca de destino: recusa antes de gravar a
+        // config (a credencial e o `Grant` são limpos pelo chamador); a checagem em `prepare` já
+        // recusou antes do navegador, esta cobre a corrida.
+        if super::pending_swap(&for_save)? {
+            return Err(BackupError::SwapPending);
+        }
         config::save(&for_save, &next)
     })
     .await;

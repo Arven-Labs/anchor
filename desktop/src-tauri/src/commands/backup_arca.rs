@@ -65,15 +65,12 @@ pub(super) fn now_ms() -> u64 {
 
 /// Lê a config local e revalida a pasta salva contra `data_dir`/banco a cada leitura: o arquivo
 /// pode ter sido editado por fora, então o caminho não vira confiança. Ausente é `Ok(None)`. O
-/// destino remoto ainda não chega à tela, que não sabe mostrá-lo: `ConfigUnavailable`.
+/// `BackupConfig::Remote` já é validado no próprio `config::load` (forma canônica do `account_id`),
+/// e o id de destino deriva da URL fixa do código (`GATEWAY_URL`) + essa conta.
 fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig>, BackupError> {
     let config = config::load(data)?;
-    match &config {
-        Some(BackupConfig::Local { store_dir }) => {
-            backup_arca::check_store_location(data, Some(db_path), Path::new(store_dir))?;
-        }
-        Some(BackupConfig::Remote { .. }) => return Err(BackupError::ConfigUnavailable),
-        None => {}
+    if let Some(BackupConfig::Local { store_dir }) = &config {
+        backup_arca::check_store_location(data, Some(db_path), Path::new(store_dir))?;
     }
     Ok(config)
 }
@@ -583,20 +580,36 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_destination_is_not_handed_to_the_screen_yet() {
+    fn a_remote_destination_reaches_the_screen_after_revalidation() {
         let dir = TempDir::new();
         let data = dir.path().join("data");
         fs::create_dir_all(&data).expect("create data dir");
         let db_path = data.join("anchor.db");
         let account = "0190b3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b";
-        let text = format!(r#"{{"version":1,"destination":{{"type":"remote","account_id":"{account}"}}}}"#);
-        fs::write(data.join("anchor-backup-config.json"), text).expect("write remote config");
+        let remote = BackupConfig::remote(account).expect("build remote config");
+        crate::backup_arca::config::save(&data, &remote).expect("save remote config");
         assert_eq!(
-            crate::backup_arca::config::load(&data),
-            Ok(Some(BackupConfig::Remote { account_id: account.to_owned() })),
-            "premise: the file is a valid remote config"
+            load_backup_config(&data, &db_path),
+            Ok(Some(remote)),
+            "the saved remote destination is returned to the screen"
         );
-        assert_eq!(load_backup_config(&data, &db_path), Err(BackupError::ConfigUnavailable));
+    }
+
+    #[test]
+    fn an_invalid_remote_destination_is_an_error_not_no_destination() {
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).expect("create data dir");
+        let db_path = data.join("anchor.db");
+        for account in ["../x", "0190B3C4-5D6E-7F80-9A1B-2C3D4E5F6A7B", "nao-e-uuid"] {
+            let text = format!(r#"{{"version":1,"destination":{{"type":"remote","account_id":"{account}"}}}}"#);
+            fs::write(data.join("anchor-backup-config.json"), text).expect("write remote config");
+            assert_eq!(
+                load_backup_config(&data, &db_path),
+                Err(BackupError::ConfigUnavailable),
+                "invalid account id {account:?} must stay an error"
+            );
+        }
     }
 
     #[test]
