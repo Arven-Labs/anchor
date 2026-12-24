@@ -722,7 +722,7 @@ pub async fn push_pin_content(
         pin_content_cipher::derive_pin_content_key(&session_id).map_err(AppError::TruthId)?;
     let encrypted = pin_content_cipher::encrypt(&at_rest_encrypted, &transport_key);
 
-    let client = lan_sweep::local_http_client_builder().build()?;
+    let client = reqwest::Client::new();
     loop {
         if lan_sweep::sweep_push_once(&session_id, &encrypted, &client).await {
             return Ok(());
