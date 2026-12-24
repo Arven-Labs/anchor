@@ -1,0 +1,239 @@
+// P44 — comandos Tauri de backup/lista/restore de DADOS no destino remoto (ADR 0013). Camada
+// fina: resolvem `data_dir`, o banco vivo, o `RemoteAccount` (o `HubStore` único por destino) e o
+// keyring do sistema, e chamam `backup_arca::data_remote` sobre o destino da config local. Sem
+// tela ainda: o front não chama nenhum destes comandos (`get_backup_config` segue recusando
+// config remota até o PR da tela). Guardados pelo módulo `backup` (ADR 0009): desligado, nenhum
+// deles faz nada; `require_backup` é a PRIMEIRA instrução de cada um (o vigia de
+// `boundary_tests.rs` confere). Cada comando toma o portão da conta
+// (`RemoteAccount::try_begin()`, o mesmo de login/desconexão/`save_backup_folder`/chave remota)
+// antes de ler o destino: a config não troca no meio e um `HubStore`/token em voo não sobrevive a
+// um logout que só começa depois de o portão ser solto. O keyring e o hash do banco rodam em
+// `spawn_blocking` (helpers de `commands/backup_arca.rs`); o keyring não tem prazo, então um
+// prompt/desbloqueio prende o portão, e login/desconexão/`save_backup_folder` recebem
+// `AccountBusy` enquanto um destes comandos roda. Duas instâncias do app e a loja real
+// (`HubStore`/gateway/TLS) não são cobertas por teste.
+use arca_core::object::ObjectId;
+use sea_orm::DatabaseConnection;
+use tauri::{AppHandle, Manager, State};
+
+use crate::backup_arca::account::RemoteAccount;
+use crate::backup_arca::config;
+use crate::backup_arca::data_remote;
+use crate::backup_arca::destination::RemoteId;
+use crate::backup_arca::BackupError;
+use crate::error::AppError;
+
+use super::backup_arca::{
+    data_dir, live_db_path, load_key_blocking, now_ms, BackupListView, BackupRunView, BackupVersionView,
+    RestorePreparedView,
+};
+
+/// ADR 0009: com o módulo Backup desligado nenhum dos comandos faz nada; é a PRIMEIRA instrução.
+async fn require_backup(db: &DatabaseConnection) -> Result<(), AppError> {
+    crate::modules::require_enabled(db, crate::modules::Module::Backup).await
+}
+
+#[tauri::command]
+pub async fn run_encrypted_backup_remote(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+) -> Result<BackupRunView, AppError> {
+    require_backup(db.inner()).await?;
+    let account = app.state::<RemoteAccount>();
+    let _ticket = account.try_begin()?;
+    let data = data_dir(&app)?;
+    let destination = config::remote_destination(&data)?;
+    let key = load_key_blocking().await?;
+    let db_path = live_db_path(&app);
+    let open = |id: &RemoteId| account.hub(id);
+    let report = data_remote::run(db.inner(), &data, &db_path, &destination, &key, now_ms(), open).await?;
+    Ok(BackupRunView {
+        new_blobs: report.new_blobs,
+        unchanged: report.unchanged,
+        skipped_attachments: report.skipped_attachments,
+        skipped_reasons: report.skipped_reasons,
+    })
+}
+
+#[tauri::command]
+pub async fn list_encrypted_backups_remote(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+) -> Result<BackupListView, AppError> {
+    require_backup(db.inner()).await?;
+    let account = app.state::<RemoteAccount>();
+    let _ticket = account.try_begin()?;
+    let data = data_dir(&app)?;
+    let destination = config::remote_destination(&data)?;
+    let key = load_key_blocking().await?;
+    let open = |id: &RemoteId| account.hub(id);
+    let list = data_remote::list(&destination, &key, open).await?;
+    Ok(BackupListView {
+        versions: list
+            .versions
+            .into_iter()
+            .map(|version| BackupVersionView {
+                id: version.id.to_string(),
+                created_at: version.created_at,
+                counter: version.counter,
+                has_database: version.has_database,
+                is_tip: version.is_tip,
+            })
+            .collect(),
+        unreadable: list.unreadable,
+    })
+}
+
+#[tauri::command]
+pub async fn restore_encrypted_backup_remote(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+    id: String,
+) -> Result<RestorePreparedView, AppError> {
+    require_backup(db.inner()).await?;
+    let account = app.state::<RemoteAccount>();
+    let _ticket = account.try_begin()?;
+    let data = data_dir(&app)?;
+    let destination = config::remote_destination(&data)?;
+    let version: ObjectId = id.parse().map_err(|_| AppError::from(BackupError::UnknownVersion))?;
+    let key = load_key_blocking().await?;
+    let db_path = live_db_path(&app);
+    let open = |id: &RemoteId| account.hub(id);
+    let report = data_remote::restore(&destination, &data, &db_path, &key, version, open).await?;
+    Ok(RestorePreparedView {
+        id: report.id.to_string(),
+        created_at: report.created_at,
+        counter: report.counter,
+        files: report.files,
+        skipped_attachments: report.skipped_attachments,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::require_backup;
+    use crate::error::AppError;
+    use crate::modules::{is_enabled, set_enabled, Module};
+    use crate::test_support::memory_db;
+
+    const LIB: &str = include_str!("../lib.rs");
+    const THIS_FILE: &str = include_str!("backup_data_remote.rs");
+    const COMMANDS: [&str; 3] =
+        ["run_encrypted_backup_remote", "list_encrypted_backups_remote", "restore_encrypted_backup_remote"];
+
+    fn without_line_comments(source: &str) -> String {
+        source.lines().map(|line| line.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n")
+    }
+
+    /// Os itens de `generate_handler![ ... ]`, um por vírgula, sem espaço e sem comentário de linha.
+    fn handler_items(lib: &str) -> Vec<String> {
+        let code = without_line_comments(lib);
+        let open = code.find("generate_handler![").expect("o lib.rs tem o generate_handler!") + "generate_handler!".len();
+        let mut depth = 0usize;
+        let mut end = None;
+        for (offset, c) in code[open..].char_indices() {
+            match c {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(open + offset);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let end = end.expect("o generate_handler! fecha");
+        code[open + 1..end]
+            .split(',')
+            .map(|item| item.split_whitespace().collect::<String>())
+            .filter(|item| !item.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn the_three_remote_data_commands_are_registered() {
+        let items = handler_items(LIB);
+        let missing: Vec<&str> = COMMANDS
+            .iter()
+            .copied()
+            .filter(|name| !items.contains(&format!("commands::backup_data_remote::{name}")))
+            .collect();
+        assert!(missing.is_empty(), "fora do generate_handler!: {missing:?}");
+        // Controle: um comando que se SABE registrado tem de aparecer, ou o leitor está cego.
+        assert!(items.contains(&"commands::backup_arca::restore_encrypted_backup".to_string()));
+    }
+
+    #[test]
+    fn this_file_declares_exactly_the_three_commands() {
+        let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
+        let attribute = concat!("#[tauri", "::command]");
+        let mut declared: Vec<String> = production
+            .match_indices(attribute)
+            .map(|(at, _)| {
+                let after = &production[at..];
+                let name_at = after.find("fn ").expect("um fn depois do atributo") + "fn ".len();
+                after[name_at..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect()
+            })
+            .collect();
+        declared.sort();
+        let mut expected: Vec<String> = COMMANDS.iter().map(|name| name.to_string()).collect();
+        expected.sort();
+        assert_eq!(declared, expected, "um comando novo aqui pede registro e entrada em COMMANDS");
+    }
+
+    #[tokio::test]
+    async fn the_guard_looks_at_the_backup_module_and_nothing_else() {
+        let db = memory_db().await;
+        assert!(is_enabled(&db, Module::Alertas).await.unwrap(), "premissa: alertas vem ligado");
+        assert!(!is_enabled(&db, Module::Backup).await.unwrap(), "premissa: o backup vem desligado");
+        match require_backup(&db).await {
+            Err(AppError::ModuleDisabled(id)) => assert_eq!(id, "backup"),
+            other => panic!("com o backup desligado esperava ModuleDisabled(\"backup\"), veio {other:?}"),
+        }
+        set_enabled(&db, Module::Backup, true).await.unwrap();
+        require_backup(&db).await.expect("ligado o backup, a guarda deixa passar");
+    }
+
+    #[test]
+    fn the_three_commands_take_the_account_gate_before_reading_the_destination_and_call_the_core() {
+        let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
+        let code = without_line_comments(production);
+        let cases = [
+            ("run_encrypted_backup_remote", "data_remote::run("),
+            ("list_encrypted_backups_remote", "data_remote::list("),
+            ("restore_encrypted_backup_remote", "data_remote::restore("),
+        ];
+        let mut wrong = Vec::new();
+        for (name, call) in cases {
+            let at = code.find(&format!("pub async fn {name}")).unwrap_or_else(|| panic!("missing {name}"));
+            let tail = &code[at..];
+            let end = tail.find("\n}").unwrap_or(tail.len());
+            let body = &tail[..end];
+            let positions = (
+                body.find("let account = app.state::<RemoteAccount>();"),
+                body.find("let _ticket = account.try_begin()?;"),
+                body.find("config::remote_destination(&data)?;"),
+                body.find(call),
+            );
+            match positions {
+                (Some(account), Some(gate), Some(destination), Some(call_at))
+                    if account < gate && gate < destination && destination < call_at => {}
+                other => wrong.push(format!("{name}: {other:?}")),
+            }
+            if !body.contains("let open = |id: &RemoteId| account.hub(id);") {
+                wrong.push(format!("{name}: hub not opened from the account state"));
+            }
+            if body.contains("store_dir") || body.contains("Destination::Local") {
+                wrong.push(format!("{name}: the remote command must not take a local folder"));
+            }
+            if name == "restore_encrypted_backup_remote"
+                && !body.contains("let version: ObjectId = id.parse().map_err(|_| AppError::from(BackupError::UnknownVersion))?;")
+            {
+                wrong.push(format!("{name}: the version id must be parsed explicitly"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+}

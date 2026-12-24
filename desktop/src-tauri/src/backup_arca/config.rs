@@ -18,7 +18,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
-use super::destination::is_account_id;
+use super::destination::{is_account_id, service_destination, RemoteId};
 use super::portal_login::DeviceId;
 use super::BackupError;
 
@@ -253,6 +253,18 @@ pub(crate) fn clear(data_dir: &Path) -> Result<(), BackupError> {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(_) => Err(BackupError::ConfigUnavailable),
+    }
+}
+
+/// O `RemoteId` do destino remoto salvo na config. Sem conta remota (arquivo ausente ou config
+/// local) é `RemoteConfigInvalid`; arquivo ilegível é `ConfigUnavailable`. A URL base é fixa no
+/// código (`destination::GATEWAY_URL`), então a conta basta para o id.
+pub(crate) fn remote_destination(data_dir: &Path) -> Result<RemoteId, BackupError> {
+    match load(data_dir)? {
+        Some(BackupConfig::Remote { account_id }) => {
+            service_destination(&account_id).map_err(|_| BackupError::RemoteConfigInvalid)
+        }
+        _ => Err(BackupError::RemoteConfigInvalid),
     }
 }
 

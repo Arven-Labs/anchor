@@ -36,6 +36,7 @@ const OWNED: &[(Leaf, Prefix)] = &[
     (Leaf::SyncBackup, &["workspace_file"]),
     (Leaf::SyncBackup, &["commands", "backup"]),
     (Leaf::SyncBackup, &["commands", "backup_arca"]),
+    (Leaf::SyncBackup, &["commands", "backup_data_remote"]),
     (Leaf::SyncBackup, &["commands", "backup_key"]),
     (Leaf::SyncBackup, &["commands", "backup_key_remote"]),
     (Leaf::SyncBackup, &["commands", "backup_remote"]),
@@ -342,7 +343,7 @@ struct GuardRule {
     exempt: &'static [(&'static str, &'static str)],
 }
 
-static GUARDS: [GuardRule; 7] = [
+static GUARDS: [GuardRule; 8] = [
     GuardRule {
         scope: "financas/commands/",
         first_statement: "require_enabled(db.inner(), Module::Financas).await?;",
@@ -356,6 +357,8 @@ static GUARDS: [GuardRule; 7] = [
     GuardRule { scope: "commands/backup_key_remote.rs", first_statement: "require_backup(db.inner()).await?;", floor: 4, exempt: &[] },
     // P44: os 7 comandos do backup cifrado/restauração e da config local do destino, sem exceção.
     GuardRule { scope: "commands/backup_arca.rs", first_statement: "require_backup(db.inner()).await?;", floor: 7, exempt: &[] },
+    // P44: os 3 comandos de backup/lista/restore de dados no destino remoto, sem exceção.
+    GuardRule { scope: "commands/backup_data_remote.rs", first_statement: "require_backup(db.inner()).await?;", floor: 3, exempt: &[] },
     // P44, fatia 3: os 3 comandos da conta remota do backup (login, cancelar, desconectar), sem exceção.
     GuardRule { scope: "commands/backup_remote.rs", first_statement: "require_backup(db.inner()).await?;", floor: 3, exempt: &[] },
     GuardRule {

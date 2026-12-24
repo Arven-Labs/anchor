@@ -32,8 +32,8 @@ use std::time::Duration;
 
 use arca_core::store::BlobStore;
 
-use super::config::{self, BackupConfig};
-use super::destination::{service_destination, RemoteId};
+use super::config;
+use super::destination::RemoteId;
 use super::key::{
     first_use_remote, first_use_stage, remote_has_manifests, save_verified, verify_phrase_on_store_in, FirstUse,
     KeyError, Keyring, Stage, KEY_LOCK,
@@ -78,15 +78,10 @@ impl From<BackupError> for RemoteKeyError {
     }
 }
 
-/// O destino remoto da config salva. Sem conta remota conectada (config ausente ou local) é
-/// `RemoteConfigInvalid`; o arquivo ilegível é `ConfigUnavailable`.
+/// O destino remoto da config salva (`config::remote_destination`): sem conta remota conectada
+/// (config ausente ou local) é `RemoteConfigInvalid`; o arquivo ilegível é `ConfigUnavailable`.
 pub(crate) fn configured_destination(data_dir: &Path) -> Result<RemoteId, RemoteKeyError> {
-    match config::load(data_dir)? {
-        Some(BackupConfig::Remote { account_id }) => {
-            service_destination(&account_id).map_err(|_| RemoteKeyError::Backup(BackupError::RemoteConfigInvalid))
-        }
-        _ => Err(RemoteKeyError::Backup(BackupError::RemoteConfigInvalid)),
-    }
+    config::remote_destination(data_dir).map_err(RemoteKeyError::Backup)
 }
 
 /// Roda o trabalho de keyring/estado fora do executor (um prompt de desbloqueio não pode travar o

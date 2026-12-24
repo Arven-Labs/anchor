@@ -25,6 +25,12 @@ struct FakeInner {
     objects: HashMap<ObjectId, Vec<u8>>,
     list_error: Option<StoreError>,
     get_error: Option<(Option<ObjectId>, StoreError)>,
+    put_error: Option<StoreError>,
+    /// Falha só o `get`/`has` de blobs (deixa manifest abrir; prova o erro do restore).
+    blob_get_error: Option<StoreError>,
+    list_calls: usize,
+    /// `(n-ésima chamada de list(Manifest), erro)`; a contagem zera com `reset_list_calls`.
+    list_fail_on: Option<(usize, StoreError)>,
     hidden: Vec<ObjectId>,
     /// Ids que o `list` devolve mas o `get` não acha (a loja listou e depois não tem o objeto).
     ghosts: Vec<ObjectId>,
@@ -52,6 +58,31 @@ impl FakeStore {
         self.inner.lock().expect("lock fake").list_error = error;
     }
 
+    /// Todo `put` passa a falhar com `error` (o snapshot não consegue gravar).
+    pub(super) fn set_put_error(&self, error: Option<StoreError>) {
+        self.inner.lock().expect("lock fake").put_error = error;
+    }
+
+    /// Só o `get`/`has` de blobs falha (o manifest ainda abre; exercita o erro do restore).
+    pub(super) fn fail_blob_gets(&self, error: Option<StoreError>) {
+        self.inner.lock().expect("lock fake").blob_get_error = error;
+    }
+
+    /// A n-ésima chamada de `list(Manifest)`, contada desde o último `reset_list_calls`, falha.
+    pub(super) fn fail_list_on_call(&self, call: usize, error: StoreError) {
+        self.inner.lock().expect("lock fake").list_fail_on = Some((call, error));
+    }
+
+    pub(super) fn reset_list_calls(&self) {
+        let mut inner = self.inner.lock().expect("lock fake");
+        inner.list_calls = 0;
+        inner.list_fail_on = None;
+    }
+
+    pub(super) fn manifest_list_calls(&self) -> usize {
+        self.inner.lock().expect("lock fake").list_calls
+    }
+
     /// Todo `get` e `has` passa a falhar com `error` (a loja "caiu" depois de listar).
     pub(super) fn fail_every_get(&self, error: StoreError) {
         self.inner.lock().expect("lock fake").get_error = Some((None, error));
@@ -72,10 +103,13 @@ impl FakeStore {
 
 impl BlobStore for FakeStore {
     fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl std::future::Future<Output = Result<(), StoreError>> + Send {
-        let result = if ObjectId::of(id.kind, bytes).hash != id.hash {
+        let mut inner = self.inner.lock().expect("lock fake");
+        let result = if let Some(error) = &inner.put_error {
+            Err(error.clone())
+        } else if ObjectId::of(id.kind, bytes).hash != id.hash {
             Err(StoreError::IdMismatch)
         } else {
-            self.inner.lock().expect("lock fake").objects.insert(*id, bytes.to_vec());
+            inner.objects.insert(*id, bytes.to_vec());
             Ok(())
         };
         ready(result)
@@ -86,26 +120,43 @@ impl BlobStore for FakeStore {
         id: &ObjectId,
     ) -> impl std::future::Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
         let inner = self.inner.lock().expect("lock fake");
-        let result = match &inner.get_error {
-            Some((Some(failing), error)) if failing == id => Err(error.clone()),
-            Some((None, error)) => Err(error.clone()),
-            _ => Ok(inner.objects.get(id).cloned()),
+        let blob_error = if id.kind == ObjectKind::Blob { inner.blob_get_error.as_ref() } else { None };
+        let result = match blob_error {
+            Some(error) => Err(error.clone()),
+            None => match &inner.get_error {
+                Some((Some(failing), error)) if failing == id => Err(error.clone()),
+                Some((None, error)) => Err(error.clone()),
+                _ => Ok(inner.objects.get(id).cloned()),
+            },
         };
         ready(result)
     }
 
     fn has(&self, id: &ObjectId) -> impl std::future::Future<Output = Result<bool, StoreError>> + Send {
         let inner = self.inner.lock().expect("lock fake");
-        let result = match &inner.get_error {
-            Some((Some(failing), error)) if failing == id => Err(error.clone()),
-            Some((None, error)) => Err(error.clone()),
-            _ => Ok(inner.objects.contains_key(id)),
+        let blob_error = if id.kind == ObjectKind::Blob { inner.blob_get_error.as_ref() } else { None };
+        let result = match blob_error {
+            Some(error) => Err(error.clone()),
+            None => match &inner.get_error {
+                Some((Some(failing), error)) if failing == id => Err(error.clone()),
+                Some((None, error)) => Err(error.clone()),
+                _ => Ok(inner.objects.contains_key(id)),
+            },
         };
         ready(result)
     }
 
     fn list(&self, kind: ObjectKind) -> impl std::future::Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
-        let inner = self.inner.lock().expect("lock fake");
+        let mut inner = self.inner.lock().expect("lock fake");
+        if kind == ObjectKind::Manifest {
+            inner.list_calls += 1;
+            let call = inner.list_calls;
+            if let Some((at, error)) = &inner.list_fail_on {
+                if call == *at {
+                    return ready(Err(error.clone()));
+                }
+            }
+        }
         let result = match &inner.list_error {
             Some(error) => Err(error.clone()),
             None => Ok(inner
@@ -173,15 +224,19 @@ async fn a_failing_remote_list_or_ancestor_read_is_an_error_not_an_empty_or_trun
     assert_eq!(store.manifest_ids().len(), 2, "premise: two manifests after the second backup");
 
     let mut wrong = Vec::new();
-    for (name, error) in [
-        ("list unavailable", StoreError::Unavailable(io::ErrorKind::TimedOut)),
-        ("list quota", StoreError::QuotaExceeded),
+    for (name, error, expected) in [
+        (
+            "list unavailable",
+            StoreError::Unavailable(io::ErrorKind::TimedOut),
+            BackupError::StoreServiceUnavailable,
+        ),
+        ("list quota", StoreError::QuotaExceeded, BackupError::StoreQuotaExceeded),
     ] {
         store.set_list_error(Some(error));
         let got = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
         store.set_list_error(None);
-        if got != Err(BackupError::Store) {
-            wrong.push(format!("{name}: expected Err(Store), got {got:?}"));
+        if got != Err(expected.clone()) {
+            wrong.push(format!("{name}: expected Err({expected:?}), got {got:?}"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -192,19 +247,23 @@ async fn a_failing_remote_list_or_ancestor_read_is_an_error_not_an_empty_or_trun
     store.hide_from_list(first_manifest);
     let state = state_path_for(&s.data, &dest.id());
     let mut ancestor_wrong = Vec::new();
-    for (name, error) in [
-        ("get unavailable", StoreError::Unavailable(io::ErrorKind::TimedOut)),
-        ("get quota", StoreError::QuotaExceeded),
+    for (name, error, expected) in [
+        (
+            "get unavailable",
+            StoreError::Unavailable(io::ErrorKind::TimedOut),
+            BackupError::StoreServiceUnavailable,
+        ),
+        ("get quota", StoreError::QuotaExceeded, BackupError::StoreQuotaExceeded),
     ] {
         store.fail_get_for(first_manifest, error);
         let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
-        if listed != Err(BackupError::Store) {
-            ancestor_wrong.push(format!("{name}: list gave {listed:?}"));
+        if listed != Err(expected.clone()) {
+            ancestor_wrong.push(format!("{name}: list expected Err({expected:?}), gave {listed:?}"));
         }
         let target = s.root.join(format!("restored-{name}"));
         let restored =
             restore_to_inner(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &target, None, Some(&state)).await;
-        if restored != Err(BackupError::Store) {
+        if restored != Err(expected) {
             ancestor_wrong.push(format!("{name}: restore gave {restored:?}"));
         }
         if target.exists() {
@@ -264,6 +323,30 @@ async fn states_of_two_destinations_do_not_satisfy_each_other() {
     assert_ne!(saved_a, saved_b, "each destination keeps its own last_accepted");
     assert!(!state_path_in(&s.data).exists(), "neither remote destination touches the local state.json");
     assert_ne!(state_a, state_b);
+}
+
+#[tokio::test]
+async fn a_local_destination_keeps_the_generic_store_error_for_snapshot_and_restore() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let store = FakeStore::new();
+    let store_dir = s.root.join("local-store");
+    fs::create_dir_all(store_dir.join("manifest")).expect("create manifest dir for the local probe");
+    let dest = Destination::Local { store_dir };
+    let db_path = s.data.join("anchor.db");
+
+    store.set_put_error(Some(StoreError::Unavailable(io::ErrorKind::TimedOut)));
+    let failed =
+        backup(&s.db, &s.data, &db_path, &dest, || Ok::<_, BackupError>(store.clone()), &key(), 1_000, false).await;
+    assert_eq!(failed, Err(BackupError::Store), "local snapshot keeps the generic store error");
+    store.set_put_error(None);
+
+    let made = backup(&s.db, &s.data, &db_path, &dest, || Ok::<_, BackupError>(store.clone()), &key(), 2_000, false).await;
+    assert!(made.is_ok(), "premise: {made:?}");
+    store.fail_blob_gets(Some(StoreError::Unavailable(io::ErrorKind::TimedOut)));
+    let target = s.root.join("restored-local");
+    let restored = restore_to_inner(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &target, None, None).await;
+    assert_eq!(restored, Err(BackupError::Store), "local restore keeps the generic store error");
 }
 
 #[tokio::test]
