@@ -264,7 +264,7 @@ pub(crate) fn remote_destination(data_dir: &Path) -> Result<RemoteId, BackupErro
         Some(BackupConfig::Remote { account_id }) => {
             service_destination(&account_id).map_err(|_| BackupError::RemoteConfigInvalid)
         }
-        _ => Err(BackupError::RemoteConfigInvalid),
+        _ => Err(BackupError::ConfigUnavailable),
     }
 }
 
