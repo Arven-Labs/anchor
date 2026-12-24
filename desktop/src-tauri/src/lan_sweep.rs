@@ -261,7 +261,14 @@ pub async fn sweep_push_once(
     if targets.is_empty() {
         return false;
     }
-    push_over_targets(&targets, session_id, encrypted_bytes, client, deadline).await
+    push_over_targets(
+        &targets,
+        session_id,
+        encrypted_bytes,
+        client,
+        Instant::now() + Duration::from_secs(60),
+    )
+    .await
 }
 
 #[cfg(test)]
