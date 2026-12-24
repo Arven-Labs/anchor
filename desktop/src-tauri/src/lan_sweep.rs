@@ -188,8 +188,7 @@ async fn push_session_content(
 /// taxa mínima assumida.
 fn push_timeout(body_len: usize) -> Duration {
     let transfer_ms = (body_len as u64).saturating_mul(1000) / MIN_PUSH_BYTES_PER_SEC;
-    (Duration::from_millis(DEFAULT_TIMEOUT_MS) + Duration::from_millis(transfer_ms))
-        .min(Duration::from_millis(MAX_PUSH_TIMEOUT_MS))
+    Duration::from_millis(transfer_ms).min(Duration::from_millis(MAX_PUSH_TIMEOUT_MS))
 }
 
 /// Orçamento de um PUT deste lote: o que resta até o `deadline` da sessão, limitado pelo teto
