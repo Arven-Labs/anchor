@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+use futures::StreamExt;
+
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use hkdf::Hkdf;
 use serde::Deserialize;
@@ -19,13 +21,16 @@ const DEFAULT_TIMEOUT_MS: u64 = 800;
 /// Builder do cliente HTTP dos canais locais (varredura LAN e loopback do TruthID Desktop):
 /// sem redirecionamento (um host da rede poderia desviar o GET de `/session/<token>` ou o PUT
 /// de `/session/<token>/content`, que leva o conteúdo cifrado, e os POSTs do loopback para
-/// `/truthid/v1/*`) e sem proxy do ambiente (`HTTP_PROXY` levaria o tráfego ao proxy). Espelha
-/// `Portal::build` (`backup_arca/portal.rs`); o dead-drop do gateway público (`ipfs.io`, HTTPS)
-/// continua com o cliente padrão.
+/// `/truthid/v1/*`) e sem proxy do ambiente (`HTTP_PROXY` levaria o tráfego ao proxy). A
+/// conexão (SYN-ACK) fica limitada a `DEFAULT_TIMEOUT_MS`: um host mudo não segura a varredura
+/// mesmo quando o request tem orçamento maior (o PUT do `/pin` recebe o restante da sessão).
+/// Espelha `Portal::build` (`backup_arca/portal.rs`); o dead-drop do gateway público (`ipfs.io`,
+/// HTTPS) continua com o cliente padrão.
 pub(crate) fn local_http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
+        .connect_timeout(Duration::from_millis(DEFAULT_TIMEOUT_MS))
 }
 
 const LAN_TOKEN_SALT: &[u8] = b"TruthID LAN";
@@ -147,7 +152,9 @@ pub async fn sweep_once(session_id: &str, client: &reqwest::Client) -> Option<Ve
 /// requisitante ENVIA o conteúdo a pinar (fase 1 do `/pin` cross-device),
 /// espelhando `RemoteSignerLanServer.receiveOnce` no Mobile
 /// (`mobile/lib/services/remote_signer_lan_server.dart`). Corpo cru, sem
-/// envelope JSON — mesmo formato que o lado que recebe já espera.
+/// envelope JSON — mesmo formato que o lado que recebe já espera. `timeout` é o orçamento
+/// total deste request (connect + envio do corpo + resposta); a conexão em si é limitada pelo
+/// `connect_timeout` do cliente.
 async fn push_session_content(
     client: &reqwest::Client,
     host: &str,
@@ -156,13 +163,12 @@ async fn push_session_content(
     encrypted_bytes: &[u8],
     timeout: Duration,
 ) -> bool {
-    let _ = timeout;
     let token = lan_session_token(session_id);
     let url = format!("http://{host}:{port}/session/{token}/content");
     match client
         .put(&url)
         .body(encrypted_bytes.to_vec())
-        .timeout(Duration::from_millis(DEFAULT_TIMEOUT_MS))
+        .timeout(timeout)
         .send()
         .await
     {
@@ -171,6 +177,8 @@ async fn push_session_content(
     }
 }
 
+/// Um lote da varredura: devolve `true` no primeiro PUT aceito e derruba os futuros restantes
+/// (um host lento não atrasa o retorno quando o celular está no mesmo lote).
 async fn push_batch(
     client: &reqwest::Client,
     targets: &[(String, u16)],
@@ -178,17 +186,25 @@ async fn push_batch(
     encrypted_bytes: &[u8],
     timeout: Duration,
 ) -> bool {
-    let futures = targets.iter().map(|(host, port)| {
-        push_session_content(client, host, *port, session_id, encrypted_bytes, timeout)
-    });
-    let results = futures::future::join_all(futures).await;
-    results.into_iter().any(|ok| ok)
+    let mut pending: futures::stream::FuturesUnordered<_> = targets
+        .iter()
+        .map(|(host, port)| {
+            push_session_content(client, host, *port, session_id, encrypted_bytes, timeout)
+        })
+        .collect();
+    while let Some(ok) = pending.next().await {
+        if ok {
+            return true;
+        }
+    }
+    false
 }
 
 /// Varre os mesmos alvos que `sweep_once`, mas empurrando conteúdo em vez de
 /// buscar — retorna `true` assim que algum host aceitar o PUT. Mesmo
 /// espírito de "1ª passada quase sempre vazia, o chamador repete até
 /// expirar" (o celular só sobe o servidor depois de escanear o QR).
+/// `timeout` é o orçamento de cada PUT (o chamador passa o restante da sessão).
 pub async fn sweep_push_once(
     session_id: &str,
     encrypted_bytes: &[u8],
