@@ -173,15 +173,19 @@ async fn a_failing_remote_list_or_ancestor_read_is_an_error_not_an_empty_or_trun
     assert_eq!(store.manifest_ids().len(), 2, "premise: two manifests after the second backup");
 
     let mut wrong = Vec::new();
-    for (name, error) in [
-        ("list unavailable", StoreError::Unavailable(io::ErrorKind::TimedOut)),
-        ("list quota", StoreError::QuotaExceeded),
+    for (name, error, expected) in [
+        (
+            "list unavailable",
+            StoreError::Unavailable(io::ErrorKind::TimedOut),
+            BackupError::StoreServiceUnavailable,
+        ),
+        ("list quota", StoreError::QuotaExceeded, BackupError::StoreQuotaExceeded),
     ] {
         store.set_list_error(Some(error));
         let got = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
         store.set_list_error(None);
-        if got != Err(BackupError::Store) {
-            wrong.push(format!("{name}: expected Err(Store), got {got:?}"));
+        if got != Err(expected.clone()) {
+            wrong.push(format!("{name}: expected Err({expected:?}), got {got:?}"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -192,19 +196,23 @@ async fn a_failing_remote_list_or_ancestor_read_is_an_error_not_an_empty_or_trun
     store.hide_from_list(first_manifest);
     let state = state_path_for(&s.data, &dest.id());
     let mut ancestor_wrong = Vec::new();
-    for (name, error) in [
-        ("get unavailable", StoreError::Unavailable(io::ErrorKind::TimedOut)),
-        ("get quota", StoreError::QuotaExceeded),
+    for (name, error, expected) in [
+        (
+            "get unavailable",
+            StoreError::Unavailable(io::ErrorKind::TimedOut),
+            BackupError::StoreServiceUnavailable,
+        ),
+        ("get quota", StoreError::QuotaExceeded, BackupError::StoreQuotaExceeded),
     ] {
         store.fail_get_for(first_manifest, error);
         let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
-        if listed != Err(BackupError::Store) {
-            ancestor_wrong.push(format!("{name}: list gave {listed:?}"));
+        if listed != Err(expected.clone()) {
+            ancestor_wrong.push(format!("{name}: list expected Err({expected:?}), gave {listed:?}"));
         }
         let target = s.root.join(format!("restored-{name}"));
         let restored =
             restore_to_inner(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &target, None, Some(&state)).await;
-        if restored != Err(BackupError::Store) {
+        if restored != Err(expected) {
             ancestor_wrong.push(format!("{name}: restore gave {restored:?}"));
         }
         if target.exists() {

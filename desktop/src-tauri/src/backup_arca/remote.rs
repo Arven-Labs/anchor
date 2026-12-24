@@ -1,17 +1,16 @@
 //! Fronteira com o `HubStore` do arca (ADR 0013 §5 e §8, fatia ii-a parte 1b). Só o que não
 //! depende do contrato do arven: abrir o `HubStore` com um provedor de token injetado e traduzir
-//! os erros dele para códigos estáveis do `BackupError`. `open_hub`/`SharedHub` já têm chamador de
+//! os erros dele para códigos estáveis do `BackupError`. `open_hub`/`SharedHub` têm chamador de
 //! produção: `RemoteAccount::hub` (`backup_arca/account.rs`), usado pelos comandos remotos da
-//! chave (`commands/backup_key_remote.rs`). Os mapeadores `remote_store_error`/
-//! `remote_engine_error` ainda não têm chamador (os comandos de backup/lista/restore remotos de
-//! dados vêm depois); a tela ainda não existe. O `allow(dead_code)` está no módulo pai.
+//! chave (`commands/backup_key_remote.rs`) e de dados (`commands/backup_data_remote.rs`). Os
+//! mapeadores `remote_store_error`/`remote_engine_error` são chamados por `engine_error_for`
+//! (`backup_arca/mod.rs`) em `backup`/`list_backups`/`restore` quando o destino é remoto; a tela
+//! ainda não existe. O `allow(dead_code)` está no módulo pai.
 //!
-//! Limites desta fatia (também no PENDING P44): nenhum mapeador existente (`store_error`,
-//! `snapshot_error`, `heads_error`, `restore_error`) chama `remote_engine_error` ainda, então o
-//! caminho remoto de `backup`/`list_backups`/`restore` segue devolvendo `BackupError::Store`;
-//! o `heads()` do arca põe em `rejected` o `InvalidData` e o `Corrupt` de um manifest, e esses
-//! erros nunca chegam a esta tabela; o prazo do provedor é por chamada, não por operação (o
-//! `HubStore` o chama de novo a cada `401`); `410` cai em "serviço indisponível" no rev `ff7cdf0`.
+//! Limites desta fatia (também no PENDING P44): o `heads()` do arca põe em `rejected` o
+//! `InvalidData` e o `Corrupt` de um manifest, e esses erros nunca chegam a esta tabela; o prazo
+//! do provedor é por chamada, não por operação (o `HubStore` o chama de novo a cada `401`); `410`
+//! cai em "serviço indisponível" no rev `ff7cdf0`.
 
 use std::future::Future;
 use std::io;

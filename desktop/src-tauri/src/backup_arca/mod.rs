@@ -2,14 +2,16 @@
 //! para o destino remoto).
 //!
 //! Núcleo sem rede e sem tela: `backup` fotografa `data_dir` (a cópia consistente do banco mais
-//! as pastas de anexo) numa loja de um `BlobStore` (nesta fatia `DiskStore` na pasta local; o
-//! `HubStore` remoto entra na fatia (ii)), cifrada pelo arca. O estado do dispositivo é por destino
+//! as pastas de anexo) numa loja de um `BlobStore` (pasta local com `DiskStore` ou serviço Anchor
+//! com `HubStore`), cifrada pelo arca. O estado do dispositivo é por destino
 //! (`destination::state_path_for`): o local continua em `anchor-backup-state/state.json` e o remoto
 //! usa `remote-<id>.json`. Os comandos Tauri ficam em `commands/backup_arca.rs`
-//! (`backup`/`list_backups`/`prepare_swap`), `commands/backup_key.rs`, `commands/backup_key_remote.rs`
-//! (a chave no destino remoto, compondo `backup_arca::key_remote`) e `commands/backup_remote.rs`
-//! (login, cancelar e desconectar a conta remota), registrados e guardados pelo módulo `backup`;
-//! `restore_to` só é chamado pelos testes, por isso o `allow(dead_code)`.
+//! (`backup`/`list_backups`/`prepare_swap` no destino local), `commands/backup_data_remote.rs`
+//! (os três no destino remoto, compondo `backup_arca::data_remote`), `commands/backup_key.rs`,
+//! `commands/backup_key_remote.rs` (a chave no destino remoto, compondo `backup_arca::key_remote`)
+//! e `commands/backup_remote.rs` (login, cancelar e desconectar a conta remota), registrados e
+//! guardados pelo módulo `backup`; `restore_to` só é chamado pelos testes, por isso o
+//! `allow(dead_code)`.
 //!
 //! O que ele recusa em vez de seguir: banco acima do teto de um arquivo do arca (o snapshot grava
 //! o manifest ANTES de devolver `skipped`, então a checagem de tamanho vem antes); loja que já
@@ -506,15 +508,20 @@ async fn check_store_is_ours<S: BlobStore>(
     engine: &Engine<S>,
     state_path: &Path,
     adopt: bool,
+    destination: &Destination,
 ) -> Result<(), BackupError> {
-    let heads = engine.heads().await.map_err(store_error)?;
+    let heads = engine
+        .heads()
+        .await
+        .map_err(|error| engine_error_for(destination, error, store_error))?;
     if heads.tips.is_empty() && heads.rejected.is_empty() {
         return Ok(());
     }
     if adopt {
         return Ok(());
     }
-    let accepted = DeviceState::load(state_path).map_err(store_error)?;
+    let accepted = DeviceState::load(state_path)
+        .map_err(|error| engine_error_for(destination, error, store_error))?;
     match (accepted, heads.tips.as_slice()) {
         (Some(state), [tip]) if tip.id.hash == state.last_accepted.0 && heads.rejected.is_empty() => Ok(()),
         _ => Err(BackupError::StoreHasOtherBackups),
@@ -533,6 +540,18 @@ fn store_error(error: EngineError) -> BackupError {
         | EngineError::NeedsNewKey { .. } => BackupError::StoreStateMismatch,
         _ => BackupError::Store,
     }
+}
+
+/// Traduz um erro do `Engine` conforme o destino: no remoto, erro de armazenamento ganha o
+/// código do serviço (ADR 0013 §8: cota, acesso, TLS, objeto grande, troca inválida, serviço
+/// indisponível); no local vale o mapeador de sempre (`BackupError::Store`). Os dois lados usam
+/// o mesmo fallback para o que não é erro de loja (estado, pasta, restauração).
+fn engine_error_for(
+    _destination: &Destination,
+    error: EngineError,
+    fallback: fn(EngineError) -> BackupError,
+) -> BackupError {
+    fallback(error)
 }
 
 /// O erro do snapshot: leitura de pasta que falha é "pasta ilegível"; o resto, a loja.
@@ -628,7 +647,7 @@ where
     // `DeviceState` novo só depois do sucesso; o estado antigo fica até o último passo.
     let engine = if adopt { engine } else { engine.with_state(state_path.as_path()) };
     // 1ª checagem: barata, recusa antes de gastar a cópia de um banco grande
-    check_store_is_ours(&engine, &state_path, adopt).await?;
+    check_store_is_ours(&engine, &state_path, adopt, destination).await?;
 
     let (_plain_copy, copy) = make_database_copy(db, data_dir).await?;
     let copy_len = fs::metadata(&copy).map_err(|_| BackupError::DatabaseCopy)?.len();
@@ -638,17 +657,23 @@ where
     // 2ª checagem, colada no snapshot: a cópia leva segundos num banco grande, e outra instalação
     // pode ter gravado na loja nesse intervalo. A janela que sobra (entre esta leitura e a trava
     // do estado dentro do snapshot) só o arca fecha, com uma API de "pai esperado".
-    check_store_is_ours(&engine, &state_path, adopt).await?;
+    check_store_is_ours(&engine, &state_path, adopt, destination).await?;
 
     let roots = Roots { vault: Some(data_dir.to_path_buf()), ..Roots::default() };
-    let snapshot = engine.snapshot(&roots, now_ms).await.map_err(snapshot_error)?;
+    let snapshot = engine
+        .snapshot(&roots, now_ms)
+        .await
+        .map_err(|error| engine_error_for(destination, error, snapshot_error))?;
     let (new_blobs, unchanged, skipped, tip_id) = match snapshot {
         Snapshot::Created { id, manifest, new_blobs, skipped } => {
             check_database_entry(&manifest, copy_sha)?;
             (new_blobs, false, skipped, id)
         }
         Snapshot::Unchanged { head, skipped } => {
-            let heads = engine.heads().await.map_err(|_| BackupError::Store)?;
+            let heads = engine
+                .heads()
+                .await
+                .map_err(|error| engine_error_for(destination, error, |_| BackupError::Store))?;
             let tip = heads.tips.iter().find(|tip| tip.id == head).ok_or(BackupError::Store)?;
             check_database_entry(&tip.manifest, copy_sha)?;
             (0, true, skipped, head)
@@ -822,8 +847,9 @@ async fn read_versions<S: BlobStore>(
     engine: &Engine<S>,
     store: &S,
     key: &VaultKey,
+    destination: &Destination,
 ) -> Result<Loaded, BackupError> {
-    let heads = engine.heads().await.map_err(heads_error)?;
+    let heads = engine.heads().await.map_err(|error| engine_error_for(destination, error, heads_error))?;
     let rejected = heads.rejected.len();
     let mut versions: Vec<Version> = heads
         .tips
@@ -841,7 +867,7 @@ async fn read_versions<S: BlobStore>(
         let bytes = match verified_get(store, &id).await {
             Ok(Some(bytes)) => bytes,
             Ok(None) | Err(StoreError::Corrupt) => continue,
-            Err(error) => return Err(store_error(EngineError::Store(error))),
+            Err(error) => return Err(engine_error_for(destination, EngineError::Store(error), store_error)),
         };
         let Ok(manifest) = Manifest::open(&keys, &bytes) else {
             continue;
@@ -872,7 +898,7 @@ where
     }
     let store = open_store()?;
     let engine = open_engine(store.clone(), key)?;
-    let loaded = read_versions(&engine, &store, key).await?;
+    let loaded = read_versions(&engine, &store, key, destination).await?;
     let mut versions: Vec<BackupVersion> = loaded
         .versions
         .iter()
@@ -965,7 +991,7 @@ where
 
     let store = open_store()?;
     let engine = open_engine(store.clone(), key)?;
-    let loaded = read_versions(&engine, &store, key).await?;
+    let loaded = read_versions(&engine, &store, key, destination).await?;
     if loaded.versions.is_empty() {
         return Err(if loaded.rejected > 0 { BackupError::BackupsUnreadable } else { BackupError::NoBackup });
     }
@@ -1001,7 +1027,10 @@ where
 
     // o caminho resolvido (o mesmo que foi conferido contra a loja), não o que a pessoa digitou
     let roots = Roots { vault: Some(target_real), ..Roots::default() };
-    let restored = engine.restore(&chosen.id, &roots).await.map_err(restore_error)?;
+    let restored = engine
+        .restore(&chosen.id, &roots)
+        .await
+        .map_err(|error| engine_error_for(destination, error, restore_error))?;
     let report = RestoreReport {
         id: chosen.id,
         created_at: chosen.manifest.created_at,
@@ -1016,6 +1045,7 @@ pub(crate) use swap::{apply_pending_swap, pending_swap, prepare_swap, verify_pen
 
 pub(crate) mod account;
 pub(crate) mod config;
+pub(crate) mod data_remote;
 pub(crate) mod destination;
 pub(crate) mod key;
 pub(crate) mod key_flow;
@@ -1029,6 +1059,8 @@ pub(crate) mod swap;
 mod account_tests;
 #[cfg(test)]
 mod config_tests;
+#[cfg(test)]
+mod data_remote_tests;
 #[cfg(test)]
 mod destination_tests;
 #[cfg(test)]

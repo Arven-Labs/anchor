@@ -1,6 +1,7 @@
 pub mod alert_rule;
 pub mod backup;
 pub mod backup_arca;
+pub mod backup_data_remote;
 pub mod backup_key;
 pub mod backup_key_remote;
 pub mod backup_remote;

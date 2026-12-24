@@ -38,7 +38,7 @@ impl From<BackupError> for AppError {
 /// não existir ainda; o comando não o cria em silêncio (o scan do arca recusa raiz ausente de
 /// propósito, para não mascarar volume desmontado): falha com `BACKUP_DATABASE_COPY` /
 /// `BACKUP_SWAP_APPLY_FAILED` até a pasta existir. O E2E prepara o `app_data_dir` no spec.
-fn data_dir(app: &AppHandle) -> Result<PathBuf, KeyError> {
+pub(super) fn data_dir(app: &AppHandle) -> Result<PathBuf, KeyError> {
     app.path().app_data_dir().map_err(|_| KeyError::StateUnreadable)
 }
 
@@ -46,20 +46,20 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, KeyError> {
 /// resolvido e o `apply_pending_swap` recusa se ele mudar entre preparar e reiniciar. Limite:
 /// `resolve_database_path` cria a pasta do banco em release/`ANCHOR_DB_PATH` (efeito colateral
 /// herdado; `list_encrypted_backups` só o chama para validar sobreposição de pasta).
-fn live_db_path(app: &AppHandle) -> PathBuf {
+pub(super) fn live_db_path(app: &AppHandle) -> PathBuf {
     crate::db::resolve_database_path(app)
 }
 
 /// Lê a chave do keyring no worker de bloqueio (um prompt de desbloqueio não pode travar o
 /// runtime). Pânico no worker vira `KEYRING_UNAVAILABLE`, nunca chave ausente ou outro palpite.
-async fn load_key_blocking() -> Result<VaultKey, AppError> {
+pub(super) async fn load_key_blocking() -> Result<VaultKey, AppError> {
     tokio::task::spawn_blocking(|| load_required(&KeyringStore))
         .await
         .map_err(|_| AppError::from(KeyError::KeyringUnavailable))?
         .map_err(AppError::from)
 }
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     chrono::Utc::now().timestamp_millis().max(0) as u64
 }
 

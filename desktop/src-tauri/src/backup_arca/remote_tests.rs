@@ -10,17 +10,17 @@
 //! fiação). Os erros mapeados só provam o MAPEAMENTO: um `200` com lista vazia de um gateway hostil
 //! continua sendo "vazio" (limite do arca, ADR 0013 §6).
 //!
-//! A tradução `remote_store_error`/`remote_engine_error` está ESCRITA E NÃO LIGADA: nenhum
-//! comando nem mapeador existente (`backup`, `list_backups`, `restore_to_inner`, `read_versions`,
-//! `check_store_is_ours`) chama estas funções, e nenhum teste daqui passa por eles com
-//! `Destination::Remote`. Os testes remotos de
-//! `generic_tests.rs` (`remote("account-a")`) seguem fixando `BackupError::Store`; quando a
-//! tradução for ligada eles mudam de asserção. O `heads()` do arca põe em `rejected` o
-//! `InvalidData` e o `Corrupt` de um manifest: esses erros nunca chegam à tabela (no remoto viram
-//! `BackupsUnreadable` ou `StoreHasOtherBackups`).
+//! A tradução `remote_store_error`/`remote_engine_error` é ligada por `engine_error_for`
+//! (`backup_arca/mod.rs`) em `backup`/`list_backups`/`restore` quando o destino é remoto; o
+//! `engine_error_for` escolhe o mapeador pelo destino (local segue `BackupError::Store`). Os
+//! testes remotos de `generic_tests.rs` (`remote("account-a")`) usam a tradução; os testes de
+//! `data_remote_tests.rs` exercitam a composição com `FakeStore`. O `heads()` do arca põe em
+//! `rejected` o `InvalidData` e o `Corrupt` de um manifest: esses erros nunca chegam à tabela (no
+//! remoto viram `BackupsUnreadable` ou `StoreHasOtherBackups`).
 
 use std::future::{pending, ready};
 use std::io;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,10 +29,11 @@ use arca_core::engine::EngineError;
 use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::store::{BlobStore, StoreError};
 
+use super::destination::{remote_destination_id, Destination};
 use super::remote::{
     bounded_provider, open_hub, remote_engine_error, remote_store_error, MAX_PROVIDER_DEADLINE, MAX_TOKEN_BYTES,
 };
-use super::{heads_error, store_error, BackupError};
+use super::{engine_error_for, heads_error, store_error, BackupError};
 
 const SHORT: Duration = Duration::from_millis(50);
 const GUARD: Duration = Duration::from_secs(5);
@@ -120,6 +121,49 @@ fn an_engine_store_error_takes_the_remote_code_and_the_rest_uses_the_fallback() 
     assert_eq!(remote_engine_error(EngineError::Rollback, store_error), BackupError::StoreStateMismatch);
     // E o mapeador que o chamador passa é o que vale para o que não é `Store`.
     assert_eq!(remote_engine_error(EngineError::Rollback, |_| BackupError::Busy), BackupError::Busy);
+}
+
+#[test]
+fn only_the_remote_destination_gets_the_remote_mapping() {
+    let remote = Destination::Remote {
+        id: remote_destination_id("https://hub.example.com", "account-a").expect("valid remote destination"),
+    };
+    let local = Destination::Local { store_dir: PathBuf::from("/tmp/local-backup") };
+    let mut wrong = Vec::new();
+    for (name, error, expected_remote) in [
+        (
+            "quota",
+            EngineError::Store(StoreError::QuotaExceeded),
+            BackupError::StoreQuotaExceeded,
+        ),
+        (
+            "access denied",
+            EngineError::Store(unavailable(io::ErrorKind::PermissionDenied)),
+            BackupError::StoreAccessDenied,
+        ),
+        (
+            "timed out",
+            EngineError::Store(unavailable(io::ErrorKind::TimedOut)),
+            BackupError::StoreServiceUnavailable,
+        ),
+        (
+            "tls refused",
+            EngineError::Store(unavailable(io::ErrorKind::ConnectionAborted)),
+            BackupError::StoreSecureConnectionRefused,
+        ),
+    ] {
+        let got_remote = engine_error_for(&remote, error.clone(), store_error);
+        let got_local = engine_error_for(&local, error, store_error);
+        if got_remote != expected_remote || got_local != BackupError::Store {
+            wrong.push(format!("{name}: remote {got_remote:?}, local {got_local:?}"));
+        }
+    }
+    let remote_rollback = engine_error_for(&remote, EngineError::Rollback, store_error);
+    let local_rollback = engine_error_for(&local, EngineError::Rollback, store_error);
+    if remote_rollback != BackupError::StoreStateMismatch || local_rollback != BackupError::StoreStateMismatch {
+        wrong.push(format!("rollback: remote {remote_rollback:?}, local {local_rollback:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[tokio::test]
