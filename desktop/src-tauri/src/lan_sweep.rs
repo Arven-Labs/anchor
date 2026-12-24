@@ -25,7 +25,6 @@ const DEFAULT_TIMEOUT_MS: u64 = 800;
 pub(crate) fn local_http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
 }
 
 const LAN_TOKEN_SALT: &[u8] = b"TruthID LAN";
