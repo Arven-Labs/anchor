@@ -123,12 +123,13 @@ impl RemoteAccount {
     /// destino a cada renovação (`token_provider`), então uma credencial nova vale na próxima
     /// renovação. O `Portal` é o único do `RemoteAccount`; falha ao abrir não fica guardada (a
     /// próxima chamada tenta de novo). **Portão:** quem usa o hub ou **grava** a config toma
-    /// `try_begin()` (connect, disconnect, `save_backup_folder` e os 4 comandos da chave remota; a
-    /// leitura de exibição, `get_backup_config`, não precisa): a config não muda no meio de um
-    /// comando, e um `HubStore`/token em uso não sobrevive a um logout que só começa depois de o
-    /// portão ser solto. O portão é convenção documentada, não tipo (`hub` não recebe o ticket).
-    /// Todo caminho novo que troque a credencial ou a config precisa chamar `forget_hub()` sob o
-    /// mesmo portão.
+    /// `try_begin()` (connect, disconnect, `save_backup_folder`, os 4 comandos da chave remota e
+    /// os 3 de dados remotos; a leitura de exibição, `get_backup_config`, não precisa): a config
+    /// não muda no meio de um comando, e um `HubStore`/token em uso não sobrevive a um logout que
+    /// só começa depois de o portão ser solto. O portão é convenção documentada, não tipo (`hub`
+    /// não recebe o ticket; custo: um comando remoto segura o portão nos prazos de rede e no
+    /// keyring sem prazo). Todo caminho novo que troque a credencial ou a config precisa chamar
+    /// `forget_hub()` sob o mesmo portão.
     pub(crate) fn hub(&self, destination: &RemoteId) -> Result<SharedHub, BackupError> {
         let mut slot = self.hub.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((cached, hub)) = slot.as_ref() {

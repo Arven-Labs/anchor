@@ -8,12 +8,16 @@
 // (`RemoteAccount::try_begin()`, o mesmo de login/desconexão/`save_backup_folder`/chave remota)
 // antes de ler o destino: a config não troca no meio e um `HubStore`/token em voo não sobrevive a
 // um logout que só começa depois de o portão ser solto. O keyring e o hash do banco rodam em
-// `spawn_blocking` (helpers de `commands/backup_arca.rs`).
+// `spawn_blocking` (helpers de `commands/backup_arca.rs`); o keyring não tem prazo, então um
+// prompt/desbloqueio prende o portão, e login/desconexão/`save_backup_folder` recebem
+// `AccountBusy` enquanto um destes comandos roda. Duas instâncias do app e a loja real
+// (`HubStore`/gateway/TLS) não são cobertas por teste.
 use arca_core::object::ObjectId;
 use sea_orm::DatabaseConnection;
 use tauri::{AppHandle, Manager, State};
 
 use crate::backup_arca::account::RemoteAccount;
+use crate::backup_arca::config;
 use crate::backup_arca::data_remote;
 use crate::backup_arca::destination::RemoteId;
 use crate::backup_arca::BackupError;
@@ -38,7 +42,7 @@ pub async fn run_encrypted_backup_remote(
     let account = app.state::<RemoteAccount>();
     let _ticket = account.try_begin()?;
     let data = data_dir(&app)?;
-    let destination = data_remote::configured_destination(&data)?;
+    let destination = config::remote_destination(&data)?;
     let key = load_key_blocking().await?;
     let db_path = live_db_path(&app);
     let open = |id: &RemoteId| account.hub(id);
@@ -60,7 +64,7 @@ pub async fn list_encrypted_backups_remote(
     let account = app.state::<RemoteAccount>();
     let _ticket = account.try_begin()?;
     let data = data_dir(&app)?;
-    let destination = data_remote::configured_destination(&data)?;
+    let destination = config::remote_destination(&data)?;
     let key = load_key_blocking().await?;
     let open = |id: &RemoteId| account.hub(id);
     let list = data_remote::list(&destination, &key, open).await?;
@@ -90,7 +94,7 @@ pub async fn restore_encrypted_backup_remote(
     let account = app.state::<RemoteAccount>();
     let _ticket = account.try_begin()?;
     let data = data_dir(&app)?;
-    let destination = data_remote::configured_destination(&data)?;
+    let destination = config::remote_destination(&data)?;
     let version: ObjectId = id.parse().map_err(|_| AppError::from(BackupError::UnknownVersion))?;
     let key = load_key_blocking().await?;
     let db_path = live_db_path(&app);
@@ -210,7 +214,7 @@ mod tests {
             let positions = (
                 body.find("let account = app.state::<RemoteAccount>();"),
                 body.find("let _ticket = account.try_begin()?;"),
-                body.find("data_remote::configured_destination(&data)?;"),
+                body.find("config::remote_destination(&data)?;"),
                 body.find(call),
             );
             match positions {

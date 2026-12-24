@@ -520,8 +520,7 @@ async fn check_store_is_ours<S: BlobStore>(
     if adopt {
         return Ok(());
     }
-    let accepted = DeviceState::load(state_path)
-        .map_err(|error| engine_error_for(destination, error, store_error))?;
+    let accepted = DeviceState::load(state_path).map_err(store_error)?;
     match (accepted, heads.tips.as_slice()) {
         (Some(state), [tip]) if tip.id.hash == state.last_accepted.0 && heads.rejected.is_empty() => Ok(()),
         _ => Err(BackupError::StoreHasOtherBackups),

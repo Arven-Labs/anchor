@@ -14,15 +14,8 @@ use arca_core::store::BlobStore;
 use arca_core::VaultKey;
 use sea_orm::DatabaseConnection;
 
-use super::config;
 use super::destination::{Destination, RemoteId};
 use super::{BackupError, BackupList, BackupReport, RestoreReport};
-
-/// O `RemoteId` do destino salvo (`config::remote_destination`): ausente/local é
-/// `RemoteConfigInvalid`; arquivo ilegível é `ConfigUnavailable`.
-pub(crate) fn configured_destination(data_dir: &Path) -> Result<RemoteId, BackupError> {
-    config::remote_destination(data_dir)
-}
 
 /// Backup cifrado na loja remota `destination`. `open` abre a loja (nos comandos,
 /// `RemoteAccount::hub`), que recebe o mesmo `RemoteId`; `adopt` é `false` como no comando local.
