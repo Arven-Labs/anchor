@@ -510,10 +510,7 @@ async fn check_store_is_ours<S: BlobStore>(
     adopt: bool,
     destination: &Destination,
 ) -> Result<(), BackupError> {
-    let heads = engine
-        .heads()
-        .await
-        .map_err(|error| engine_error_for(destination, error, store_error))?;
+    let heads = engine.heads().await.map_err(store_error)?;
     if heads.tips.is_empty() && heads.rejected.is_empty() {
         return Ok(());
     }
