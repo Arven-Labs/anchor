@@ -416,7 +416,7 @@ fn saving_a_destination_does_not_change_the_device_id() {
 }
 
 #[test]
-fn invalid_device_files_are_errors_and_are_left_alone() {
+fn invalid_device_files_are_errors_and_are_left_alone_with_a_remote_account() {
     let id = "0123456789abcdef0123456789abcdef";
     let control = TempDir::new();
     fs::write(control.path().join(DEVICE_FILE), device_json(id)).expect("write the control file");
@@ -439,6 +439,8 @@ fn invalid_device_files_are_errors_and_are_left_alone() {
     let mut wrong = Vec::new();
     for (name, bytes) in cases {
         let dir = TempDir::new();
+        config::save(dir.path(), &BackupConfig::remote(ACCOUNT).expect("build remote config"))
+            .expect("save the remote config");
         let path = dir.path().join(DEVICE_FILE);
         fs::write(&path, &bytes).expect("write case");
         let result = device_id_or_create(dir.path());
@@ -452,6 +454,8 @@ fn invalid_device_files_are_errors_and_are_left_alone() {
     #[cfg(unix)]
     {
         let dir = TempDir::new();
+        config::save(dir.path(), &BackupConfig::remote(ACCOUNT).expect("build remote config"))
+            .expect("save the remote config");
         let target = dir.path().join("real.json");
         fs::write(&target, device_json(id)).expect("write a valid symlink target");
         std::os::unix::fs::symlink(&target, dir.path().join(DEVICE_FILE)).expect("make the symlink");
@@ -465,12 +469,83 @@ fn invalid_device_files_are_errors_and_are_left_alone() {
         }
     }
     let dir = TempDir::new();
+    config::save(dir.path(), &BackupConfig::remote(ACCOUNT).expect("build remote config"))
+        .expect("save the remote config");
     fs::create_dir(dir.path().join(DEVICE_FILE)).expect("make a directory at the device path");
     let result = device_id_or_create(dir.path());
     if result != Err(BackupError::DeviceIdUnavailable) {
         wrong.push(format!("directory: {result:?}"));
     }
     if !dir.path().join(DEVICE_FILE).is_dir() {
+        wrong.push("directory: it was replaced".to_string());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn an_invalid_device_file_without_a_remote_account_is_replaced_with_a_new_device_id() {
+    let id = "0123456789abcdef0123456789abcdef";
+    let json = |value: serde_json::Value| serde_json::to_vec(&value).expect("serialize case");
+    let mut oversized = device_json(id);
+    oversized.resize(4097, b' ');
+    let cases = [
+        ("corrupt", b"{".to_vec()),
+        ("version", json(serde_json::json!({ "version": 2, "device_id": id }))),
+        ("extra field", json(serde_json::json!({ "version": 1, "device_id": id, "extra": true }))),
+        ("short id", device_json(&id[..31])),
+        ("uppercase id", device_json(&id.to_uppercase())),
+        ("oversized", oversized),
+    ];
+    let mut wrong = Vec::new();
+    for (name, bytes) in cases {
+        let dir = TempDir::new();
+        let path = dir.path().join(DEVICE_FILE);
+        fs::write(&path, &bytes).expect("write case");
+        match device_id_or_create(dir.path()) {
+            Ok(new_id) => {
+                let saved: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&path).expect("read the new device file"))
+                        .expect("the new device file is JSON");
+                if saved != serde_json::json!({ "version": 1, "device_id": new_id.as_str() }) {
+                    wrong.push(format!("{name}: saved {saved:?}"));
+                }
+            }
+            other => wrong.push(format!("{name}: expected a new id, got {other:?}")),
+        }
+    }
+    #[cfg(unix)]
+    {
+        let dir = TempDir::new();
+        let elsewhere = TempDir::new();
+        let target = elsewhere.path().join("target.json");
+        fs::write(&target, device_json(id)).expect("write the symlink target");
+        let link = dir.path().join(DEVICE_FILE);
+        std::os::unix::fs::symlink(&target, &link).expect("make the symlink");
+        match device_id_or_create(dir.path()) {
+            Ok(new_id) => {
+                let meta = fs::symlink_metadata(&link).expect("the link path should exist");
+                if !meta.file_type().is_file() {
+                    wrong.push("symlink: the link was not replaced by a regular file".to_string());
+                }
+                let saved: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&link).expect("read the new file")).expect("JSON");
+                if saved != serde_json::json!({ "version": 1, "device_id": new_id.as_str() }) {
+                    wrong.push(format!("symlink: saved {saved:?}"));
+                }
+            }
+            other => wrong.push(format!("symlink: expected a new id, got {other:?}")),
+        }
+        if fs::read(&target).expect("read the target") != device_json(id) {
+            wrong.push("symlink: the target was changed".to_string());
+        }
+    }
+    let dir = TempDir::new();
+    let path = dir.path().join(DEVICE_FILE);
+    fs::create_dir(&path).expect("make a directory at the device path");
+    if device_id_or_create(dir.path()) != Err(BackupError::DeviceIdUnavailable) {
+        wrong.push("directory: expected DeviceIdUnavailable".to_string());
+    }
+    if !path.is_dir() {
         wrong.push("directory: it was replaced".to_string());
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -535,8 +610,14 @@ fn forgetting_without_a_device_file_succeeds_and_creates_nothing() {
 #[test]
 fn forgetting_removes_an_invalid_device_file() {
     let dir = TempDir::new();
+    config::save(dir.path(), &BackupConfig::remote(ACCOUNT).expect("build remote config"))
+        .expect("save the remote config");
     fs::write(dir.path().join(DEVICE_FILE), b"garbage").expect("write garbage");
-    assert_eq!(device_id_or_create(dir.path()), Err(BackupError::DeviceIdUnavailable), "premise: the file blocks the id");
+    assert_eq!(
+        device_id_or_create(dir.path()),
+        Err(BackupError::DeviceIdUnavailable),
+        "premise: with a remote account the invalid file blocks the id"
+    );
     assert_eq!(forget_device_id(dir.path()), Ok(()));
     assert!(device_id_or_create(dir.path()).is_ok());
 }

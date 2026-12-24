@@ -583,20 +583,36 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_destination_is_not_handed_to_the_screen_yet() {
+    fn a_remote_destination_reaches_the_screen_after_revalidation() {
         let dir = TempDir::new();
         let data = dir.path().join("data");
         fs::create_dir_all(&data).expect("create data dir");
         let db_path = data.join("anchor.db");
         let account = "0190b3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b";
-        let text = format!(r#"{{"version":1,"destination":{{"type":"remote","account_id":"{account}"}}}}"#);
-        fs::write(data.join("anchor-backup-config.json"), text).expect("write remote config");
+        let remote = BackupConfig::remote(account).expect("build remote config");
+        crate::backup_arca::config::save(&data, &remote).expect("save remote config");
         assert_eq!(
-            crate::backup_arca::config::load(&data),
-            Ok(Some(BackupConfig::Remote { account_id: account.to_owned() })),
-            "premise: the file is a valid remote config"
+            load_backup_config(&data, &db_path),
+            Ok(Some(remote)),
+            "the saved remote destination is returned to the screen"
         );
-        assert_eq!(load_backup_config(&data, &db_path), Err(BackupError::ConfigUnavailable));
+    }
+
+    #[test]
+    fn an_invalid_remote_destination_is_an_error_not_no_destination() {
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).expect("create data dir");
+        let db_path = data.join("anchor.db");
+        for account in ["../x", "0190B3C4-5D6E-7F80-9A1B-2C3D4E5F6A7B", "nao-e-uuid"] {
+            let text = format!(r#"{{"version":1,"destination":{{"type":"remote","account_id":"{account}"}}}}"#);
+            fs::write(data.join("anchor-backup-config.json"), text).expect("write remote config");
+            assert_eq!(
+                load_backup_config(&data, &db_path),
+                Err(BackupError::ConfigUnavailable),
+                "invalid account id {account:?} must stay an error"
+            );
+        }
     }
 
     #[test]
