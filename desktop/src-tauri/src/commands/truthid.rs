@@ -529,7 +529,7 @@ pub async fn await_cross_device_sign_request_response(
         }
 
         if now_ms() >= next_dead_drop_attempt_ms {
-            if let Some(blob) = dead_drop::try_fetch_dead_drop(&session_id, &gateway_client).await {
+            if let Some(blob) = dead_drop::try_fetch_dead_drop(&session_id, &lan_client).await {
                 return decrypt_and_parse_result(&blob, &ephemeral_priv_key_hex);
             }
             next_dead_drop_attempt_ms = now_ms() + DEAD_DROP_RETRY_INTERVAL.as_millis() as i64;
