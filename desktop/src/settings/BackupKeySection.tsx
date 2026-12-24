@@ -236,7 +236,7 @@ function errorText(command: KeyCommand, error: AppError, destination: Destinatio
     case "BACKUP_CONFIG_UNAVAILABLE":
       return "Anchor could not read or save the backup settings. Check that its data folder is readable and writable, then try again.";
     case "BACKUP_STORE_QUOTA_EXCEEDED":
-      return "The backup did not fit in the Anchor backup service storage quota. Nothing was deleted.";
+      return "Anchor could not finish the backup step. Try again.";
     case "BACKUP_STORE_ACCESS_DENIED":
       return "The Anchor backup service refused access for this account. The account may not be able to save backups, or the connection may need attention. Nothing was deleted.";
     case "BACKUP_STORE_SECURE_CONNECTION_REFUSED":
