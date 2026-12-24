@@ -84,7 +84,7 @@ pub struct TruthIdHandshakeResult {
 pub async fn test_truthid_connection() -> Result<TruthIdHandshakeResult, AppError> {
     let (port, desktop_version) = discover().await?;
 
-    let client = lan_sweep::local_http_client_builder().build()?;
+    let client = reqwest::Client::new();
     let url = format!("http://127.0.0.1:{port}/truthid/v1/handshake");
     let body: HandshakeResponse = client
         .post(&url)
