@@ -715,9 +715,6 @@ pub async fn push_pin_content(
     snapshot_signature_hex: String,
 ) -> Result<(), AppError> {
     let remaining_ms = expires_at_ms.saturating_sub(now_ms());
-    if remaining_ms <= 0 {
-        return Err(AppError::TruthId(PHONE_RECEIVE_TIMEOUT.to_string()));
-    }
     let budget_ms = remaining_ms.min(CROSS_DEVICE_SESSION_TTL_MS) as u64;
     let deadline = std::time::Instant::now() + Duration::from_millis(budget_ms);
 
