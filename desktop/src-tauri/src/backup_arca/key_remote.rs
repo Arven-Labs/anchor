@@ -23,8 +23,8 @@
 //! vivo solta o portão antes de a thread terminar (mesmo limite de `AccountTicket`). Duas instâncias
 //! do app não são cobertas; os prazos são hipótese; o `HubStore`/portal/keyring reais não são
 //! exercidos por teste (a fiação fica em `RemoteAccount::hub`); `WrongPhrase`/`NoBackupsToCheck`
-//! reutilizam os códigos/mensagens locais ("folder") — a tela decide os textos remotos no PR da
-//! tela, como decidiu os dois textos novos.
+//! reutilizam os códigos/mensagens locais ("folder") — a tela escolhe o texto remoto pelo destino,
+//! como faz com os dois textos novos decididos pelo dono.
 
 use std::path::Path;
 use std::sync::Arc;

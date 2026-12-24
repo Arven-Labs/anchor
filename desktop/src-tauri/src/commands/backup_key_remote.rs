@@ -1,7 +1,7 @@
 // P44 — comandos Tauri da chave do backup no destino remoto (ADR 0012/0013; fatia depois dos
 // comandos da conta remota). Camada fina sobre `backup_arca::key_remote`: resolve `data_dir`, o
-// `KeyFlow`, o `RemoteAccount` (o `HubStore` único por destino) e o keyring do sistema. Sem tela
-// ainda: o front não chama nenhum destes comandos. `cancel` reusa o `cancel_backup_key` local (o
+// `KeyFlow`, o `RemoteAccount` (o `HubStore` único por destino) e o keyring do sistema. A tela
+// (`BackupKeySection.tsx`) chama os quatro no destino remoto. `cancel` reusa o `cancel_backup_key` local (o
 // `Pending` é o mesmo e não depende de destino). Guardados pelo módulo `backup` (ADR 0009):
 // desligado, nenhum deles faz nada; `require_backup` é a PRIMEIRA instrução de cada um (o vigia de
 // `boundary_tests.rs` confere). O keyring roda atrás de `key_remote` em `spawn_blocking`; a rede,

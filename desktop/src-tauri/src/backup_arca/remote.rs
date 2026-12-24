@@ -4,8 +4,8 @@
 //! produção: `RemoteAccount::hub` (`backup_arca/account.rs`), usado pelos comandos remotos da
 //! chave (`commands/backup_key_remote.rs`) e de dados (`commands/backup_data_remote.rs`). Os
 //! mapeadores `remote_store_error`/`remote_engine_error` são chamados por `engine_error_for`
-//! (`backup_arca/mod.rs`) em `backup`/`list_backups`/`restore` quando o destino é remoto; a tela
-//! ainda não existe. O `allow(dead_code)` está no módulo pai.
+//! (`backup_arca/mod.rs`) em `backup`/`list_backups`/`restore` quando o destino é remoto; a tela é
+//! `desktop/src/settings/BackupKeySection.tsx`. O `allow(dead_code)` está no módulo pai.
 //!
 //! Limites desta fatia (também no PENDING P44): o `heads()` do arca põe em `rejected` o
 //! `InvalidData` e o `Corrupt` de um manifest, e esses erros nunca chegam a esta tabela; o prazo

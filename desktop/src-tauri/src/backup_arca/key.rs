@@ -76,7 +76,8 @@ pub enum KeyError {
     #[error("the backups on the Anchor backup service could not be checked")]
     RemoteUnreadable,
     /// A listagem remota trouxe um manifest que o `get` não devolveu: não diz se a frase está
-    /// certa (com frase errada o resultado é o mesmo); o texto de tela fica para o PR da tela.
+    /// certa (com frase errada o resultado é o mesmo); o texto de tela é o segundo decidido pelo
+    /// dono em 2026-12-21 (`BackupKeySection.tsx`).
     #[error("the Anchor backup service listed a backup that it could not return")]
     RemoteBackupMissing,
     #[error("the data folder could not be inspected")]

@@ -1,7 +1,8 @@
 // P44 — comandos Tauri da conta remota do backup (ADR 0013 §4/§5, fatia 3). Camada fina:
 // resolvem `data_dir`, o estado (`RemoteAccount` com o `Portal` único) e o keyring do sistema, e
 // chamam `backup_arca::account::{connect, disconnect}`. Guardados pelo módulo `backup` (ADR 0009):
-// desligado, nenhum deles faz nada. Sem tela ainda: o front não chama nenhum destes comandos.
+// desligado, nenhum deles faz nada. A tela (`BackupKeySection.tsx`) chama os três no destino
+// remoto; o `get_backup_config` devolve a config remota para ela.
 use std::sync::Arc;
 
 use sea_orm::DatabaseConnection;

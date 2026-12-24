@@ -268,24 +268,76 @@ pub(crate) fn remote_destination(data_dir: &Path) -> Result<RemoteId, BackupErro
     }
 }
 
+/// Leitura do arquivo do `DeviceId` sem tocar nele: válido devolve o id, ausente pede criar,
+/// inválido (JSON/versão/id, link ou acima do teto) é `Invalid` (o chamador decide se o substitui),
+/// diretório/arquivo especial ou erro de leitura é erro permanente. O link nunca é seguido.
+enum DeviceFileState {
+    Missing,
+    Invalid,
+    Valid(DeviceId),
+}
+
+fn read_device_file(path: &Path) -> Result<DeviceFileState, BackupError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(DeviceFileState::Missing),
+        Err(_) => return Err(BackupError::DeviceIdUnavailable),
+    };
+    let file_type = meta.file_type();
+    if file_type.is_dir() || !(file_type.is_file() || file_type.is_symlink()) {
+        return Err(BackupError::DeviceIdUnavailable);
+    }
+    if file_type.is_symlink() || meta.len() > MAX_CONFIG_BYTES {
+        return Ok(DeviceFileState::Invalid);
+    }
+    let bytes = fs::read(path).map_err(|_| BackupError::DeviceIdUnavailable)?;
+    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+        return Ok(DeviceFileState::Invalid);
+    }
+    let Ok(file) = serde_json::from_slice::<DeviceFile>(&bytes) else {
+        return Ok(DeviceFileState::Invalid);
+    };
+    if file.version != DEVICE_VERSION {
+        return Ok(DeviceFileState::Invalid);
+    }
+    Ok(match DeviceId::parse(&file.device_id) {
+        Some(id) => DeviceFileState::Valid(id),
+        None => DeviceFileState::Invalid,
+    })
+}
+
 /// O `DeviceId` desta instalação: lê o gravado ou, sem arquivo, gera e grava um. Um arquivo
-/// inválido é erro e não é sobrescrito (um id novo gastaria outra das vagas da conta no portal); a
-/// saída é `forget_device_id` (chamado por `disconnect_backup_account`) ou apagá-lo à mão.
+/// inválido (JSON/versão/id, link ou acima do teto) é substituído por um id novo **quando não há
+/// conta remota configurada** (P44 (ix), decisão do dono em 2026-12-24: sem terminal e sem comando
+/// novo; o id novo pode gastar uma vaga na próxima vez que a pessoa conectar). Com a config
+/// apontando para uma conta remota, o inválido continua erro e é deixado como está: a saída é
+/// `forget_device_id` (chamado por `disconnect_backup_account`). Pasta/arquivo especial ou erro de
+/// leitura/gravação também são erro e ficam. O link é removido sem tocar no alvo.
 ///
 /// Limites: **não** percebe sozinho uma troca de conta (o id vai no `authorize` antes de se saber a
 /// conta; ver `forget_device_id`). Faz I/O sob um `Mutex` de processo (chamar em `spawn_blocking`).
 /// Com duas instâncias, vale o último `rename`, e copiar o `data_dir` para outro PC copia o id.
 pub(crate) fn device_id_or_create(data_dir: &Path) -> Result<DeviceId, BackupError> {
     let _guard = DEVICE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(bytes) =
-        read_bounded(&data_dir.join(DEVICE_FILE)).map_err(|_| BackupError::DeviceIdUnavailable)?
-    {
-        let file: DeviceFile =
-            serde_json::from_slice(&bytes).map_err(|_| BackupError::DeviceIdUnavailable)?;
-        if file.version != DEVICE_VERSION {
-            return Err(BackupError::DeviceIdUnavailable);
+    let path = data_dir.join(DEVICE_FILE);
+    match read_device_file(&path)? {
+        DeviceFileState::Valid(id) => return Ok(id),
+        DeviceFileState::Invalid => {
+            let connected = matches!(
+                load(data_dir).map_err(|_| BackupError::DeviceIdUnavailable)?,
+                Some(BackupConfig::Remote { .. })
+            );
+            if connected {
+                return Err(BackupError::DeviceIdUnavailable);
+            }
+            // remove o arquivo regular inválido ou o link em si (remove_file não segue o link)
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => return Err(BackupError::DeviceIdUnavailable),
+            }
         }
-        return DeviceId::parse(&file.device_id).ok_or(BackupError::DeviceIdUnavailable);
+        DeviceFileState::Missing => {}
     }
     let id = DeviceId::generate();
     let bytes = serde_json::to_vec(&DeviceFile { version: DEVICE_VERSION, device_id: id.as_str().to_owned() })

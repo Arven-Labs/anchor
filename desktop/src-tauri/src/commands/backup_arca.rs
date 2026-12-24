@@ -63,16 +63,20 @@ pub(super) fn now_ms() -> u64 {
     chrono::Utc::now().timestamp_millis().max(0) as u64
 }
 
-/// Lê a config local e revalida a pasta salva contra `data_dir`/banco a cada leitura: o arquivo
-/// pode ter sido editado por fora, então o caminho não vira confiança. Ausente é `Ok(None)`. O
-/// destino remoto ainda não chega à tela, que não sabe mostrá-lo: `ConfigUnavailable`.
+/// Lê a config local e revalida o destino salvo a cada leitura: o arquivo pode ter sido editado
+/// por fora, então o caminho/conta não vira confiança. Ausente é `Ok(None)`. A pasta local é
+/// conferida contra `data_dir`/banco; a conta remota é reconferida pelo `service_destination`
+/// (um `account_id` fora da forma já falha no `config::load` como `ConfigUnavailable`).
 fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig>, BackupError> {
     let config = config::load(data)?;
     match &config {
         Some(BackupConfig::Local { store_dir }) => {
             backup_arca::check_store_location(data, Some(db_path), Path::new(store_dir))?;
         }
-        Some(BackupConfig::Remote { .. }) => return Err(BackupError::ConfigUnavailable),
+        Some(BackupConfig::Remote { account_id }) => {
+            backup_arca::destination::service_destination(account_id)
+                .map_err(|_| BackupError::ConfigUnavailable)?;
+        }
         None => {}
     }
     Ok(config)

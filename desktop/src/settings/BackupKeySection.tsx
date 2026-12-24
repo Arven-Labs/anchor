@@ -8,14 +8,18 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import Field from "../components/Field";
 
-// ADR 0012, P44 (f), PR B — a tela da chave do backup cifrado. P44 — PR 2 da ponta a ponta: com a
-// chave configurada, a mesma seção faz backup, lista as versões e prepara o restore (que só é
-// aplicado na próxima abertura, por `apply_pending_swap`). Os comandos já recusam tudo pelo backend
-// e pelo módulo `backup`; aqui só se decide o texto pelo `code` (nunca pela `message`), se evita
-// guardar a frase no cache do React Query (`gcTime: 0` e `reset()` depois de cada chamada) e se
-// evita deixar o `Pending` no Rust quando a tela desmonta (limpeza com `ref`).
+// ADR 0012/0013, P44 — a tela do backup cifrado nos dois destinos: a pasta local (como desde
+// o PR B) e o serviço Anchor (comandos remotos de conta, chave e dados). Com a chave configurada,
+// a mesma seção faz backup, lista as versões e prepara o restore (aplicado na próxima abertura por
+// `apply_pending_swap`). Os comandos já recusam tudo pelo backend e pelo módulo `backup`; aqui só
+// se decide o texto pelo `code` (nunca pela `message`) e pelo destino, se evita guardar a frase no
+// cache do React Query (`gcTime: 0` e `reset()` depois de cada chamada) e se evita deixar o
+// `Pending` no Rust quando a tela desmonta (limpeza com `ref`). Um destino por instalação: trocar
+// local→remoto avisa que os backups locais não são copiados; remoto→local exige desconectar.
 type KeyStatus = "ready" | "may_generate" | "must_type_phrase";
 type BegunKey = { phrase: string; positions: number[] };
+type Destination = "local" | "remote";
+type KeyTarget = { destination: Destination; storeDir: string | null };
 type KeyCommand =
   | "status"
   | "begin"
@@ -27,7 +31,11 @@ type KeyCommand =
   | "restore_backup"
   | "pending"
   | "restart"
-  | "config";
+  | "config"
+  | "account"
+  | "connect"
+  | "cancel_login"
+  | "disconnect";
 type BackupRunReport = {
   new_blobs: number;
   unchanged: boolean;
@@ -49,7 +57,20 @@ type RestorePrepared = {
   files: number;
   skipped_attachments: number;
 };
-type BackupConfig = { type: "local"; store_dir: string };
+type BackupConfig =
+  | { type: "local"; store_dir: string }
+  | { type: "remote"; account_id: string };
+type DisconnectView = { revoked: boolean };
+
+// Textos decididos pelo dono em 2026-12-24 (opção A nas 3 redações).
+const REMOTE_SWITCH_WARNING =
+  "Your current backups are stored in the local folder and are not copied to the Anchor backup service. They stay in that folder, and new backups go to the Anchor backup service only.";
+const DISCONNECT_CONFIRM =
+  "Disconnect the Anchor backup service? This removes the connection from this computer; backups already on the service are not deleted.";
+const DISCONNECT_NOT_REVOKED =
+  "Anchor could not tell the backup service to cancel this sign-in. It stays active there until it expires by disuse.";
+const LOCAL_NEEDS_DISCONNECT =
+  "Disconnect the Anchor backup service before choosing a local backup folder.";
 
 function formatBackupDate(ms: number): string {
   return new Date(ms).toLocaleString();
@@ -65,7 +86,8 @@ function backupSummary(report: BackupRunReport): string {
   return `${base} ${count} attachment ${count === 1 ? "file was" : "files were"} left out of the backup${reasons}.`;
 }
 
-function errorText(command: KeyCommand, error: AppError): string {
+function errorText(command: KeyCommand, error: AppError, destination: Destination): string {
+  const remote = destination === "remote";
   switch (error.code) {
     case "MODULE_DISABLED":
       return "The Encrypted backup module is turned off. Turn it on in Settings → Modules.";
@@ -77,14 +99,26 @@ function errorText(command: KeyCommand, error: AppError): string {
       return "Anchor could not inspect its data folder for backup state.";
     case "BACKUP_KEY_STORE_UNREADABLE":
       return "Anchor could not inspect this backup folder. Check that it exists and that you can read it.";
+    case "BACKUP_KEY_REMOTE_UNREADABLE":
+      return "Anchor could not check the backups stored on the Anchor service, so nothing was saved. This does not say whether your recovery phrase is right. You can try again later.";
+    case "BACKUP_KEY_REMOTE_BACKUP_MISSING":
+      return "The Anchor service lists a backup that it could not return, so Anchor cannot check your recovery phrase against it. Nothing was saved. You can try again later.";
     case "BACKUP_KEY_STORE_NOT_ABSOLUTE":
       return "The backup folder must be a full path.";
     case "BACKUP_KEY_NOT_CONFIGURED":
-      return "This computer has no backup key yet. Check the folder again to create a key or enter your recovery phrase.";
+      return remote
+        ? "This computer has no backup key yet. Check the backup service again to create a key or enter your recovery phrase."
+        : "This computer has no backup key yet. Check the folder again to create a key or enter your recovery phrase.";
     case "BACKUP_KEY_ALREADY_CONFIGURED":
       if (command === "restore") return "This computer already has a backup key, so the phrase was not needed.";
       return "A backup key is already stored on this computer.";
     case "BACKUP_KEY_NOT_NEW_INSTALLATION":
+      if (remote) {
+        if (command === "confirm") {
+          return "Anchor found backup state or backups in your Anchor account, so it did not save the new key. Enter your recovery phrase instead.";
+        }
+        return "This computer already has backup state or backups in your Anchor account. Enter your recovery phrase instead.";
+      }
       if (command === "confirm") {
         return "Anchor found backup state or backups in this folder, so it did not save the new key. Choose the folder with your backups and enter your recovery phrase.";
       }
@@ -92,7 +126,9 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_KEY_RANDOM":
       return "The system could not produce random bytes to create a key. Try again.";
     case "BACKUP_KEY_WRONG_PHRASE":
-      return "That recovery phrase does not open the backups in this folder.";
+      return remote
+        ? "That recovery phrase does not open the backups in your Anchor account."
+        : "That recovery phrase does not open the backups in this folder.";
     case "BACKUP_KEY_PHRASE":
       return "That is not a valid 24-word recovery phrase. Check the words and their order.";
     case "BACKUP_KEY_WRONG_WORDS":
@@ -100,7 +136,9 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_KEY_NO_PENDING_KEY":
       return "There is no new backup key waiting for confirmation. Start again.";
     case "BACKUP_KEY_NO_BACKUPS_TO_CHECK":
-      return "This folder has no backups to check the phrase against. Choose the folder where your backups are stored.";
+      return remote
+        ? "The Anchor backup service has no backups to check your recovery phrase against. Nothing was saved."
+        : "This folder has no backups to check the phrase against. Choose the folder where your backups are stored.";
     case "BACKUP_KEY_NOT_STORED":
       if (command === "confirm") return "The key was not saved. Start again to create a new key.";
       return "The backup key was not saved. Try again.";
@@ -121,23 +159,35 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_DATABASE_CHANGED_DURING_BACKUP":
       return "The database changed while it was being backed up. Try again.";
     case "BACKUP_STORE_HAS_OTHER_BACKUPS":
-      return "This folder already has backups from another computer or installation. Choose the folder this computer already backs up to; if this is the first backup, choose a new empty folder.";
+      return remote
+        ? "The Anchor backup service has backups from another computer or installation. Check that you connected the right Anchor account."
+        : "This folder already has backups from another computer or installation. Choose the folder this computer already backs up to; if this is the first backup, choose a new empty folder.";
     case "BACKUP_STORE_STATE_MISMATCH":
-      return "This computer's backup state does not match the backups in this folder. Check that you chose the right folder.";
+      return remote
+        ? "This computer's backup state does not match the backups on the Anchor backup service. Check that you connected the right Anchor account."
+        : "This computer's backup state does not match the backups in this folder. Check that you chose the right folder.";
     case "BACKUP_DATA_FOLDER_UNREADABLE":
       return "Anchor could not read its data folder.";
     case "BACKUP_DATABASE_MISSING_FROM_BACKUP":
       return "The backup did not include the database copy. Try again.";
     case "BACKUP_STORE":
-      return "Anchor could not use the backup folder or its backup state. Check the folder and the Anchor data folder.";
+      return remote
+        ? "Anchor could not use the Anchor backup service or its backup state. Try again."
+        : "Anchor could not use the backup folder or its backup state. Check the folder and the Anchor data folder.";
     case "BACKUP_NO_BACKUP":
-      return "This folder has no backups yet.";
+      return remote ? "The Anchor backup service has no backups yet." : "This folder has no backups yet.";
     case "BACKUP_BACKUPS_UNREADABLE":
-      return "Some backups in this folder could not be read with the key on this computer.";
+      return remote
+        ? "Some backups on the Anchor backup service could not be read with the key on this computer."
+        : "Some backups in this folder could not be read with the key on this computer.";
     case "BACKUP_SEVERAL_TIPS":
-      return "This folder has more than one latest backup. Choose a version in the list.";
+      return remote
+        ? "The Anchor backup service has more than one latest backup. Choose a version in the list."
+        : "This folder has more than one latest backup. Choose a version in the list.";
     case "BACKUP_UNKNOWN_VERSION":
-      return "That backup version is not in this folder anymore.";
+      return remote
+        ? "That backup version is not on the Anchor backup service anymore."
+        : "That backup version is not in this folder anymore.";
     case "BACKUP_WITHOUT_DATABASE":
       return "That backup does not include a database and cannot be restored.";
     case "BACKUP_HAS_UNKNOWN_FILES":
@@ -149,9 +199,13 @@ function errorText(command: KeyCommand, error: AppError): string {
     case "BACKUP_TARGET_NOT_PLAIN":
       return "Anchor could not prepare the restore folder.";
     case "BACKUP_DAMAGED":
-      return "The backup data is damaged or missing from the folder.";
+      return remote
+        ? "The backup data is damaged or missing from the Anchor backup service."
+        : "The backup data is damaged or missing from the folder.";
     case "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION":
-      return "This folder has backups from a different key or a newer version of Anchor.";
+      return remote
+        ? "The Anchor backup service has backups from a different key or a newer version of Anchor."
+        : "This folder has backups from a different key or a newer version of Anchor.";
     case "BACKUP_NOT_THE_ACCEPTED_BACKUP":
       return "This backup is not part of the one this computer accepted.";
     case "BACKUP_TARGET_BUSY":
@@ -170,11 +224,53 @@ function errorText(command: KeyCommand, error: AppError): string {
       if (command === "restart") {
         return "Anchor could not verify the pending restore. Do not close Anchor; the pending restore files are invalid or were changed.";
       }
-      return "Anchor could not prepare the restore. Check the backup folder and try again.";
+      return remote
+        ? "Anchor could not prepare the restore. Try again."
+        : "Anchor could not prepare the restore. Check the backup folder and try again.";
     case "BACKUP_NO_PENDING_RESTORE":
       return "There is no restore waiting to be applied.";
     case "BACKUP_CONFIG_UNAVAILABLE":
-      return "Anchor could not read or save the backup folder setting. Check that its data folder is readable and writable, then try again.";
+      return "Anchor could not read or save the backup settings. Check that its data folder is readable and writable, then try again.";
+    case "BACKUP_STORE_QUOTA_EXCEEDED":
+      return "The backup did not fit in the Anchor backup service storage quota. Nothing was deleted.";
+    case "BACKUP_STORE_ACCESS_DENIED":
+      return "The Anchor backup service refused access for this account. The account may not be able to save backups, or the connection may need attention. Nothing was deleted.";
+    case "BACKUP_STORE_SECURE_CONNECTION_REFUSED":
+      return "Anchor could not establish a secure connection to the Anchor backup service. Check the system date and time and your network, then try again.";
+    case "BACKUP_STORE_SERVICE_UNAVAILABLE":
+      return "The Anchor backup service is not available right now. Try again later.";
+    case "BACKUP_STORE_OBJECT_TOO_LARGE":
+      return "The Anchor backup service refused part of the backup as too large. Nothing was deleted.";
+    case "BACKUP_STORE_EXCHANGE_INVALID":
+      return "The Anchor backup service sent an unexpected response or refused part of the backup. Nothing was deleted.";
+    case "BACKUP_REMOTE_CONNECTED":
+      return LOCAL_NEEDS_DISCONNECT;
+    case "BACKUP_REMOTE_CONFIG_INVALID":
+      return "This computer is not connected to the Anchor backup service. Connect your Anchor account first.";
+    case "BACKUP_DEVICE_ID_UNAVAILABLE":
+      return "Anchor could not read or save the backup device registration. Check that Anchor's data folder is writable, then try again; if the account is connected, disconnect and connect it again.";
+    case "BACKUP_ACCOUNT_BUSY":
+      return "Another backup account action is already running. Wait for it to finish and try again.";
+    case "BACKUP_ACCOUNT_BROWSER":
+      return "Anchor could not open your browser for the Anchor account sign-in.";
+    case "BACKUP_ACCOUNT_LISTENER":
+      return "Anchor could not listen for the sign-in return on this computer. Try again.";
+    case "BACKUP_ACCOUNT_TIMED_OUT":
+      return "The browser sign-in was not completed in time. Nothing was saved. Try again.";
+    case "BACKUP_ACCOUNT_CANCELLED":
+      return "The browser sign-in was cancelled. Nothing was saved.";
+    case "BACKUP_ACCOUNT_DENIED":
+      return "The backup service sign-in was denied, or this account cannot use the backup service.";
+    case "BACKUP_ACCOUNT_REJECTED":
+      return "The backup service portal rejected the sign-in. Nothing was saved. Try again later.";
+    case "BACKUP_ACCOUNT_MISMATCH":
+      return "The account approved in the browser is not the account connected on this computer. Nothing was changed.";
+    case "BACKUP_ACCOUNT_KEYRING_UNAVAILABLE":
+      return "Anchor could not read or write the system keyring for the backup account. Unlock it or make sure a keyring service is running, then try again.";
+    case "BACKUP_ACCOUNT_SERVICE_UNAVAILABLE":
+      return "The backup account sign-in service is not available right now. Try again later.";
+    case "BACKUP_ACCOUNT_EXCHANGE_INVALID":
+      return "The backup account sign-in exchange was invalid or refused. Nothing was saved. Try again later.";
     default:
       if (
         command === "backup" ||
@@ -185,6 +281,14 @@ function errorText(command: KeyCommand, error: AppError): string {
         command === "config"
       ) {
         return "Anchor could not finish the backup step. Try again.";
+      }
+      if (
+        command === "account" ||
+        command === "connect" ||
+        command === "cancel_login" ||
+        command === "disconnect"
+      ) {
+        return "Anchor could not finish the backup account step. Try again.";
       }
       return "Anchor could not finish the backup key step. Try again.";
   }
@@ -203,6 +307,8 @@ function BackupKeySection() {
   const queryClient = useQueryClient();
   const [folderInput, setFolderInput] = useState("");
   const [chosenFolder, setChosenFolder] = useState<string | null>(null);
+  const [destination, setDestination] = useState<Destination>("local");
+  const [showRemoteSwitchWarning, setShowRemoteSwitchWarning] = useState(false);
   const [isNewFolder, setIsNewFolder] = useState(false);
   const [begun, setBegun] = useState<BegunKey | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -214,6 +320,8 @@ function BackupKeySection() {
   const [selectedRestore, setSelectedRestore] = useState<BackupVersion | null>(null);
   const [restorePrepared, setRestorePrepared] = useState<RestorePrepared | null>(null);
   const [restarting, setRestarting] = useState(false);
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
+  const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
   const pendingRef = useRef(false);
   const aliveRef = useRef(true);
   const folderEditedRef = useRef(false);
@@ -228,8 +336,9 @@ function BackupKeySection() {
     };
   }, []);
 
-  // A pasta salva em data_dir (ADR 0013 §4) volta preenchida e já selecionada ao montar a seção.
-  // `refetchOnWindowFocus: false` para o refetch não sobrescrever o que a pessoa está digitando.
+  // A config salva em data_dir (ADR 0013 §4) volta preenchida e já selecionada ao montar a seção:
+  // o destino remoto escolhe a conta; a pasta local vai ao campo. `refetchOnWindowFocus: false`
+  // para o refetch não sobrescrever o que a pessoa está digitando.
   const configQuery = useQuery<BackupConfig | null, AppError>({
     queryKey: ["backup-config"],
     queryFn: () => invoke("get_backup_config"),
@@ -237,27 +346,50 @@ function BackupKeySection() {
     refetchOnWindowFocus: false,
   });
   useEffect(() => {
-    if (folderEditedRef.current || !configQuery.isSuccess) return;
+    if (!configQuery.isSuccess) return;
     const saved = configQuery.data;
+    if (saved !== null && saved.type === "remote") {
+      setDestination("remote");
+      return;
+    }
+    if (folderEditedRef.current) return;
     if (saved === null) {
-      // um refetch devolveu "sem config" (arquivo apagado): não deixa a pasta do cache stale na tela
+      // um refetch devolveu "sem config" (arquivo apagado/desconectado): não deixa a pasta do
+      // cache stale na tela
       setFolderInput("");
       setChosenFolder(null);
       return;
     }
     if (saved.type !== "local") return;
+    setDestination("local");
     setFolderInput(saved.store_dir);
     setChosenFolder(saved.store_dir);
   }, [configQuery.isSuccess, configQuery.data]);
 
+  const loadedConfig: BackupConfig | null = configQuery.data ?? null;
+  const remoteConfig =
+    loadedConfig !== null && loadedConfig.type === "remote" ? loadedConfig : null;
+  const activeDestination: Destination = remoteConfig !== null ? "remote" : destination;
+  const remoteConnected = remoteConfig !== null;
+  const connectedAccount = remoteConfig !== null ? remoteConfig.account_id : null;
+  const hasTarget =
+    activeDestination === "local" ? chosenFolder !== null : remoteConnected;
+
   const statusQuery = useQuery<KeyStatus, AppError>({
-    queryKey: ["backup-key-status", chosenFolder],
-    queryFn: () => invoke("backup_key_status", { storeDir: chosenFolder as string }),
-    enabled: chosenFolder !== null,
+    queryKey: [
+      "backup-key-status",
+      activeDestination,
+      activeDestination === "local" ? chosenFolder : null,
+    ],
+    queryFn: () =>
+      activeDestination === "local"
+        ? invoke("backup_key_status", { storeDir: chosenFolder as string })
+        : invoke("backup_key_status_remote"),
+    enabled: hasTarget,
     retry: false,
   });
 
-  // A troca preparada é da instalação, não da pasta escolhida: a checagem roda ao montar e é
+  // A troca preparada é da instalação, não do destino escolhido: a checagem roda ao montar e é
   // refeita depois de restaurar (ou de erro que possa ser `SwapPending`). Um erro aqui é mostrado
   // e não deixa a tela fingir que não há troca pendente.
   const pendingQuery = useQuery<boolean, AppError>({
@@ -270,34 +402,64 @@ function BackupKeySection() {
   const ready = statusQuery.isSuccess && statusQuery.data === "ready";
 
   const listQuery = useQuery<BackupList, AppError>({
-    queryKey: ["encrypted-backups", chosenFolder],
-    queryFn: () => invoke("list_encrypted_backups", { storeDir: chosenFolder as string }),
-    enabled: chosenFolder !== null && ready && pendingResolved,
+    queryKey: [
+      "encrypted-backups",
+      activeDestination,
+      activeDestination === "local" ? chosenFolder : null,
+    ],
+    queryFn: () =>
+      activeDestination === "local"
+        ? invoke("list_encrypted_backups", { storeDir: chosenFolder as string })
+        : invoke("list_encrypted_backups_remote"),
+    enabled: hasTarget && ready && pendingResolved,
     retry: false,
   });
 
-  const beginMutation = useMutation<BegunKey, AppError, string>({
-    mutationFn: (storeDir) => invoke("begin_backup_key", { storeDir }),
+  const beginMutation = useMutation<BegunKey, AppError, KeyTarget>({
+    mutationFn: (target) =>
+      target.destination === "local"
+        ? invoke("begin_backup_key", { storeDir: target.storeDir })
+        : invoke("begin_backup_key_remote"),
     gcTime: 0,
   });
-  const confirmMutation = useMutation<void, AppError, string[]>({
-    mutationFn: (given) => invoke("confirm_backup_key", { answers: given }),
+  const confirmMutation = useMutation<void, AppError, { target: KeyTarget; answers: string[] }>({
+    mutationFn: ({ target, answers: given }) =>
+      target.destination === "local"
+        ? invoke("confirm_backup_key", { answers: given })
+        : invoke("confirm_backup_key_remote", { answers: given }),
     gcTime: 0,
   });
   const cancelMutation = useMutation<void, AppError, void>({
     mutationFn: () => invoke("cancel_backup_key"),
     gcTime: 0,
   });
-  const restoreMutation = useMutation<void, AppError, { storeDir: string; phrase: string }>({
-    mutationFn: ({ storeDir, phrase }) => invoke("restore_backup_key", { storeDir, phrase }),
+  const restoreMutation = useMutation<
+    void,
+    AppError,
+    { destination: Destination; storeDir: string | null; phrase: string }
+  >({
+    mutationFn: (target) =>
+      target.destination === "local"
+        ? invoke("restore_backup_key", { storeDir: target.storeDir, phrase: target.phrase })
+        : invoke("restore_backup_key_remote", { phrase: target.phrase }),
     gcTime: 0,
   });
-  const backupMutation = useMutation<BackupRunReport, AppError, string>({
-    mutationFn: (storeDir) => invoke("run_encrypted_backup", { storeDir }),
+  const backupMutation = useMutation<BackupRunReport, AppError, KeyTarget>({
+    mutationFn: (target) =>
+      target.destination === "local"
+        ? invoke("run_encrypted_backup", { storeDir: target.storeDir })
+        : invoke("run_encrypted_backup_remote"),
     gcTime: 0,
   });
-  const restoreBackupMutation = useMutation<RestorePrepared, AppError, { storeDir: string; id: string }>({
-    mutationFn: ({ storeDir, id }) => invoke("restore_encrypted_backup", { storeDir, id }),
+  const restoreBackupMutation = useMutation<
+    RestorePrepared,
+    AppError,
+    { destination: Destination; storeDir: string | null; id: string }
+  >({
+    mutationFn: (target) =>
+      target.destination === "local"
+        ? invoke("restore_encrypted_backup", { storeDir: target.storeDir, id: target.id })
+        : invoke("restore_encrypted_backup_remote", { id: target.id }),
     gcTime: 0,
   });
   const restartMutation = useMutation<void, AppError, void>({
@@ -307,20 +469,48 @@ function BackupKeySection() {
   const saveFolderMutation = useMutation<void, AppError, string>({
     mutationFn: (storeDir) => invoke("save_backup_folder", { storeDir }),
   });
+  const connectMutation = useMutation<void, AppError, void>({
+    mutationFn: () => invoke("connect_backup_account"),
+    gcTime: 0,
+  });
+  const cancelLoginMutation = useMutation<void, AppError, void>({
+    mutationFn: () => invoke("cancel_backup_login"),
+    gcTime: 0,
+  });
+  const disconnectMutation = useMutation<DisconnectView, AppError, void>({
+    mutationFn: () => invoke("disconnect_backup_account"),
+    gcTime: 0,
+  });
+
+  const busyDestination =
+    connectMutation.isPending ||
+    cancelLoginMutation.isPending ||
+    disconnectMutation.isPending ||
+    saveFolderMutation.isPending ||
+    beginMutation.isPending ||
+    backupMutation.isPending ||
+    restoreBackupMutation.isPending;
 
   // Se a lista falhar porque a chave sumiu do keyring, o status `ready` estava velho: refaz para a
   // tela oferecer criar chave / digitar frase em vez de insistir em "Back up now".
   useEffect(() => {
-    if (!listQuery.isError || chosenFolder === null) return;
+    if (!listQuery.isError) return;
     const code = asAppError(listQuery.error).code;
     if (
       code === "BACKUP_KEY_NOT_CONFIGURED" ||
       code === "BACKUP_KEY_CORRUPT" ||
       code === "BACKUP_KEY_KEYRING_UNAVAILABLE"
     ) {
-      void queryClient.invalidateQueries({ queryKey: ["backup-key-status", chosenFolder] });
+      void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
     }
-  }, [listQuery.isError, listQuery.error, chosenFolder, queryClient]);
+  }, [listQuery.isError, listQuery.error, queryClient]);
+
+  function currentTarget(): KeyTarget | null {
+    if (activeDestination === "local") {
+      return chosenFolder === null ? null : { destination: "local", storeDir: chosenFolder };
+    }
+    return remoteConnected ? { destination: "remote", storeDir: null } : null;
+  }
 
   function clearFlow() {
     pendingRef.current = false;
@@ -355,7 +545,7 @@ function BackupKeySection() {
       // e a query de erro precisa passar a verde.
       void queryClient.invalidateQueries({ queryKey: ["backup-config"] });
     } catch (error) {
-      setActionError(errorText("config", asAppError(error)));
+      setActionError(errorText("config", asAppError(error), "local"));
     } finally {
       saveFolderMutation.reset();
     }
@@ -373,11 +563,98 @@ function BackupKeySection() {
     }
   }
 
-  async function handleBegin() {
-    if (chosenFolder === null) return;
+  function selectDestination(next: Destination) {
+    if (next === activeDestination) return;
+    setActionError(null);
+    setDisconnectNotice(null);
+    setConfirmingDisconnect(false);
+    if (next === "remote") {
+      if (configQuery.isSuccess && configQuery.data?.type === "local") {
+        setShowRemoteSwitchWarning(true);
+        return;
+      }
+      setShowRemoteSwitchWarning(false);
+      setSelectedRestore(null);
+      setRestorePrepared(null);
+      setBackupReport(null);
+      setDestination("remote");
+      return;
+    }
+    // local: o botão fica desabilitado enquanto há conta remota conectada
+    setShowRemoteSwitchWarning(false);
+    setSelectedRestore(null);
+    setRestorePrepared(null);
+    setBackupReport(null);
+    setDestination("local");
+  }
+
+  function continueToRemote() {
+    setShowRemoteSwitchWarning(false);
+    setSelectedRestore(null);
+    setRestorePrepared(null);
+    setBackupReport(null);
+    setDestination("remote");
+  }
+
+  async function handleConnect() {
+    setActionError(null);
+    setDisconnectNotice(null);
+    try {
+      await connectMutation.mutateAsync(undefined);
+      void queryClient.invalidateQueries({ queryKey: ["backup-config"] });
+      void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+    } catch (error) {
+      setActionError(errorText("connect", asAppError(error), "remote"));
+    } finally {
+      connectMutation.reset();
+    }
+  }
+
+  async function handleCancelLogin() {
     setActionError(null);
     try {
-      const data = await beginMutation.mutateAsync(chosenFolder);
+      await cancelLoginMutation.mutateAsync(undefined);
+    } catch (error) {
+      setActionError(errorText("cancel_login", asAppError(error), "remote"));
+    } finally {
+      cancelLoginMutation.reset();
+    }
+  }
+
+  async function handleDisconnect() {
+    setActionError(null);
+    setDisconnectNotice(null);
+    try {
+      const outcome = await disconnectMutation.mutateAsync(undefined);
+      pendingRef.current = false;
+      setBegun(null);
+      setConfirming(false);
+      setAnswers(["", "", ""]);
+      setPhraseInput("");
+      setIsNewFolder(false);
+      setBackupReport(null);
+      setSelectedRestore(null);
+      setRestorePrepared(null);
+      setConfirmingDisconnect(false);
+      if (!outcome.revoked) setDisconnectNotice(DISCONNECT_NOT_REVOKED);
+      void queryClient.invalidateQueries({ queryKey: ["backup-config"] });
+      void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+    } catch (error) {
+      setConfirmingDisconnect(false);
+      setActionError(errorText("disconnect", asAppError(error), "remote"));
+    } finally {
+      disconnectMutation.reset();
+    }
+  }
+
+  async function handleBegin() {
+    const target = currentTarget();
+    if (target === null) return;
+    setActionError(null);
+    try {
+      const data = await beginMutation.mutateAsync(target);
       if (!aliveRef.current) {
         void invoke("cancel_backup_key").catch(() => {});
         return;
@@ -389,7 +666,7 @@ function BackupKeySection() {
     } catch (error) {
       if (!aliveRef.current) return;
       const keyError = asAppError(error);
-      setActionError(errorText("begin", keyError));
+      setActionError(errorText("begin", keyError, target.destination));
       if (
         keyError.code === "BACKUP_KEY_ALREADY_CONFIGURED" ||
         keyError.code === "BACKUP_KEY_NOT_NEW_INSTALLATION"
@@ -403,16 +680,18 @@ function BackupKeySection() {
 
   async function handleConfirm() {
     if (begun === null) return;
+    const target = currentTarget();
+    if (target === null) return;
     setActionError(null);
     try {
-      await confirmMutation.mutateAsync(answers);
+      await confirmMutation.mutateAsync({ target, answers });
       pendingRef.current = false;
       setBegun(null);
       setConfirming(false);
       setAnswers(["", "", ""]);
     } catch (error) {
       const keyError = asAppError(error);
-      setActionError(errorText("confirm", keyError));
+      setActionError(errorText("confirm", keyError, target.destination));
       // Só `WrongWords` mantém o `Pending` no Rust. Uma falha pode vir antes de `KeyFlow::confirm`
       // (módulo desligado, pasta de dados, pânico no worker): nesse caso o `Pending` ainda vive, então
       // o cancel é tentado antes de sair da etapa (com o módulo desligado ele é recusado, limite do PENDING).
@@ -432,7 +711,7 @@ function BackupKeySection() {
       }
     } finally {
       confirmMutation.reset();
-      void queryClient.invalidateQueries({ queryKey: ["backup-key-status", chosenFolder] });
+      void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
     }
   }
 
@@ -445,24 +724,29 @@ function BackupKeySection() {
       setConfirming(false);
       setAnswers(["", "", ""]);
       setIsNewFolder(false);
-      void queryClient.invalidateQueries({ queryKey: ["backup-key-status", chosenFolder] });
+      void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
     } catch (error) {
-      setActionError(errorText("cancel", asAppError(error)));
+      setActionError(errorText("cancel", asAppError(error), activeDestination));
     } finally {
       cancelMutation.reset();
     }
   }
 
   async function handleRestore() {
-    if (chosenFolder === null) return;
+    const target = currentTarget();
+    if (target === null) return;
     setActionError(null);
     const phrase = phraseInput;
     try {
-      await restoreMutation.mutateAsync({ storeDir: chosenFolder, phrase });
+      await restoreMutation.mutateAsync({
+        destination: target.destination,
+        storeDir: target.storeDir,
+        phrase,
+      });
       setPhraseInput("");
     } catch (error) {
       const keyError = asAppError(error);
-      setActionError(errorText("restore", keyError));
+      setActionError(errorText("restore", keyError, target.destination));
       // Só erro de digitação da frase justifica mantê-la no campo; os demais limpam o texto digitado.
       if (
         keyError.code !== "BACKUP_KEY_WRONG_PHRASE" &&
@@ -472,7 +756,7 @@ function BackupKeySection() {
       }
     } finally {
       restoreMutation.reset();
-      void queryClient.invalidateQueries({ queryKey: ["backup-key-status", chosenFolder] });
+      void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
     }
   }
 
@@ -482,23 +766,24 @@ function BackupKeySection() {
       code === "BACKUP_KEY_CORRUPT" ||
       code === "BACKUP_KEY_KEYRING_UNAVAILABLE"
     ) {
-      void queryClient.invalidateQueries({ queryKey: ["backup-key-status", chosenFolder] });
+      void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
     }
   }
 
   async function handleBackup() {
-    if (chosenFolder === null) return;
+    const target = currentTarget();
+    if (target === null) return;
     setActionError(null);
     setSelectedRestore(null);
     try {
-      const report = await backupMutation.mutateAsync(chosenFolder);
+      const report = await backupMutation.mutateAsync(target);
       if (!aliveRef.current) return;
       setBackupReport(report);
       void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
     } catch (error) {
       if (!aliveRef.current) return;
       const backupError = asAppError(error);
-      setActionError(errorText("backup", backupError));
+      setActionError(errorText("backup", backupError, target.destination));
       refetchStatusIfKeyLost(backupError.code);
       if (
         backupError.code === "BACKUP_SWAP_PENDING" ||
@@ -512,11 +797,13 @@ function BackupKeySection() {
   }
 
   async function handleRestoreBackup() {
-    if (chosenFolder === null || selectedRestore === null) return;
+    const target = currentTarget();
+    if (target === null || selectedRestore === null) return;
     setActionError(null);
     try {
       const report = await restoreBackupMutation.mutateAsync({
-        storeDir: chosenFolder,
+        destination: target.destination,
+        storeDir: target.storeDir,
         id: selectedRestore.id,
       });
       if (!aliveRef.current) return;
@@ -528,7 +815,7 @@ function BackupKeySection() {
     } catch (error) {
       if (!aliveRef.current) return;
       const restoreError = asAppError(error);
-      setActionError(errorText("restore_backup", restoreError));
+      setActionError(errorText("restore_backup", restoreError, target.destination));
       refetchStatusIfKeyLost(restoreError.code);
       if (restoreError.code === "BACKUP_UNKNOWN_VERSION") {
         setSelectedRestore(null);
@@ -555,7 +842,7 @@ function BackupKeySection() {
       .catch((error) => {
         if (!aliveRef.current) return;
         setRestarting(false);
-        setActionError(errorText("restart", asAppError(error)));
+        setActionError(errorText("restart", asAppError(error), activeDestination));
         void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
       })
       .finally(() => {
@@ -565,17 +852,22 @@ function BackupKeySection() {
 
   function refreshStatus() {
     setActionError(null);
-    if (chosenFolder !== null) void statusQuery.refetch();
+    if (hasTarget) void statusQuery.refetch();
     void pendingQuery.refetch();
     void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
   }
 
   const shownError =
     actionError ??
-    (configQuery.isError ? errorText("config", asAppError(configQuery.error)) : null) ??
-    (pendingQuery.isError ? errorText("pending", asAppError(pendingQuery.error)) : null) ??
-    (statusQuery.isError ? errorText("status", asAppError(statusQuery.error)) : null) ??
-    (ready && listQuery.isError ? errorText("list", asAppError(listQuery.error)) : null);
+    (configQuery.isError ? errorText("config", asAppError(configQuery.error), activeDestination) : null) ??
+    (pendingQuery.isError ? errorText("pending", asAppError(pendingQuery.error), activeDestination) : null) ??
+    (statusQuery.isError ? errorText("status", asAppError(statusQuery.error), activeDestination) : null) ??
+    (ready && listQuery.isError ? errorText("list", asAppError(listQuery.error), activeDestination) : null);
+
+  const backupDescription =
+    activeDestination === "local"
+      ? "Save an encrypted copy of your database and attachment folders to the backup folder above."
+      : "Save an encrypted copy of your database and attachment folders to the Anchor backup service.";
 
   return (
     <div className="flex flex-col gap-4" data-testid="backup-key-section">
@@ -607,6 +899,62 @@ function BackupKeySection() {
       )}
 
       {!restorePending && begun === null && (
+        <Field label="Backup destination">
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant={activeDestination === "local" ? "default" : "outline"}
+              data-testid="backup-destination-local"
+              disabled={remoteConnected || busyDestination || showRemoteSwitchWarning}
+              onClick={() => selectDestination("local")}
+            >
+              This computer
+            </Button>
+            <Button
+              type="button"
+              variant={activeDestination === "remote" ? "default" : "outline"}
+              data-testid="backup-destination-remote"
+              disabled={busyDestination || showRemoteSwitchWarning}
+              onClick={() => selectDestination("remote")}
+            >
+              Anchor backup service
+            </Button>
+          </div>
+        </Field>
+      )}
+
+      {remoteConnected && !restorePending && begun === null && (
+        <p className="text-sm text-muted-foreground" data-testid="backup-local-needs-disconnect">
+          {LOCAL_NEEDS_DISCONNECT}
+        </p>
+      )}
+
+      {showRemoteSwitchWarning && !restorePending && begun === null && (
+        <div className="flex flex-col gap-3 rounded-md border p-3" data-testid="backup-switch-warning">
+          <p className="text-sm">{REMOTE_SWITCH_WARNING}</p>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              data-testid="backup-switch-continue"
+              disabled={busyDestination}
+              onClick={continueToRemote}
+            >
+              Continue
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              data-testid="backup-switch-cancel"
+              disabled={busyDestination}
+              onClick={() => setShowRemoteSwitchWarning(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {!restorePending && begun === null && !showRemoteSwitchWarning && activeDestination === "local" && (
         <Field label="Backup folder">
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
@@ -650,6 +998,92 @@ function BackupKeySection() {
             </Button>
           </div>
         </Field>
+      )}
+
+      {!restorePending && begun === null && !showRemoteSwitchWarning && activeDestination === "remote" && (
+        <div className="flex flex-col gap-3" data-testid="backup-remote-section">
+          {remoteConnected ? (
+            <div className="flex flex-col gap-3 rounded-md border p-3" data-testid="backup-remote-account">
+              <p className="text-sm" data-testid="backup-remote-account-id">
+                {`Connected account: ${connectedAccount ?? ""}`}
+              </p>
+              {confirmingDisconnect ? (
+                <div className="flex flex-col gap-3" data-testid="backup-remote-disconnect-confirm">
+                  <p className="text-sm">{DISCONNECT_CONFIRM}</p>
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      data-testid="backup-remote-disconnect-submit"
+                      disabled={disconnectMutation.isPending || connectMutation.isPending}
+                      onClick={() => void handleDisconnect()}
+                    >
+                      {disconnectMutation.isPending ? "Disconnecting..." : "Disconnect"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      data-testid="backup-remote-disconnect-cancel"
+                      disabled={disconnectMutation.isPending}
+                      onClick={() => setConfirmingDisconnect(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-fit"
+                  data-testid="backup-remote-disconnect"
+                  disabled={busyDestination}
+                  onClick={() => {
+                    setActionError(null);
+                    setConfirmingDisconnect(true);
+                  }}
+                >
+                  Disconnect...
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3" data-testid="backup-remote-connect">
+              <p className="text-sm text-muted-foreground">
+                Connect your Anchor account to store encrypted backups in the Anchor backup service.
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  className="w-fit"
+                  data-testid="backup-remote-connect-button"
+                  disabled={connectMutation.isPending}
+                  onClick={() => void handleConnect()}
+                >
+                  {connectMutation.isPending
+                    ? "Waiting for the browser sign-in..."
+                    : "Connect Anchor account"}
+                </Button>
+                {connectMutation.isPending && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    data-testid="backup-remote-cancel-login"
+                    disabled={cancelLoginMutation.isPending}
+                    onClick={() => void handleCancelLogin()}
+                  >
+                    Cancel
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {disconnectNotice && (
+        <p className="text-sm text-amber-600" data-testid="backup-disconnect-notice">
+          {disconnectNotice}
+        </p>
       )}
 
       {shownError && (
@@ -744,12 +1178,16 @@ function BackupKeySection() {
             </div>
           </div>
         )
-      ) : chosenFolder === null ? (
-        <p className="text-sm text-muted-foreground">
-          Choose the folder where your encrypted backups will be stored.
-        </p>
+      ) : showRemoteSwitchWarning ? null : !hasTarget ? (
+        activeDestination === "local" ? (
+          <p className="text-sm text-muted-foreground">
+            Choose the folder where your encrypted backups will be stored.
+          </p>
+        ) : null
       ) : statusQuery.isPending ? (
-        <p className="text-sm text-muted-foreground">Checking the folder...</p>
+        <p className="text-sm text-muted-foreground">
+          {activeDestination === "local" ? "Checking the folder..." : "Checking the Anchor backup service..."}
+        </p>
       ) : statusQuery.isSuccess ? (
         <div className="flex flex-col gap-3">
           {statusQuery.data === "ready" && (
@@ -761,10 +1199,7 @@ function BackupKeySection() {
               <div className="flex flex-col gap-3 border-t pt-4" data-testid="encrypted-backup-actions">
                 <div>
                   <h4 className="text-sm font-medium">Back up now</h4>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Save an encrypted copy of your database and attachment folders to the backup
-                    folder above.
-                  </p>
+                  <p className="mt-1 text-sm text-muted-foreground">{backupDescription}</p>
                 </div>
                 <Button
                   type="button"
@@ -819,12 +1254,16 @@ function BackupKeySection() {
                       <>
                         {listQuery.data.unreadable > 0 && (
                           <p className="text-sm text-amber-600" data-testid="backup-unreadable-warning">
-                            {`${listQuery.data.unreadable} backup${listQuery.data.unreadable === 1 ? "" : "s"} could not be read with the key on this computer.`}
+                            {activeDestination === "local"
+                              ? `${listQuery.data.unreadable} backup${listQuery.data.unreadable === 1 ? "" : "s"} could not be read with the key on this computer.`
+                              : `${listQuery.data.unreadable} backup${listQuery.data.unreadable === 1 ? "" : "s"} on the Anchor backup service could not be read with the key on this computer.`}
                           </p>
                         )}
                         {listQuery.data.versions.length === 0 ? (
                           <p className="text-sm text-muted-foreground" data-testid="backup-empty">
-                            No backups in this folder yet.
+                            {activeDestination === "local"
+                              ? "No backups in this folder yet."
+                              : "No backups on the Anchor backup service yet."}
                           </p>
                         ) : (
                           <ul className="flex flex-col gap-2">
@@ -863,37 +1302,56 @@ function BackupKeySection() {
             </>
           )}
           {statusQuery.data === "may_generate" && (
-            <>
-              <p className="text-sm text-muted-foreground">
-                This folder has no backup key yet. Create one now and Anchor will show your 24-word
-                recovery phrase once.
-              </p>
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  data-testid="backup-key-new-folder"
-                  checked={isNewFolder}
+            activeDestination === "local" ? (
+              <>
+                <p className="text-sm text-muted-foreground">
+                  This folder has no backup key yet. Create one now and Anchor will show your 24-word
+                  recovery phrase once.
+                </p>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    data-testid="backup-key-new-folder"
+                    checked={isNewFolder}
+                    disabled={beginMutation.isPending}
+                    onChange={(event) => setIsNewFolder(event.target.checked)}
+                  />
+                  This is a new folder: it does not hold backups from another computer yet.
+                </label>
+                <Button
+                  type="button"
+                  className="w-fit"
+                  data-testid="backup-key-create"
+                  disabled={!isNewFolder || beginMutation.isPending}
+                  onClick={() => void handleBegin()}
+                >
+                  {beginMutation.isPending ? "Creating..." : "Create backup key"}
+                </Button>
+              </>
+            ) : (
+              <>
+                <p className="text-sm text-muted-foreground">
+                  Your Anchor backup service has no backup key yet. Create one now and Anchor will
+                  show your 24-word recovery phrase once.
+                </p>
+                <Button
+                  type="button"
+                  className="w-fit"
+                  data-testid="backup-key-create"
                   disabled={beginMutation.isPending}
-                  onChange={(event) => setIsNewFolder(event.target.checked)}
-                />
-                This is a new folder: it does not hold backups from another computer yet.
-              </label>
-              <Button
-                type="button"
-                className="w-fit"
-                data-testid="backup-key-create"
-                disabled={!isNewFolder || beginMutation.isPending}
-                onClick={() => void handleBegin()}
-              >
-                {beginMutation.isPending ? "Creating..." : "Create backup key"}
-              </Button>
-            </>
+                  onClick={() => void handleBegin()}
+                >
+                  {beginMutation.isPending ? "Creating..." : "Create backup key"}
+                </Button>
+              </>
+            )
           )}
           {statusQuery.data === "must_type_phrase" && (
             <>
               <p className="text-sm text-muted-foreground">
-                This computer does not have the backup key yet. Choose the folder with your backups
-                and enter your 24-word recovery phrase.
+                {activeDestination === "local"
+                  ? "This computer does not have the backup key yet. Choose the folder with your backups and enter your 24-word recovery phrase."
+                  : "This computer does not have the backup key yet. Enter your 24-word recovery phrase to open the backups in your Anchor account."}
               </p>
               <Field label="Recovery phrase">
                 <Textarea
@@ -922,7 +1380,7 @@ function BackupKeySection() {
         </div>
       ) : null)}
 
-      {begun === null && (chosenFolder !== null || pendingQuery.isError) && (
+      {begun === null && !showRemoteSwitchWarning && (hasTarget || pendingQuery.isError) && (
         <Button
           type="button"
           variant="outline"
@@ -932,7 +1390,7 @@ function BackupKeySection() {
           disabled={statusQuery.isFetching || pendingQuery.isFetching}
           onClick={refreshStatus}
         >
-          Check folder again
+          {activeDestination === "local" ? "Check folder again" : "Check service again"}
         </Button>
       )}
     </div>
