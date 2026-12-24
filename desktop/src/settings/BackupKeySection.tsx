@@ -389,7 +389,7 @@ function BackupKeySection() {
     queryFn: () =>
       activeDestination === "local"
         ? invoke("backup_key_status", { storeDir: chosenFolder as string })
-        : invoke("backup_key_status_remote"),
+        : invoke("backup_key_status", { storeDir: null }),
     enabled: hasTarget,
     retry: false,
   });
