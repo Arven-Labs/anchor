@@ -19,6 +19,8 @@ const HKDF_SALT: &[u8] = b"Anchor Sync Snapshot";
 const HKDF_INFO: &[u8] = b"snapshot-key-v1";
 
 const NONCE_LEN: usize = 12;
+/// Overhead de `encrypt`: nonce (12 B) + tag do AES-256-GCM (16 B).
+pub const OVERHEAD_BYTES: usize = NONCE_LEN + 16;
 
 /// Deriva a chave AES-256 a partir dos bytes crus de uma assinatura ECDSA.
 pub fn derive_key(signature_bytes: &[u8]) -> [u8; 32] {
@@ -117,5 +119,12 @@ mod tests {
         let a = derive_key(b"signature-one");
         let b = derive_key(b"signature-two");
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn encrypt_output_carries_the_documented_overhead() {
+        let key = derive_key(b"fake-ecdsa-signature-bytes");
+        assert_eq!(encrypt(b"", &key).len(), OVERHEAD_BYTES);
+        assert_eq!(encrypt(b"12345", &key).len(), OVERHEAD_BYTES + 5);
     }
 }

@@ -255,6 +255,7 @@ dependencies = [
  "hex",
  "hidapi",
  "hkdf 0.12.4",
+ "hmac 0.12.1",
  "if-addrs",
  "k256",
  "keyring",

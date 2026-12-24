@@ -35,6 +35,8 @@ tokio = { version = "1", features = ["process", "time", "macros", "rt", "net", "
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 k256 = { version = "0.13", features = ["ecdsa", "ecdh"] }
 sha2 = "0.10"
+# P50: HMAC-SHA256 do ack do PUT na rede local (`X-TruthID-Ack`); a 0.12.1 já vinha via hkdf 0.12.4.
+hmac = "0.12"
 aes-gcm = "0.10"
 hex = "0.4"
 rand = "0.8"

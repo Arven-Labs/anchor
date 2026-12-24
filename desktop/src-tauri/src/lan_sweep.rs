@@ -5,6 +5,7 @@ use futures::StreamExt;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use hkdf::Hkdf;
+use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use sha2::Sha256;
 
@@ -24,6 +25,11 @@ const MIN_PUSH_BYTES_PER_SEC: u64 = 512 * 1024;
 /// Teto absoluto de um PUT: cobre 50 MiB (o maior corpo que o celular aceita, P50) na taxa
 /// mínima (50 MiB / 512 KiB/s = 100 s) e fica abaixo do TTL de 180 s da sessão.
 const MAX_PUSH_TIMEOUT_MS: u64 = 102_000;
+/// Teto do corpo de um PUT na rede local — o mesmo `RemoteSignerLanServer.maxPutBodyBytes` do
+/// celular (50 MiB; acima disso ele responde 413). Espelha `putBodyFitsLanCap` do SDK Dart.
+pub(crate) const LAN_PUT_MAX_BODY_BYTES: usize = 50 * 1024 * 1024;
+/// Rótulo fixo do HMAC do ack (`lan_put_ack`), igual nos três clientes do TruthID.
+const LAN_PUT_ACK_LABEL: &[u8] = b"TruthID LAN PUT ack v1";
 
 /// Builder do cliente HTTP dos canais locais (varredura LAN e loopback do TruthID Desktop):
 /// sem redirecionamento (um host da rede poderia desviar o GET de `/session/<token>` ou o PUT
@@ -161,13 +167,75 @@ pub async fn sweep_once(session_id: &str, client: &reqwest::Client) -> Option<Ve
 /// (`mobile/lib/services/remote_signer_lan_server.dart`). Corpo cru, sem
 /// envelope JSON — mesmo formato que o lado que recebe já espera. `timeout` é o orçamento
 /// total deste request (connect + envio do corpo + resposta); a conexão em si é limitada pelo
-/// `connect_timeout` do cliente.
+/// `connect_timeout` do cliente. Só conta entrega o `200` com `X-TruthID-Ack` válido; um corpo
+/// acima de [`LAN_PUT_MAX_BODY_BYTES`] é recusado antes de conectar.
 async fn push_session_content(
     client: &reqwest::Client,
     host: &str,
     port: u16,
     session_id: &str,
     encrypted_bytes: &[u8],
+    timeout: Duration,
+) -> bool {
+    if !lan_put_body_fits(encrypted_bytes.len()) {
+        return false;
+    }
+    let expected_ack = lan_put_ack(session_id, encrypted_bytes);
+    put_session_content(
+        client,
+        host,
+        port,
+        session_id,
+        encrypted_bytes,
+        &expected_ack,
+        timeout,
+    )
+    .await
+}
+
+/// HMAC-SHA256 do corpo enviado no PUT, com a chave sendo os bytes UTF-8 do `sessionId` (só
+/// quem leu o QR o conhece; o `lanSessionToken` da URL vai em HTTP claro e não serve de
+/// segredo). Mensagem = rótulo fixo + corpo. Espelha `lanPutAck` da extensão, do Mobile e do
+/// SDK Dart do TruthID (P152); vetores em `project/vetores/lan_put_ack.py`.
+fn lan_put_ack(session_id: &str, body: &[u8]) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(session_id.as_bytes())
+        .expect("HMAC-SHA256 accepts a key of any length");
+    mac.update(LAN_PUT_ACK_LABEL);
+    mac.update(body);
+    hex::encode(mac.finalize().into_bytes())
+}
+
+/// Comparação sem curto-circuito (o tamanho é público; o conteúdo do ack não).
+fn same_lan_put_ack(expected: &str, actual: Option<&str>) -> bool {
+    let Some(actual) = actual else {
+        return false;
+    };
+    if actual.len() != expected.len() {
+        return false;
+    }
+    let diff = expected
+        .bytes()
+        .zip(actual.bytes())
+        .fold(0u8, |diff, (expected_byte, actual_byte)| {
+            diff | (expected_byte ^ actual_byte)
+        });
+    diff == 0
+}
+
+/// O celular recusa com 413 um PUT acima de [`LAN_PUT_MAX_BODY_BYTES`]; recusar antes de
+/// conectar evita ler o banco e gastar a sessão inteira em 413, como o SDK Dart faz.
+fn lan_put_body_fits(body_len: usize) -> bool {
+    body_len <= LAN_PUT_MAX_BODY_BYTES
+}
+
+/// Um PUT com o ack esperado já calculado (o lote calcula uma vez só para todos os alvos).
+async fn put_session_content(
+    client: &reqwest::Client,
+    host: &str,
+    port: u16,
+    session_id: &str,
+    encrypted_bytes: &[u8],
+    expected_ack: &str,
     timeout: Duration,
 ) -> bool {
     let token = lan_session_token(session_id);
@@ -179,7 +247,13 @@ async fn push_session_content(
         .send()
         .await
     {
-        Ok(resp) => resp.status().is_success(),
+        Ok(resp) => {
+            let ack = resp
+                .headers()
+                .get("x-truthid-ack")
+                .and_then(|value| value.to_str().ok());
+            resp.status() == reqwest::StatusCode::OK && same_lan_put_ack(expected_ack, ack)
+        }
         Err(_) => false,
     }
 }
@@ -211,10 +285,22 @@ async fn push_batch(
     encrypted_bytes: &[u8],
     timeout: Duration,
 ) -> bool {
+    if !lan_put_body_fits(encrypted_bytes.len()) {
+        return false;
+    }
+    let expected_ack = lan_put_ack(session_id, encrypted_bytes);
     let mut pending: futures::stream::FuturesUnordered<_> = targets
         .iter()
         .map(|(host, port)| {
-            push_session_content(client, host, *port, session_id, encrypted_bytes, timeout)
+            put_session_content(
+                client,
+                host,
+                *port,
+                session_id,
+                encrypted_bytes,
+                &expected_ack,
+                timeout,
+            )
         })
         .collect();
     while let Some(ok) = pending.next().await {
@@ -498,7 +584,9 @@ mod tests {
                     return;
                 }
 
-                let response = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+                let ack = lan_put_ack("session-abc", &body);
+                let response =
+                    format!("HTTP/1.1 200 OK\r\nX-TruthID-Ack: {ack}\r\nContent-Length: 0\r\n\r\n");
                 let _ = stream.write_all(response.as_bytes());
                 let _ = tx.send(body);
             }
@@ -790,7 +878,10 @@ mod tests {
                     let pause_us = (n as u64 * 1_000_000) / bytes_per_sec;
                     std::thread::sleep(Duration::from_micros(pause_us));
                 }
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                let ack = lan_put_ack("session-abc", &body);
+                let response =
+                    format!("HTTP/1.1 200 OK\r\nX-TruthID-Ack: {ack}\r\nContent-Length: 0\r\n\r\n");
+                let _ = stream.write_all(response.as_bytes());
                 let _ = tx.send(body);
             }
         });
@@ -1293,5 +1384,81 @@ mod tests {
             accepted.recv_timeout(Duration::from_millis(500)).is_err(),
             "the client connected with a body above the phone cap"
         );
+    }
+
+    #[test]
+    fn lan_put_ack_matches_the_independent_vectors() {
+        let cases: [(&str, &[u8], &str); 7] = [
+            (
+                "000102030405060708090a0b0c0d0e0f",
+                &[9, 8, 7],
+                "ac948c821bc1a5afff2cb0b21ad02bce304529f70bd177b1c83bfe3bf10fc07e",
+            ),
+            (
+                "000102030405060708090a0b0c0d0e0f",
+                &[4, 5, 6],
+                "4955170778baaa0827a98df96707c39002c6afd40a951546857e0d0a06db4792",
+            ),
+            (
+                "ffffffffffffffffffffffffffffffff",
+                &[9, 8, 7],
+                "703c49e4ca0a8dc3f75a6ab6d08e09864c96221e741125a7c3706989327ff60c",
+            ),
+            (
+                "abc123",
+                &[9, 8, 7, 6, 5],
+                "f25c2b97f80c38d68396a7d9370a47eef63a93d19237b6b8ba080057212eb792",
+            ),
+            (
+                "000102030405060708090a0b0c0d0e0f",
+                b"",
+                "9b71f1f7432faba8d7103996cc8f39afa15f62c2bc4ea5300f093854ea31cbb9",
+            ),
+            ("session-abc", b"hello", ACK_SESSION_ABC_HELLO),
+            (
+                "session-abc",
+                b"encrypted-pin-content-bytes",
+                ACK_SESSION_ABC_ENCRYPTED,
+            ),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|(session_id, body, expected)| {
+                let actual = lan_put_ack(session_id, body);
+                (actual != *expected)
+                    .then(|| format!("{session_id} {body:?}: got {actual}, want {expected}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn same_lan_put_ack_compares_the_whole_ack() {
+        let cases: [(&str, Option<&str>, bool); 6] = [
+            ("abc", Some("abc"), true),
+            ("abc", Some("abd"), false),
+            ("abc", Some("ab"), false),
+            ("abc", Some("abcd"), false),
+            ("abc", None, false),
+            ("", Some(""), true),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|(expected, actual, want)| {
+                let got = same_lan_put_ack(expected, *actual);
+                (got != *want).then(|| format!("{expected:?} vs {actual:?}: got {got}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn lan_put_body_fits_accepts_the_phone_cap_and_rejects_above_it() {
+        assert_eq!(LAN_PUT_MAX_BODY_BYTES, 50 * 1024 * 1024);
+        assert!(lan_put_body_fits(0));
+        assert!(lan_put_body_fits(LAN_PUT_MAX_BODY_BYTES - 1));
+        assert!(lan_put_body_fits(LAN_PUT_MAX_BODY_BYTES));
+        assert!(!lan_put_body_fits(LAN_PUT_MAX_BODY_BYTES + 1));
+        assert!(!lan_put_body_fits(usize::MAX));
     }
 }
