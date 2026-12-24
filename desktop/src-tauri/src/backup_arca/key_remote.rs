@@ -81,7 +81,7 @@ impl From<BackupError> for RemoteKeyError {
 /// O destino remoto da config salva (`config::remote_destination`): sem conta remota conectada
 /// (config ausente ou local) é `RemoteConfigInvalid`; o arquivo ilegível é `ConfigUnavailable`.
 pub(crate) fn configured_destination(data_dir: &Path) -> Result<RemoteId, RemoteKeyError> {
-    config::remote_destination(data_dir).map_err(RemoteKeyError::Backup)
+    config::remote_destination(data_dir).map_err(|_| RemoteKeyError::Backup(BackupError::RemoteConfigInvalid))
 }
 
 /// Roda o trabalho de keyring/estado fora do executor (um prompt de desbloqueio não pode travar o
