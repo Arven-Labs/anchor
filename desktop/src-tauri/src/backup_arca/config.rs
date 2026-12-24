@@ -285,7 +285,7 @@ fn read_device_file(path: &Path) -> Result<DeviceFileState, BackupError> {
     };
     let file_type = meta.file_type();
     if file_type.is_symlink() {
-        return Ok(DeviceFileState::Invalid);
+        return Err(BackupError::DeviceIdUnavailable);
     }
     if !file_type.is_file() {
         return Err(BackupError::DeviceIdUnavailable);
