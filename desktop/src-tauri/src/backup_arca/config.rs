@@ -333,10 +333,7 @@ pub(crate) fn device_id_or_create(data_dir: &Path) -> Result<DeviceId, BackupErr
     match read_device_file(&path)? {
         DeviceFileState::Valid(id) => return Ok(id),
         DeviceFileState::Invalid => {
-            let connected = matches!(
-                load(data_dir).map_err(|_| BackupError::DeviceIdUnavailable)?,
-                Some(BackupConfig::Remote { .. })
-            );
+            let connected = load(data_dir).map_err(|_| BackupError::DeviceIdUnavailable)?.is_some();
             if connected {
                 return Err(BackupError::DeviceIdUnavailable);
             }
