@@ -318,12 +318,6 @@ pub(super) async fn store_grant(
     let for_save = data_dir.to_path_buf();
     let saved = tokio::task::spawn_blocking(move || {
         let _guard = config::lock();
-        // Um restore preparado durante o login vence a troca de destino: recusa antes de gravar a
-        // config (a credencial e o `Grant` são limpos pelo chamador); a checagem em `prepare` já
-        // recusou antes do navegador, esta cobre a corrida.
-        if super::pending_swap(&for_save)? {
-            return Err(BackupError::SwapPending);
-        }
         config::save(&for_save, &next)
     })
     .await;
