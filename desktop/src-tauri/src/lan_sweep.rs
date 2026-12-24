@@ -16,9 +16,15 @@ pub const CANDIDATE_PORTS: [u16; 5] = [48050, 48051, 48052, 48053, 48054];
 const DEFAULT_CONCURRENCY: usize = 50;
 const DEFAULT_TIMEOUT_MS: u64 = 800;
 
-/// Builder do cliente HTTP dos canais locais (varredura LAN e loopback do TruthID Desktop).
+/// Builder do cliente HTTP dos canais locais (varredura LAN e loopback do TruthID Desktop):
+/// sem redirecionamento (um host da rede poderia desviar o GET/PUT do `/pin`, que leva o banco
+/// cifrado, ou o POST do loopback para outro endereço) e sem proxy do ambiente (`HTTP_PROXY`
+/// levaria o tráfego ao proxy). Espelha `Portal::build` (`backup_arca/portal.rs`); o dead-drop
+/// do gateway público (`ipfs.io`, HTTPS) continua com o cliente padrão.
 pub(crate) fn local_http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
 }
 
 const LAN_TOKEN_SALT: &[u8] = b"TruthID LAN";
