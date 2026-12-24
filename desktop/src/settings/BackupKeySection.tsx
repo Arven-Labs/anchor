@@ -644,7 +644,6 @@ function BackupKeySection() {
     } catch (error) {
       const connectError = asAppError(error);
       setActionError(errorText("connect", connectError, "remote"));
-      invalidatePendingIfSwap(connectError);
     } finally {
       connectMutation.reset();
     }
