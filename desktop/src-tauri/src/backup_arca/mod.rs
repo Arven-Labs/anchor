@@ -551,7 +551,7 @@ fn engine_error_for(
     fallback: fn(EngineError) -> BackupError,
 ) -> BackupError {
     match destination {
-        Destination::Remote { .. } => remote::remote_engine_error(error, fallback),
+        Destination::Remote { .. } => fallback(error),
         Destination::Local { .. } => fallback(error),
     }
 }
