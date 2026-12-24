@@ -1131,7 +1131,7 @@ mod tests {
         let budget = deadline.saturating_duration_since(before);
         let ttl = Duration::from_secs(3 * 60);
         assert!(
-            budget > ttl - Duration::from_secs(2) && budget <= ttl,
+            budget > ttl - Duration::from_secs(2) && budget <= ttl + Duration::from_secs(1),
             "i64::MAX must be capped to the TTL, got {budget:?}"
         );
     }

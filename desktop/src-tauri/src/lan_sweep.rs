@@ -160,41 +160,6 @@ pub async fn sweep_once(session_id: &str, client: &reqwest::Client) -> Option<Ve
     None
 }
 
-/// Empurra `encrypted_bytes` pro celular via `PUT /session/<lan_session_token>/content`
-/// — irmã de `fetch_session_blob`, mas na direção contrária: aqui o
-/// requisitante ENVIA o conteúdo a pinar (fase 1 do `/pin` cross-device),
-/// espelhando `RemoteSignerLanServer.receiveOnce` no Mobile
-/// (`mobile/lib/services/remote_signer_lan_server.dart`). Corpo cru, sem
-/// envelope JSON — mesmo formato que o lado que recebe já espera. `timeout` é o orçamento
-/// total deste request (connect + envio do corpo + resposta); a conexão em si é limitada pelo
-/// `connect_timeout` do cliente. Só conta entrega o `200` com `X-TruthID-Ack` válido; um corpo
-/// acima de [`LAN_PUT_MAX_BODY_BYTES`] é recusado antes de conectar. Só os testes chamam este
-/// wrapper (produção vai por `push_over_targets`, que calcula o ack uma vez por passada).
-#[cfg(test)]
-async fn push_session_content(
-    client: &reqwest::Client,
-    host: &str,
-    port: u16,
-    session_id: &str,
-    encrypted_bytes: &[u8],
-    timeout: Duration,
-) -> bool {
-    if !lan_put_body_fits(encrypted_bytes.len()) {
-        return false;
-    }
-    let expected_ack = lan_put_ack(session_id, encrypted_bytes);
-    put_session_content(
-        client,
-        host,
-        port,
-        session_id,
-        encrypted_bytes,
-        &expected_ack,
-        timeout,
-    )
-    .await
-}
-
 /// HMAC-SHA256 do corpo enviado no PUT, com a chave sendo os bytes UTF-8 do `sessionId` (só
 /// quem leu o QR o conhece; o `lanSessionToken` da URL vai em HTTP claro e não serve de
 /// segredo). Mensagem = rótulo fixo + corpo. Espelha `lanPutAck` da extensão, do Mobile e do
@@ -232,7 +197,13 @@ fn lan_put_body_fits(body_len: usize) -> bool {
     body_len <= LAN_PUT_MAX_BODY_BYTES
 }
 
-/// Um PUT com o ack esperado já calculado (o lote calcula uma vez só para todos os alvos).
+/// Empurra `encrypted_bytes` pro celular via `PUT /session/<lan_session_token>/content`
+/// — irmã de `fetch_session_blob`, na direção contrária: o requisitante ENVIA o conteúdo a
+/// pinar (fase 1 do `/pin` cross-device), espelhando `RemoteSignerLanServer.receiveOnce` no
+/// Mobile (`mobile/lib/services/remote_signer_lan_server.dart`). Corpo cru, sem envelope
+/// JSON. `timeout` é o orçamento total deste request; a conexão em si é limitada pelo
+/// `connect_timeout` do cliente. Só conta entrega o `200` com `X-TruthID-Ack` válido e o ack
+/// esperado vem calculado de `push_over_targets` (uma vez por passada).
 async fn put_session_content(
     client: &reqwest::Client,
     host: &str,
@@ -278,32 +249,6 @@ fn batch_timeout(deadline: Instant, now: Instant, body_len: usize) -> Option<Dur
         return None;
     }
     Some(remaining.min(push_timeout(body_len)))
-}
-
-/// Um lote da varredura: devolve `true` no primeiro PUT aceito e derruba os futuros restantes
-/// (um host lento não atrasa o retorno quando o celular está no mesmo lote). Wrapper de teste:
-/// calcula o ack esperado; produção chama `push_batch_with_ack` com o ack já calculado.
-#[cfg(test)]
-async fn push_batch(
-    client: &reqwest::Client,
-    targets: &[(String, u16)],
-    session_id: &str,
-    encrypted_bytes: &[u8],
-    timeout: Duration,
-) -> bool {
-    if !lan_put_body_fits(encrypted_bytes.len()) {
-        return false;
-    }
-    let expected_ack = lan_put_ack(session_id, encrypted_bytes);
-    push_batch_with_ack(
-        client,
-        targets,
-        session_id,
-        encrypted_bytes,
-        &expected_ack,
-        timeout,
-    )
-    .await
 }
 
 async fn push_batch_with_ack(
@@ -394,6 +339,55 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    /// Wrapper de teste do PUT individual (produção passa por `push_over_targets`): aplica o
+    /// teto do celular antes de conectar e calcula o ack esperado para este corpo.
+    async fn push_session_content(
+        client: &reqwest::Client,
+        host: &str,
+        port: u16,
+        session_id: &str,
+        encrypted_bytes: &[u8],
+        timeout: Duration,
+    ) -> bool {
+        if !lan_put_body_fits(encrypted_bytes.len()) {
+            return false;
+        }
+        let expected_ack = lan_put_ack(session_id, encrypted_bytes);
+        put_session_content(
+            client,
+            host,
+            port,
+            session_id,
+            encrypted_bytes,
+            &expected_ack,
+            timeout,
+        )
+        .await
+    }
+
+    /// Wrapper de teste de um lote (produção chama `push_batch_with_ack` com o ack já calculado).
+    async fn push_batch(
+        client: &reqwest::Client,
+        targets: &[(String, u16)],
+        session_id: &str,
+        encrypted_bytes: &[u8],
+        timeout: Duration,
+    ) -> bool {
+        if !lan_put_body_fits(encrypted_bytes.len()) {
+            return false;
+        }
+        let expected_ack = lan_put_ack(session_id, encrypted_bytes);
+        push_batch_with_ack(
+            client,
+            targets,
+            session_id,
+            encrypted_bytes,
+            &expected_ack,
+            timeout,
+        )
+        .await
+    }
 
     #[test]
     fn subnet_hosts_covers_the_fixed_slash_24() {
