@@ -714,7 +714,7 @@ pub async fn push_pin_content(
     expires_at_ms: i64,
     snapshot_signature_hex: String,
 ) -> Result<(), AppError> {
-    let remaining_ms = expires_at_ms.saturating_sub(now_ms());
+    let remaining_ms = expires_at_ms - now_ms();
     if remaining_ms <= 0 {
         return Err(AppError::TruthId(PHONE_RECEIVE_TIMEOUT.to_string()));
     }
