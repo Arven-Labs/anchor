@@ -601,17 +601,7 @@ function BackupKeySection() {
     if (next === "remote") {
       // Não decide o aviso sobre cache stale (ex.: refetch ainda em voo depois de salvar a pasta):
       // com a config carregando/refazendo, espera a leitura fresca e só então avisa ou troca.
-      let saved = configQuery.isSuccess ? configQuery.data ?? null : null;
-      if (!configQuery.isSuccess || configQuery.isFetching) {
-        setCheckingDestination(true);
-        try {
-          const fresh = await configQuery.refetch({ cancelRefetch: false });
-          if (!aliveRef.current || !fresh.isSuccess) return;
-          saved = fresh.data ?? null;
-        } finally {
-          setCheckingDestination(false);
-        }
-      }
+      const saved = configQuery.isSuccess ? configQuery.data ?? null : null;
       if (saved !== null && saved.type === "local") {
         setShowRemoteSwitchWarning(true);
         return;
