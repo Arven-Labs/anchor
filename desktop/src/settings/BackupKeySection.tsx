@@ -677,7 +677,6 @@ function BackupKeySection() {
       setRestorePrepared(null);
       setConfirmingDisconnect(false);
       if (!outcome.revoked) setDisconnectNotice(DISCONNECT_NOT_REVOKED);
-      void queryClient.invalidateQueries({ queryKey: ["backup-config"] });
       void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
       void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
     } catch (error) {
