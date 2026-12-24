@@ -211,18 +211,11 @@ async fn push_batch(
     encrypted_bytes: &[u8],
     timeout: Duration,
 ) -> bool {
-    let mut pending: futures::stream::FuturesUnordered<_> = targets
-        .iter()
-        .map(|(host, port)| {
-            push_session_content(client, host, *port, session_id, encrypted_bytes, timeout)
-        })
-        .collect();
-    while let Some(ok) = pending.next().await {
-        if ok {
-            return true;
-        }
-    }
-    false
+    let futures = targets.iter().map(|(host, port)| {
+        push_session_content(client, host, *port, session_id, encrypted_bytes, timeout)
+    });
+    let results = futures::future::join_all(futures).await;
+    results.into_iter().any(|ok| ok)
 }
 
 /// Varre os alvos em lotes de `DEFAULT_CONCURRENCY`; cada lote recalcula o que resta até o
