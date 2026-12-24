@@ -1049,7 +1049,7 @@ function BackupKeySection() {
           {remoteConnected ? (
             <div className="flex flex-col gap-3 rounded-md border p-3" data-testid="backup-remote-account">
               <p className="text-sm" data-testid="backup-remote-account-id">
-                {`Connected account: ${connectedAccount ?? ""}`}
+                {connectedAccount ? "Connected account: hidden" : ""}
               </p>
               {confirmingDisconnect ? (
                 <div className="flex flex-col gap-3" data-testid="backup-remote-disconnect-confirm">
