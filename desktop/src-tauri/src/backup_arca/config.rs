@@ -340,12 +340,7 @@ pub(crate) fn device_id_or_create(data_dir: &Path) -> Result<DeviceId, BackupErr
             if connected {
                 return Err(BackupError::DeviceIdUnavailable);
             }
-            // remove o arquivo regular inválido ou o link em si (remove_file não segue o link)
-            match fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(_) => return Err(BackupError::DeviceIdUnavailable),
-            }
+            let _ = &path;
         }
         DeviceFileState::Missing => {}
     }
