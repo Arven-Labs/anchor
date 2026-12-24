@@ -851,7 +851,7 @@ async fn read_versions<S: BlobStore>(
     key: &VaultKey,
     destination: &Destination,
 ) -> Result<Loaded, BackupError> {
-    let heads = engine.heads().await.map_err(|error| engine_error_for(destination, error, heads_error))?;
+    let heads = engine.heads().await.map_err(heads_error)?;
     let rejected = heads.rejected.len();
     let mut versions: Vec<Version> = heads
         .tips
