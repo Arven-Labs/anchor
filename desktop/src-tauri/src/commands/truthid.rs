@@ -921,4 +921,80 @@ mod tests {
             "the expired session must be refused before reading the database"
         );
     }
+
+    /// P50: o corpo do `/pin` é o banco + 56 B (duas camadas AES-256-GCM, 28 B cada) e o
+    /// celular recusa PUT acima de 50 MiB (`RemoteSignerLanServer.maxPutBodyBytes`); o
+    /// comando recusa antes de cifrar e varrer, em vez de levar 413 até o timeout.
+    #[test]
+    fn push_pin_content_refuses_an_oversized_database_before_encrypting_and_sweeping() {
+        let production = production_source();
+        let push = function_body(production, "push_pin_content");
+        let read = push
+            .find("tokio::fs::read(db::resolve_database_path(&app)).await?")
+            .expect("push_pin_content must read the database");
+        let guard = push
+            .find("if !pin_database_fits_lan_cap(bytes.len())")
+            .expect("push_pin_content must check the size cap");
+        let encrypt = push
+            .find("sync_snapshot_cipher::encrypt")
+            .expect("push_pin_content encrypts the database");
+        let sweep = push
+            .find("sweep_push_once")
+            .expect("push_pin_content sweeps the LAN");
+        assert!(
+            read < guard,
+            "cap check must run after reading the database"
+        );
+        assert!(guard < encrypt, "cap check must run before encrypting");
+        assert!(guard < sweep, "cap check must run before sweeping the LAN");
+    }
+
+    #[test]
+    fn the_await_commands_validate_and_cap_the_session_deadline() {
+        let production = production_source();
+        for (name, timeout) in [
+            (
+                "await_cross_device_sign_request_response",
+                "PHONE_RESPOND_TIMEOUT",
+            ),
+            (
+                "await_cross_device_sign_message_response",
+                "PHONE_RESPOND_TIMEOUT",
+            ),
+            ("await_cross_device_pin_response", "PIN_RESPOND_TIMEOUT"),
+        ] {
+            let body = function_body(production, name);
+            let budget = body
+                .find("session_budget(expires_at_ms, now_ms())")
+                .unwrap_or_else(|| panic!("{name}: expires_at_ms must go through session_budget"));
+            let client = body
+                .find("local_http_client_builder()")
+                .unwrap_or_else(|| panic!("{name}: missing local client"));
+            let loop_start = body.find("loop {").expect("loop");
+            assert!(
+                budget < client && budget < loop_start,
+                "{name}: the deadline must be validated before building clients or looping"
+            );
+            assert!(
+                body.contains("let deadline = Instant::now() + budget;"),
+                "{name}: deadline must be monotonic"
+            );
+            assert!(
+                body.contains(&format!("AppError::TruthId({timeout}.to_string())")),
+                "{name}: expired session must return the existing timeout text"
+            );
+            assert!(
+                !body.contains("now_ms() >= expires_at_ms"),
+                "{name}: raw frontend expires_at_ms must not drive the loop"
+            );
+            assert!(
+                body.contains("if now >= deadline"),
+                "{name}: loop must stop at the monotonic deadline"
+            );
+            assert!(
+                body.contains("SWEEP_RETRY_INTERVAL.min(deadline.saturating_duration_since(now))"),
+                "{name}: sleep must not overshoot the deadline"
+            );
+        }
+    }
 }
