@@ -665,7 +665,7 @@ where
     let snapshot = engine
         .snapshot(&roots, now_ms)
         .await
-        .map_err(|error| engine_error_for(destination, error, snapshot_error))?;
+        .map_err(snapshot_error)?;
     let (new_blobs, unchanged, skipped, tip_id) = match snapshot {
         Snapshot::Created { id, manifest, new_blobs, skipped } => {
             check_database_entry(&manifest, copy_sha)?;
