@@ -675,7 +675,7 @@ where
             let heads = engine
                 .heads()
                 .await
-                .map_err(|error| engine_error_for(destination, error, |_| BackupError::Store))?;
+                .map_err(|_| BackupError::Store)?;
             let tip = heads.tips.iter().find(|tip| tip.id == head).ok_or(BackupError::Store)?;
             check_database_entry(&tip.manifest, copy_sha)?;
             (0, true, skipped, head)
