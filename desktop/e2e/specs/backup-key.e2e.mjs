@@ -186,7 +186,10 @@ async function stubIpc(handlers, keepCalls = false) {
     (table, keep) => {
       if (!window.__anchorOriginalFetch) window.__anchorOriginalFetch = window.fetch;
       const originalFetch = window.__anchorOriginalFetch;
-      if (!keep) window.__anchorIpcCalls = [];
+      if (!keep) {
+        window.__anchorIpcCalls = [];
+        window.__anchorIpcCounts = {};
+      }
       window.__anchorIpcStubs = table;
       window.fetch = function (input, init) {
         const url = typeof input === "string" ? input : input?.url ?? "";
@@ -202,6 +205,12 @@ async function stubIpc(handlers, keepCalls = false) {
             ? window.__anchorIpcStubs[command]
             : undefined;
         if (stub === undefined) return originalFetch.call(window, input, init);
+        let entry = stub;
+        if (Array.isArray(stub.sequence)) {
+          const turn = window.__anchorIpcCounts[command] ?? 0;
+          window.__anchorIpcCounts[command] = turn + 1;
+          entry = stub.sequence[Math.min(turn, stub.sequence.length - 1)];
+        }
         let body = null;
         try {
           body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
@@ -209,10 +218,10 @@ async function stubIpc(handlers, keepCalls = false) {
           body = null;
         }
         window.__anchorIpcCalls.push({ command, body });
-        if (stub.pending) return new Promise(() => {});
-        const ok = stub.error === undefined;
-        const payload = ok ? (stub.value ?? null) : stub.error;
-        return Promise.resolve({
+        if (entry.pending) return new Promise(() => {});
+        const ok = entry.error === undefined;
+        const payload = ok ? (entry.value ?? null) : entry.error;
+        const response = {
           headers: {
             get(name) {
               const key = String(name).toLowerCase();
@@ -222,7 +231,10 @@ async function stubIpc(handlers, keepCalls = false) {
             },
           },
           json: () => Promise.resolve(payload),
-        });
+        };
+        const delay = entry.delayMs ?? 0;
+        if (delay > 0) return new Promise((resolve) => setTimeout(() => resolve(response), delay));
+        return Promise.resolve(response);
       };
     },
     handlers,
@@ -551,13 +563,20 @@ async function ipcCalls() {
   it("remoto: a config remota real mostra a conta conectada e usa só os comandos remotos", async () => {
     cleanBackupFixtureForRemote();
     writeRemoteBackupConfig();
+    // Recarrega a janela para começar os casos remotos sem o cache das queries dos casos locais
+    // (config/tela anterior) e com o fetch do IPC virgem para o stub.
+    await browser.refresh();
+    const remoteWorkspace = await $(`//button[normalize-space(.)="${WORKSPACE}"]`);
+    await remoteWorkspace.waitForDisplayed({ timeout: 60_000 });
+    await remoteWorkspace.click();
+    await byId("nav-home").waitForDisplayed({ timeout: 30_000 });
     await stubIpc({
       backup_key_status: { value: "must_type_phrase" },
       list_encrypted_backups: { value: { versions: [], unreadable: 0 } },
       backup_key_status_remote: { value: "ready" },
       list_encrypted_backups_remote: { value: { versions: [], unreadable: 0 } },
     });
-    await remountBackupSection();
+    await openSettingsSection("Backup");
     await waitForText(
       byId("backup-remote-account-id"),
       (text) => text === `Connected account: ${REMOTE_ACCOUNT}`,
@@ -592,7 +611,7 @@ async function ipcCalls() {
     await clickCentered(byId("backup-destination-remote"));
     await byId("backup-switch-warning").waitForDisplayed({ timeout: 15_000 });
     expect(await textOf(byId("backup-switch-warning"))).toContain(
-      "Your current backups are stored in the local folder and are not copied to the Anchor backup service.",
+      "Your current backups are stored in the local folder and are not copied to the Anchor backup service. They stay in that folder, and new backups go to the Anchor backup service only.",
     );
     await clickCentered(byId("backup-switch-cancel"));
     await byId("backup-key-folder").waitForDisplayed({ timeout: 15_000 });
@@ -603,6 +622,38 @@ async function ipcCalls() {
     await byId("backup-remote-connect-button").waitForDisplayed({ timeout: 15_000 });
     const calls = (await ipcCalls()).map((call) => call.command);
     expect(calls).not.toContain("connect_backup_account");
+  });
+
+  it("remoto: clicar no serviço enquanto a config ainda recarrega espera a leitura fresca e avisa", async () => {
+    cleanBackupFixtureForRemote();
+    const folder = tempFolder();
+    await stubIpc({
+      get_backup_config: {
+        sequence: [
+          { value: null },
+          { value: { type: "local", store_dir: folder }, delayMs: 600 },
+        ],
+      },
+      save_backup_folder: { value: null },
+      backup_key_status: { value: "must_type_phrase" },
+      backup_key_status_remote: { value: "must_type_phrase" },
+      list_encrypted_backups: { value: { versions: [], unreadable: 0 } },
+    });
+    await remountBackupSection();
+    await byId("backup-key-folder").waitForDisplayed({ timeout: 15_000 });
+    await byId("backup-key-folder").setValue(folder);
+    await clickCentered(byId("backup-key-use-folder"));
+    await browser.waitUntil(
+      async () => (await ipcCalls()).filter((call) => call.command === "get_backup_config").length >= 2,
+      { timeout: 10_000, timeoutMsg: "salvar a pasta deveria invalidar a config e refazê-la" },
+    );
+    // A segunda leitura ainda está em voo (delayMs): o aviso não pode ser decidido pelo cache null.
+    await clickCentered(byId("backup-destination-remote"));
+    await byId("backup-switch-warning").waitForDisplayed({ timeout: 15_000 });
+    expect(await textOf(byId("backup-switch-warning"))).toContain(
+      "Your current backups are stored in the local folder and are not copied to the Anchor backup service. They stay in that folder, and new backups go to the Anchor backup service only.",
+    );
+    expect(await byId("backup-remote-connect-button").isExisting()).toBe(false);
   });
 
   it("remoto: conectar espera o navegador e Cancelar chama cancel_backup_login", async () => {
@@ -643,6 +694,27 @@ async function ipcCalls() {
       (text) =>
         text === "The backup service sign-in was denied, or this account cannot use the backup service.",
       "o erro de conta recusada deveria usar o texto aprovado",
+    );
+  });
+
+  it("remoto: SwapPending ao conectar reabre o pedido de reinício", async () => {
+    cleanBackupFixtureForRemote();
+    await stubIpc({
+      connect_backup_account: { error: { code: "BACKUP_SWAP_PENDING", message: "swap pending" } },
+    });
+    await remountBackupSection();
+    await clickCentered(byId("backup-destination-remote"));
+    await byId("backup-remote-connect-button").waitForDisplayed({ timeout: 15_000 });
+    // O marcador aparece depois da leitura inicial de `encrypted_restore_pending` (cache false);
+    // o erro do connect tem de invalidar essa leitura para o prompt de reinício aparecer.
+    writePendingRestoreMarker();
+    await clickCentered(byId("backup-remote-connect-button"));
+    await byId("backup-restart-prompt").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-restart-now").isExisting()).toBe(true);
+    await waitForText(
+      byId("backup-key-error"),
+      (text) => text === "A restore is already waiting for Anchor to restart. Restart Anchor to finish it.",
+      "o erro de SwapPending mantém o texto que aponta o reinício",
     );
   });
 

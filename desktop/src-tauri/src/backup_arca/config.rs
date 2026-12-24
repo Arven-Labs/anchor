@@ -284,13 +284,23 @@ fn read_device_file(path: &Path) -> Result<DeviceFileState, BackupError> {
         Err(_) => return Err(BackupError::DeviceIdUnavailable),
     };
     let file_type = meta.file_type();
-    if file_type.is_dir() || !(file_type.is_file() || file_type.is_symlink()) {
-        return Err(BackupError::DeviceIdUnavailable);
-    }
-    if file_type.is_symlink() || meta.len() > MAX_CONFIG_BYTES {
+    if file_type.is_symlink() {
         return Ok(DeviceFileState::Invalid);
     }
-    let bytes = fs::read(path).map_err(|_| BackupError::DeviceIdUnavailable)?;
+    if !file_type.is_file() {
+        return Err(BackupError::DeviceIdUnavailable);
+    }
+    if meta.len() > MAX_CONFIG_BYTES {
+        return Ok(DeviceFileState::Invalid);
+    }
+    // Mesmo leitor limitado da config: abre uma vez, confere o `dev`/`ino` do fd contra o `lstat`
+    // e lê no máximo `MAX_CONFIG_BYTES + 1`. Um alvo trocado por link/arquivo grande no meio da
+    // leitura vira erro fechado (não segue o link, não lê sem teto, não é removido).
+    let bytes = match read_bounded(path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(DeviceFileState::Missing),
+        Err(_) => return Err(BackupError::DeviceIdUnavailable),
+    };
     if bytes.len() as u64 > MAX_CONFIG_BYTES {
         return Ok(DeviceFileState::Invalid);
     }

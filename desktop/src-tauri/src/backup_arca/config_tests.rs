@@ -548,6 +548,25 @@ fn an_invalid_device_file_without_a_remote_account_is_replaced_with_a_new_device
     if !path.is_dir() {
         wrong.push("directory: it was replaced".to_string());
     }
+    // Config local salva também não é conta remota: o id inválido é substituído.
+    let dir = TempDir::new();
+    config::save(dir.path(), &BackupConfig::local(&abs("anchor-folder")).expect("build local config"))
+        .expect("save the local config");
+    fs::write(dir.path().join(DEVICE_FILE), b"{").expect("write invalid device file");
+    if device_id_or_create(dir.path()).is_err() {
+        wrong.push("local config: the invalid device file should be replaced".to_string());
+    }
+    // Config ilegível é erro fechado: o arquivo do id não é tocado.
+    let dir = TempDir::new();
+    fs::write(dir.path().join(CONFIG_FILE), b"{").expect("write corrupt config");
+    let path = dir.path().join(DEVICE_FILE);
+    fs::write(&path, b"{").expect("write invalid device file");
+    if device_id_or_create(dir.path()) != Err(BackupError::DeviceIdUnavailable) {
+        wrong.push("corrupt config: expected DeviceIdUnavailable".to_string());
+    }
+    if fs::read(&path).expect("read the device file") != b"{" {
+        wrong.push("corrupt config: the device file was overwritten".to_string());
+    }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
