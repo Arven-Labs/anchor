@@ -37,7 +37,6 @@ pub(crate) fn local_http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
-        .connect_timeout(Duration::from_millis(DEFAULT_TIMEOUT_MS))
 }
 
 const LAN_TOKEN_SALT: &[u8] = b"TruthID LAN";
