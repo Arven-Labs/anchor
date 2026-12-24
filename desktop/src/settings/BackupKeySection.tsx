@@ -252,7 +252,7 @@ function errorText(command: KeyCommand, error: AppError, destination: Destinatio
     case "BACKUP_REMOTE_CONFIG_INVALID":
       return "Anchor is not connected to the backup service, or its connection could not be configured. Connect your Anchor account if needed and try again.";
     case "BACKUP_DEVICE_ID_UNAVAILABLE":
-      return "Anchor could not read or save the backup device registration. If the account is connected, disconnect and connect it again; if it keeps failing, remove the item named `anchor-backup-device.json` in Anchor's data folder and try again.";
+      return "Anchor could not read or save the backup device registration. Check that Anchor's data folder is writable, then try again. If the account is connected, disconnect and connect it again; if it keeps failing and the item named `anchor-backup-device.json` exists in Anchor's data folder, remove it and try again.";
     case "BACKUP_ACCOUNT_BUSY":
       return "Another backup account action is already running. Wait for it to finish and try again.";
     case "BACKUP_ACCOUNT_BROWSER":
@@ -268,7 +268,7 @@ function errorText(command: KeyCommand, error: AppError, destination: Destinatio
     case "BACKUP_ACCOUNT_REJECTED":
       return "The backup service portal rejected the sign-in. The connection was not saved. Try again later.";
     case "BACKUP_ACCOUNT_MISMATCH":
-      return "The account approved in the browser is not the account connected on this computer. Nothing was changed.";
+      return "The account approved in the browser is not the account connected on this computer. The connection was not changed.";
     case "BACKUP_ACCOUNT_KEYRING_UNAVAILABLE":
       return "Anchor could not read or write the system keyring for the backup account. Unlock it or make sure a keyring service is running, then try again.";
     case "BACKUP_ACCOUNT_SERVICE_UNAVAILABLE":
@@ -326,6 +326,7 @@ function BackupKeySection() {
   const [restarting, setRestarting] = useState(false);
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
+  const [checkingDestination, setCheckingDestination] = useState(false);
   const pendingRef = useRef(false);
   const aliveRef = useRef(true);
   const folderEditedRef = useRef(false);
@@ -494,7 +495,8 @@ function BackupKeySection() {
     beginMutation.isPending ||
     backupMutation.isPending ||
     restoreBackupMutation.isPending ||
-    restoreMutation.isPending;
+    restoreMutation.isPending ||
+    checkingDestination;
 
   // Se a lista falhar porque a chave sumiu do keyring, o status `ready` estava velho: refaz para a
   // tela oferecer criar chave / digitar frase em vez de insistir em "Back up now".
@@ -592,7 +594,7 @@ function BackupKeySection() {
   }
 
   async function selectDestination(next: Destination) {
-    if (next === activeDestination) return;
+    if (checkingDestination || next === activeDestination) return;
     setActionError(null);
     setDisconnectNotice(null);
     setConfirmingDisconnect(false);
@@ -601,9 +603,14 @@ function BackupKeySection() {
       // com a config carregando/refazendo, espera a leitura fresca e só então avisa ou troca.
       let saved = configQuery.isSuccess ? configQuery.data ?? null : null;
       if (!configQuery.isSuccess || configQuery.isFetching) {
-        const fresh = await configQuery.refetch({ cancelRefetch: false });
-        if (!fresh.isSuccess) return;
-        saved = fresh.data ?? null;
+        setCheckingDestination(true);
+        try {
+          const fresh = await configQuery.refetch({ cancelRefetch: false });
+          if (!aliveRef.current || !fresh.isSuccess) return;
+          saved = fresh.data ?? null;
+        } finally {
+          setCheckingDestination(false);
+        }
       }
       if (saved !== null && saved.type === "local") {
         setShowRemoteSwitchWarning(true);
@@ -999,7 +1006,11 @@ function BackupKeySection() {
               autoComplete="off"
               spellCheck={false}
               autoCorrect="off"
-              disabled={restoreBackupMutation.isPending || saveFolderMutation.isPending}
+              disabled={
+                checkingDestination ||
+                restoreBackupMutation.isPending ||
+                saveFolderMutation.isPending
+              }
             />
             <Button
               type="button"
@@ -1008,7 +1019,8 @@ function BackupKeySection() {
               disabled={
                 beginMutation.isPending ||
                 restoreBackupMutation.isPending ||
-                saveFolderMutation.isPending
+                saveFolderMutation.isPending ||
+                checkingDestination
               }
               onClick={() => void chooseFromDialog()}
             >
@@ -1021,7 +1033,8 @@ function BackupKeySection() {
               disabled={
                 folderInput.trim() === "" ||
                 restoreBackupMutation.isPending ||
-                saveFolderMutation.isPending
+                saveFolderMutation.isPending ||
+                checkingDestination
               }
               onClick={() => void applyFolder(folderInput)}
             >
