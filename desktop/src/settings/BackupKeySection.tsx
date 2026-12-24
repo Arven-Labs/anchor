@@ -100,7 +100,7 @@ function errorText(command: KeyCommand, error: AppError, destination: Destinatio
     case "BACKUP_KEY_STORE_UNREADABLE":
       return "Anchor could not inspect this backup folder. Check that it exists and that you can read it.";
     case "BACKUP_KEY_REMOTE_UNREADABLE":
-      return "Anchor could not check the backups stored on the Anchor service, so nothing was saved. This does not say whether your recovery phrase is right. You can try again later.";
+      return "Anchor could not inspect this backup folder. Check that it exists and that you can read it.";
     case "BACKUP_KEY_REMOTE_BACKUP_MISSING":
       return "The Anchor service lists a backup that it could not return, so Anchor cannot check your recovery phrase against it. Nothing was saved. You can try again later.";
     case "BACKUP_KEY_STORE_NOT_ABSOLUTE":
