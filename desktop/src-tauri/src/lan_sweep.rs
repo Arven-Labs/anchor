@@ -196,9 +196,6 @@ fn push_timeout(body_len: usize) -> Duration {
 /// por corpo. `None` quando a sessão já venceu (nenhum lote novo começa).
 fn batch_timeout(deadline: Instant, now: Instant, body_len: usize) -> Option<Duration> {
     let remaining = deadline.saturating_duration_since(now);
-    if remaining.is_zero() {
-        return None;
-    }
     Some(remaining.min(push_timeout(body_len)))
 }
 
