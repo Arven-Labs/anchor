@@ -175,7 +175,7 @@ async fn push_session_content(
     match client
         .put(&url)
         .body(encrypted_bytes.to_vec())
-        .timeout(timeout)
+        .timeout(Duration::from_millis(DEFAULT_TIMEOUT_MS))
         .send()
         .await
     {
