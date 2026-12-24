@@ -1032,7 +1032,7 @@ where
     let restored = engine
         .restore(&chosen.id, &roots)
         .await
-        .map_err(|error| engine_error_for(destination, error, restore_error))?;
+        .map_err(restore_error)?;
     let report = RestoreReport {
         id: chosen.id,
         created_at: chosen.manifest.created_at,
