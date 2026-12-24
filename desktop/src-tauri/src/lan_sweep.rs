@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 
@@ -17,6 +17,10 @@ pub const CANDIDATE_PORTS: [u16; 5] = [48050, 48051, 48052, 48053, 48054];
 
 const DEFAULT_CONCURRENCY: usize = 50;
 const DEFAULT_TIMEOUT_MS: u64 = 800;
+/// Taxa mínima de LAN assumida para o PUT do `/pin` (512 KiB/s ≈ 4 Mbps): o teto por PUT é
+/// `DEFAULT_TIMEOUT_MS + corpo / MIN_PUSH_BYTES_PER_SEC`, para um host que aceita e trava não
+/// consumir a sessão inteira. Upload mais lento que isso conta como falha daquele alvo.
+const MIN_PUSH_BYTES_PER_SEC: u64 = 512 * 1024;
 
 /// Builder do cliente HTTP dos canais locais (varredura LAN e loopback do TruthID Desktop):
 /// sem redirecionamento (um host da rede poderia desviar o GET de `/session/<token>` ou o PUT
@@ -177,6 +181,23 @@ async fn push_session_content(
     }
 }
 
+/// Teto por PUT em função do corpo: margem de conexão/resposta + tempo de transferência na
+/// taxa mínima assumida.
+fn push_timeout(body_len: usize) -> Duration {
+    let transfer_ms = (body_len as u64).saturating_mul(1000) / MIN_PUSH_BYTES_PER_SEC;
+    Duration::from_millis(DEFAULT_TIMEOUT_MS) + Duration::from_millis(transfer_ms)
+}
+
+/// Orçamento de um PUT deste lote: o que resta até o `deadline` da sessão, limitado pelo teto
+/// por corpo. `None` quando a sessão já venceu (nenhum lote novo começa).
+fn batch_timeout(deadline: Instant, now: Instant, body_len: usize) -> Option<Duration> {
+    let remaining = deadline.saturating_duration_since(now);
+    if remaining.is_zero() {
+        return None;
+    }
+    Some(remaining.min(push_timeout(body_len)))
+}
+
 /// Um lote da varredura: devolve `true` no primeiro PUT aceito e derruba os futuros restantes
 /// (um host lento não atrasa o retorno quando o celular está no mesmo lote).
 async fn push_batch(
@@ -200,29 +221,43 @@ async fn push_batch(
     false
 }
 
+/// Varre os alvos em lotes de `DEFAULT_CONCURRENCY`; cada lote recalcula o que resta até o
+/// `deadline` monotônico da sessão e para se ele venceu.
+async fn push_over_targets(
+    targets: &[(String, u16)],
+    session_id: &str,
+    encrypted_bytes: &[u8],
+    client: &reqwest::Client,
+    deadline: Instant,
+) -> bool {
+    for batch in targets.chunks(DEFAULT_CONCURRENCY) {
+        let Some(timeout) = batch_timeout(deadline, Instant::now(), encrypted_bytes.len()) else {
+            return false;
+        };
+        if push_batch(client, batch, session_id, encrypted_bytes, timeout).await {
+            return true;
+        }
+    }
+    false
+}
+
 /// Varre os mesmos alvos que `sweep_once`, mas empurrando conteúdo em vez de
 /// buscar — retorna `true` assim que algum host aceitar o PUT. Mesmo
 /// espírito de "1ª passada quase sempre vazia, o chamador repete até
 /// expirar" (o celular só sobe o servidor depois de escanear o QR).
-/// `timeout` é o orçamento de cada PUT (o chamador passa o restante da sessão).
+/// `deadline` é o prazo monotônico da sessão; cada lote usa o restante limitado pelo teto por
+/// corpo (`batch_timeout`).
 pub async fn sweep_push_once(
     session_id: &str,
     encrypted_bytes: &[u8],
     client: &reqwest::Client,
-    timeout: Duration,
+    deadline: Instant,
 ) -> bool {
     let targets = sweep_targets();
     if targets.is_empty() {
         return false;
     }
-
-    for batch in targets.chunks(DEFAULT_CONCURRENCY) {
-        if push_batch(client, batch, session_id, encrypted_bytes, timeout).await {
-            return true;
-        }
-    }
-
-    false
+    push_over_targets(&targets, session_id, encrypted_bytes, client, deadline).await
 }
 
 #[cfg(test)]
@@ -759,16 +794,24 @@ mod tests {
     }
 
     // Servidor que aceita a conexão e nunca responde — segura o PUT até o timeout do cliente.
-    fn spawn_silent_put_server() -> u16 {
+    // Avisa no canal quando o cliente fecha a conexão (futuro cancelado).
+    fn spawn_silent_put_server() -> (u16, std::sync::mpsc::Receiver<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            if let Ok((stream, _)) = listener.accept() {
-                std::thread::sleep(Duration::from_secs(10));
-                drop(stream);
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 256];
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                }
+                let _ = tx.send(());
             }
         });
-        port
+        (port, rx)
     }
 
     #[tokio::test]
@@ -799,7 +842,7 @@ mod tests {
 
     #[tokio::test]
     async fn push_session_content_honors_the_budget_on_a_silent_server() {
-        let port = spawn_silent_put_server();
+        let (port, _closed) = spawn_silent_put_server();
         let client = local_http_client_builder()
             .build()
             .expect("build the local client");
@@ -825,7 +868,7 @@ mod tests {
 
     #[tokio::test]
     async fn push_batch_returns_on_the_first_success_without_waiting_for_a_slow_host() {
-        let slow_port = spawn_silent_put_server();
+        let (slow_port, slow_closed) = spawn_silent_put_server();
         let (fast_port, _body) = spawn_test_put_server(SESSION_ABC_TOKEN);
         let client = local_http_client_builder()
             .build()
@@ -851,6 +894,9 @@ mod tests {
             elapsed < Duration::from_secs(2),
             "waited for the slow host: {elapsed:?}"
         );
+        slow_closed
+            .recv_timeout(Duration::from_secs(1))
+            .expect("the slow PUT should be dropped when the batch returns");
     }
 
     #[tokio::test]
@@ -871,10 +917,54 @@ mod tests {
         .await;
         let elapsed = started.elapsed();
 
+        println!("connect took {elapsed:?}");
         assert!(!ok);
         assert!(
-            elapsed < Duration::from_secs(3),
-            "connect not bounded: {elapsed:?}"
+            elapsed >= Duration::from_millis(500) && elapsed < Duration::from_secs(3),
+            "connect not bounded by the 800 ms connect_timeout: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn batch_timeout_caps_by_body_size_and_stops_at_the_deadline() {
+        let now = Instant::now();
+        assert_eq!(
+            batch_timeout(now + Duration::from_secs(60), now, 0),
+            Some(Duration::from_millis(800))
+        );
+        assert_eq!(
+            batch_timeout(now + Duration::from_secs(60), now, 2 * 1024 * 1024),
+            Some(Duration::from_millis(4800))
+        );
+        assert_eq!(
+            batch_timeout(now + Duration::from_secs(3), now, 2 * 1024 * 1024),
+            Some(Duration::from_secs(3))
+        );
+        assert_eq!(batch_timeout(now, now, 10), None);
+        assert_eq!(batch_timeout(now - Duration::from_millis(1), now, 10), None);
+    }
+
+    #[tokio::test]
+    async fn a_later_batch_is_not_started_after_the_deadline() {
+        let (slow_port, _closed) = spawn_silent_put_server();
+        let (fast_port, _body) = spawn_test_put_server(SESSION_ABC_TOKEN);
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        let mut targets: Vec<(String, u16)> = (0..DEFAULT_CONCURRENCY)
+            .map(|_| ("127.0.0.1".to_string(), slow_port))
+            .collect();
+        targets.push(("127.0.0.1".to_string(), fast_port));
+        let deadline = Instant::now() + Duration::from_millis(300);
+
+        let started = Instant::now();
+        let ok = push_over_targets(&targets, "session-abc", b"hello", &client, deadline).await;
+        let elapsed = started.elapsed();
+
+        assert!(!ok, "a batch after the deadline must not reach the phone");
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "sweep overran the deadline: {elapsed:?}"
         );
     }
 }
