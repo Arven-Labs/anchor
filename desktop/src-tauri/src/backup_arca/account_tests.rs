@@ -270,6 +270,23 @@ fn the_remote_account_keeps_a_single_portal() {
     assert!(Arc::ptr_eq(&first, &second));
 }
 
+#[test]
+fn the_remote_account_keeps_one_hub_per_destination_and_forgets_it() {
+    let state = RemoteAccount::default();
+    let a = service_destination(ACCOUNT_A).expect("destination id");
+    let b = service_destination(ACCOUNT_B).expect("destination id");
+    let first = state.hub(&a).expect("the production hub builds");
+    let again = state.hub(&a).expect("the second call reuses it");
+    assert!(Arc::ptr_eq(first.inner(), again.inner()), "same destination reuses the cached hub");
+    let other = state.hub(&b).expect("another destination builds another hub");
+    assert!(!Arc::ptr_eq(first.inner(), other.inner()), "another destination has its own hub");
+    let back = state.hub(&a).expect("switching back builds a new hub");
+    assert!(!Arc::ptr_eq(first.inner(), back.inner()), "only one hub is kept in memory");
+    state.forget_hub();
+    let fresh = state.hub(&a).expect("after forgetting, a new hub is built");
+    assert!(!Arc::ptr_eq(back.inner(), fresh.inner()), "forget_hub drops the cached hub");
+}
+
 #[tokio::test]
 async fn a_connect_persists_the_device_id_before_login_saves_the_credential_for_the_account_and_then_the_config() {
     let dir = TempDir::new();

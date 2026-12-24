@@ -40,6 +40,7 @@ pub async fn connect_backup_account(
     let stores: Arc<dyn CredentialStores> = Arc::new(SystemCredentialStores);
     let result = account::connect(portal, data, stores, open_browser, MAX_LOGIN_WAIT, receiver).await;
     state.finish_cancel();
+    state.forget_hub();
     result.map_err(AppError::from)
 }
 
@@ -68,7 +69,9 @@ pub async fn disconnect_backup_account(
     let _ticket = state.try_begin()?;
     let data = data_dir(&app)?;
     let stores: Arc<dyn CredentialStores> = Arc::new(SystemCredentialStores);
-    let outcome = account::disconnect(|| state.portal(), data, stores).await?;
+    let outcome = account::disconnect(|| state.portal(), data, stores).await;
+    state.forget_hub();
+    let outcome = outcome?;
     Ok(BackupDisconnectView { revoked: outcome.revoked })
 }
 
@@ -231,17 +234,25 @@ mod tests {
             .find("account::connect(portal, data, stores, open_browser, MAX_LOGIN_WAIT, receiver)")
             .expect("connect calls the core with the fixed login wait");
         let finish_at = connect.find("state.finish_cancel();").expect("connect releases the cancel channel");
+        let forget_at = connect.find("state.forget_hub();").expect("connect drops the cached hub");
         assert!(
-            ticket_at < portal_at && portal_at < attach_at && attach_at < call_at && call_at < finish_at,
-            "connect order: ticket, portal, attach_cancel, core, finish_cancel"
+            ticket_at < portal_at && portal_at < attach_at && attach_at < call_at && call_at < finish_at
+                && finish_at < forget_at,
+            "connect order: ticket, portal, attach_cancel, core, finish_cancel, forget_hub"
         );
         let cancel = slice("pub async fn cancel_backup_login", Some("pub struct BackupDisconnectView"));
         assert!(cancel.contains("cancel_login()"), "cancel signals the login in flight");
         let disconnect = slice("pub async fn disconnect_backup_account", None);
         assert!(disconnect.contains("let _ticket = state.try_begin()?;"), "disconnect takes the account gate");
+        let disconnect_call = disconnect
+            .find("account::disconnect(|| state.portal(), data, stores).await")
+            .expect("disconnect calls the core lazily with the single portal");
+        let disconnect_forget = disconnect
+            .find("state.forget_hub();")
+            .expect("disconnect drops the cached hub");
         assert!(
-            disconnect.contains("account::disconnect(|| state.portal(), data, stores).await?"),
-            "disconnect calls the core lazily with the single portal"
+            disconnect_call < disconnect_forget,
+            "disconnect drops the cached hub after the core ran"
         );
     }
 }

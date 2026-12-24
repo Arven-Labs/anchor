@@ -3,8 +3,11 @@
 // `KeyFlow` no `.manage`, e **guardados pelo módulo `backup`** (ADR 0009): desligado, nenhum dos 5 faz
 // nada, nem toca o keyring. Os trechos síncronos do keyring rodam em `spawn_blocking`, como o
 // `wallet_viewer`; **exceção:** `restore` é `async` (espera a trava da chave) e lê o keyring no worker
-// do runtime, limite aberto no PENDING P44 (f).
+// do runtime, limite aberto no PENDING P44 (f). O `KeyFlow` no `.manage` é um `Arc<KeyFlow>`: o
+// mesmo estado é usado pelos comandos remotos (`commands/backup_key_remote.rs`) e os clones
+// cruzam `spawn_blocking`.
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use sea_orm::DatabaseConnection;
 use tauri::{AppHandle, Manager, State};
@@ -61,7 +64,8 @@ pub async fn begin_backup_key(
 ) -> Result<BegunKey, AppError> {
     require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
-    blocking(move || app.state::<KeyFlow>().begin(&KeyringStore, &data, &store_dir)).await
+    let flow = app.state::<Arc<KeyFlow>>().inner().clone();
+    blocking(move || flow.begin(&KeyringStore, &data, &store_dir)).await
 }
 
 #[tauri::command]
@@ -72,7 +76,8 @@ pub async fn confirm_backup_key(
 ) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
-    blocking(move || app.state::<KeyFlow>().confirm(&KeyringStore, &data, &answers)).await
+    let flow = app.state::<Arc<KeyFlow>>().inner().clone();
+    blocking(move || flow.confirm(&KeyringStore, &data, &answers)).await
 }
 
 /// `cancel` pega a mesma trava que `confirm` segura durante a escrita no keyring (que pode esperar
@@ -80,8 +85,9 @@ pub async fn confirm_backup_key(
 #[tauri::command]
 pub async fn cancel_backup_key(app: AppHandle, db: State<'_, DatabaseConnection>) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
+    let flow = app.state::<Arc<KeyFlow>>().inner().clone();
     blocking(move || {
-        app.state::<KeyFlow>().cancel();
+        flow.cancel();
         Ok(())
     })
     .await
@@ -96,7 +102,8 @@ pub async fn restore_backup_key(
 ) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
-    app.state::<KeyFlow>().restore(&KeyringStore, &data, &store_dir, &phrase).await?;
+    let flow = app.state::<Arc<KeyFlow>>().inner().clone();
+    flow.restore(&KeyringStore, &data, &store_dir, &phrase).await?;
     Ok(())
 }
 

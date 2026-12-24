@@ -1,8 +1,10 @@
 //! Fronteira com o `HubStore` do arca (ADR 0013 §5 e §8, fatia ii-a parte 1b). Só o que não
 //! depende do contrato do arven: abrir o `HubStore` com um provedor de token injetado e traduzir
-//! os erros dele para códigos estáveis do `BackupError`. Nada aqui tem chamador de produção ainda
-//! (sem comando Tauri nem tela; a config remota existe e nenhum comando a usa); o
-//! `allow(dead_code)` está no módulo pai.
+//! os erros dele para códigos estáveis do `BackupError`. `open_hub`/`SharedHub` já têm chamador de
+//! produção: `RemoteAccount::hub` (`backup_arca/account.rs`), usado pelos comandos remotos da
+//! chave (`commands/backup_key_remote.rs`). Os mapeadores `remote_store_error`/
+//! `remote_engine_error` ainda não têm chamador (os comandos de backup/lista/restore remotos de
+//! dados vêm depois); a tela ainda não existe. O `allow(dead_code)` está no módulo pai.
 //!
 //! Limites desta fatia (também no PENDING P44): nenhum mapeador existente (`store_error`,
 //! `snapshot_error`, `heads_error`, `restore_error`) chama `remote_engine_error` ainda, então o
@@ -14,14 +16,60 @@
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use arca_core::engine::EngineError;
 use arca_core::hub::HubStore;
-use arca_core::store::StoreError;
+use arca_core::object::{ObjectId, ObjectKind};
+use arca_core::store::{BlobStore, Capabilities, StoreError};
 use zeroize::Zeroize;
 
 use super::BackupError;
+
+/// O `HubStore` único do destino em memória (`Arc`) exposto como `BlobStore` para o fluxo da
+/// chave: todos os comandos recebem o mesmo `Arc` que `RemoteAccount::hub` guarda (o `HubStore`
+/// também compartilha token e single-flight pelo seu `Clone`: `auth: Arc<Auth>` no rev `ff7cdf0`).
+/// A identidade que o cache guarda é a que o fluxo usa, não só a de um teste.
+#[derive(Clone)]
+pub(crate) struct SharedHub(Arc<HubStore>);
+
+impl SharedHub {
+    pub(crate) fn new(hub: Arc<HubStore>) -> SharedHub {
+        SharedHub(hub)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inner(&self) -> &Arc<HubStore> {
+        &self.0
+    }
+}
+
+impl BlobStore for SharedHub {
+    fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.0.put(id, bytes)
+    }
+
+    fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        self.0.get(id)
+    }
+
+    fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        self.0.has(id)
+    }
+
+    fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        self.0.list(kind)
+    }
+
+    fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.0.delete(id)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.0.capabilities()
+    }
+}
 
 /// Teto do token que o provedor pode devolver, em bytes. Copiado de `MAX_TOKEN_BYTES` do
 /// `arca-gateway` (`token.rs:22` no rev `ff7cdf0`): o anchor não depende desse crate.

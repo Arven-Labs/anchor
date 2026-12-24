@@ -6,7 +6,8 @@
 //! `HubStore` remoto entra na fatia (ii)), cifrada pelo arca. O estado do dispositivo é por destino
 //! (`destination::state_path_for`): o local continua em `anchor-backup-state/state.json` e o remoto
 //! usa `remote-<id>.json`. Os comandos Tauri ficam em `commands/backup_arca.rs`
-//! (`backup`/`list_backups`/`prepare_swap`), `commands/backup_key.rs` e `commands/backup_remote.rs`
+//! (`backup`/`list_backups`/`prepare_swap`), `commands/backup_key.rs`, `commands/backup_key_remote.rs`
+//! (a chave no destino remoto, compondo `backup_arca::key_remote`) e `commands/backup_remote.rs`
 //! (login, cancelar e desconectar a conta remota), registrados e guardados pelo módulo `backup`;
 //! `restore_to` só é chamado pelos testes, por isso o `allow(dead_code)`.
 //!
@@ -1018,6 +1019,7 @@ pub(crate) mod config;
 pub(crate) mod destination;
 pub(crate) mod key;
 pub(crate) mod key_flow;
+pub(crate) mod key_remote;
 pub(crate) mod portal;
 pub(crate) mod portal_login;
 pub(crate) mod remote;
@@ -1033,6 +1035,8 @@ mod destination_tests;
 mod generic_tests;
 #[cfg(test)]
 mod key_flow_tests;
+#[cfg(test)]
+mod key_remote_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]

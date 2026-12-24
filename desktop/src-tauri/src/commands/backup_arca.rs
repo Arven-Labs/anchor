@@ -120,7 +120,11 @@ pub async fn save_backup_folder(
     let _ticket = account.try_begin()?;
     let data = data_dir(&app)?;
     let db_path = live_db_path(&app);
-    save_backup_folder_in(&data, &db_path, &store_dir).map_err(AppError::from)
+    let outcome = save_backup_folder_in(&data, &db_path, &store_dir);
+    if outcome.is_ok() {
+        account.forget_hub();
+    }
+    outcome.map_err(AppError::from)
 }
 
 #[derive(Debug, Serialize)]
@@ -630,6 +634,24 @@ mod tests {
         assert!(
             save_folder.contains("let _ticket = account.try_begin()?;"),
             "a troca de pasta local usa o mesmo portão da conta remota (config serializada)"
+        );
+        let outcome_at = save_folder
+            .find("let outcome = save_backup_folder_in(&data, &db_path, &store_dir);")
+            .expect("save_backup_folder runs the core after taking the gate");
+        let is_ok_at = save_folder
+            .find("if outcome.is_ok() {")
+            .expect("save_backup_folder only drops the cached hub when the config was replaced");
+        assert!(outcome_at < is_ok_at, "the success check comes after the config write attempt");
+        let after_if = &save_folder[is_ok_at..];
+        let block_end = after_if.find('}').expect("the if block closes");
+        let block = &after_if[..block_end];
+        assert!(
+            block.contains("account.forget_hub();"),
+            "save_backup_folder drops the cached hub inside the success branch"
+        );
+        assert!(
+            !after_if[block_end + 1..].contains("account.forget_hub();"),
+            "save_backup_folder must not drop the cached hub when the config was not replaced"
         );
         assert!(
             backup.contains("backup_arca::open_disk(&store), &key, now_ms(), false)"),

@@ -1,7 +1,8 @@
 //! O caminho da chave do backup entre a tela e o `key.rs` (ADR 0012, P44 f): gerar uma chave nova,
 //! confirmar a frase por 3 palavras sorteadas, ou digitar a frase de um backup que já existe.
-//! Núcleo sem Tauri: o keyring entra por `&dyn SecretStore`, e os comandos de `commands/backup_key`
-//! só repassam.
+//! Núcleo sem Tauri: o keyring entra por `&dyn SecretStore`; os comandos de `commands/backup_key`
+//! só repassam (o destino remoto, `key_remote.rs`/`commands/backup_key_remote.rs`, usa os mesmos
+//! `Pending`/`Ticket`/`KeyStatus` por estas funções).
 //!
 //! A `K` e a frase pendentes ficam aqui, no Rust (`KeyFlow`), nunca na tela: a tela recebe a frase
 //! uma vez, em `begin`, e depois só responde às 3 posições sorteadas.
@@ -20,6 +21,7 @@ use arca_core::recovery::RecoveryPhrase;
 use rand::{rngs::OsRng, Rng};
 use serde::Serialize;
 
+use super::destination::RemoteId;
 use super::key::{
     first_use, first_use_remote, save_generated, save_generated_decided, save_typed, store_has_manifests, FirstUse,
     KeyError, Probed, RootKey, SecretStore, KEY_LOCK,
@@ -32,6 +34,27 @@ pub enum KeyStatus {
     Ready,
     MayGenerate,
     MustTypePhrase,
+}
+
+impl From<FirstUse> for KeyStatus {
+    fn from(first: FirstUse) -> KeyStatus {
+        match first {
+            FirstUse::Ready => KeyStatus::Ready,
+            FirstUse::MayGenerate => KeyStatus::MayGenerate,
+            FirstUse::MustTypePhrase => KeyStatus::MustTypePhrase,
+        }
+    }
+}
+
+/// A decisão de `restore` depois de saber o primeiro uso: só `MustTypePhrase` segue para conferir
+/// a frase; `Ready` já tem chave e `MayGenerate` não tem backup contra o que conferir. Usada pelo
+/// local (`KeyFlow::restore`) e pelo remoto (`key_remote::restore`).
+pub(crate) fn restore_may_continue(first: FirstUse) -> Result<(), KeyError> {
+    match first {
+        FirstUse::MustTypePhrase => Ok(()),
+        FirstUse::Ready => Err(KeyError::AlreadyConfigured),
+        FirstUse::MayGenerate => Err(KeyError::NoBackupsToCheck),
+    }
 }
 
 /// O que `begin` devolve à tela: a frase (uma única vez) e as posições (1 a 24) que ela vai perguntar.
@@ -47,24 +70,31 @@ impl fmt::Debug for BegunKey {
     }
 }
 
+/// Destino a que a chave pendente pertence: a pasta local ou o serviço remoto (o `RemoteId` da
+/// conta que a gerou). Confirmar num destino diferente do que gerou é recusado.
+enum PendingDest {
+    Local(PathBuf),
+    Remote(RemoteId),
+}
+
 /// A chave gerada que espera a confirmação. Sem `Debug`: nada daqui chega a um log.
 struct Pending {
     phrase: RecoveryPhrase,
     root: RootKey,
-    /// `Some` = destino local (a pasta); `None` = destino remoto, que só `confirm_remote_check` e
-    /// `confirm_remote_commit` confirmam. Limite: o `Pending` remoto NÃO guarda qual conta ou URL o
-    /// gerou; o PR dos comandos remotos deve amarrá-lo ao `RemoteId` e recusar a confirmação com a
-    /// sonda de outro destino.
-    store_dir: Option<PathBuf>,
+    destination: PendingDest,
     positions: [usize; 3],
     /// Número da chave pendente: entre `confirm_remote_check` e `confirm_remote_commit` a trava
     /// fica solta (a rede roda no meio), e só se grava se o `Pending` ainda for o mesmo.
     id: u64,
 }
 
-/// O comprovante de `confirm_remote_check`: o número do `Pending` cujas palavras foram conferidas.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Ticket(u64);
+/// O comprovante de `confirm_remote_check`: o número do `Pending` e o destino cujas palavras foram
+/// conferidas. O `commit` exige o mesmo destino (sonda de outro destino não confirma).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ticket {
+    id: u64,
+    destination: RemoteId,
+}
 
 #[derive(Default)]
 pub(crate) struct KeyFlow {
@@ -107,21 +137,13 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// O que a tela deve oferecer para esta pasta. Não toca no `Pending`.
 pub(crate) fn status(store: &dyn SecretStore, data_dir: &Path, store_dir: &str) -> Result<KeyStatus, KeyError> {
-    Ok(match first_use(store, data_dir, &absolute_dir(store_dir)?)? {
-        FirstUse::Ready => KeyStatus::Ready,
-        FirstUse::MayGenerate => KeyStatus::MayGenerate,
-        FirstUse::MustTypePhrase => KeyStatus::MustTypePhrase,
-    })
+    Ok(KeyStatus::from(first_use(store, data_dir, &absolute_dir(store_dir)?)?))
 }
 
 /// O que a tela deve oferecer no destino remoto, com a sonda já feita (`first_use_stage` disse se
 /// ela era necessária).
 pub(crate) fn status_remote(store: &dyn SecretStore, data_dir: &Path, probed: Probed) -> Result<KeyStatus, KeyError> {
-    Ok(match first_use_remote(store, data_dir, probed)? {
-        FirstUse::Ready => KeyStatus::Ready,
-        FirstUse::MayGenerate => KeyStatus::MayGenerate,
-        FirstUse::MustTypePhrase => KeyStatus::MustTypePhrase,
-    })
+    Ok(KeyStatus::from(first_use_remote(store, data_dir, probed)?))
 }
 
 impl KeyFlow {
@@ -155,7 +177,7 @@ impl KeyFlow {
         let (root, phrase) = RootKey::generate()?;
         let begun = BegunKey { phrase: phrase.expose().to_string(), positions: positions.to_vec() };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        *pending = Some(Box::new(Pending { phrase, root, store_dir: Some(store_dir), positions, id }));
+        *pending = Some(Box::new(Pending { phrase, root, destination: PendingDest::Local(store_dir), positions, id }));
         Ok(begun)
     }
 
@@ -170,14 +192,17 @@ impl KeyFlow {
     ) -> Result<(), KeyError> {
         let mut pending = lock(&self.pending);
         // Um `Pending` remoto não é deste caminho: não confere palavras nem é descartado aqui.
-        let current = pending.as_ref().filter(|current| current.store_dir.is_some()).ok_or(KeyError::NoPendingKey)?;
+        let current = pending
+            .as_ref()
+            .filter(|current| matches!(&current.destination, PendingDest::Local(_)))
+            .ok_or(KeyError::NoPendingKey)?;
         if !answers_are_right(current, answers) {
             return Err(KeyError::WrongWords);
         }
-        let Some(store_dir) = current.store_dir.as_deref() else {
-            return Err(KeyError::NoPendingKey);
+        let saved = match &current.destination {
+            PendingDest::Local(store_dir) => save_generated(store, data_dir, store_dir, &current.root, &KEY_LOCK),
+            PendingDest::Remote(_) => return Err(KeyError::NoPendingKey),
         };
-        let saved = save_generated(store, data_dir, store_dir, &current.root, &KEY_LOCK);
         *pending = None;
         saved
     }
@@ -188,14 +213,16 @@ impl KeyFlow {
     }
 
     /// `begin` do destino remoto: `probed` é o resultado da sonda da loja (feita antes, fora de
-    /// qualquer trava, e só quando `first_use_stage` pediu).
+    /// qualquer trava, e só quando `first_use_stage` pediu). O `Pending` guarda o `RemoteId` que o
+    /// gerou; só esse destino confirma depois.
     pub(crate) fn begin_remote(
         &self,
         store: &dyn SecretStore,
         data_dir: &Path,
+        destination: &RemoteId,
         probed: Probed,
     ) -> Result<BegunKey, KeyError> {
-        self.begin_remote_with(store, data_dir, probed, draw_positions(&mut OsRng))
+        self.begin_remote_with(store, data_dir, destination, probed, draw_positions(&mut OsRng))
     }
 
     /// `begin_remote` com as posições dadas (os testes as fixam).
@@ -203,6 +230,7 @@ impl KeyFlow {
         &self,
         store: &dyn SecretStore,
         data_dir: &Path,
+        destination: &RemoteId,
         probed: Probed,
         positions: [usize; 3],
     ) -> Result<BegunKey, KeyError> {
@@ -217,22 +245,36 @@ impl KeyFlow {
         let (root, phrase) = RootKey::generate()?;
         let begun = BegunKey { phrase: phrase.expose().to_string(), positions: positions.to_vec() };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        *pending = Some(Box::new(Pending { phrase, root, store_dir: None, positions, id }));
+        *pending = Some(Box::new(Pending {
+            phrase,
+            root,
+            destination: PendingDest::Remote(destination.clone()),
+            positions,
+            id,
+        }));
         Ok(begun)
     }
 
     /// `confirm` do destino remoto, 1ª metade (síncrona): confere as palavras e devolve o `Ticket`
-    /// do `Pending`. NÃO mexe no `Pending` nem toca a rede. O comando então sonda a loja de novo
-    /// (minutos se passaram desde o `begin`), com a trava solta, e chama `confirm_remote_commit`.
-    /// As duas metades são síncronas para o comando rodar o keyring em `spawn_blocking` e a rede
-    /// fora dele.
-    pub(crate) fn confirm_remote_check(&self, answers: &[String]) -> Result<Ticket, KeyError> {
+    /// do `Pending` se ele for do mesmo destino (`destination`); outro destino, ou um `Pending`
+    /// local, é `NoPendingKey` (não confere palavras nem gasta o `Pending`). NÃO mexe no `Pending`
+    /// nem toca a rede. O comando então sonda a loja de novo (minutos se passaram desde o `begin`),
+    /// com a trava solta, e chama `confirm_remote_commit`. As duas metades são síncronas para o
+    /// comando rodar o keyring em `spawn_blocking` e a rede fora dele.
+    pub(crate) fn confirm_remote_check(
+        &self,
+        destination: &RemoteId,
+        answers: &[String],
+    ) -> Result<Ticket, KeyError> {
         let pending = lock(&self.pending);
-        let current = pending.as_ref().filter(|current| current.store_dir.is_none()).ok_or(KeyError::NoPendingKey)?;
+        let current = pending
+            .as_ref()
+            .filter(|current| matches!(&current.destination, PendingDest::Remote(id) if id == destination))
+            .ok_or(KeyError::NoPendingKey)?;
         if !answers_are_right(current, answers) {
             return Err(KeyError::WrongWords);
         }
-        Ok(Ticket(current.id))
+        Ok(Ticket { id: current.id, destination: destination.clone() })
     }
 
     /// 2ª metade (síncrona): com a sonda NOVA em mãos, grava a chave se o `Pending` ainda é o do
@@ -245,13 +287,18 @@ impl KeyFlow {
         &self,
         store: &dyn SecretStore,
         data_dir: &Path,
-        ticket: Ticket,
+        destination: &RemoteId,
+        ticket: &Ticket,
         probed: Probed,
     ) -> Result<(), KeyError> {
         let mut pending = lock(&self.pending);
         let current = pending
             .as_ref()
-            .filter(|current| current.id == ticket.0 && current.store_dir.is_none())
+            .filter(|current| {
+                current.id == ticket.id
+                    && ticket.destination == *destination
+                    && matches!(&current.destination, PendingDest::Remote(id) if id == destination)
+            })
             .ok_or(KeyError::NoPendingKey)?;
         let saved = save_generated_decided(store, data_dir, probed, &current.root, &KEY_LOCK);
         *pending = None;
@@ -268,11 +315,7 @@ impl KeyFlow {
         phrase: &str,
     ) -> Result<(), KeyError> {
         let store_dir = absolute_dir(store_dir)?;
-        match first_use(store, data_dir, &store_dir)? {
-            FirstUse::MustTypePhrase => {}
-            FirstUse::Ready => return Err(KeyError::AlreadyConfigured),
-            FirstUse::MayGenerate => return Err(KeyError::NoBackupsToCheck),
-        }
+        restore_may_continue(first_use(store, data_dir, &store_dir)?)?;
         // Sem manifest não há contra o que conferir a frase, e a entrada do keyring nunca se
         // sobrescreve: uma frase de outro produto ficaria presa. Recusa mesmo com estado local.
         if !store_has_manifests(&store_dir)? {

@@ -1,5 +1,6 @@
-//! Chave do backup cifrado (ADR 0012, P44 f). Sem tela: quem chama este arquivo é `key_flow.rs`
-//! (e, por ele, os comandos de `commands/backup_key.rs`, registrados e guardados pelo módulo `backup`). O
+//! Chave do backup cifrado (ADR 0012, P44 f). Sem tela: quem chama este arquivo é `key_flow.rs` e
+//! `key_remote.rs` (e, por eles, os comandos de `commands/backup_key.rs` e
+//! `commands/backup_key_remote.rs`, registrados e guardados pelo módulo `backup`). O
 //! `allow(dead_code)` está no módulo pai.
 //!
 //! O desenho, em uma frase: `K` é uma chave aleatória só do anchor, guardada no keyring; a frase
@@ -19,13 +20,14 @@
 //! aqui, mas o arca e `list_backups` o seguem; uma loja ausente (pasta desmontada ou movida) conta
 //! como "sem manifest" e libera `MayGenerate` (decisão do dono no PR da tela); a sonda conta
 //! qualquer entrada de `manifest/` (sobra de sincronização, `.DS_Store`), o lado seguro, que
-//! pode deixar a pessoa em `MustTypePhrase` sem saída; `NeedsNewKey` do arca vira `StoreUnreadable`.
+//! pode deixar a pessoa em `MustTypePhrase` sem saída; `NeedsNewKey` do arca vira `StoreUnreadable`
+//! no local e `RemoteUnreadable` no remoto.
 
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use arca_core::disk::DiskStore;
@@ -69,6 +71,14 @@ pub enum KeyError {
     Random,
     #[error("the backup folder could not be inspected")]
     StoreUnreadable,
+    /// O destino remoto não pôde ser inspecionado (rede, prazo, cota, permissão, resposta
+    /// inválida): a sonda e a conferência da frase no remoto nunca usam o código da pasta local.
+    #[error("the backups on the Anchor backup service could not be checked")]
+    RemoteUnreadable,
+    /// A listagem remota trouxe um manifest que o `get` não devolveu: não diz se a frase está
+    /// certa (com frase errada o resultado é o mesmo); o texto de tela fica para o PR da tela.
+    #[error("the Anchor backup service listed a backup that it could not return")]
+    RemoteBackupMissing,
     #[error("the data folder could not be inspected")]
     StateUnreadable,
     #[error("this installation already has a backup state or backups: type the recovery phrase")]
@@ -100,6 +110,8 @@ impl KeyError {
             KeyError::StoredUnverified => "BACKUP_KEY_STORED_UNVERIFIED",
             KeyError::Random => "BACKUP_KEY_RANDOM",
             KeyError::StoreUnreadable => "BACKUP_KEY_STORE_UNREADABLE",
+            KeyError::RemoteUnreadable => "BACKUP_KEY_REMOTE_UNREADABLE",
+            KeyError::RemoteBackupMissing => "BACKUP_KEY_REMOTE_BACKUP_MISSING",
             KeyError::StateUnreadable => "BACKUP_KEY_STATE_UNREADABLE",
             KeyError::NotNewInstallation => "BACKUP_KEY_NOT_NEW_INSTALLATION",
             KeyError::WrongPhrase => "BACKUP_KEY_WRONG_PHRASE",
@@ -119,6 +131,10 @@ pub(crate) trait SecretStore: Sync {
     fn set_secret(&self, secret: &[u8]) -> Result<(), keyring::Error>;
     fn delete_secret(&self) -> Result<(), keyring::Error>;
 }
+
+/// O privilégio de keyring atrás de `Arc` (para cruzar `spawn_blocking`): o do sistema nos
+/// comandos, um fake nos testes.
+pub(crate) type Keyring = Arc<dyn SecretStore + Send + Sync>;
 
 /// O keyring do sistema. Fiação só por leitura: nenhum teste a alcança.
 pub(crate) struct KeyringStore;
@@ -326,52 +342,89 @@ pub(crate) fn first_use_remote(
 
 /// A loja remota tem algum manifest? Sem chave, só `list`. Qualquer erro do armazenamento, ou o
 /// prazo estourado, é erro (nunca "vazio"): o motivo (cota, permissão, TLS, rede) não é
-/// distinguido aqui, todos viram `StoreUnreadable`. Limite do rev fixado do arca: o `HubStore`
-/// trata 404 da listagem como vazio, e um gateway hostil pode responder "vazio" a tudo (a presença
-/// de objetos no hub é só alegada).
+/// distinguido aqui, todos viram `RemoteUnreadable` (nunca `StoreUnreadable`, que é o código da
+/// pasta local). Limite do rev fixado do arca: no `HubStore` o `404` da listagem só vira página
+/// vazia quando o corpo é um `ListPage` válido (`check_status` devolve `false` e o booleano é
+/// ignorado antes de ler o corpo como página); um `404` com outro corpo vira `InvalidData` e cai
+/// em `RemoteUnreadable`; uma página JSON vazia (ou um gateway hostil que responde "vazio" a tudo)
+/// dá `Probed(false)` — a presença de objetos no hub é só alegada.
 pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Duration) -> Result<Probed, KeyError> {
     match tokio::time::timeout(deadline, store.list(ObjectKind::Manifest)).await {
         Ok(Ok(ids)) => Ok(Probed(!ids.is_empty())),
-        Ok(Err(_)) | Err(_) => Err(KeyError::StoreUnreadable),
+        Ok(Err(_)) | Err(_) => Err(KeyError::RemoteUnreadable),
     }
 }
 
 /// Como `phrase_opens_store`, sobre qualquer `BlobStore`, com prazo total. A decisão é a de
-/// `phrase_verdict` (a mesma do local): sem pontas, só o que `EngineError::Object` recusou vira
-/// `false`; o resto é erro, porque pode ser a loja falhando (`InvalidData` do hub, 404 depois de
-/// listar: `MissingObject`). Limite: um gateway hostil que lista objetos seus, de hash válido e
-/// bytes lixo, cai em `Object`; e uma loja que lista nada (404 da listagem, ou só resíduo) dá
-/// `false` para qualquer frase.
+/// `phrase_verdict_of` (a mesma do local): sem pontas, `Missing` (manifest listado que o `get` não
+/// devolveu) vira `RemoteBackupMissing` e o resto que não seja `Object` vira `RemoteUnreadable`.
+/// Nunca `StoreUnreadable` (o código e o texto da pasta local ficam só para o disco). Limite: um
+/// gateway hostil que lista objetos seus, de hash válido e bytes lixo, cai em `Object`; e uma loja
+/// que lista nada (página vazia ou só resíduo) dá `false` para qualquer frase. No `HubStore` do
+/// rev fixado (`ff7cdf0`) um `404` na listagem também termina como página vazia quando o corpo é
+/// um `ListPage` válido (`check_status` devolve `false` e o booleano é ignorado), e vira
+/// `InvalidData` (`RemoteUnreadable`) quando o corpo não é.
 pub(crate) async fn phrase_opens_store_in<S: BlobStore>(
     store: S,
     key: &VaultKey,
     deadline: Duration,
 ) -> Result<bool, KeyError> {
-    let engine = Engine::new(store, EpochKeys::derive(key, 0), DEVICE).map_err(|_| KeyError::StoreUnreadable)?;
+    let engine = Engine::new(store, EpochKeys::derive(key, 0), DEVICE).map_err(|_| KeyError::RemoteUnreadable)?;
     let heads = match tokio::time::timeout(deadline, engine.heads()).await {
         Ok(Ok(heads)) => heads,
-        Ok(Err(_)) | Err(_) => return Err(KeyError::StoreUnreadable),
+        Ok(Err(_)) | Err(_) => return Err(KeyError::RemoteUnreadable),
     };
-    phrase_verdict(&heads)
+    match phrase_verdict_of(&heads) {
+        PhraseVerdict::Opens => Ok(true),
+        PhraseVerdict::WrongPhrase => Ok(false),
+        PhraseVerdict::Missing => Err(KeyError::RemoteBackupMissing),
+        PhraseVerdict::Unreadable => Err(KeyError::RemoteUnreadable),
+    }
 }
 
-/// O que as pontas e os manifests recusados dizem sobre a frase, para a loja local e a remota (a
-/// regra é uma só). `true`: há uma ponta que abre com esta chave, e manifest recusado ao lado não
-/// a impede. Sem ponta, `false` ("frase errada") só se todo manifest recusado foi recusado por
-/// `EngineError::Object`. `Object` NÃO prova que a chave é outra: cobre o que não abre com esta
-/// chave, mas também cabeçalho e corpo inválidos (formato desconhecido, campo que o manifest não
-/// aceita), que só aparecem depois de a chave abrir; com a frase certa, esses também dão `false`.
-/// Nenhum dos dois resultados grava nada no keyring (`false` vira `WrongPhrase`, `Err` sai por
-/// `?`); o que muda é o texto mostrado. Qualquer outra recusa (`Corrupt`, `MissingObject`,
-/// `InvalidData` da loja) é `StoreUnreadable`: a loja pode estar falhando, e dizer "frase errada"
-/// afirmaria o que o código não sabe. Não vê o que o `list` omite (nome fora de `<64 hex>`, link,
-/// subpasta, resíduo de sync) nem manifests que somem entre a sonda de `store_has_manifests` e o
-/// `list`: uma pasta que só tem isso dá `false` para qualquer frase.
-pub(crate) fn phrase_verdict(heads: &Heads) -> Result<bool, KeyError> {
-    if heads.tips.is_empty() && heads.rejected.iter().any(|rejected| !matches!(rejected.error, EngineError::Object(_))) {
-        return Err(KeyError::StoreUnreadable);
+/// O que as pontas e os manifests recusados dizem sobre a frase (a regra é uma só para a loja
+/// local e a remota; os dois destinos só traduzem o resultado para o seu código de erro). `Opens`:
+/// há uma ponta que abre com esta chave, e manifest recusado ao lado não a impede. Sem ponta:
+/// `Object` (o que não abre com esta chave e também manifest malformado: cabeçalho inválido, que
+/// o arca decodifica em claro, ou corpo que o manifest não aceita depois de abrir) não impede
+/// "frase errada"; `MissingObject` é `Missing`; qualquer outra recusa (`Corrupt`, `InvalidData`...)
+/// é `Unreadable`. Não vê o que o `list` omite (nome fora de `<64 hex>`, link, subpasta, resíduo
+/// de sync) nem manifests que somem entre a sonda e o `list`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PhraseVerdict {
+    Opens,
+    WrongPhrase,
+    Missing,
+    Unreadable,
+}
+
+pub(crate) fn phrase_verdict_of(heads: &Heads) -> PhraseVerdict {
+    if !heads.tips.is_empty() {
+        return PhraseVerdict::Opens;
     }
-    Ok(!heads.tips.is_empty())
+    let mut missing = false;
+    for rejected in &heads.rejected {
+        match rejected.error {
+            EngineError::Object(_) => {}
+            EngineError::MissingObject => missing = true,
+            _ => return PhraseVerdict::Unreadable,
+        }
+    }
+    if missing {
+        PhraseVerdict::Missing
+    } else {
+        PhraseVerdict::WrongPhrase
+    }
+}
+
+/// A regra local: `Missing` e `Unreadable` continuam virando `StoreUnreadable` (o código e o texto
+/// da pasta local não mudam); o remoto usa `phrase_verdict_of` direto.
+pub(crate) fn phrase_verdict(heads: &Heads) -> Result<bool, KeyError> {
+    match phrase_verdict_of(heads) {
+        PhraseVerdict::Opens => Ok(true),
+        PhraseVerdict::WrongPhrase => Ok(false),
+        PhraseVerdict::Missing | PhraseVerdict::Unreadable => Err(KeyError::StoreUnreadable),
+    }
 }
 
 /// Como `save_generated`, para o destino remoto: `probed` vem da sonda feita fora da trava, e a
@@ -437,16 +490,53 @@ pub(crate) async fn save_typed(
     if store_has_manifests(store_dir)? && !phrase_opens_store(store_dir, &backup_key(root)).await? {
         return Err(KeyError::WrongPhrase);
     }
+    store_checked_under(store, root, lock)
+}
+
+fn store_checked_under(store: &dyn SecretStore, root: &RootKey, lock: &Mutex<()>) -> Result<(), KeyError> {
     let _guard = lock_for(lock);
     store_checked(store, root)
 }
 
+/// A frase conferida contra a loja remota: só `verify_phrase_on_store_in` constrói este valor
+/// (depois de `phrase_opens_store_in` devolver `Ok(true)`), e `save_verified` é o único que o
+/// aceita. Uma frase digitada não chega ao keyring por um caminho que esqueceu a conferência.
+pub(super) struct VerifiedRoot(RootKey);
+
+/// Confere a frase contra a loja remota e devolve a raiz pronta para `save_verified`. `WrongPhrase`
+/// quando a frase é válida e não abre nada; `RemoteBackupMissing`/`RemoteUnreadable` nos erros da
+/// loja; `Phrase` na frase fora da forma.
+pub(super) async fn verify_phrase_on_store_in<S: BlobStore>(
+    store: S,
+    phrase: &str,
+    deadline: Duration,
+) -> Result<VerifiedRoot, KeyError> {
+    let root = RootKey::from_phrase(phrase)?;
+    let key = backup_key(&root);
+    if !phrase_opens_store_in(store, &key, deadline).await? {
+        return Err(KeyError::WrongPhrase);
+    }
+    Ok(VerifiedRoot(root))
+}
+
+/// Grava `K` depois de a frase ter aberto a loja remota (`VerifiedRoot`): toma a trava e nunca
+/// sobrescreve (`store_checked`). `pub(super)` (visível em `backup_arca` e descendentes, fora de
+/// `commands`); a garantia é o campo privado de `VerifiedRoot` e o único construtor dele
+/// (`verify_phrase_on_store_in`): uma frase digitada sem `VerifiedRoot` não tem como chegar aqui.
+pub(super) fn save_verified(
+    store: &dyn SecretStore,
+    verified: VerifiedRoot,
+    lock: &Mutex<()>,
+) -> Result<(), KeyError> {
+    store_checked_under(store, &verified.0, lock)
+}
+
 /// Grava uma chave GERADA, depois de a pessoa confirmar a frase (a confirmação é da tela). A
 /// decisão de `first_use` é refeita sob a trava, porque minutos se passam entre "pode gerar" e "a
-/// pessoa confirmou" (a loja pode ter terminado de sincronizar). Fora `save_typed` e o par remoto
-/// (`save_generated_decided`, que refaz keyring e estado e recebe a sonda da loja de fora), não há
-/// outro caminho público para gravar `K`: `store_checked` é privado de propósito, para o próximo PR
-/// não gravar uma frase digitada sem conferir a loja nem uma chave gerada sem refazer a decisão.
+/// pessoa confirmou" (a loja pode ter terminado de sincronizar). Fora `save_typed`,
+/// `save_generated` e o par remoto (`save_generated_decided`, que refaz keyring e estado e recebe
+/// a sonda da loja de fora; `save_verified`, que só aceita a frase conferida pelo `VerifiedRoot`),
+/// não há outro caminho público para gravar `K`: `store_checked` é privado de propósito.
 pub(crate) fn save_generated(
     store: &dyn SecretStore,
     data_dir: &Path,

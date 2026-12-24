@@ -4,13 +4,16 @@
 //! `127.0.0.1:1`: o token é conferido antes da rede (`hub.rs:232-234` no rev `ff7cdf0`). Limites
 //! que estes testes NÃO provam: o `HubStore` real contra um gateway (status HTTP, `Retry-After`,
 //! TLS), quantas vezes o provedor é chamado (o `HubStore` o chama de novo a cada `401`, até uma
-//! vez por página de listagem: o prazo é por chamada, não por operação) e qualquer chamador de
-//! produção (não existe nenhum). Os erros mapeados só provam o MAPEAMENTO: um `200` com lista
-//! vazia de um gateway hostil continua sendo "vazio" (limite do arca, ADR 0013 §6).
+//! vez por página de listagem: o prazo é por chamada, não por operação) e o comportamento contra
+//! o gateway/portal reais (`RemoteAccount::hub` já chama `open_hub`/`token_provider` pelos comandos
+//! remotos da chave, `commands/backup_key_remote.rs`, mas nenhum teste daqui passa por essa
+//! fiação). Os erros mapeados só provam o MAPEAMENTO: um `200` com lista vazia de um gateway hostil
+//! continua sendo "vazio" (limite do arca, ADR 0013 §6).
 //!
-//! A tradução está ESCRITA E NÃO LIGADA: nenhum comando nem mapeador existente (`backup`,
-//! `list_backups`, `restore_to_inner`, `read_versions`, `check_store_is_ours`) chama estas
-//! funções, e nenhum teste daqui passa por eles com `Destination::Remote`. Os testes remotos de
+//! A tradução `remote_store_error`/`remote_engine_error` está ESCRITA E NÃO LIGADA: nenhum
+//! comando nem mapeador existente (`backup`, `list_backups`, `restore_to_inner`, `read_versions`,
+//! `check_store_is_ours`) chama estas funções, e nenhum teste daqui passa por eles com
+//! `Destination::Remote`. Os testes remotos de
 //! `generic_tests.rs` (`remote("account-a")`) seguem fixando `BackupError::Store`; quando a
 //! tradução for ligada eles mudam de asserção. O `heads()` do arca põe em `rejected` o
 //! `InvalidData` e o `Corrupt` de um manifest: esses erros nunca chegam à tabela (no remoto viram
