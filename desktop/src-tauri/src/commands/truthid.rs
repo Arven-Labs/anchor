@@ -714,6 +714,13 @@ pub async fn push_pin_content(
     expires_at_ms: i64,
     snapshot_signature_hex: String,
 ) -> Result<(), AppError> {
+    let remaining_ms = expires_at_ms.saturating_sub(now_ms());
+    if remaining_ms <= 0 {
+        return Err(AppError::TruthId(PHONE_RECEIVE_TIMEOUT.to_string()));
+    }
+    let budget_ms = remaining_ms.min(CROSS_DEVICE_SESSION_TTL_MS) as u64;
+    let deadline = std::time::Instant::now() + Duration::from_millis(budget_ms);
+
     let bytes = tokio::fs::read(db::resolve_database_path(&app)).await?;
     let snapshot_key = signature_hex_to_snapshot_key(&snapshot_signature_hex)?;
     let at_rest_encrypted = sync_snapshot_cipher::encrypt(&bytes, &snapshot_key);
@@ -724,15 +731,19 @@ pub async fn push_pin_content(
 
     let client = lan_sweep::local_http_client_builder().build()?;
     loop {
-        if lan_sweep::sweep_push_once(&session_id, &encrypted, &client).await {
+        if lan_sweep::sweep_push_once(&session_id, &encrypted, &client, deadline).await {
+            if std::time::Instant::now() >= deadline {
+                return Err(AppError::TruthId(PHONE_RECEIVE_TIMEOUT.to_string()));
+            }
             return Ok(());
         }
 
-        if now_ms() >= expires_at_ms {
+        let now = std::time::Instant::now();
+        if now >= deadline {
             return Err(AppError::TruthId(PHONE_RECEIVE_TIMEOUT.to_string()));
         }
 
-        tokio::time::sleep(SWEEP_RETRY_INTERVAL).await;
+        tokio::time::sleep(SWEEP_RETRY_INTERVAL.min(deadline.saturating_duration_since(now))).await;
     }
 }
 
@@ -891,5 +902,23 @@ mod tests {
         // Controle: uma função que não fala com a rede não tem cliente nenhum.
         let offline = function_body(production, "create_cross_device_sign_request");
         assert!(!offline.contains("reqwest::Client"), "control: offline function");
+
+        // O prazo do PUT é monotônico e vem do restante da sessão, limitado ao TTL e
+        // validado contra o relógio do sistema antes de ler o banco.
+        let push = function_body(production, "push_pin_content");
+        for expected in [
+            "let remaining_ms = expires_at_ms.saturating_sub(now_ms());",
+            "if remaining_ms <= 0",
+            "let budget_ms = remaining_ms.min(CROSS_DEVICE_SESSION_TTL_MS) as u64;",
+            "let deadline = std::time::Instant::now() + Duration::from_millis(budget_ms);",
+            "sweep_push_once(&session_id, &encrypted, &client, deadline)",
+            "Instant::now() >= deadline",
+        ] {
+            assert!(push.contains(expected), "push_pin_content missing: {expected}");
+        }
+        assert!(
+            push.find("if remaining_ms <= 0").unwrap() < push.find("tokio::fs::read").unwrap(),
+            "the expired session must be refused before reading the database"
+        );
     }
 }

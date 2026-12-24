@@ -1,5 +1,7 @@
 use std::collections::HashSet;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use futures::StreamExt;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use hkdf::Hkdf;
@@ -15,17 +17,27 @@ pub const CANDIDATE_PORTS: [u16; 5] = [48050, 48051, 48052, 48053, 48054];
 
 const DEFAULT_CONCURRENCY: usize = 50;
 const DEFAULT_TIMEOUT_MS: u64 = 800;
+/// Taxa mínima de LAN assumida para o PUT do `/pin` (512 KiB/s ≈ 4 Mbps): o teto por PUT é
+/// `DEFAULT_TIMEOUT_MS + corpo / MIN_PUSH_BYTES_PER_SEC`, para um host que aceita e trava não
+/// consumir a sessão inteira. Upload mais lento que isso conta como falha daquele alvo.
+const MIN_PUSH_BYTES_PER_SEC: u64 = 512 * 1024;
+/// Teto absoluto de um PUT: cobre 50 MiB (o maior corpo que o celular aceita, P50) na taxa
+/// mínima (50 MiB / 512 KiB/s = 100 s) e fica abaixo do TTL de 180 s da sessão.
+const MAX_PUSH_TIMEOUT_MS: u64 = 102_000;
 
 /// Builder do cliente HTTP dos canais locais (varredura LAN e loopback do TruthID Desktop):
 /// sem redirecionamento (um host da rede poderia desviar o GET de `/session/<token>` ou o PUT
 /// de `/session/<token>/content`, que leva o conteúdo cifrado, e os POSTs do loopback para
-/// `/truthid/v1/*`) e sem proxy do ambiente (`HTTP_PROXY` levaria o tráfego ao proxy). Espelha
-/// `Portal::build` (`backup_arca/portal.rs`); o dead-drop do gateway público (`ipfs.io`, HTTPS)
-/// continua com o cliente padrão.
+/// `/truthid/v1/*`) e sem proxy do ambiente (`HTTP_PROXY` levaria o tráfego ao proxy). A
+/// conexão (SYN-ACK) fica limitada a `DEFAULT_TIMEOUT_MS`: um host mudo não segura a varredura
+/// mesmo quando o request tem orçamento maior (o PUT do `/pin` recebe o restante da sessão).
+/// Espelha `Portal::build` (`backup_arca/portal.rs`); o dead-drop do gateway público (`ipfs.io`,
+/// HTTPS) continua com o cliente padrão.
 pub(crate) fn local_http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
+        .connect_timeout(Duration::from_millis(DEFAULT_TIMEOUT_MS))
 }
 
 const LAN_TOKEN_SALT: &[u8] = b"TruthID LAN";
@@ -147,20 +159,23 @@ pub async fn sweep_once(session_id: &str, client: &reqwest::Client) -> Option<Ve
 /// requisitante ENVIA o conteúdo a pinar (fase 1 do `/pin` cross-device),
 /// espelhando `RemoteSignerLanServer.receiveOnce` no Mobile
 /// (`mobile/lib/services/remote_signer_lan_server.dart`). Corpo cru, sem
-/// envelope JSON — mesmo formato que o lado que recebe já espera.
+/// envelope JSON — mesmo formato que o lado que recebe já espera. `timeout` é o orçamento
+/// total deste request (connect + envio do corpo + resposta); a conexão em si é limitada pelo
+/// `connect_timeout` do cliente.
 async fn push_session_content(
     client: &reqwest::Client,
     host: &str,
     port: u16,
     session_id: &str,
     encrypted_bytes: &[u8],
+    timeout: Duration,
 ) -> bool {
     let token = lan_session_token(session_id);
     let url = format!("http://{host}:{port}/session/{token}/content");
     match client
         .put(&url)
         .body(encrypted_bytes.to_vec())
-        .timeout(Duration::from_millis(DEFAULT_TIMEOUT_MS))
+        .timeout(timeout)
         .send()
         .await
     {
@@ -169,31 +184,84 @@ async fn push_session_content(
     }
 }
 
+/// Teto por PUT em função do corpo: margem de conexão/resposta + tempo de transferência na
+/// taxa mínima assumida.
+fn push_timeout(body_len: usize) -> Duration {
+    let transfer_ms = (body_len as u64).saturating_mul(1000) / MIN_PUSH_BYTES_PER_SEC;
+    (Duration::from_millis(DEFAULT_TIMEOUT_MS) + Duration::from_millis(transfer_ms))
+        .min(Duration::from_millis(MAX_PUSH_TIMEOUT_MS))
+}
+
+/// Orçamento de um PUT deste lote: o que resta até o `deadline` da sessão, limitado pelo teto
+/// por corpo. `None` quando a sessão já venceu (nenhum lote novo começa).
+fn batch_timeout(deadline: Instant, now: Instant, body_len: usize) -> Option<Duration> {
+    let remaining = deadline.saturating_duration_since(now);
+    if remaining.is_zero() {
+        return None;
+    }
+    Some(remaining.min(push_timeout(body_len)))
+}
+
+/// Um lote da varredura: devolve `true` no primeiro PUT aceito e derruba os futuros restantes
+/// (um host lento não atrasa o retorno quando o celular está no mesmo lote).
+async fn push_batch(
+    client: &reqwest::Client,
+    targets: &[(String, u16)],
+    session_id: &str,
+    encrypted_bytes: &[u8],
+    timeout: Duration,
+) -> bool {
+    let mut pending: futures::stream::FuturesUnordered<_> = targets
+        .iter()
+        .map(|(host, port)| {
+            push_session_content(client, host, *port, session_id, encrypted_bytes, timeout)
+        })
+        .collect();
+    while let Some(ok) = pending.next().await {
+        if ok {
+            return true;
+        }
+    }
+    false
+}
+
+/// Varre os alvos em lotes de `DEFAULT_CONCURRENCY`; cada lote recalcula o que resta até o
+/// `deadline` monotônico da sessão e para se ele venceu.
+async fn push_over_targets(
+    targets: &[(String, u16)],
+    session_id: &str,
+    encrypted_bytes: &[u8],
+    client: &reqwest::Client,
+    deadline: Instant,
+) -> bool {
+    for batch in targets.chunks(DEFAULT_CONCURRENCY) {
+        let Some(timeout) = batch_timeout(deadline, Instant::now(), encrypted_bytes.len()) else {
+            return false;
+        };
+        if push_batch(client, batch, session_id, encrypted_bytes, timeout).await {
+            return true;
+        }
+    }
+    false
+}
+
 /// Varre os mesmos alvos que `sweep_once`, mas empurrando conteúdo em vez de
 /// buscar — retorna `true` assim que algum host aceitar o PUT. Mesmo
 /// espírito de "1ª passada quase sempre vazia, o chamador repete até
 /// expirar" (o celular só sobe o servidor depois de escanear o QR).
+/// `deadline` é o prazo monotônico da sessão; cada lote usa o restante limitado pelo teto por
+/// corpo (`batch_timeout`).
 pub async fn sweep_push_once(
     session_id: &str,
     encrypted_bytes: &[u8],
     client: &reqwest::Client,
+    deadline: Instant,
 ) -> bool {
     let targets = sweep_targets();
     if targets.is_empty() {
         return false;
     }
-
-    for batch in targets.chunks(DEFAULT_CONCURRENCY) {
-        let futures = batch.iter().map(|(host, port)| {
-            push_session_content(client, host, *port, session_id, encrypted_bytes)
-        });
-        let results = futures::future::join_all(futures).await;
-        if results.into_iter().any(|ok| ok) {
-            return true;
-        }
-    }
-
-    false
+    push_over_targets(&targets, session_id, encrypted_bytes, client, deadline).await
 }
 
 #[cfg(test)]
@@ -307,7 +375,15 @@ mod tests {
         let (port, rx) = spawn_old_phone(format!("PUT /session/{SESSION_HEX}/content "));
         let client = reqwest::Client::new();
 
-        let ok = push_session_content(&client, "127.0.0.1", port, SESSION_HEX, b"hello").await;
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            port,
+            SESSION_HEX,
+            b"hello",
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
 
         let heads: Vec<String> = rx.try_iter().collect();
         assert_eq!(
@@ -436,7 +512,15 @@ mod tests {
         let client = reqwest::Client::new();
         let payload = b"encrypted-pin-content-bytes".to_vec();
 
-        let ok = push_session_content(&client, "127.0.0.1", port, "session-abc", &payload).await;
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            port,
+            "session-abc",
+            &payload,
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
 
         assert!(ok);
         let received = rx
@@ -450,7 +534,15 @@ mod tests {
         let (port, _rx) = spawn_test_put_server(SESSION_ABC_TOKEN);
         let client = reqwest::Client::new();
 
-        let ok = push_session_content(&client, "127.0.0.1", port, "session-xyz", b"hello").await;
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            port,
+            "session-xyz",
+            b"hello",
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
 
         assert!(!ok);
     }
@@ -458,7 +550,15 @@ mod tests {
     #[tokio::test]
     async fn push_session_content_returns_false_when_nothing_listens() {
         let client = reqwest::Client::new();
-        let ok = push_session_content(&client, "127.0.0.1", 1, "session-abc", b"hello").await;
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            1,
+            "session-abc",
+            b"hello",
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
         assert!(!ok);
     }
 
@@ -562,6 +662,7 @@ mod tests {
                 port,
                 "session-abc",
                 b"encrypted-pin-content-bytes",
+                Duration::from_millis(DEFAULT_TIMEOUT_MS),
             )
             .await;
 
@@ -641,5 +742,252 @@ mod tests {
             "proxy honored by the local client"
         );
         println!("{PROXY_PROBE_SENTINEL}");
+    }
+
+    // Servidor que lê o corpo devagar (taxa fixa) antes de responder 200 — simula o envio do
+    // banco por Wi-Fi e mede se o orçamento do PUT cobre o tempo de transferência.
+    fn spawn_throttled_put_server(
+        token: &'static str,
+        bytes_per_sec: u64,
+    ) -> (u16, std::sync::mpsc::Receiver<Vec<u8>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if stream.read_exact(&mut byte).is_err() {
+                        return;
+                    }
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let expected_path = format!("PUT /session/{token}/content ");
+                if !head.starts_with(&expected_path) {
+                    let _ =
+                        stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                    return;
+                }
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        line.to_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                let mut body = vec![0u8; length];
+                let chunk = 32 * 1024;
+                let mut got = 0;
+                while got < length {
+                    let n = chunk.min(length - got);
+                    if stream.read_exact(&mut body[got..got + n]).is_err() {
+                        return;
+                    }
+                    got += n;
+                    let pause_us = (n as u64 * 1_000_000) / bytes_per_sec;
+                    std::thread::sleep(Duration::from_micros(pause_us));
+                }
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                let _ = tx.send(body);
+            }
+        });
+        (port, rx)
+    }
+
+    // Servidor que aceita a conexão e nunca responde — segura o PUT até o timeout do cliente.
+    // Avisa no canal quando o cliente fecha a conexão (futuro cancelado).
+    fn spawn_silent_put_server() -> (u16, std::sync::mpsc::Receiver<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 256];
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                }
+                let _ = tx.send(());
+            }
+        });
+        (port, rx)
+    }
+
+    #[tokio::test]
+    async fn a_slow_upload_fits_in_the_session_budget() {
+        let rate = 1_048_576u64;
+        let (port, rx) = spawn_throttled_put_server(SESSION_ABC_TOKEN, rate);
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        let payload = vec![7u8; 2 * 1024 * 1024];
+
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            port,
+            "session-abc",
+            &payload,
+            Duration::from_secs(5),
+        )
+        .await;
+
+        assert!(ok, "a 2 MiB upload at 1 MiB/s (~2 s) must fit a 5 s budget");
+        let received = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("server received the body");
+        assert_eq!(received, payload);
+    }
+
+    #[tokio::test]
+    async fn push_session_content_honors_the_budget_on_a_silent_server() {
+        let (port, _closed) = spawn_silent_put_server();
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+
+        let started = std::time::Instant::now();
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            port,
+            "session-abc",
+            b"hello",
+            Duration::from_millis(1500),
+        )
+        .await;
+        let elapsed = started.elapsed();
+
+        assert!(!ok);
+        assert!(
+            elapsed >= Duration::from_millis(1400) && elapsed < Duration::from_secs(4),
+            "PUT should wait for the 1.5 s budget, took {elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn push_batch_returns_on_the_first_success_without_waiting_for_a_slow_host() {
+        let (slow_port, _slow_closed) = spawn_silent_put_server();
+        let (fast_port, _body) = spawn_test_put_server(SESSION_ABC_TOKEN);
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        let targets = vec![
+            ("127.0.0.1".to_string(), slow_port),
+            ("127.0.0.1".to_string(), fast_port),
+        ];
+
+        let started = std::time::Instant::now();
+        let ok = push_batch(
+            &client,
+            &targets,
+            "session-abc",
+            b"hello",
+            Duration::from_secs(5),
+        )
+        .await;
+        let elapsed = started.elapsed();
+
+        assert!(ok);
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "waited for the slow host: {elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_connect_phase_stays_bounded_with_a_long_budget() {
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        let started = std::time::Instant::now();
+        // TEST-NET-1: nenhum host responde SYN; o connect_timeout do builder corta em 800 ms.
+        let ok = push_session_content(
+            &client,
+            "192.0.2.1",
+            48050,
+            "session-abc",
+            b"hello",
+            Duration::from_secs(5),
+        )
+        .await;
+        let elapsed = started.elapsed();
+
+        println!("connect took {elapsed:?}");
+        assert!(!ok);
+        assert!(
+            elapsed >= Duration::from_millis(500) && elapsed < Duration::from_secs(3),
+            "connect not bounded by the 800 ms connect_timeout: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn batch_timeout_caps_by_body_size_and_stops_at_the_deadline() {
+        let now = Instant::now();
+        assert_eq!(
+            batch_timeout(now + Duration::from_secs(60), now, 0),
+            Some(Duration::from_millis(800))
+        );
+        assert_eq!(
+            batch_timeout(now + Duration::from_secs(60), now, 2 * 1024 * 1024),
+            Some(Duration::from_millis(4800))
+        );
+        assert_eq!(
+            batch_timeout(now + Duration::from_secs(3), now, 2 * 1024 * 1024),
+            Some(Duration::from_secs(3))
+        );
+        assert_eq!(
+            batch_timeout(now + Duration::from_secs(300), now, 100 * 1024 * 1024),
+            Some(Duration::from_millis(102_000))
+        );
+        assert_eq!(batch_timeout(now, now, 10), None);
+        assert_eq!(batch_timeout(now - Duration::from_millis(1), now, 10), None);
+    }
+
+    #[test]
+    fn sweep_push_once_passes_the_deadline_to_push_over_targets() {
+        const SOURCE: &str = include_str!("lan_sweep.rs");
+        let production = SOURCE.split("#[cfg(test)]").next().unwrap_or(SOURCE);
+        let start = production
+            .find("pub async fn sweep_push_once(")
+            .expect("sweep_push_once in production");
+        let body = &production[start..];
+        assert!(body.contains("let targets = sweep_targets();"));
+        assert!(body.contains(
+            "push_over_targets(&targets, session_id, encrypted_bytes, client, deadline).await"
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_later_batch_is_not_started_after_the_deadline() {
+        let (slow_port, _closed) = spawn_silent_put_server();
+        let (fast_port, fast_body) = spawn_test_put_server(SESSION_ABC_TOKEN);
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        let mut targets: Vec<(String, u16)> = (0..DEFAULT_CONCURRENCY)
+            .map(|_| ("127.0.0.1".to_string(), slow_port))
+            .collect();
+        targets.push(("127.0.0.1".to_string(), fast_port));
+        let deadline = Instant::now() + Duration::from_millis(300);
+
+        let started = Instant::now();
+        let ok = push_over_targets(&targets, "session-abc", b"hello", &client, deadline).await;
+        let elapsed = started.elapsed();
+
+        assert!(!ok, "a batch after the deadline must not reach the phone");
+        assert!(
+            fast_body.try_recv().is_err(),
+            "a later batch reached the phone after the deadline"
+        );
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "sweep overran the deadline: {elapsed:?}"
+        );
     }
 }
