@@ -547,11 +547,14 @@ fn store_error(error: EngineError) -> BackupError {
 /// indisponível); no local vale o mapeador de sempre (`BackupError::Store`). Os dois lados usam
 /// o mesmo fallback para o que não é erro de loja (estado, pasta, restauração).
 fn engine_error_for(
-    _destination: &Destination,
+    destination: &Destination,
     error: EngineError,
     fallback: fn(EngineError) -> BackupError,
 ) -> BackupError {
-    fallback(error)
+    match destination {
+        Destination::Remote { .. } => remote::remote_engine_error(error, fallback),
+        Destination::Local { .. } => fallback(error),
+    }
 }
 
 /// O erro do snapshot: leitura de pasta que falha é "pasta ilegível"; o resto, a loja.

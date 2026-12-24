@@ -14,66 +14,65 @@ use arca_core::store::BlobStore;
 use arca_core::VaultKey;
 use sea_orm::DatabaseConnection;
 
-use super::destination::RemoteId;
+use super::config;
+use super::destination::{Destination, RemoteId};
 use super::{BackupError, BackupList, BackupReport, RestoreReport};
 
 /// O `RemoteId` do destino salvo (`config::remote_destination`): ausente/local é
 /// `RemoteConfigInvalid`; arquivo ilegível é `ConfigUnavailable`.
-pub(crate) fn configured_destination(_data_dir: &Path) -> Result<RemoteId, BackupError> {
-    Err(BackupError::RemoteConfigInvalid)
+pub(crate) fn configured_destination(data_dir: &Path) -> Result<RemoteId, BackupError> {
+    config::remote_destination(data_dir)
 }
 
 /// Backup cifrado na loja remota `destination`. `open` abre a loja (nos comandos,
-/// `RemoteAccount::hub`); o chamador mantém o portão da conta do começo ao fim.
+/// `RemoteAccount::hub`), que recebe o mesmo `RemoteId`; `adopt` é `false` como no comando local.
+/// O chamador mantém o portão da conta do começo ao fim.
 pub(crate) async fn run<S, O>(
-    _db: &DatabaseConnection,
-    _data_dir: &Path,
-    _db_path: &Path,
-    _destination: &RemoteId,
-    _key: &VaultKey,
-    _now_ms: u64,
-    _open: O,
+    db: &DatabaseConnection,
+    data_dir: &Path,
+    db_path: &Path,
+    destination: &RemoteId,
+    key: &VaultKey,
+    now_ms: u64,
+    open: O,
 ) -> Result<BackupReport, BackupError>
 where
     S: BlobStore + Clone + Send + Sync,
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
-    let _: Option<S> = None;
-    let _ = (_db, _data_dir, _db_path, _destination, _key, _now_ms, _open);
-    Err(BackupError::Store)
+    let remote = Destination::Remote { id: destination.clone() };
+    super::backup(db, data_dir, db_path, &remote, || open(destination), key, now_ms, false).await
 }
 
 /// Lista as versões da loja remota `destination`; loja vazia é lista vazia, erro de inspeção
 /// propaga (nunca vira vazio).
 pub(crate) async fn list<S, O>(
-    _destination: &RemoteId,
-    _key: &VaultKey,
-    _open: O,
+    destination: &RemoteId,
+    key: &VaultKey,
+    open: O,
 ) -> Result<BackupList, BackupError>
 where
     S: BlobStore + Clone + Send + Sync,
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
-    let _: Option<S> = None;
-    let _ = (_destination, _key, _open);
-    Err(BackupError::Store)
+    let remote = Destination::Remote { id: destination.clone() };
+    super::list_backups(&remote, || open(destination), key).await
 }
 
 /// Prepara a troca do banco vivo a partir da versão `id` da loja remota `destination` (a pessoa
 /// escolheu a versão; nunca "a mais recente").
 pub(crate) async fn restore<S, O>(
-    _destination: &RemoteId,
-    _data_dir: &Path,
-    _db_path: &Path,
-    _key: &VaultKey,
-    _id: ObjectId,
-    _open: O,
+    destination: &RemoteId,
+    data_dir: &Path,
+    db_path: &Path,
+    key: &VaultKey,
+    id: ObjectId,
+    open: O,
 ) -> Result<RestoreReport, BackupError>
 where
     S: BlobStore + Clone + Send + Sync,
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
-    let _: Option<S> = None;
-    let _ = (_destination, _data_dir, _db_path, _key, _id, _open);
-    Err(BackupError::Store)
+    let remote = Destination::Remote { id: destination.clone() };
+    super::prepare_swap(&remote, data_dir, db_path, || open(destination), key, Some(id)).await
 }
