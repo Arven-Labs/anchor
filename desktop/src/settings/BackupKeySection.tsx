@@ -943,7 +943,7 @@ function BackupKeySection() {
               type="button"
               variant={activeDestination === "local" ? "default" : "outline"}
               data-testid="backup-destination-local"
-              disabled={remoteConnected || busyDestination || showRemoteSwitchWarning}
+              disabled={busyDestination || showRemoteSwitchWarning}
               onClick={() => void selectDestination("local")}
             >
               This computer
