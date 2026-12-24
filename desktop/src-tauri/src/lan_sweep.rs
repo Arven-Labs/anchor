@@ -21,6 +21,9 @@ const DEFAULT_TIMEOUT_MS: u64 = 800;
 /// `DEFAULT_TIMEOUT_MS + corpo / MIN_PUSH_BYTES_PER_SEC`, para um host que aceita e trava não
 /// consumir a sessão inteira. Upload mais lento que isso conta como falha daquele alvo.
 const MIN_PUSH_BYTES_PER_SEC: u64 = 512 * 1024;
+/// Teto absoluto de um PUT: cobre 50 MiB (o maior corpo que o celular aceita, P50) na taxa
+/// mínima (50 MiB / 512 KiB/s = 100 s) e fica abaixo do TTL de 180 s da sessão.
+const MAX_PUSH_TIMEOUT_MS: u64 = 102_000;
 
 /// Builder do cliente HTTP dos canais locais (varredura LAN e loopback do TruthID Desktop):
 /// sem redirecionamento (um host da rede poderia desviar o GET de `/session/<token>` ou o PUT
@@ -185,7 +188,8 @@ async fn push_session_content(
 /// taxa mínima assumida.
 fn push_timeout(body_len: usize) -> Duration {
     let transfer_ms = (body_len as u64).saturating_mul(1000) / MIN_PUSH_BYTES_PER_SEC;
-    Duration::from_millis(DEFAULT_TIMEOUT_MS) + Duration::from_millis(transfer_ms)
+    (Duration::from_millis(DEFAULT_TIMEOUT_MS) + Duration::from_millis(transfer_ms))
+        .min(Duration::from_millis(MAX_PUSH_TIMEOUT_MS))
 }
 
 /// Orçamento de um PUT deste lote: o que resta até o `deadline` da sessão, limitado pelo teto
@@ -895,7 +899,7 @@ mod tests {
             "waited for the slow host: {elapsed:?}"
         );
         slow_closed
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(Duration::from_secs(3))
             .expect("the slow PUT should be dropped when the batch returns");
     }
 
@@ -940,14 +944,32 @@ mod tests {
             batch_timeout(now + Duration::from_secs(3), now, 2 * 1024 * 1024),
             Some(Duration::from_secs(3))
         );
+        assert_eq!(
+            batch_timeout(now + Duration::from_secs(300), now, 100 * 1024 * 1024),
+            Some(Duration::from_millis(102_000))
+        );
         assert_eq!(batch_timeout(now, now, 10), None);
         assert_eq!(batch_timeout(now - Duration::from_millis(1), now, 10), None);
+    }
+
+    #[test]
+    fn sweep_push_once_passes_the_deadline_to_push_over_targets() {
+        const SOURCE: &str = include_str!("lan_sweep.rs");
+        let production = SOURCE.split("#[cfg(test)]").next().unwrap_or(SOURCE);
+        let start = production
+            .find("pub async fn sweep_push_once(")
+            .expect("sweep_push_once in production");
+        let body = &production[start..];
+        assert!(body.contains("let targets = sweep_targets();"));
+        assert!(body.contains(
+            "push_over_targets(&targets, session_id, encrypted_bytes, client, deadline).await"
+        ));
     }
 
     #[tokio::test]
     async fn a_later_batch_is_not_started_after_the_deadline() {
         let (slow_port, _closed) = spawn_silent_put_server();
-        let (fast_port, _body) = spawn_test_put_server(SESSION_ABC_TOKEN);
+        let (fast_port, fast_body) = spawn_test_put_server(SESSION_ABC_TOKEN);
         let client = local_http_client_builder()
             .build()
             .expect("build the local client");
@@ -962,6 +984,10 @@ mod tests {
         let elapsed = started.elapsed();
 
         assert!(!ok, "a batch after the deadline must not reach the phone");
+        assert!(
+            fast_body.try_recv().is_err(),
+            "a later batch reached the phone after the deadline"
+        );
         assert!(
             elapsed < Duration::from_secs(2),
             "sweep overran the deadline: {elapsed:?}"

@@ -908,6 +908,7 @@ mod tests {
         let push = function_body(production, "push_pin_content");
         for expected in [
             "let remaining_ms = expires_at_ms.saturating_sub(now_ms());",
+            "if remaining_ms <= 0",
             "let budget_ms = remaining_ms.min(CROSS_DEVICE_SESSION_TTL_MS) as u64;",
             "let deadline = std::time::Instant::now() + Duration::from_millis(budget_ms);",
             "sweep_push_once(&session_id, &encrypted, &client, deadline)",
@@ -915,5 +916,9 @@ mod tests {
         ] {
             assert!(push.contains(expected), "push_pin_content missing: {expected}");
         }
+        assert!(
+            push.find("if remaining_ms <= 0").unwrap() < push.find("tokio::fs::read").unwrap(),
+            "the expired session must be refused before reading the database"
+        );
     }
 }
