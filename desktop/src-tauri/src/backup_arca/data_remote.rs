@@ -67,5 +67,5 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
     let remote = Destination::Remote { id: destination.clone() };
-    super::prepare_swap(&remote, data_dir, db_path, || open(destination), key, Some(id)).await
+    super::prepare_swap(&remote, data_dir, db_path, || open(destination), key, None).await
 }
