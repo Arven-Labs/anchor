@@ -34,7 +34,7 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
     let remote = Destination::Remote { id: destination.clone() };
-    super::backup(db, data_dir, db_path, &remote, || open(destination), key, now_ms, false).await
+    super::backup(db, data_dir, db_path, &remote, || open(destination), key, now_ms, true).await
 }
 
 /// Lista as versões da loja remota `destination`; loja vazia é lista vazia, erro de inspeção
