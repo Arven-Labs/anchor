@@ -605,9 +605,9 @@ function BackupKeySection() {
       if (!configQuery.isSuccess || configQuery.isFetching) {
         setCheckingDestination(true);
         try {
-          const fresh = await configQuery.refetch({ cancelRefetch: false });
+          const fresh = { isSuccess: configQuery.isSuccess, data: configQuery.data ?? null };
           if (!aliveRef.current || !fresh.isSuccess) return;
-          saved = fresh.data ?? null;
+          saved = fresh.data;
         } finally {
           setCheckingDestination(false);
         }
