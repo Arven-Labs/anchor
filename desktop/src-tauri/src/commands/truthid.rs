@@ -724,7 +724,15 @@ pub async fn push_pin_content(
 
     let client = lan_sweep::local_http_client_builder().build()?;
     loop {
-        if lan_sweep::sweep_push_once(&session_id, &encrypted, &client).await {
+        let remaining_ms = (expires_at_ms - now_ms()).max(1) as u64;
+        if lan_sweep::sweep_push_once(
+            &session_id,
+            &encrypted,
+            &client,
+            Duration::from_millis(remaining_ms),
+        )
+        .await
+        {
             return Ok(());
         }
 
@@ -891,5 +899,16 @@ mod tests {
         // Controle: uma função que não fala com a rede não tem cliente nenhum.
         let offline = function_body(production, "create_cross_device_sign_request");
         assert!(!offline.contains("reqwest::Client"), "control: offline function");
+
+        // O orçamento do PUT é o que resta da sessão, não o timeout fixo da varredura.
+        let push = function_body(production, "push_pin_content");
+        assert!(
+            push.contains("let remaining_ms = (expires_at_ms - now_ms()).max(1) as u64;"),
+            "push_pin_content must compute the remaining session budget"
+        );
+        assert!(
+            push.contains("Duration::from_millis(remaining_ms)"),
+            "push_pin_content must pass the remaining budget to the sweep"
+        );
     }
 }

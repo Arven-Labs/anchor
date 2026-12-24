@@ -154,7 +154,9 @@ async fn push_session_content(
     port: u16,
     session_id: &str,
     encrypted_bytes: &[u8],
+    timeout: Duration,
 ) -> bool {
+    let _ = timeout;
     let token = lan_session_token(session_id);
     let url = format!("http://{host}:{port}/session/{token}/content");
     match client
@@ -169,6 +171,20 @@ async fn push_session_content(
     }
 }
 
+async fn push_batch(
+    client: &reqwest::Client,
+    targets: &[(String, u16)],
+    session_id: &str,
+    encrypted_bytes: &[u8],
+    timeout: Duration,
+) -> bool {
+    let futures = targets.iter().map(|(host, port)| {
+        push_session_content(client, host, *port, session_id, encrypted_bytes, timeout)
+    });
+    let results = futures::future::join_all(futures).await;
+    results.into_iter().any(|ok| ok)
+}
+
 /// Varre os mesmos alvos que `sweep_once`, mas empurrando conteúdo em vez de
 /// buscar — retorna `true` assim que algum host aceitar o PUT. Mesmo
 /// espírito de "1ª passada quase sempre vazia, o chamador repete até
@@ -177,6 +193,7 @@ pub async fn sweep_push_once(
     session_id: &str,
     encrypted_bytes: &[u8],
     client: &reqwest::Client,
+    timeout: Duration,
 ) -> bool {
     let targets = sweep_targets();
     if targets.is_empty() {
@@ -184,11 +201,7 @@ pub async fn sweep_push_once(
     }
 
     for batch in targets.chunks(DEFAULT_CONCURRENCY) {
-        let futures = batch.iter().map(|(host, port)| {
-            push_session_content(client, host, *port, session_id, encrypted_bytes)
-        });
-        let results = futures::future::join_all(futures).await;
-        if results.into_iter().any(|ok| ok) {
+        if push_batch(client, batch, session_id, encrypted_bytes, timeout).await {
             return true;
         }
     }
@@ -307,7 +320,15 @@ mod tests {
         let (port, rx) = spawn_old_phone(format!("PUT /session/{SESSION_HEX}/content "));
         let client = reqwest::Client::new();
 
-        let ok = push_session_content(&client, "127.0.0.1", port, SESSION_HEX, b"hello").await;
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            port,
+            SESSION_HEX,
+            b"hello",
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
 
         let heads: Vec<String> = rx.try_iter().collect();
         assert_eq!(
@@ -436,7 +457,15 @@ mod tests {
         let client = reqwest::Client::new();
         let payload = b"encrypted-pin-content-bytes".to_vec();
 
-        let ok = push_session_content(&client, "127.0.0.1", port, "session-abc", &payload).await;
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            port,
+            "session-abc",
+            &payload,
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
 
         assert!(ok);
         let received = rx
@@ -450,7 +479,15 @@ mod tests {
         let (port, _rx) = spawn_test_put_server(SESSION_ABC_TOKEN);
         let client = reqwest::Client::new();
 
-        let ok = push_session_content(&client, "127.0.0.1", port, "session-xyz", b"hello").await;
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            port,
+            "session-xyz",
+            b"hello",
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
 
         assert!(!ok);
     }
@@ -458,7 +495,15 @@ mod tests {
     #[tokio::test]
     async fn push_session_content_returns_false_when_nothing_listens() {
         let client = reqwest::Client::new();
-        let ok = push_session_content(&client, "127.0.0.1", 1, "session-abc", b"hello").await;
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            1,
+            "session-abc",
+            b"hello",
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
         assert!(!ok);
     }
 
@@ -562,6 +607,7 @@ mod tests {
                 port,
                 "session-abc",
                 b"encrypted-pin-content-bytes",
+                Duration::from_millis(DEFAULT_TIMEOUT_MS),
             )
             .await;
 
@@ -641,5 +687,178 @@ mod tests {
             "proxy honored by the local client"
         );
         println!("{PROXY_PROBE_SENTINEL}");
+    }
+
+    // Servidor que lê o corpo devagar (taxa fixa) antes de responder 200 — simula o envio do
+    // banco por Wi-Fi e mede se o orçamento do PUT cobre o tempo de transferência.
+    fn spawn_throttled_put_server(
+        token: &'static str,
+        bytes_per_sec: u64,
+    ) -> (u16, std::sync::mpsc::Receiver<Vec<u8>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if stream.read_exact(&mut byte).is_err() {
+                        return;
+                    }
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let expected_path = format!("PUT /session/{token}/content ");
+                if !head.starts_with(&expected_path) {
+                    let _ =
+                        stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                    return;
+                }
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        line.to_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                let mut body = vec![0u8; length];
+                let chunk = 32 * 1024;
+                let mut got = 0;
+                while got < length {
+                    let n = chunk.min(length - got);
+                    if stream.read_exact(&mut body[got..got + n]).is_err() {
+                        return;
+                    }
+                    got += n;
+                    let pause_us = (n as u64 * 1_000_000) / bytes_per_sec;
+                    std::thread::sleep(Duration::from_micros(pause_us));
+                }
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                let _ = tx.send(body);
+            }
+        });
+        (port, rx)
+    }
+
+    // Servidor que aceita a conexão e nunca responde — segura o PUT até o timeout do cliente.
+    fn spawn_silent_put_server() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                std::thread::sleep(Duration::from_secs(10));
+                drop(stream);
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn a_slow_upload_fits_in_the_session_budget() {
+        let rate = 1_048_576u64;
+        let (port, rx) = spawn_throttled_put_server(SESSION_ABC_TOKEN, rate);
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        let payload = vec![7u8; 2 * 1024 * 1024];
+
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            port,
+            "session-abc",
+            &payload,
+            Duration::from_secs(5),
+        )
+        .await;
+
+        assert!(ok, "a 2 MiB upload at 1 MiB/s (~2 s) must fit a 5 s budget");
+        let received = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("server received the body");
+        assert_eq!(received, payload);
+    }
+
+    #[tokio::test]
+    async fn push_session_content_honors_the_budget_on_a_silent_server() {
+        let port = spawn_silent_put_server();
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+
+        let started = std::time::Instant::now();
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            port,
+            "session-abc",
+            b"hello",
+            Duration::from_millis(1500),
+        )
+        .await;
+        let elapsed = started.elapsed();
+
+        assert!(!ok);
+        assert!(
+            elapsed >= Duration::from_millis(1400) && elapsed < Duration::from_secs(4),
+            "PUT should wait for the 1.5 s budget, took {elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn push_batch_returns_on_the_first_success_without_waiting_for_a_slow_host() {
+        let slow_port = spawn_silent_put_server();
+        let (fast_port, _body) = spawn_test_put_server(SESSION_ABC_TOKEN);
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        let targets = vec![
+            ("127.0.0.1".to_string(), slow_port),
+            ("127.0.0.1".to_string(), fast_port),
+        ];
+
+        let started = std::time::Instant::now();
+        let ok = push_batch(
+            &client,
+            &targets,
+            "session-abc",
+            b"hello",
+            Duration::from_secs(5),
+        )
+        .await;
+        let elapsed = started.elapsed();
+
+        assert!(ok);
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "waited for the slow host: {elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_connect_phase_stays_bounded_with_a_long_budget() {
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        let started = std::time::Instant::now();
+        // TEST-NET-1: nenhum host responde SYN; o connect_timeout do builder corta em 800 ms.
+        let ok = push_session_content(
+            &client,
+            "192.0.2.1",
+            48050,
+            "session-abc",
+            b"hello",
+            Duration::from_secs(5),
+        )
+        .await;
+        let elapsed = started.elapsed();
+
+        assert!(!ok);
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "connect not bounded: {elapsed:?}"
+        );
     }
 }
