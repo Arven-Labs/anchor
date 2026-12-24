@@ -79,6 +79,10 @@ impl FakeStore {
         inner.list_fail_on = None;
     }
 
+    pub(super) fn manifest_list_calls(&self) -> usize {
+        self.inner.lock().expect("lock fake").list_calls
+    }
+
     /// Todo `get` e `has` passa a falhar com `error` (a loja "caiu" depois de listar).
     pub(super) fn fail_every_get(&self, error: StoreError) {
         self.inner.lock().expect("lock fake").get_error = Some((None, error));

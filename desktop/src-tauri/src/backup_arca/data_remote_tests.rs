@@ -220,9 +220,15 @@ async fn a_remote_unchanged_backup_maps_a_heads_error_after_the_snapshot() {
     assert!(!first.expect("first backup").unchanged, "premise: the first backup creates a manifest");
 
     // No 2º backup sem mudanças: check (1), check (2), snapshot (3), heads do ramo Unchanged (4).
+    // O backup sem falha prova a premissa (Unchanged) e a contagem antes de injetar a falha.
+    store.reset_list_calls();
+    let unchanged = data_remote::run(&s.db, &s.data, &db_path, &dest, &key(), 2_000, |_| Ok::<_, BackupError>(store.clone())).await;
+    assert!(unchanged.expect("second backup").unchanged, "premise: the second backup is unchanged");
+    assert_eq!(store.manifest_list_calls(), 4, "premise: two checks, the snapshot and the Unchanged heads");
+
     store.reset_list_calls();
     store.fail_list_on_call(4, StoreError::Unavailable(io::ErrorKind::TimedOut));
-    let second = data_remote::run(&s.db, &s.data, &db_path, &dest, &key(), 2_000, |_| Ok::<_, BackupError>(store.clone())).await;
+    let second = data_remote::run(&s.db, &s.data, &db_path, &dest, &key(), 3_000, |_| Ok::<_, BackupError>(store.clone())).await;
     assert_eq!(second, Err(BackupError::StoreServiceUnavailable));
 }
 
