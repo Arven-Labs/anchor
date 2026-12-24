@@ -69,6 +69,9 @@ pub(super) fn now_ms() -> u64 {
 /// e o id de destino deriva da URL fixa do código (`GATEWAY_URL`) + essa conta.
 fn load_backup_config(data: &Path, db_path: &Path) -> Result<Option<BackupConfig>, BackupError> {
     let config = config::load(data)?;
+    if let Some(BackupConfig::Remote { .. }) = &config {
+        return Err(BackupError::ConfigUnavailable);
+    }
     if let Some(BackupConfig::Local { store_dir }) = &config {
         backup_arca::check_store_location(data, Some(db_path), Path::new(store_dir))?;
     }
