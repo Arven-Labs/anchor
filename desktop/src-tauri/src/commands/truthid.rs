@@ -372,9 +372,7 @@ pub async fn pin_database_snapshot(app: tauri::AppHandle) -> Result<PinResult, A
 
     // Mesma margem de 310s que `send_test_sign_request`/`update_sync_record`
     // já usam sobre o timeout de park+approve do lado do TruthID (300s).
-    let client = lan_sweep::local_http_client_builder()
-        .timeout(Duration::from_secs(310))
-        .build()?;
+    let client = reqwest::Client::new();
     let url = format!("http://127.0.0.1:{port}/truthid/v1/pin");
     let result: PinWireResult = client
         .post(&url)
