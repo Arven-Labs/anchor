@@ -234,10 +234,10 @@ async fn push_over_targets(
     client: &reqwest::Client,
     deadline: Instant,
 ) -> bool {
+    let Some(timeout) = batch_timeout(deadline, Instant::now(), encrypted_bytes.len()) else {
+        return false;
+    };
     for batch in targets.chunks(DEFAULT_CONCURRENCY) {
-        let Some(timeout) = batch_timeout(deadline, Instant::now(), encrypted_bytes.len()) else {
-            return false;
-        };
         if push_batch(client, batch, session_id, encrypted_bytes, timeout).await {
             return true;
         }
