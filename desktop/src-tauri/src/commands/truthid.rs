@@ -57,7 +57,7 @@ struct HandshakeResponse {
 /// Tenta cada porta candidata em ordem até achar um TruthID Desktop
 /// respondendo — não há descoberta de rede real, é tudo loopback.
 async fn discover() -> Result<(u16, String), AppError> {
-    let client = reqwest::Client::builder()
+    let client = lan_sweep::local_http_client_builder()
         .timeout(Duration::from_millis(500))
         .build()?;
 
@@ -84,7 +84,7 @@ pub struct TruthIdHandshakeResult {
 pub async fn test_truthid_connection() -> Result<TruthIdHandshakeResult, AppError> {
     let (port, desktop_version) = discover().await?;
 
-    let client = reqwest::Client::new();
+    let client = lan_sweep::local_http_client_builder().build()?;
     let url = format!("http://127.0.0.1:{port}/truthid/v1/handshake");
     let body: HandshakeResponse = client
         .post(&url)
@@ -155,7 +155,7 @@ pub async fn send_test_sign_request() -> Result<TruthIdSignResult, AppError> {
     // Margem sobre o timeout de 5min que o próprio TruthID já aplica no
     // handler HTTP (ver sign_request.rs, SIGN_REQUEST_TIMEOUT) — este client
     // só não pode expirar antes dele.
-    let client = reqwest::Client::builder()
+    let client = lan_sweep::local_http_client_builder()
         .timeout(Duration::from_secs(310))
         .build()?;
     let url = format!("http://127.0.0.1:{port}/truthid/v1/sign-request");
@@ -197,7 +197,7 @@ pub async fn update_sync_record(
 
     let (port, _) = discover().await?;
 
-    let client = reqwest::Client::builder()
+    let client = lan_sweep::local_http_client_builder()
         .timeout(Duration::from_secs(310))
         .build()?;
     let url = format!("http://127.0.0.1:{port}/truthid/v1/sign-request");
@@ -312,7 +312,7 @@ fn signature_hex_to_snapshot_key(signature_hex: &str) -> Result<[u8; 32], AppErr
 pub(crate) async fn derive_sync_snapshot_key_loopback() -> Result<[u8; 32], AppError> {
     let (port, _) = discover().await?;
 
-    let client = reqwest::Client::builder()
+    let client = lan_sweep::local_http_client_builder()
         .timeout(Duration::from_secs(310))
         .build()?;
     let url = format!("http://127.0.0.1:{port}/truthid/v1/sign-message");
@@ -372,7 +372,7 @@ pub async fn pin_database_snapshot(app: tauri::AppHandle) -> Result<PinResult, A
 
     // Mesma margem de 310s que `send_test_sign_request`/`update_sync_record`
     // já usam sobre o timeout de park+approve do lado do TruthID (300s).
-    let client = reqwest::Client::builder()
+    let client = lan_sweep::local_http_client_builder()
         .timeout(Duration::from_secs(310))
         .build()?;
     let url = format!("http://127.0.0.1:{port}/truthid/v1/pin");
@@ -519,16 +519,17 @@ pub async fn await_cross_device_sign_request_response(
     ephemeral_priv_key_hex: String,
     expires_at_ms: i64,
 ) -> Result<TruthIdSignResult, AppError> {
-    let client = reqwest::Client::new();
+    let lan_client = lan_sweep::local_http_client_builder().build()?;
+    let gateway_client = reqwest::Client::new();
     let mut next_dead_drop_attempt_ms = now_ms();
 
     loop {
-        if let Some(blob) = lan_sweep::sweep_once(&session_id, &client).await {
+        if let Some(blob) = lan_sweep::sweep_once(&session_id, &lan_client).await {
             return decrypt_and_parse_result(&blob, &ephemeral_priv_key_hex);
         }
 
         if now_ms() >= next_dead_drop_attempt_ms {
-            if let Some(blob) = dead_drop::try_fetch_dead_drop(&session_id, &client).await {
+            if let Some(blob) = dead_drop::try_fetch_dead_drop(&session_id, &gateway_client).await {
                 return decrypt_and_parse_result(&blob, &ephemeral_priv_key_hex);
             }
             next_dead_drop_attempt_ms = now_ms() + DEAD_DROP_RETRY_INTERVAL.as_millis() as i64;
@@ -615,16 +616,17 @@ pub async fn await_cross_device_sign_message_response(
     ephemeral_priv_key_hex: String,
     expires_at_ms: i64,
 ) -> Result<SignMessageResult, AppError> {
-    let client = reqwest::Client::new();
+    let lan_client = lan_sweep::local_http_client_builder().build()?;
+    let gateway_client = reqwest::Client::new();
     let mut next_dead_drop_attempt_ms = now_ms();
 
     loop {
-        if let Some(blob) = lan_sweep::sweep_once(&session_id, &client).await {
+        if let Some(blob) = lan_sweep::sweep_once(&session_id, &lan_client).await {
             return decrypt_and_parse_sign_message_result(&blob, &ephemeral_priv_key_hex);
         }
 
         if now_ms() >= next_dead_drop_attempt_ms {
-            if let Some(blob) = dead_drop::try_fetch_dead_drop(&session_id, &client).await {
+            if let Some(blob) = dead_drop::try_fetch_dead_drop(&session_id, &gateway_client).await {
                 return decrypt_and_parse_sign_message_result(&blob, &ephemeral_priv_key_hex);
             }
             next_dead_drop_attempt_ms = now_ms() + DEAD_DROP_RETRY_INTERVAL.as_millis() as i64;
@@ -720,7 +722,7 @@ pub async fn push_pin_content(
         pin_content_cipher::derive_pin_content_key(&session_id).map_err(AppError::TruthId)?;
     let encrypted = pin_content_cipher::encrypt(&at_rest_encrypted, &transport_key);
 
-    let client = reqwest::Client::new();
+    let client = lan_sweep::local_http_client_builder().build()?;
     loop {
         if lan_sweep::sweep_push_once(&session_id, &encrypted, &client).await {
             return Ok(());
@@ -755,16 +757,17 @@ pub async fn await_cross_device_pin_response(
     ephemeral_priv_key_hex: String,
     expires_at_ms: i64,
 ) -> Result<PinResult, AppError> {
-    let client = reqwest::Client::new();
+    let lan_client = lan_sweep::local_http_client_builder().build()?;
+    let gateway_client = reqwest::Client::new();
     let mut next_dead_drop_attempt_ms = now_ms();
 
     loop {
-        if let Some(blob) = lan_sweep::sweep_once(&session_id, &client).await {
+        if let Some(blob) = lan_sweep::sweep_once(&session_id, &lan_client).await {
             return decrypt_and_parse_pin_result(&blob, &ephemeral_priv_key_hex);
         }
 
         if now_ms() >= next_dead_drop_attempt_ms {
-            if let Some(blob) = dead_drop::try_fetch_dead_drop(&session_id, &client).await {
+            if let Some(blob) = dead_drop::try_fetch_dead_drop(&session_id, &gateway_client).await {
                 return decrypt_and_parse_pin_result(&blob, &ephemeral_priv_key_hex);
             }
             next_dead_drop_attempt_ms = now_ms() + DEAD_DROP_RETRY_INTERVAL.as_millis() as i64;
@@ -795,5 +798,93 @@ mod tests {
                 "timed out waiting for the phone to receive the content. If the phone is on the same network, check that the TruthID app is version 2.2.11 or newer."
             )
         );
+    }
+
+    const SOURCE: &str = include_str!("truthid.rs");
+
+    fn production_source() -> &'static str {
+        SOURCE.split("#[cfg(test)]").next().unwrap_or(SOURCE)
+    }
+
+    fn function_body<'a>(source: &'a str, name: &str) -> &'a str {
+        let needle = format!("fn {name}(");
+        let start = source
+            .find(&needle)
+            .unwrap_or_else(|| panic!("fn {name} not found in truthid.rs"));
+        let end = source[start..]
+            .find("\n}\n")
+            .map(|offset| start + offset + 3)
+            .unwrap_or(source.len());
+        &source[start..end]
+    }
+
+    /// Os canais locais (loopback e varredura LAN) usam o builder sem redirect e sem proxy do
+    /// ambiente; o dead-drop (gateway HTTPS `ipfs.io`) continua com o cliente padrão.
+    #[test]
+    fn the_local_channels_use_the_hardened_client_builder() {
+        let production = production_source();
+        assert!(production.contains("#[tauri::command]"), "control: production slice");
+        assert!(
+            !production.contains("reqwest::Client::builder()"),
+            "builder with default redirect/proxy in production"
+        );
+        assert_eq!(
+            production.matches("lan_sweep::local_http_client_builder()").count(),
+            10,
+            "local client builder call sites"
+        );
+        assert_eq!(
+            production.matches("reqwest::Client::new()").count(),
+            3,
+            "gateway clients"
+        );
+
+        for name in [
+            "discover",
+            "test_truthid_connection",
+            "send_test_sign_request",
+            "update_sync_record",
+            "derive_sync_snapshot_key_loopback",
+            "pin_database_snapshot",
+            "push_pin_content",
+        ] {
+            let body = function_body(production, name);
+            assert!(
+                body.contains("lan_sweep::local_http_client_builder()"),
+                "{name} does not use the local client builder"
+            );
+            assert!(
+                !body.contains("reqwest::Client::new()"),
+                "{name} builds a default client"
+            );
+        }
+
+        for name in [
+            "await_cross_device_sign_request_response",
+            "await_cross_device_sign_message_response",
+            "await_cross_device_pin_response",
+        ] {
+            let body = function_body(production, name);
+            assert!(
+                body.contains("lan_client = lan_sweep::local_http_client_builder()"),
+                "{name}: LAN client"
+            );
+            assert!(
+                body.contains("gateway_client = reqwest::Client::new()"),
+                "{name}: gateway client"
+            );
+            assert!(
+                body.contains("sweep_once(&session_id, &lan_client)"),
+                "{name}: sweep must use the LAN client"
+            );
+            assert!(
+                body.contains("try_fetch_dead_drop(&session_id, &gateway_client)"),
+                "{name}: dead-drop keeps the gateway client"
+            );
+        }
+
+        // Controle: uma função que não fala com a rede não tem cliente nenhum.
+        let offline = function_body(production, "create_cross_device_sign_request");
+        assert!(!offline.contains("reqwest::Client"), "control: offline function");
     }
 }

@@ -16,6 +16,11 @@ pub const CANDIDATE_PORTS: [u16; 5] = [48050, 48051, 48052, 48053, 48054];
 const DEFAULT_CONCURRENCY: usize = 50;
 const DEFAULT_TIMEOUT_MS: u64 = 800;
 
+/// Builder do cliente HTTP dos canais locais (varredura LAN e loopback do TruthID Desktop).
+pub(crate) fn local_http_client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+}
+
 const LAN_TOKEN_SALT: &[u8] = b"TruthID LAN";
 const LAN_TOKEN_INFO: &[u8] = b"path-v1";
 
@@ -448,5 +453,171 @@ mod tests {
         let client = reqwest::Client::new();
         let ok = push_session_content(&client, "127.0.0.1", 1, "session-abc", b"hello").await;
         assert!(!ok);
+    }
+
+    // Servidor que responde um redirecionamento para outro endereço — prova que o cliente
+    // dos canais locais não segue 3xx (um host da rede poderia desviar o GET/PUT).
+    fn spawn_redirect(status: u16, target_port: u16) -> (u16, std::sync::mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if stream.read_exact(&mut byte).is_err() {
+                        return;
+                    }
+                    head.push(byte[0]);
+                }
+                let _ = tx.send(String::from_utf8_lossy(&head).into_owned());
+                let response = format!(
+                    "HTTP/1.1 {status} Redirect\r\nLocation: http://127.0.0.1:{target_port}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (port, rx)
+    }
+
+    fn spawn_redirect_target() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = std::sync::Arc::clone(&hits);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let body = "{\"blob\":\"aGVsbG8=\"}";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (port, hits)
+    }
+
+    #[tokio::test]
+    async fn the_local_client_does_not_follow_a_redirect_on_the_get() {
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        for status in [302, 307] {
+            let (target_port, target_hits) = spawn_redirect_target();
+            let (port, rx) = spawn_redirect(status, target_port);
+
+            let blob = fetch_session_blob(&client, "127.0.0.1", port, "session-abc").await;
+
+            let head = rx.try_recv().expect("the sweep must reach the LAN host");
+            assert!(head.starts_with("GET /session/"), "{head}");
+            assert_eq!(blob, None, "status {status}: redirect followed");
+            assert_eq!(
+                target_hits.load(std::sync::atomic::Ordering::SeqCst),
+                0,
+                "status {status}: redirect target contacted"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_local_client_does_not_follow_a_redirect_on_the_put() {
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        for status in [302, 307] {
+            let (target_port, target_hits) = spawn_redirect_target();
+            let (port, rx) = spawn_redirect(status, target_port);
+
+            let ok = push_session_content(
+                &client,
+                "127.0.0.1",
+                port,
+                "session-abc",
+                b"encrypted-pin-content-bytes",
+            )
+            .await;
+
+            let head = rx.try_recv().expect("the sweep must reach the LAN host");
+            assert!(head.starts_with("PUT /session/"), "{head}");
+            assert!(!ok, "status {status}: redirect followed");
+            assert_eq!(
+                target_hits.load(std::sync::atomic::Ordering::SeqCst),
+                0,
+                "status {status}: redirect target contacted"
+            );
+        }
+    }
+
+    // `HTTP_PROXY` é lido no `build()` do cliente, então a prova do `no_proxy()` roda num
+    // processo filho com o ambiente controlado (não mexe no ambiente dos outros testes).
+    const PROXY_PROBE_CHILD_ENV: &str = "ANCHOR_LAN_PROXY_PROBE_CHILD";
+    const PROXY_PROBE_PORT_ENV: &str = "ANCHOR_LAN_PROXY_PROBE_PORT";
+    const PROXY_PROBE_SENTINEL: &str = "ANCHOR-LAN-PROXY-PROBE-OK";
+
+    #[test]
+    fn the_local_client_ignores_the_environment_proxy() {
+        let port = spawn_test_server(SESSION_ABC_TOKEN, "aGVsbG8=");
+        let exe = std::env::current_exe().expect("the test binary path");
+        let output = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "lan_sweep::tests::the_environment_proxy_probe_child",
+                "--nocapture",
+            ])
+            .env(PROXY_PROBE_CHILD_ENV, "1")
+            .env(PROXY_PROBE_PORT_ENV, port.to_string())
+            .env("HTTP_PROXY", "http://127.0.0.1:1")
+            .env("http_proxy", "http://127.0.0.1:1")
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .env_remove("ALL_PROXY")
+            .env_remove("all_proxy")
+            .env_remove("HTTPS_PROXY")
+            .env_remove("https_proxy")
+            .env_remove("REQUEST_METHOD")
+            .output()
+            .expect("run the proxy probe child");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains(PROXY_PROBE_SENTINEL),
+            "child failed ({}):\nstdout: {stdout}\nstderr: {stderr}",
+            output.status
+        );
+    }
+
+    #[tokio::test]
+    async fn the_environment_proxy_probe_child() {
+        if std::env::var_os(PROXY_PROBE_CHILD_ENV).is_none() {
+            return;
+        }
+        let port: u16 = std::env::var(PROXY_PROBE_PORT_ENV)
+            .expect("probe port")
+            .parse()
+            .expect("probe port number");
+
+        let default = reqwest::Client::new();
+        assert_eq!(
+            fetch_session_blob(&default, "127.0.0.1", port, "session-abc").await,
+            None,
+            "premise: the default client obeys HTTP_PROXY"
+        );
+
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        let blob = fetch_session_blob(&client, "127.0.0.1", port, "session-abc").await;
+        assert_eq!(
+            blob,
+            Some(b"hello".to_vec()),
+            "proxy honored by the local client"
+        );
+        println!("{PROXY_PROBE_SENTINEL}");
     }
 }
