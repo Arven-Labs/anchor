@@ -57,7 +57,7 @@ struct HandshakeResponse {
 /// Tenta cada porta candidata em ordem até achar um TruthID Desktop
 /// respondendo — não há descoberta de rede real, é tudo loopback.
 async fn discover() -> Result<(u16, String), AppError> {
-    let client = lan_sweep::local_http_client_builder()
+    let client = reqwest::Client::builder()
         .timeout(Duration::from_millis(500))
         .build()?;
 
