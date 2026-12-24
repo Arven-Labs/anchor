@@ -419,8 +419,24 @@ fn session_budget(expires_at_ms: i64, now_ms: i64) -> Option<Duration> {
     ))
 }
 
-fn pin_database_fits_lan_cap(db_len: usize) -> bool {
-    db_len <= PIN_CONTENT_MAX_DB_BYTES
+fn pin_database_within_lan_cap(db_len: u64) -> Result<(), AppError> {
+    if db_len <= PIN_CONTENT_MAX_DB_BYTES as u64 {
+        Ok(())
+    } else {
+        Err(AppError::TruthId(PIN_CONTENT_TOO_LARGE.to_string()))
+    }
+}
+
+/// Prazo monotônico da sessão: recusa `expires_at_ms` já vencido com a mensagem de timeout do
+/// comando; um valor no futuro é limitado por [`session_budget`].
+fn session_deadline(
+    expires_at_ms: i64,
+    now_ms: i64,
+    timeout_message: &'static str,
+) -> Result<Instant, AppError> {
+    let budget = session_budget(expires_at_ms, now_ms)
+        .ok_or_else(|| AppError::TruthId(timeout_message.to_string()))?;
+    Ok(Instant::now() + budget)
 }
 
 /// Intervalo entre passadas de varredura LAN — o celular só começa a servir
@@ -526,7 +542,8 @@ fn decrypt_and_parse_result(
 /// rede local leva (`lan_sweep::lan_session_token`): sem resposta pelo dead-drop, o sintoma é só
 /// o prazo estourado.
 const PHONE_RESPOND_TIMEOUT: &str = "timed out waiting for the phone to respond. If the phone is on the same network, check that the TruthID app is version 2.2.11 or newer.";
-const PHONE_RECEIVE_TIMEOUT: &str = "timed out waiting for the phone to receive the content. If the phone is on the same network, check that the TruthID app is version 2.2.11 or newer.";
+/// P50: o PUT do `/pin` só conta entrega com `X-TruthID-Ack`, que versões até a 2.2.11 não mandam.
+const PHONE_RECEIVE_TIMEOUT: &str = "timed out waiting for the phone to confirm it received the content. If the phone is on the same network, check that the TruthID app is updated to the latest version (2.2.11 and older do not confirm receipt).";
 /// Sem a dica: esta espera só começa depois de o envio ter sido aceito pelo código novo.
 const PIN_RESPOND_TIMEOUT: &str = "timed out waiting for the phone to respond";
 
@@ -547,19 +564,24 @@ pub async fn await_cross_device_sign_request_response(
     ephemeral_priv_key_hex: String,
     expires_at_ms: i64,
 ) -> Result<TruthIdSignResult, AppError> {
-    let budget = session_budget(expires_at_ms, now_ms())
-        .ok_or_else(|| AppError::TruthId(PHONE_RESPOND_TIMEOUT.to_string()))?;
-    let deadline = Instant::now() + budget;
+    let deadline = session_deadline(expires_at_ms, now_ms(), PHONE_RESPOND_TIMEOUT)?;
     let lan_client = lan_sweep::local_http_client_builder().build()?;
     let gateway_client = reqwest::Client::new();
     let mut next_dead_drop_attempt = Instant::now();
 
     loop {
+        if Instant::now() >= deadline {
+            return Err(AppError::TruthId(PHONE_RESPOND_TIMEOUT.to_string()));
+        }
         if let Some(blob) = lan_sweep::sweep_once(&session_id, &lan_client).await {
             return decrypt_and_parse_result(&blob, &ephemeral_priv_key_hex);
         }
 
-        if Instant::now() >= next_dead_drop_attempt {
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(AppError::TruthId(PHONE_RESPOND_TIMEOUT.to_string()));
+        }
+        if now >= next_dead_drop_attempt {
             if let Some(blob) = dead_drop::try_fetch_dead_drop(&session_id, &gateway_client).await {
                 return decrypt_and_parse_result(&blob, &ephemeral_priv_key_hex);
             }
@@ -567,10 +589,6 @@ pub async fn await_cross_device_sign_request_response(
         }
 
         let now = Instant::now();
-        if now >= deadline {
-            return Err(AppError::TruthId(PHONE_RESPOND_TIMEOUT.to_string()));
-        }
-
         tokio::time::sleep(SWEEP_RETRY_INTERVAL.min(deadline.saturating_duration_since(now))).await;
     }
 }
@@ -648,19 +666,24 @@ pub async fn await_cross_device_sign_message_response(
     ephemeral_priv_key_hex: String,
     expires_at_ms: i64,
 ) -> Result<SignMessageResult, AppError> {
-    let budget = session_budget(expires_at_ms, now_ms())
-        .ok_or_else(|| AppError::TruthId(PHONE_RESPOND_TIMEOUT.to_string()))?;
-    let deadline = Instant::now() + budget;
+    let deadline = session_deadline(expires_at_ms, now_ms(), PHONE_RESPOND_TIMEOUT)?;
     let lan_client = lan_sweep::local_http_client_builder().build()?;
     let gateway_client = reqwest::Client::new();
     let mut next_dead_drop_attempt = Instant::now();
 
     loop {
+        if Instant::now() >= deadline {
+            return Err(AppError::TruthId(PHONE_RESPOND_TIMEOUT.to_string()));
+        }
         if let Some(blob) = lan_sweep::sweep_once(&session_id, &lan_client).await {
             return decrypt_and_parse_sign_message_result(&blob, &ephemeral_priv_key_hex);
         }
 
-        if Instant::now() >= next_dead_drop_attempt {
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(AppError::TruthId(PHONE_RESPOND_TIMEOUT.to_string()));
+        }
+        if now >= next_dead_drop_attempt {
             if let Some(blob) = dead_drop::try_fetch_dead_drop(&session_id, &gateway_client).await {
                 return decrypt_and_parse_sign_message_result(&blob, &ephemeral_priv_key_hex);
             }
@@ -668,10 +691,6 @@ pub async fn await_cross_device_sign_message_response(
         }
 
         let now = Instant::now();
-        if now >= deadline {
-            return Err(AppError::TruthId(PHONE_RESPOND_TIMEOUT.to_string()));
-        }
-
         tokio::time::sleep(SWEEP_RETRY_INTERVAL.min(deadline.saturating_duration_since(now))).await;
     }
 }
@@ -757,10 +776,12 @@ pub async fn push_pin_content(
     let budget_ms = remaining_ms.min(CROSS_DEVICE_SESSION_TTL_MS) as u64;
     let deadline = std::time::Instant::now() + Duration::from_millis(budget_ms);
 
-    let bytes = tokio::fs::read(db::resolve_database_path(&app)).await?;
-    if !pin_database_fits_lan_cap(bytes.len()) {
-        return Err(AppError::TruthId(PIN_CONTENT_TOO_LARGE.to_string()));
+    let db_path = db::resolve_database_path(&app);
+    if let Ok(metadata) = tokio::fs::metadata(&db_path).await {
+        pin_database_within_lan_cap(metadata.len())?;
     }
+    let bytes = tokio::fs::read(&db_path).await?;
+    pin_database_within_lan_cap(bytes.len() as u64)?;
     let snapshot_key = signature_hex_to_snapshot_key(&snapshot_signature_hex)?;
     let at_rest_encrypted = sync_snapshot_cipher::encrypt(&bytes, &snapshot_key);
 
@@ -807,19 +828,24 @@ pub async fn await_cross_device_pin_response(
     ephemeral_priv_key_hex: String,
     expires_at_ms: i64,
 ) -> Result<PinResult, AppError> {
-    let budget = session_budget(expires_at_ms, now_ms())
-        .ok_or_else(|| AppError::TruthId(PIN_RESPOND_TIMEOUT.to_string()))?;
-    let deadline = Instant::now() + budget;
+    let deadline = session_deadline(expires_at_ms, now_ms(), PIN_RESPOND_TIMEOUT)?;
     let lan_client = lan_sweep::local_http_client_builder().build()?;
     let gateway_client = reqwest::Client::new();
     let mut next_dead_drop_attempt = Instant::now();
 
     loop {
+        if Instant::now() >= deadline {
+            return Err(AppError::TruthId(PIN_RESPOND_TIMEOUT.to_string()));
+        }
         if let Some(blob) = lan_sweep::sweep_once(&session_id, &lan_client).await {
             return decrypt_and_parse_pin_result(&blob, &ephemeral_priv_key_hex);
         }
 
-        if Instant::now() >= next_dead_drop_attempt {
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(AppError::TruthId(PIN_RESPOND_TIMEOUT.to_string()));
+        }
+        if now >= next_dead_drop_attempt {
             if let Some(blob) = dead_drop::try_fetch_dead_drop(&session_id, &gateway_client).await {
                 return decrypt_and_parse_pin_result(&blob, &ephemeral_priv_key_hex);
             }
@@ -827,10 +853,6 @@ pub async fn await_cross_device_pin_response(
         }
 
         let now = Instant::now();
-        if now >= deadline {
-            return Err(AppError::TruthId(PIN_RESPOND_TIMEOUT.to_string()));
-        }
-
         tokio::time::sleep(SWEEP_RETRY_INTERVAL.min(deadline.saturating_duration_since(now))).await;
     }
 }
@@ -849,7 +871,7 @@ mod tests {
             (PHONE_RESPOND_TIMEOUT, PHONE_RECEIVE_TIMEOUT),
             (
                 "timed out waiting for the phone to respond. If the phone is on the same network, check that the TruthID app is version 2.2.11 or newer.",
-                "timed out waiting for the phone to receive the content. If the phone is on the same network, check that the TruthID app is version 2.2.11 or newer."
+                "timed out waiting for the phone to confirm it received the content. If the phone is on the same network, check that the TruthID app is updated to the latest version (2.2.11 and older do not confirm receipt)."
             )
         );
     }
@@ -967,23 +989,31 @@ mod tests {
 
     /// P50: o corpo do `/pin` é o banco + 56 B (duas camadas AES-256-GCM, 28 B cada) e o
     /// celular recusa PUT acima de 50 MiB (`RemoteSignerLanServer.maxPutBodyBytes`); o
-    /// comando recusa antes de cifrar e varrer, em vez de levar 413 até o timeout.
+    /// comando recusa o arquivo antes de lê-lo inteiro (metadata) e de novo o que leu (pode ter
+    /// crescido), antes de cifrar e varrer — em vez de levar 413 até o timeout.
     #[test]
     fn push_pin_content_refuses_an_oversized_database_before_encrypting_and_sweeping() {
         let production = production_source();
         let push = function_body(production, "push_pin_content");
+        let metadata_guard = push
+            .find("pin_database_within_lan_cap(metadata.len())?")
+            .expect("push_pin_content must refuse an oversized file from its metadata");
         let read = push
-            .find("tokio::fs::read(db::resolve_database_path(&app)).await?")
+            .find("tokio::fs::read(&db_path).await?")
             .expect("push_pin_content must read the database");
         let guard = push
-            .find("if !pin_database_fits_lan_cap(bytes.len())")
-            .expect("push_pin_content must check the size cap");
+            .find("pin_database_within_lan_cap(bytes.len() as u64)?")
+            .expect("push_pin_content must check the size cap after reading");
         let encrypt = push
             .find("sync_snapshot_cipher::encrypt")
             .expect("push_pin_content encrypts the database");
         let sweep = push
             .find("sweep_push_once")
             .expect("push_pin_content sweeps the LAN");
+        assert!(
+            metadata_guard < read,
+            "metadata cap check must run before reading the whole database"
+        );
         assert!(
             read < guard,
             "cap check must run after reading the database"
@@ -1007,32 +1037,42 @@ mod tests {
             ("await_cross_device_pin_response", "PIN_RESPOND_TIMEOUT"),
         ] {
             let body = function_body(production, name);
-            let budget = body
-                .find("session_budget(expires_at_ms, now_ms())")
-                .unwrap_or_else(|| panic!("{name}: expires_at_ms must go through session_budget"));
+            let call =
+                format!("let deadline = session_deadline(expires_at_ms, now_ms(), {timeout})?;");
+            let deadline_at = body
+                .find(&call)
+                .unwrap_or_else(|| panic!("{name}: expires_at_ms must go through {call}"));
             let client = body
                 .find("local_http_client_builder()")
                 .unwrap_or_else(|| panic!("{name}: missing local client"));
             let loop_start = body.find("loop {").expect("loop");
             assert!(
-                budget < client && budget < loop_start,
+                deadline_at < client && deadline_at < loop_start,
                 "{name}: the deadline must be validated before building clients or looping"
-            );
-            assert!(
-                body.contains("let deadline = Instant::now() + budget;"),
-                "{name}: deadline must be monotonic"
-            );
-            assert!(
-                body.contains(&format!("AppError::TruthId({timeout}.to_string())")),
-                "{name}: expired session must return the existing timeout text"
             );
             assert!(
                 !body.contains("now_ms() >= expires_at_ms"),
                 "{name}: raw frontend expires_at_ms must not drive the loop"
             );
+            let top_check = body
+                .find("if Instant::now() >= deadline")
+                .unwrap_or_else(|| panic!("{name}: loop must check the deadline before sweeping"));
+            let sweep = body
+                .find("sweep_once(&session_id, &lan_client)")
+                .expect("sweep_once");
             assert!(
-                body.contains("if now >= deadline"),
-                "{name}: loop must stop at the monotonic deadline"
+                loop_start < top_check && top_check < sweep,
+                "{name}: deadline must be checked at the top of the loop, before sweeping"
+            );
+            let pre_dead_drop = body
+                .find("if now >= deadline")
+                .unwrap_or_else(|| panic!("{name}: deadline must be checked before the dead drop"));
+            let dead_drop = body
+                .find("try_fetch_dead_drop")
+                .expect("try_fetch_dead_drop");
+            assert!(
+                sweep < pre_dead_drop && pre_dead_drop < dead_drop,
+                "{name}: deadline must be rechecked before the dead drop"
             );
             assert!(
                 body.contains("SWEEP_RETRY_INTERVAL.min(deadline.saturating_duration_since(now))"),
@@ -1065,17 +1105,49 @@ mod tests {
     }
 
     #[test]
+    fn session_deadline_refuses_expired_sessions_and_uses_the_session_budget() {
+        let err = session_deadline(i64::MIN, 1_000, PIN_RESPOND_TIMEOUT)
+            .expect_err("i64::MIN should be refused");
+        assert_eq!(
+            err.to_string(),
+            format!("TruthID error: {PIN_RESPOND_TIMEOUT}")
+        );
+        let json = serde_json::to_value(&err).expect("AppError serializes");
+        assert_eq!(json["code"].as_str(), Some("TRUTHID_ERROR"));
+
+        let now = now_ms();
+        let before = Instant::now();
+        let deadline =
+            session_deadline(now + 60_000, now, PHONE_RESPOND_TIMEOUT).expect("60 s is valid");
+        let budget = deadline.saturating_duration_since(before);
+        assert!(
+            budget >= Duration::from_secs(59) && budget <= Duration::from_secs(61),
+            "60 s in the future must give a ~60 s monotonic budget, got {budget:?}"
+        );
+
+        let before = Instant::now();
+        let deadline =
+            session_deadline(i64::MAX, now, PHONE_RESPOND_TIMEOUT).expect("i64::MAX is capped");
+        let budget = deadline.saturating_duration_since(before);
+        let ttl = Duration::from_secs(3 * 60);
+        assert!(
+            budget > ttl - Duration::from_secs(2) && budget <= ttl,
+            "i64::MAX must be capped to the TTL, got {budget:?}"
+        );
+    }
+
+    #[test]
     fn pin_database_cap_leaves_exactly_the_two_aes_gcm_overheads() {
         assert_eq!(sync_snapshot_cipher::OVERHEAD_BYTES, 28);
         assert_eq!(pin_content_cipher::OVERHEAD_BYTES, 28);
         assert_eq!(PIN_CONTENT_OVERHEAD_BYTES, 56);
         let max = 50 * 1024 * 1024 - 56;
         assert_eq!(PIN_CONTENT_MAX_DB_BYTES, max);
-        assert!(pin_database_fits_lan_cap(0));
-        assert!(pin_database_fits_lan_cap(max - 1));
-        assert!(pin_database_fits_lan_cap(max));
-        assert!(!pin_database_fits_lan_cap(max + 1));
-        assert!(!pin_database_fits_lan_cap(usize::MAX));
+        assert!(pin_database_within_lan_cap(0).is_ok());
+        assert!(pin_database_within_lan_cap((max - 1) as u64).is_ok());
+        assert!(pin_database_within_lan_cap(max as u64).is_ok());
+        assert!(pin_database_within_lan_cap(max as u64 + 1).is_err());
+        assert!(pin_database_within_lan_cap(u64::MAX).is_err());
     }
 
     #[test]
@@ -1084,7 +1156,8 @@ mod tests {
             PIN_CONTENT_TOO_LARGE,
             "This database is too large for the TruthID app over the local network (50 MiB limit)."
         );
-        let err = AppError::TruthId(PIN_CONTENT_TOO_LARGE.to_string());
+        let err = pin_database_within_lan_cap(PIN_CONTENT_MAX_DB_BYTES as u64 + 1)
+            .expect_err("one byte above the cap must be refused");
         assert_eq!(
             err.to_string(),
             format!("TruthID error: {PIN_CONTENT_TOO_LARGE}")

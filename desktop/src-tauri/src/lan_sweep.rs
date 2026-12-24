@@ -168,7 +168,9 @@ pub async fn sweep_once(session_id: &str, client: &reqwest::Client) -> Option<Ve
 /// envelope JSON — mesmo formato que o lado que recebe já espera. `timeout` é o orçamento
 /// total deste request (connect + envio do corpo + resposta); a conexão em si é limitada pelo
 /// `connect_timeout` do cliente. Só conta entrega o `200` com `X-TruthID-Ack` válido; um corpo
-/// acima de [`LAN_PUT_MAX_BODY_BYTES`] é recusado antes de conectar.
+/// acima de [`LAN_PUT_MAX_BODY_BYTES`] é recusado antes de conectar. Só os testes chamam este
+/// wrapper (produção vai por `push_over_targets`, que calcula o ack uma vez por passada).
+#[cfg(test)]
 async fn push_session_content(
     client: &reqwest::Client,
     host: &str,
@@ -223,7 +225,9 @@ fn same_lan_put_ack(expected: &str, actual: Option<&str>) -> bool {
 }
 
 /// O celular recusa com 413 um PUT acima de [`LAN_PUT_MAX_BODY_BYTES`]; recusar antes de
-/// conectar evita ler o banco e gastar a sessão inteira em 413, como o SDK Dart faz.
+/// conectar evita o envio e gastar a sessão inteira em 413, como o SDK Dart faz. A recusa do
+/// banco em `push_pin_content` é outra guarda: acontece depois do `read` (e, se der para ler o
+/// tamanho antes, também pelo metadata).
 fn lan_put_body_fits(body_len: usize) -> bool {
     body_len <= LAN_PUT_MAX_BODY_BYTES
 }
@@ -277,7 +281,9 @@ fn batch_timeout(deadline: Instant, now: Instant, body_len: usize) -> Option<Dur
 }
 
 /// Um lote da varredura: devolve `true` no primeiro PUT aceito e derruba os futuros restantes
-/// (um host lento não atrasa o retorno quando o celular está no mesmo lote).
+/// (um host lento não atrasa o retorno quando o celular está no mesmo lote). Wrapper de teste:
+/// calcula o ack esperado; produção chama `push_batch_with_ack` com o ack já calculado.
+#[cfg(test)]
 async fn push_batch(
     client: &reqwest::Client,
     targets: &[(String, u16)],
@@ -289,6 +295,25 @@ async fn push_batch(
         return false;
     }
     let expected_ack = lan_put_ack(session_id, encrypted_bytes);
+    push_batch_with_ack(
+        client,
+        targets,
+        session_id,
+        encrypted_bytes,
+        &expected_ack,
+        timeout,
+    )
+    .await
+}
+
+async fn push_batch_with_ack(
+    client: &reqwest::Client,
+    targets: &[(String, u16)],
+    session_id: &str,
+    encrypted_bytes: &[u8],
+    expected_ack: &str,
+    timeout: Duration,
+) -> bool {
     let mut pending: futures::stream::FuturesUnordered<_> = targets
         .iter()
         .map(|(host, port)| {
@@ -298,7 +323,7 @@ async fn push_batch(
                 *port,
                 session_id,
                 encrypted_bytes,
-                &expected_ack,
+                expected_ack,
                 timeout,
             )
         })
@@ -312,7 +337,8 @@ async fn push_batch(
 }
 
 /// Varre os alvos em lotes de `DEFAULT_CONCURRENCY`; cada lote recalcula o que resta até o
-/// `deadline` monotônico da sessão e para se ele venceu.
+/// `deadline` monotônico da sessão e para se ele venceu. Recusa corpo acima do teto do celular
+/// e calcula o ack esperado uma vez por passada (o corpo não muda entre lotes).
 async fn push_over_targets(
     targets: &[(String, u16)],
     session_id: &str,
@@ -320,11 +346,24 @@ async fn push_over_targets(
     client: &reqwest::Client,
     deadline: Instant,
 ) -> bool {
+    if !lan_put_body_fits(encrypted_bytes.len()) {
+        return false;
+    }
+    let expected_ack = lan_put_ack(session_id, encrypted_bytes);
     for batch in targets.chunks(DEFAULT_CONCURRENCY) {
         let Some(timeout) = batch_timeout(deadline, Instant::now(), encrypted_bytes.len()) else {
             return false;
         };
-        if push_batch(client, batch, session_id, encrypted_bytes, timeout).await {
+        if push_batch_with_ack(
+            client,
+            batch,
+            session_id,
+            encrypted_bytes,
+            &expected_ack,
+            timeout,
+        )
+        .await
+        {
             return true;
         }
     }
@@ -1460,5 +1499,57 @@ mod tests {
         assert!(lan_put_body_fits(LAN_PUT_MAX_BODY_BYTES));
         assert!(!lan_put_body_fits(LAN_PUT_MAX_BODY_BYTES + 1));
         assert!(!lan_put_body_fits(usize::MAX));
+    }
+
+    #[tokio::test]
+    async fn push_over_targets_requires_the_ack_in_the_batch_path() {
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+
+        let (fake_port, _fake_body) = spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", None);
+        let (phone_port, phone_body) =
+            spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", Some(ACK_SESSION_ABC_HELLO));
+        let targets = vec![
+            ("127.0.0.1".to_string(), fake_port),
+            ("127.0.0.1".to_string(), phone_port),
+        ];
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let ok = push_over_targets(&targets, "session-abc", b"hello", &client, deadline).await;
+        assert!(
+            ok,
+            "the batch path must skip the unauthenticated 200 and accept the phone's ack"
+        );
+        let received = phone_body
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the phone should receive the body");
+        assert_eq!(received, b"hello");
+
+        let (fake_port, _fake_body) = spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", None);
+        let (silent_port, _silent_closed) = spawn_silent_put_server();
+        let targets = vec![
+            ("127.0.0.1".to_string(), fake_port),
+            ("127.0.0.1".to_string(), silent_port),
+        ];
+        let deadline = Instant::now() + Duration::from_millis(700);
+        let ok = push_over_targets(&targets, "session-abc", b"hello", &client, deadline).await;
+        assert!(!ok, "an unauthenticated 200 must not end the batch path");
+    }
+
+    #[tokio::test]
+    async fn push_over_targets_refuses_a_body_above_the_phone_cap_before_connecting() {
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        let oversized = vec![0u8; LAN_PUT_MAX_BODY_BYTES + 1];
+        let (cap_port, accepted) = spawn_accept_counter();
+        let targets = vec![("127.0.0.1".to_string(), cap_port)];
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let ok = push_over_targets(&targets, "session-abc", &oversized, &client, deadline).await;
+        assert!(!ok);
+        assert!(
+            accepted.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the batch path connected with a body above the phone cap"
+        );
     }
 }
