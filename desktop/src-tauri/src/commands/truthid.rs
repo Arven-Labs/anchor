@@ -757,7 +757,7 @@ pub async fn await_cross_device_pin_response(
     ephemeral_priv_key_hex: String,
     expires_at_ms: i64,
 ) -> Result<PinResult, AppError> {
-    let lan_client = lan_sweep::local_http_client_builder().build()?;
+    let lan_client = reqwest::Client::new();
     let gateway_client = reqwest::Client::new();
     let mut next_dead_drop_attempt_ms = now_ms();
 
