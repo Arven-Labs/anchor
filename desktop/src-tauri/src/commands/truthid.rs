@@ -828,6 +828,11 @@ mod tests {
             !production.contains("reqwest::Client::builder()"),
             "builder with default redirect/proxy in production"
         );
+        assert!(
+            !production.contains("reqwest::ClientBuilder::new"),
+            "default client builder in production"
+        );
+        assert!(!production.contains("reqwest::get("), "reqwest::get in production");
         assert_eq!(
             production.matches("lan_sweep::local_http_client_builder()").count(),
             10,

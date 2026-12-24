@@ -17,10 +17,11 @@ const DEFAULT_CONCURRENCY: usize = 50;
 const DEFAULT_TIMEOUT_MS: u64 = 800;
 
 /// Builder do cliente HTTP dos canais locais (varredura LAN e loopback do TruthID Desktop):
-/// sem redirecionamento (um host da rede poderia desviar o GET/PUT do `/pin`, que leva o banco
-/// cifrado, ou o POST do loopback para outro endereço) e sem proxy do ambiente (`HTTP_PROXY`
-/// levaria o tráfego ao proxy). Espelha `Portal::build` (`backup_arca/portal.rs`); o dead-drop
-/// do gateway público (`ipfs.io`, HTTPS) continua com o cliente padrão.
+/// sem redirecionamento (um host da rede poderia desviar o GET de `/session/<token>` ou o PUT
+/// de `/session/<token>/content`, que leva o conteúdo cifrado, e os POSTs do loopback para
+/// `/truthid/v1/*`) e sem proxy do ambiente (`HTTP_PROXY` levaria o tráfego ao proxy). Espelha
+/// `Portal::build` (`backup_arca/portal.rs`); o dead-drop do gateway público (`ipfs.io`, HTTPS)
+/// continua com o cliente padrão.
 pub(crate) fn local_http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -477,7 +478,22 @@ mod tests {
                     }
                     head.push(byte[0]);
                 }
-                let _ = tx.send(String::from_utf8_lossy(&head).into_owned());
+                let head_text = String::from_utf8_lossy(&head).into_owned();
+                // Consome o corpo (o PUT do `/pin` tem conteúdo) antes de responder: fechar o
+                // socket com bytes não lidos pode virar RST em vez da resposta 3xx.
+                let content_length = head_text
+                    .lines()
+                    .find_map(|line| {
+                        line.to_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                let mut body = vec![0u8; content_length];
+                if !body.is_empty() && stream.read_exact(&mut body).is_err() {
+                    return;
+                }
+                let _ = tx.send(head_text);
                 let response = format!(
                     "HTTP/1.1 {status} Redirect\r\nLocation: http://127.0.0.1:{target_port}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 );
