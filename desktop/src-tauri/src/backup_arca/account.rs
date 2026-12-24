@@ -189,9 +189,6 @@ struct Prepared {
 /// sonda o keyring, lê a config atual e persiste o `DeviceId` antes de qualquer contato com o
 /// portal.
 fn prepare(data_dir: &Path, stores: &dyn CredentialStores) -> Result<Prepared, BackupError> {
-    if super::pending_swap(data_dir)? {
-        return Err(BackupError::SwapPending);
-    }
     stores.probe().map_err(|_| BackupError::AccountKeyringUnavailable)?;
     let connected_account = match config::load(data_dir)? {
         Some(BackupConfig::Remote { account_id }) => Some(account_id),
