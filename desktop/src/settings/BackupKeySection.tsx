@@ -464,7 +464,7 @@ function BackupKeySection() {
     mutationFn: (target) =>
       target.destination === "local"
         ? invoke("restore_encrypted_backup", { storeDir: target.storeDir, id: target.id })
-        : invoke("restore_encrypted_backup_remote", { id: target.id }),
+        : invoke("restore_encrypted_backup_remote", { id: target.storeDir }),
     gcTime: 0,
   });
   const restartMutation = useMutation<void, AppError, void>({
