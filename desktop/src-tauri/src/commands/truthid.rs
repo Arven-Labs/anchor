@@ -524,7 +524,7 @@ pub async fn await_cross_device_sign_request_response(
     let mut next_dead_drop_attempt_ms = now_ms();
 
     loop {
-        if let Some(blob) = lan_sweep::sweep_once(&session_id, &lan_client).await {
+        if let Some(blob) = lan_sweep::sweep_once(&session_id, &gateway_client).await {
             return decrypt_and_parse_result(&blob, &ephemeral_priv_key_hex);
         }
 
