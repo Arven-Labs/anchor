@@ -718,7 +718,7 @@ pub async fn push_pin_content(
     if remaining_ms <= 0 {
         return Err(AppError::TruthId(PHONE_RECEIVE_TIMEOUT.to_string()));
     }
-    let budget_ms = remaining_ms.min(CROSS_DEVICE_SESSION_TTL_MS) as u64;
+    let budget_ms = remaining_ms as u64;
     let deadline = std::time::Instant::now() + Duration::from_millis(budget_ms);
 
     let bytes = tokio::fs::read(db::resolve_database_path(&app)).await?;
