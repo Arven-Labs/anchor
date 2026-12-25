@@ -20,6 +20,8 @@ const HKDF_SALT: &[u8] = b"TruthID Pin Content";
 const HKDF_INFO: &[u8] = b"content-key-v1";
 
 const NONCE_LEN: usize = 12;
+/// Overhead de `encrypt`: nonce (12 B) + tag do AES-256-GCM (16 B).
+pub const OVERHEAD_BYTES: usize = NONCE_LEN + 16;
 
 /// Deriva a chave AES-256 da fase 1 a partir do `sessionId` (hex).
 pub fn derive_pin_content_key(session_id_hex: &str) -> Result<[u8; 32], String> {
@@ -131,5 +133,12 @@ e7a6415cf7d6a6b72ae251e79001cb9b1dc4eb57f2b9fcdd2c";
             decrypt_for_test(&blob, &key).expect("should decrypt the Dart-produced blob");
 
         assert_eq!(decrypted, expected_plaintext);
+    }
+
+    #[test]
+    fn encrypt_output_carries_the_documented_overhead() {
+        let key = derive_pin_content_key("000102030405060708090a0b0c0d0e0f").unwrap();
+        assert_eq!(encrypt(b"", &key).len(), OVERHEAD_BYTES);
+        assert_eq!(encrypt(b"12345", &key).len(), OVERHEAD_BYTES + 5);
     }
 }

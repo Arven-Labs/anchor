@@ -5,6 +5,7 @@ use futures::StreamExt;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use hkdf::Hkdf;
+use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use sha2::Sha256;
 
@@ -24,6 +25,11 @@ const MIN_PUSH_BYTES_PER_SEC: u64 = 512 * 1024;
 /// Teto absoluto de um PUT: cobre 50 MiB (o maior corpo que o celular aceita, P50) na taxa
 /// mínima (50 MiB / 512 KiB/s = 100 s) e fica abaixo do TTL de 180 s da sessão.
 const MAX_PUSH_TIMEOUT_MS: u64 = 102_000;
+/// Teto do corpo de um PUT na rede local — o mesmo `RemoteSignerLanServer.maxPutBodyBytes` do
+/// celular (50 MiB; acima disso ele responde 413). Espelha `putBodyFitsLanCap` do SDK Dart.
+pub(crate) const LAN_PUT_MAX_BODY_BYTES: usize = 50 * 1024 * 1024;
+/// Rótulo fixo do HMAC do ack (`lan_put_ack`), igual nos três clientes do TruthID.
+const LAN_PUT_ACK_LABEL: &[u8] = b"TruthID LAN PUT ack v1";
 
 /// Builder do cliente HTTP dos canais locais (varredura LAN e loopback do TruthID Desktop):
 /// sem redirecionamento (um host da rede poderia desviar o GET de `/session/<token>` ou o PUT
@@ -154,20 +160,57 @@ pub async fn sweep_once(session_id: &str, client: &reqwest::Client) -> Option<Ve
     None
 }
 
+/// HMAC-SHA256 do corpo enviado no PUT, com a chave sendo os bytes UTF-8 do `sessionId` (só
+/// quem leu o QR o conhece; o `lanSessionToken` da URL vai em HTTP claro e não serve de
+/// segredo). Mensagem = rótulo fixo + corpo. Espelha `lanPutAck` da extensão, do Mobile e do
+/// SDK Dart do TruthID (P152); vetores em `project/vetores/lan_put_ack.py`.
+fn lan_put_ack(session_id: &str, body: &[u8]) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(session_id.as_bytes())
+        .expect("HMAC-SHA256 accepts a key of any length");
+    mac.update(LAN_PUT_ACK_LABEL);
+    mac.update(body);
+    hex::encode(mac.finalize().into_bytes())
+}
+
+/// Comparação sem curto-circuito (o tamanho é público; o conteúdo do ack não).
+fn same_lan_put_ack(expected: &str, actual: Option<&str>) -> bool {
+    let Some(actual) = actual else {
+        return false;
+    };
+    if actual.len() != expected.len() {
+        return false;
+    }
+    let diff = expected
+        .bytes()
+        .zip(actual.bytes())
+        .fold(0u8, |diff, (expected_byte, actual_byte)| {
+            diff | (expected_byte ^ actual_byte)
+        });
+    diff == 0
+}
+
+/// O celular recusa com 413 um PUT acima de [`LAN_PUT_MAX_BODY_BYTES`]; recusar antes de
+/// conectar evita o envio e gastar a sessão inteira em 413, como o SDK Dart faz. A recusa do
+/// banco em `push_pin_content` é outra guarda: acontece depois do `read` (e, se der para ler o
+/// tamanho antes, também pelo metadata).
+fn lan_put_body_fits(body_len: usize) -> bool {
+    body_len <= LAN_PUT_MAX_BODY_BYTES
+}
+
 /// Empurra `encrypted_bytes` pro celular via `PUT /session/<lan_session_token>/content`
-/// — irmã de `fetch_session_blob`, mas na direção contrária: aqui o
-/// requisitante ENVIA o conteúdo a pinar (fase 1 do `/pin` cross-device),
-/// espelhando `RemoteSignerLanServer.receiveOnce` no Mobile
-/// (`mobile/lib/services/remote_signer_lan_server.dart`). Corpo cru, sem
-/// envelope JSON — mesmo formato que o lado que recebe já espera. `timeout` é o orçamento
-/// total deste request (connect + envio do corpo + resposta); a conexão em si é limitada pelo
-/// `connect_timeout` do cliente.
-async fn push_session_content(
+/// — irmã de `fetch_session_blob`, na direção contrária: o requisitante ENVIA o conteúdo a
+/// pinar (fase 1 do `/pin` cross-device), espelhando `RemoteSignerLanServer.receiveOnce` no
+/// Mobile (`mobile/lib/services/remote_signer_lan_server.dart`). Corpo cru, sem envelope
+/// JSON. `timeout` é o orçamento total deste request; a conexão em si é limitada pelo
+/// `connect_timeout` do cliente. Só conta entrega o `200` com `X-TruthID-Ack` válido e o ack
+/// esperado vem calculado de `push_over_targets` (uma vez por passada).
+async fn put_session_content(
     client: &reqwest::Client,
     host: &str,
     port: u16,
     session_id: &str,
     encrypted_bytes: &[u8],
+    expected_ack: &str,
     timeout: Duration,
 ) -> bool {
     let token = lan_session_token(session_id);
@@ -179,7 +222,13 @@ async fn push_session_content(
         .send()
         .await
     {
-        Ok(resp) => resp.status().is_success(),
+        Ok(resp) => {
+            let ack = resp
+                .headers()
+                .get("x-truthid-ack")
+                .and_then(|value| value.to_str().ok());
+            resp.status() == reqwest::StatusCode::OK && same_lan_put_ack(expected_ack, ack)
+        }
         Err(_) => false,
     }
 }
@@ -202,19 +251,26 @@ fn batch_timeout(deadline: Instant, now: Instant, body_len: usize) -> Option<Dur
     Some(remaining.min(push_timeout(body_len)))
 }
 
-/// Um lote da varredura: devolve `true` no primeiro PUT aceito e derruba os futuros restantes
-/// (um host lento não atrasa o retorno quando o celular está no mesmo lote).
-async fn push_batch(
+async fn push_batch_with_ack(
     client: &reqwest::Client,
     targets: &[(String, u16)],
     session_id: &str,
     encrypted_bytes: &[u8],
+    expected_ack: &str,
     timeout: Duration,
 ) -> bool {
     let mut pending: futures::stream::FuturesUnordered<_> = targets
         .iter()
         .map(|(host, port)| {
-            push_session_content(client, host, *port, session_id, encrypted_bytes, timeout)
+            put_session_content(
+                client,
+                host,
+                *port,
+                session_id,
+                encrypted_bytes,
+                expected_ack,
+                timeout,
+            )
         })
         .collect();
     while let Some(ok) = pending.next().await {
@@ -226,7 +282,8 @@ async fn push_batch(
 }
 
 /// Varre os alvos em lotes de `DEFAULT_CONCURRENCY`; cada lote recalcula o que resta até o
-/// `deadline` monotônico da sessão e para se ele venceu.
+/// `deadline` monotônico da sessão e para se ele venceu. Recusa corpo acima do teto do celular
+/// e calcula o ack esperado uma vez por passada (o corpo não muda entre lotes).
 async fn push_over_targets(
     targets: &[(String, u16)],
     session_id: &str,
@@ -234,11 +291,24 @@ async fn push_over_targets(
     client: &reqwest::Client,
     deadline: Instant,
 ) -> bool {
+    if !lan_put_body_fits(encrypted_bytes.len()) {
+        return false;
+    }
+    let expected_ack = lan_put_ack(session_id, encrypted_bytes);
     for batch in targets.chunks(DEFAULT_CONCURRENCY) {
         let Some(timeout) = batch_timeout(deadline, Instant::now(), encrypted_bytes.len()) else {
             return false;
         };
-        if push_batch(client, batch, session_id, encrypted_bytes, timeout).await {
+        if push_batch_with_ack(
+            client,
+            batch,
+            session_id,
+            encrypted_bytes,
+            &expected_ack,
+            timeout,
+        )
+        .await
+        {
             return true;
         }
     }
@@ -269,6 +339,55 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    /// Wrapper de teste do PUT individual (produção passa por `push_over_targets`): aplica o
+    /// teto do celular antes de conectar e calcula o ack esperado para este corpo.
+    async fn push_session_content(
+        client: &reqwest::Client,
+        host: &str,
+        port: u16,
+        session_id: &str,
+        encrypted_bytes: &[u8],
+        timeout: Duration,
+    ) -> bool {
+        if !lan_put_body_fits(encrypted_bytes.len()) {
+            return false;
+        }
+        let expected_ack = lan_put_ack(session_id, encrypted_bytes);
+        put_session_content(
+            client,
+            host,
+            port,
+            session_id,
+            encrypted_bytes,
+            &expected_ack,
+            timeout,
+        )
+        .await
+    }
+
+    /// Wrapper de teste de um lote (produção chama `push_batch_with_ack` com o ack já calculado).
+    async fn push_batch(
+        client: &reqwest::Client,
+        targets: &[(String, u16)],
+        session_id: &str,
+        encrypted_bytes: &[u8],
+        timeout: Duration,
+    ) -> bool {
+        if !lan_put_body_fits(encrypted_bytes.len()) {
+            return false;
+        }
+        let expected_ack = lan_put_ack(session_id, encrypted_bytes);
+        push_batch_with_ack(
+            client,
+            targets,
+            session_id,
+            encrypted_bytes,
+            &expected_ack,
+            timeout,
+        )
+        .await
+    }
 
     #[test]
     fn subnet_hosts_covers_the_fixed_slash_24() {
@@ -498,7 +617,9 @@ mod tests {
                     return;
                 }
 
-                let response = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+                let ack = lan_put_ack("session-abc", &body);
+                let response =
+                    format!("HTTP/1.1 200 OK\r\nX-TruthID-Ack: {ack}\r\nContent-Length: 0\r\n\r\n");
                 let _ = stream.write_all(response.as_bytes());
                 let _ = tx.send(body);
             }
@@ -790,7 +911,10 @@ mod tests {
                     let pause_us = (n as u64 * 1_000_000) / bytes_per_sec;
                     std::thread::sleep(Duration::from_micros(pause_us));
                 }
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                let ack = lan_put_ack("session-abc", &body);
+                let response =
+                    format!("HTTP/1.1 200 OK\r\nX-TruthID-Ack: {ack}\r\nContent-Length: 0\r\n\r\n");
+                let _ = stream.write_all(response.as_bytes());
                 let _ = tx.send(body);
             }
         });
@@ -988,6 +1112,438 @@ mod tests {
         assert!(
             elapsed < Duration::from_secs(2),
             "sweep overran the deadline: {elapsed:?}"
+        );
+    }
+
+    // `project/vetores/lan_put_ack.py` (implementação independente em Python, stdlib):
+    // HMAC-SHA256(key = UTF-8 do `sessionId`, msg = b"TruthID LAN PUT ack v1" + corpo), hex.
+    const ACK_SESSION_ABC_HELLO: &str =
+        "15cf02ef952518c27c9705341b64557fdd2e2cc56a030f4c60c70262bf4cf574";
+    const ACK_SESSION_ABC_ENCRYPTED: &str =
+        "c1920f887334f72f20d41f1c05c03d41fe49f27996fc6107ff8a306958522237";
+
+    // Servidor PUT real para os testes de ack (P50): lê o corpo inteiro e responde com o status
+    // e o cabeçalho `X-TruthID-Ack` fixos recebidos (literais do vetor independente). O corpo
+    // vai no canal para a premissa de que o PUT chegou de verdade.
+    fn spawn_put_responder(
+        token: &'static str,
+        status_line: &'static str,
+        ack: Option<&'static str>,
+    ) -> (u16, std::sync::mpsc::Receiver<Vec<u8>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut header_buf = Vec::new();
+                let mut byte = [0u8; 1];
+                while !header_buf.ends_with(b"\r\n\r\n") {
+                    if stream.read_exact(&mut byte).is_err() {
+                        return;
+                    }
+                    header_buf.push(byte[0]);
+                }
+                let headers = String::from_utf8_lossy(&header_buf);
+                let expected_path = format!("PUT /session/{token}/content ");
+                let content_length = headers
+                    .lines()
+                    .find_map(|line| {
+                        line.to_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                let mut body = vec![0u8; content_length];
+                if !body.is_empty() && stream.read_exact(&mut body).is_err() {
+                    return;
+                }
+                let _ = tx.send(body);
+                if !headers.starts_with(&expected_path) {
+                    let _ =
+                        stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                    return;
+                }
+                let ack_header = ack
+                    .map(|value| format!("X-TruthID-Ack: {value}\r\n"))
+                    .unwrap_or_default();
+                let response =
+                    format!("HTTP/1.1 {status_line}\r\n{ack_header}Content-Length: 0\r\n\r\n");
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (port, rx)
+    }
+
+    fn spawn_accept_counter() -> (u16, std::sync::mpsc::Receiver<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok((_stream, _)) = listener.accept() {
+                let _ = tx.send(());
+            }
+        });
+        (port, rx)
+    }
+
+    #[tokio::test]
+    async fn push_session_content_refuses_a_200_without_the_ack_and_accepts_the_vector_ack() {
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+
+        let (no_ack_port, no_ack_body) = spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", None);
+        let ok_without_ack = push_session_content(
+            &client,
+            "127.0.0.1",
+            no_ack_port,
+            "session-abc",
+            b"hello",
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
+        let received = no_ack_body
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the 200-without-ack server should receive the body");
+        assert_eq!(received, b"hello");
+        assert!(
+            !ok_without_ack,
+            "a 200 without X-TruthID-Ack must not count as delivery"
+        );
+
+        let (ack_port, ack_body) =
+            spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", Some(ACK_SESSION_ABC_HELLO));
+        let ok_with_ack = push_session_content(
+            &client,
+            "127.0.0.1",
+            ack_port,
+            "session-abc",
+            b"hello",
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
+        let received = ack_body
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the valid-ack server should receive the body");
+        assert_eq!(received, b"hello");
+        assert!(
+            ok_with_ack,
+            "200 with the vector ack must count as delivery"
+        );
+    }
+
+    #[tokio::test]
+    async fn push_session_content_requires_status_200_with_a_valid_ack() {
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        for status_line in ["204 No Content", "201 Created"] {
+            let (port, body_rx) =
+                spawn_put_responder(SESSION_ABC_TOKEN, status_line, Some(ACK_SESSION_ABC_HELLO));
+            let ok = push_session_content(
+                &client,
+                "127.0.0.1",
+                port,
+                "session-abc",
+                b"hello",
+                Duration::from_millis(DEFAULT_TIMEOUT_MS),
+            )
+            .await;
+            let received = body_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("server should receive the body");
+            assert_eq!(received, b"hello");
+            assert!(!ok, "status {status_line} must not count as delivery");
+        }
+        let (port, _rx) =
+            spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", Some(ACK_SESSION_ABC_HELLO));
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            port,
+            "session-abc",
+            b"hello",
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
+        assert!(ok, "control: 200 with the vector ack is accepted");
+    }
+
+    #[tokio::test]
+    async fn push_session_content_rejects_a_wrong_ack() {
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        let wrong_acks = [
+            ("another body's ack", ACK_SESSION_ABC_ENCRYPTED),
+            ("truncated", "deadbeef"),
+            (
+                "first character changed",
+                "05cf02ef952518c27c9705341b64557fdd2e2cc56a030f4c60c70262bf4cf574",
+            ),
+            (
+                "uppercase hex",
+                "15CF02EF952518C27C9705341B64557FDD2E2CC56A030F4C60C70262BF4CF574",
+            ),
+            ("empty", ""),
+        ];
+        let mut accepted: Vec<&str> = Vec::new();
+        for (label, ack) in wrong_acks {
+            let (port, body_rx) = spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", Some(ack));
+            let ok = push_session_content(
+                &client,
+                "127.0.0.1",
+                port,
+                "session-abc",
+                b"hello",
+                Duration::from_millis(DEFAULT_TIMEOUT_MS),
+            )
+            .await;
+            let _ = body_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("server should receive the body");
+            if ok {
+                accepted.push(label);
+            }
+        }
+        assert!(accepted.is_empty(), "wrong acks accepted: {accepted:?}");
+
+        let (port, _rx) =
+            spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", Some(ACK_SESSION_ABC_HELLO));
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            port,
+            "session-abc",
+            b"hello",
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
+        assert!(ok, "control: the vector ack is accepted");
+    }
+
+    #[tokio::test]
+    async fn push_batch_does_not_treat_an_unauthenticated_200_as_success() {
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+
+        let (fake_port, _fake_body) = spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", None);
+        let (silent_port, _silent_closed) = spawn_silent_put_server();
+        let targets = vec![
+            ("127.0.0.1".to_string(), fake_port),
+            ("127.0.0.1".to_string(), silent_port),
+        ];
+        let started = std::time::Instant::now();
+        let ok = push_batch(
+            &client,
+            &targets,
+            "session-abc",
+            b"hello",
+            Duration::from_millis(500),
+        )
+        .await;
+        let elapsed = started.elapsed();
+        assert!(!ok, "an unauthenticated 200 must not end the batch");
+        assert!(
+            elapsed >= Duration::from_millis(300),
+            "batch returned after {elapsed:?}, before the silent host's budget"
+        );
+
+        let (fake_port, _fake_body) = spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", None);
+        let (phone_port, phone_body) =
+            spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", Some(ACK_SESSION_ABC_HELLO));
+        let targets = vec![
+            ("127.0.0.1".to_string(), fake_port),
+            ("127.0.0.1".to_string(), phone_port),
+        ];
+        let ok = push_batch(
+            &client,
+            &targets,
+            "session-abc",
+            b"hello",
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
+        assert!(
+            ok,
+            "the batch must continue to the phone with the valid ack"
+        );
+        let received = phone_body
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the phone should receive the body");
+        assert_eq!(received, b"hello");
+    }
+
+    #[tokio::test]
+    async fn push_session_content_refuses_a_body_above_the_phone_cap_before_connecting() {
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        let (ok_port, ok_body) =
+            spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", Some(ACK_SESSION_ABC_HELLO));
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            ok_port,
+            "session-abc",
+            b"hello",
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
+        assert!(
+            ok,
+            "control: a small body reaches the server and is accepted"
+        );
+        assert_eq!(
+            ok_body.recv_timeout(Duration::from_secs(2)).expect("body"),
+            b"hello"
+        );
+
+        // `RemoteSignerLanServer.maxPutBodyBytes` do TruthID é 50 * 1024 * 1024.
+        let oversized = vec![0u8; 50 * 1024 * 1024 + 1];
+        let (cap_port, accepted) = spawn_accept_counter();
+        let ok = push_session_content(
+            &client,
+            "127.0.0.1",
+            cap_port,
+            "session-abc",
+            &oversized,
+            Duration::from_millis(DEFAULT_TIMEOUT_MS),
+        )
+        .await;
+        assert!(!ok);
+        assert!(
+            accepted.recv_timeout(Duration::from_millis(500)).is_err(),
+            "the client connected with a body above the phone cap"
+        );
+    }
+
+    #[test]
+    fn lan_put_ack_matches_the_independent_vectors() {
+        let cases: [(&str, &[u8], &str); 7] = [
+            (
+                "000102030405060708090a0b0c0d0e0f",
+                &[9, 8, 7],
+                "ac948c821bc1a5afff2cb0b21ad02bce304529f70bd177b1c83bfe3bf10fc07e",
+            ),
+            (
+                "000102030405060708090a0b0c0d0e0f",
+                &[4, 5, 6],
+                "4955170778baaa0827a98df96707c39002c6afd40a951546857e0d0a06db4792",
+            ),
+            (
+                "ffffffffffffffffffffffffffffffff",
+                &[9, 8, 7],
+                "703c49e4ca0a8dc3f75a6ab6d08e09864c96221e741125a7c3706989327ff60c",
+            ),
+            (
+                "abc123",
+                &[9, 8, 7, 6, 5],
+                "f25c2b97f80c38d68396a7d9370a47eef63a93d19237b6b8ba080057212eb792",
+            ),
+            (
+                "000102030405060708090a0b0c0d0e0f",
+                b"",
+                "9b71f1f7432faba8d7103996cc8f39afa15f62c2bc4ea5300f093854ea31cbb9",
+            ),
+            ("session-abc", b"hello", ACK_SESSION_ABC_HELLO),
+            (
+                "session-abc",
+                b"encrypted-pin-content-bytes",
+                ACK_SESSION_ABC_ENCRYPTED,
+            ),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|(session_id, body, expected)| {
+                let actual = lan_put_ack(session_id, body);
+                (actual != *expected)
+                    .then(|| format!("{session_id} {body:?}: got {actual}, want {expected}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn same_lan_put_ack_compares_the_whole_ack() {
+        let cases: [(&str, Option<&str>, bool); 6] = [
+            ("abc", Some("abc"), true),
+            ("abc", Some("abd"), false),
+            ("abc", Some("ab"), false),
+            ("abc", Some("abcd"), false),
+            ("abc", None, false),
+            ("", Some(""), true),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|(expected, actual, want)| {
+                let got = same_lan_put_ack(expected, *actual);
+                (got != *want).then(|| format!("{expected:?} vs {actual:?}: got {got}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn lan_put_body_fits_accepts_the_phone_cap_and_rejects_above_it() {
+        assert_eq!(LAN_PUT_MAX_BODY_BYTES, 50 * 1024 * 1024);
+        assert!(lan_put_body_fits(0));
+        assert!(lan_put_body_fits(LAN_PUT_MAX_BODY_BYTES - 1));
+        assert!(lan_put_body_fits(LAN_PUT_MAX_BODY_BYTES));
+        assert!(!lan_put_body_fits(LAN_PUT_MAX_BODY_BYTES + 1));
+        assert!(!lan_put_body_fits(usize::MAX));
+    }
+
+    #[tokio::test]
+    async fn push_over_targets_requires_the_ack_in_the_batch_path() {
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+
+        let (fake_port, _fake_body) = spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", None);
+        let (phone_port, phone_body) =
+            spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", Some(ACK_SESSION_ABC_HELLO));
+        let targets = vec![
+            ("127.0.0.1".to_string(), fake_port),
+            ("127.0.0.1".to_string(), phone_port),
+        ];
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let ok = push_over_targets(&targets, "session-abc", b"hello", &client, deadline).await;
+        assert!(
+            ok,
+            "the batch path must skip the unauthenticated 200 and accept the phone's ack"
+        );
+        let received = phone_body
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the phone should receive the body");
+        assert_eq!(received, b"hello");
+
+        let (fake_port, _fake_body) = spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", None);
+        let (silent_port, _silent_closed) = spawn_silent_put_server();
+        let targets = vec![
+            ("127.0.0.1".to_string(), fake_port),
+            ("127.0.0.1".to_string(), silent_port),
+        ];
+        let deadline = Instant::now() + Duration::from_millis(700);
+        let ok = push_over_targets(&targets, "session-abc", b"hello", &client, deadline).await;
+        assert!(!ok, "an unauthenticated 200 must not end the batch path");
+    }
+
+    #[tokio::test]
+    async fn push_over_targets_refuses_a_body_above_the_phone_cap_before_connecting() {
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        let oversized = vec![0u8; LAN_PUT_MAX_BODY_BYTES + 1];
+        let (cap_port, accepted) = spawn_accept_counter();
+        let targets = vec![("127.0.0.1".to_string(), cap_port)];
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let ok = push_over_targets(&targets, "session-abc", &oversized, &client, deadline).await;
+        assert!(!ok);
+        assert!(
+            accepted.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the batch path connected with a body above the phone cap"
         );
     }
 }
