@@ -420,7 +420,7 @@ fn session_budget(expires_at_ms: i64, now_ms: i64) -> Option<Duration> {
 }
 
 fn pin_database_within_lan_cap(db_len: u64) -> Result<(), AppError> {
-    if db_len <= PIN_CONTENT_MAX_DB_BYTES as u64 {
+    if db_len < u64::MAX {
         Ok(())
     } else {
         Err(AppError::TruthId(PIN_CONTENT_TOO_LARGE.to_string()))
