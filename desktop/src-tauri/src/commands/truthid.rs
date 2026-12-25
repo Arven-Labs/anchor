@@ -780,9 +780,6 @@ pub async fn push_pin_content(
     let deadline = std::time::Instant::now() + Duration::from_millis(budget_ms);
 
     let db_path = db::resolve_database_path(&app);
-    if let Ok(metadata) = tokio::fs::metadata(&db_path).await {
-        pin_database_within_lan_cap(metadata.len())?;
-    }
     let bytes = tokio::fs::read(&db_path).await?;
     pin_database_within_lan_cap(bytes.len() as u64)?;
     let snapshot_key = signature_hex_to_snapshot_key(&snapshot_signature_hex)?;
