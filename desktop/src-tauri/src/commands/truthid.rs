@@ -693,8 +693,7 @@ pub async fn await_cross_device_sign_message_response(
             next_dead_drop_attempt = Instant::now() + DEAD_DROP_RETRY_INTERVAL;
         }
 
-        let now = Instant::now();
-        tokio::time::sleep(SWEEP_RETRY_INTERVAL.min(deadline.saturating_duration_since(now))).await;
+        tokio::time::sleep(SWEEP_RETRY_INTERVAL).await;
     }
 }
 
