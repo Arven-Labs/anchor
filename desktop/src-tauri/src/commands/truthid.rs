@@ -1195,10 +1195,12 @@ mod tests {
         let production = production_source();
         let push = function_body(production, "push_pin_content");
         let expired = "return Err(AppError::TruthId(PIN_SESSION_EXPIRED.to_string()));";
-        assert_eq!(
-            push.matches(expired).count(),
-            2,
-            "both deadline branches must say the session expired"
+        let mut expired_positions = push.match_indices(expired).map(|(index, _)| index);
+        let first_expired = expired_positions.next().expect("first expired branch");
+        let second_expired = expired_positions.next().expect("second expired branch");
+        assert!(
+            expired_positions.next().is_none(),
+            "only the two deadline branches may use PIN_SESSION_EXPIRED"
         );
         assert_eq!(
             push.matches("return Err(AppError::TruthId(PHONE_RECEIVE_TIMEOUT.to_string()));")
@@ -1206,21 +1208,25 @@ mod tests {
             1,
             "only the missing-ack timeout keeps the receipt hint"
         );
-        let first_expired = push.find(expired).expect("expired branch");
         let read = push
             .find("tokio::fs::read(&db_path).await?")
             .expect("database read");
-        assert!(
-            first_expired < read,
-            "the expired session must be refused before reading the database"
-        );
         let sweep = push.find("sweep_push_once").expect("sweep");
+        let ok_return = push.find("return Ok(())").expect("success return");
         let receive_timeout = push
             .find("PHONE_RECEIVE_TIMEOUT")
             .expect("missing-ack timeout");
         assert!(
-            sweep < receive_timeout,
-            "PHONE_RECEIVE_TIMEOUT must be the missing-ack timeout after sweeping"
+            first_expired < read,
+            "the expired session must be refused before reading the database"
+        );
+        assert!(
+            sweep < second_expired && second_expired < ok_return,
+            "the valid late ack branch must say the session expired before returning Ok"
+        );
+        assert!(
+            ok_return < receive_timeout,
+            "PHONE_RECEIVE_TIMEOUT must be the missing-ack timeout after the success branch"
         );
     }
 }
