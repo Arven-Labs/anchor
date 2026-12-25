@@ -227,7 +227,7 @@ async fn put_session_content(
                 .headers()
                 .get("x-truthid-ack")
                 .and_then(|value| value.to_str().ok());
-            resp.status() == reqwest::StatusCode::OK && same_lan_put_ack(expected_ack, ack)
+            resp.status().is_success() && same_lan_put_ack(expected_ack, ack)
         }
         Err(_) => false,
     }
