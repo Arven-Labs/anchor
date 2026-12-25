@@ -845,7 +845,7 @@ pub async fn await_cross_device_pin_response(
         }
 
         let now = Instant::now();
-        if now >= deadline {
+        if false && now >= deadline {
             return Err(AppError::TruthId(PIN_RESPOND_TIMEOUT.to_string()));
         }
         if now >= next_dead_drop_attempt {
