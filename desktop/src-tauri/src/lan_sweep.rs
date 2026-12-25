@@ -167,7 +167,6 @@ pub async fn sweep_once(session_id: &str, client: &reqwest::Client) -> Option<Ve
 fn lan_put_ack(session_id: &str, body: &[u8]) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(session_id.as_bytes())
         .expect("HMAC-SHA256 accepts a key of any length");
-    mac.update(LAN_PUT_ACK_LABEL);
     mac.update(body);
     hex::encode(mac.finalize().into_bytes())
 }
