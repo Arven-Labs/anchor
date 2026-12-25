@@ -544,6 +544,9 @@ fn decrypt_and_parse_result(
 const PHONE_RESPOND_TIMEOUT: &str = "timed out waiting for the phone to respond. If the phone is on the same network, check that the TruthID app is version 2.2.11 or newer.";
 /// P50: o PUT do `/pin` só conta entrega com `X-TruthID-Ack`, que versões até a 2.2.11 não mandam.
 const PHONE_RECEIVE_TIMEOUT: &str = "timed out waiting for the phone to confirm it received the content. If the phone is on the same network, check that the TruthID app is updated to the latest version (2.2.11 and older do not confirm receipt).";
+/// Sessão já vencida na entrada ou ack válido que chegou depois do deadline: nos dois a
+/// confirmação não foi contada a tempo, então o texto não fala do app nem de espera do envio.
+const PIN_SESSION_EXPIRED: &str = "The session expired before the phone's receipt was confirmed.";
 /// Sem a dica: esta espera só começa depois de o envio ter sido aceito pelo código novo.
 const PIN_RESPOND_TIMEOUT: &str = "timed out waiting for the phone to respond";
 
@@ -771,7 +774,7 @@ pub async fn push_pin_content(
 ) -> Result<(), AppError> {
     let remaining_ms = expires_at_ms.saturating_sub(now_ms());
     if remaining_ms <= 0 {
-        return Err(AppError::TruthId(PHONE_RECEIVE_TIMEOUT.to_string()));
+        return Err(AppError::TruthId(PIN_SESSION_EXPIRED.to_string()));
     }
     let budget_ms = remaining_ms.min(CROSS_DEVICE_SESSION_TTL_MS) as u64;
     let deadline = std::time::Instant::now() + Duration::from_millis(budget_ms);
@@ -793,7 +796,7 @@ pub async fn push_pin_content(
     loop {
         if lan_sweep::sweep_push_once(&session_id, &encrypted, &client, deadline).await {
             if std::time::Instant::now() >= deadline {
-                return Err(AppError::TruthId(PHONE_RECEIVE_TIMEOUT.to_string()));
+                return Err(AppError::TruthId(PIN_SESSION_EXPIRED.to_string()));
             }
             return Ok(());
         }
@@ -1106,14 +1109,16 @@ mod tests {
 
     #[test]
     fn session_deadline_refuses_expired_sessions_and_uses_the_session_budget() {
-        let err = session_deadline(i64::MIN, 1_000, PIN_RESPOND_TIMEOUT)
-            .expect_err("i64::MIN should be refused");
-        assert_eq!(
-            err.to_string(),
-            format!("TruthID error: {PIN_RESPOND_TIMEOUT}")
-        );
-        let json = serde_json::to_value(&err).expect("AppError serializes");
-        assert_eq!(json["code"].as_str(), Some("TRUTHID_ERROR"));
+        for (message, expected) in [
+            (PIN_RESPOND_TIMEOUT, PIN_RESPOND_TIMEOUT),
+            (PHONE_RESPOND_TIMEOUT, PHONE_RESPOND_TIMEOUT),
+        ] {
+            let err =
+                session_deadline(i64::MIN, 1_000, message).expect_err("i64::MIN should be refused");
+            assert_eq!(err.to_string(), format!("TruthID error: {expected}"));
+            let json = serde_json::to_value(&err).expect("AppError serializes");
+            assert_eq!(json["code"].as_str(), Some("TRUTHID_ERROR"));
+        }
 
         let now = now_ms();
         let before = Instant::now();
@@ -1166,5 +1171,56 @@ mod tests {
         let expected_message = format!("TruthID error: {PIN_CONTENT_TOO_LARGE}");
         assert_eq!(json["code"].as_str(), Some("TRUTHID_ERROR"));
         assert_eq!(json["message"].as_str(), Some(expected_message.as_str()));
+    }
+
+    #[test]
+    fn the_session_expired_error_shows_the_approved_text_and_code() {
+        assert_eq!(
+            PIN_SESSION_EXPIRED,
+            "The session expired before the phone's receipt was confirmed."
+        );
+        let err = AppError::TruthId(PIN_SESSION_EXPIRED.to_string());
+        assert_eq!(
+            err.to_string(),
+            format!("TruthID error: {PIN_SESSION_EXPIRED}")
+        );
+        let json = serde_json::to_value(&err).expect("AppError serializes");
+        let expected_message = format!("TruthID error: {PIN_SESSION_EXPIRED}");
+        assert_eq!(json["code"].as_str(), Some("TRUTHID_ERROR"));
+        assert_eq!(json["message"].as_str(), Some(expected_message.as_str()));
+    }
+
+    #[test]
+    fn push_pin_content_uses_the_session_expired_text_for_deadline_branches() {
+        let production = production_source();
+        let push = function_body(production, "push_pin_content");
+        let expired = "return Err(AppError::TruthId(PIN_SESSION_EXPIRED.to_string()));";
+        assert_eq!(
+            push.matches(expired).count(),
+            2,
+            "both deadline branches must say the session expired"
+        );
+        assert_eq!(
+            push.matches("return Err(AppError::TruthId(PHONE_RECEIVE_TIMEOUT.to_string()));")
+                .count(),
+            1,
+            "only the missing-ack timeout keeps the receipt hint"
+        );
+        let first_expired = push.find(expired).expect("expired branch");
+        let read = push
+            .find("tokio::fs::read(&db_path).await?")
+            .expect("database read");
+        assert!(
+            first_expired < read,
+            "the expired session must be refused before reading the database"
+        );
+        let sweep = push.find("sweep_push_once").expect("sweep");
+        let receive_timeout = push
+            .find("PHONE_RECEIVE_TIMEOUT")
+            .expect("missing-ack timeout");
+        assert!(
+            sweep < receive_timeout,
+            "PHONE_RECEIVE_TIMEOUT must be the missing-ack timeout after sweeping"
+        );
     }
 }
