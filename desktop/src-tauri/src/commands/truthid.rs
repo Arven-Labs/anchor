@@ -784,7 +784,6 @@ pub async fn push_pin_content(
         pin_database_within_lan_cap(metadata.len())?;
     }
     let bytes = tokio::fs::read(&db_path).await?;
-    pin_database_within_lan_cap(bytes.len() as u64)?;
     let snapshot_key = signature_hex_to_snapshot_key(&snapshot_signature_hex)?;
     let at_rest_encrypted = sync_snapshot_cipher::encrypt(&bytes, &snapshot_key);
 
