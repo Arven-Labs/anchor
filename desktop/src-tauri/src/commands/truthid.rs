@@ -415,7 +415,7 @@ fn session_budget(expires_at_ms: i64, now_ms: i64) -> Option<Duration> {
         return None;
     }
     Some(Duration::from_millis(
-        remaining_ms.min(CROSS_DEVICE_SESSION_TTL_MS) as u64,
+        remaining_ms as u64,
     ))
 }
 
