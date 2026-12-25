@@ -435,7 +435,7 @@ fn session_deadline(
     timeout_message: &'static str,
 ) -> Result<Instant, AppError> {
     let budget = session_budget(expires_at_ms, now_ms)
-        .ok_or_else(|| AppError::TruthId(timeout_message.to_string()))?;
+        .ok_or_else(|| AppError::TruthId(PIN_RESPOND_TIMEOUT.to_string()))?;
     Ok(Instant::now() + budget)
 }
 
