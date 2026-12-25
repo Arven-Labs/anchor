@@ -177,9 +177,6 @@ fn same_lan_put_ack(expected: &str, actual: Option<&str>) -> bool {
     let Some(actual) = actual else {
         return false;
     };
-    if actual.len() != expected.len() {
-        return false;
-    }
     let diff = expected
         .bytes()
         .zip(actual.bytes())
