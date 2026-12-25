@@ -194,7 +194,7 @@ fn same_lan_put_ack(expected: &str, actual: Option<&str>) -> bool {
 /// banco em `push_pin_content` é outra guarda: acontece depois do `read` (e, se der para ler o
 /// tamanho antes, também pelo metadata).
 fn lan_put_body_fits(body_len: usize) -> bool {
-    body_len <= LAN_PUT_MAX_BODY_BYTES
+    body_len < LAN_PUT_MAX_BODY_BYTES
 }
 
 /// Empurra `encrypted_bytes` pro celular via `PUT /session/<lan_session_token>/content`
