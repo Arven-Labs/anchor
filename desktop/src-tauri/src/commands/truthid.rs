@@ -796,7 +796,7 @@ pub async fn push_pin_content(
     loop {
         if lan_sweep::sweep_push_once(&session_id, &encrypted, &client, deadline).await {
             if std::time::Instant::now() >= deadline {
-                return Err(AppError::TruthId(PIN_SESSION_EXPIRED.to_string()));
+                return Err(AppError::TruthId(PHONE_RECEIVE_TIMEOUT.to_string()));
             }
             return Ok(());
         }
