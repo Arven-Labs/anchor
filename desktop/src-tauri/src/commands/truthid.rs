@@ -411,7 +411,7 @@ const PIN_CONTENT_TOO_LARGE: &str =
 /// TTL. `saturating_sub` evita estouro com `i64::MIN`.
 fn session_budget(expires_at_ms: i64, now_ms: i64) -> Option<Duration> {
     let remaining_ms = expires_at_ms.saturating_sub(now_ms);
-    if remaining_ms <= 0 {
+    if remaining_ms < 0 {
         return None;
     }
     Some(Duration::from_millis(
