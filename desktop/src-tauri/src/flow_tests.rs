@@ -5594,6 +5594,83 @@ async fn the_migration_keeps_an_old_pending_item_and_gives_it_a_workspace() {
 }
 
 // ---------------------------------------------------------------------------
+// Atualização a partir da v0.1.1 publicada
+// ---------------------------------------------------------------------------
+
+/// Banco no esquema da v0.1.1 (parado antes da primeira migration que entrou depois dela), com dados, atualizado pelo
+/// mesmo `db::migrate` que o app chama ao abrir. As linhas vão em SQL: as entidades já têm as colunas novas.
+#[tokio::test]
+async fn a_v0_1_1_database_upgrades_keeping_the_data_and_the_modules() {
+    use migration::{Migrator, MigratorTrait};
+    use sea_orm::{ConnectionTrait, Database};
+
+    let mut options = crate::db::sqlite_connect_options("sqlite::memory:".to_owned());
+    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    let db = Database::connect(options).await.unwrap();
+    let released = Migrator::migrations()
+        .iter()
+        .position(|m| m.name().contains("create_wallet_viewer"))
+        .expect("a primeira migration depois da v0.1.1 existe") as u32;
+    assert_eq!(released, 110, "a v0.1.1 saiu com 110 migrations; uma nova não pode entrar no meio delas");
+    Migrator::up(&db, Some(released)).await.unwrap();
+
+    let ws = workspace(&db, "Legacy").await;
+    let pf = portfolio(&db, ws.id, "Main").await;
+    let account = bank_account(&db, ws.id, "Nubank").await;
+    let category = insert_category(&db, ws.id, "Mercado").await;
+    db.execute_unprepared(&format!(
+        "INSERT INTO transactions (portfolio_id, transaction_type, total_value, transaction_date, created_at) \
+         VALUES ({}, 'buy', 150.0, '2026-10-01', '2026-10-01T00:00:00Z')",
+        pf.id
+    ))
+    .await
+    .unwrap();
+    db.execute_unprepared(&format!(
+        "INSERT INTO general_transactions \
+         (workspace_id, bank_account_id, transaction_type, category_id, valor, transaction_date, created_at) \
+         VALUES ({ws}, {account}, 'despesa', {category}, 10.0, '2026-10-01', '2026-10-01T00:00:00Z'), \
+                ({ws}, {account}, 'despesa', 999999, 20.0, '2026-10-02', '2026-10-02T00:00:00Z')",
+        ws = ws.id,
+        account = account.id,
+    ))
+    .await
+    .unwrap();
+
+    crate::db::migrate(&db).await.unwrap();
+    // A segunda abertura do app não pode mudar nada.
+    crate::db::migrate(&db).await.unwrap();
+
+    let trades = crate::entity::transactions::Entity::find().all(&db).await.unwrap();
+    assert_eq!(trades.len(), 1);
+    assert_eq!((trades[0].portfolio_id, trades[0].total_value, trades[0].fx_rate_override), (pf.id, 150.0, None));
+
+    let mut expenses = crate::entity::general_transaction::Entity::find().all(&db).await.unwrap();
+    expenses.sort_by_key(|row| row.id);
+    let kept: Vec<(f64, Option<i32>, Option<f64>)> =
+        expenses.iter().map(|row| (row.valor, row.category_id, row.fx_reference_rate)).collect();
+    assert_eq!(kept, [(10.0, Some(category), None), (20.0, None, None)]);
+
+    assert!(!crate::modules::needs_onboarding(&db).await.unwrap(), "quem atualiza não vê o onboarding");
+    let enabled: Vec<&str> = crate::modules::get_modules(&db)
+        .await
+        .unwrap()
+        .iter()
+        .filter(|state| state.enabled)
+        .map(|state| state.id)
+        .collect();
+    assert_eq!(enabled, ["teses", "carteira", "financas", "importacao", "alertas"]);
+
+    let broken = db
+        .query_all_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Sqlite,
+            "PRAGMA foreign_key_check".to_owned(),
+        ))
+        .await
+        .unwrap();
+    assert!(broken.is_empty(), "a atualização deixou chave estrangeira quebrada");
+}
+
+// ---------------------------------------------------------------------------
 // Renda fixa na carteira (Fase 35, entrega 8): posição importada + marca por conta
 // ---------------------------------------------------------------------------
 
