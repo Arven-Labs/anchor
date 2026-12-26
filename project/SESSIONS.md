@@ -7302,3 +7302,16 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Limites:** celular TruthID até 2.2.11 recebe/mostra o conteúdo mas não manda ack → o Anchor dá timeout (funcionar exige a versão depois da 2.2.11; `PHONE_RESPOND_TIMEOUT` do GET continua pedindo 2.2.11+); uma varredura `sweep_once` já iniciada antes do prazo pode passar do deadline (não recebe deadline; teto ~26 lotes × 800 ms por passada); `push_pin_content` não tem teste de runtime (precisa de `AppHandle`; helper unitário + fonte da ordem; se `metadata` falhar o `read` inteiro acontece e a guarda pós-leitura decide; arquivo que encolhe entre metadata e read olha o tamanho antigo); `sweep_push_once` só tem teste de fonte para a fiação do deadline; celular/Wi-Fi/Windows/macOS reais e o tamanho real do banco não medidos; P51 (50 cópias do corpo por lote) segue aberto; o `cross` Windows do head final precisa terminar (fora do gate) para o `pr-ready.sh`.
 - **Próximo:** P51 (50 cópias do corpo por lote; o ack já é 1× por passada) ou o que restar do P44 (identificador legível no arven, gateway/portal reais).
 
+---
+
+### Sessão 526 — release `v0.2.0`: tag criada, rascunho incompleto (sem macOS e sem APK), NÃO publicado
+
+- **Data:** 2026-12-26.
+- **Decisões do dono:** preparar a release 0.2.0, mesclar #1405 e #1406 e criar a tag `v0.2.0`. A publicação do rascunho não foi autorizada.
+- **Feito:** #1405 (teste de atualização de um banco da v0.1.1 para o esquema atual: dados mantidos, módulos ligados sem onboarding; CI com 2155 passed, 0 failed, 59 ignored) e #1406 (versão 0.2.0, `8da0f866`). Tag `v0.2.0` aponta para `8da0f866`.
+- **Ensaio de build (run `51961746848`, `workflow_dispatch`, sem release):** Linux, Windows e macOS passaram; AppImage, msi, setup.exe e app.tar.gz saíram com `.sig` não vazio (assinatura não conferida).
+- **Release (run `51968686278`):** 5 tentativas, todas com o job macOS cancelado ("The job was not acquired by Runner of type hosted even after multiple attempts"); Linux e Windows verdes. O job `apk` depende da matriz e foi pulado.
+- **Estado do rascunho:** rpm, AppImage, deb, setup.exe e msi (com `.sig`) e `latest.json`. Faltam `.dmg`, `.app.tar.gz` e APK. **Não publicar assim.**
+- **Não verificado:** assinaturas, `latest.json` e APK do rascunho; o app 0.2.0 não foi executado.
+- **Próximo:** `gh run rerun 51968686278 -R Arven-Labs/anchor --failed`; com o run verde, conferir o rascunho (as 3 plataformas no `latest.json`, assinaturas contra a `pubkey` do `tauri.conf.json`, APK); o dono faz backup do próprio `anchor.db` e publica (`project/RELEASE.md`, passo 5). O app TruthID 2.2.12, necessário para o ack do `/pin`, já está publicado.
+
