@@ -922,7 +922,7 @@ where
     }
     let store = open_store()?;
     let state_path = state_path_for(data_dir, &destination.id());
-    let engine = open_engine(store.clone(), key, Some(&state_path))?;
+    let engine = open_engine(store.clone(), key, Some(state_path.as_path()).filter(|_| false))?;
     let loaded = read_versions(&engine, &store, key, destination).await?;
     let mut versions: Vec<BackupVersion> = loaded
         .versions
