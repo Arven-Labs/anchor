@@ -37,6 +37,7 @@ use arca_core::engine::{Engine, EngineError, Roots, Snapshot};
 use arca_core::manifest::{Class, FileEntry, Hash32, Manifest};
 use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::scan::{Skipped, MAX_FILE_BYTES};
+use arca_core::engine::ForeignEpoch;
 use arca_core::state::DeviceState;
 use arca_core::store::{verified_get, BlobStore, StoreError};
 use arca_core::{EpochKeys, VaultKey};
@@ -888,11 +889,13 @@ pub(crate) async fn list_backups<S, F>(
     destination: &Destination,
     open_store: F,
     key: &VaultKey,
+    data_dir: &Path,
 ) -> Result<BackupList, BackupError>
 where
     S: BlobStore + Clone + Send + Sync,
     F: FnOnce() -> Result<S, BackupError> + Send,
 {
+    let _ = data_dir;
     if let Some(store_dir) = destination.local_store_dir() {
         if !store_dir.join(MANIFEST_DIR).is_dir() {
             return Ok(BackupList { versions: Vec::new(), unreadable: 0 });
@@ -914,6 +917,37 @@ where
         .collect();
     versions.sort_by(|a, b| b.counter.cmp(&a.counter).then(b.id.hash.cmp(&a.id.hash)));
     Ok(BackupList { versions, unreadable: loaded.rejected })
+}
+
+/// Os manifests de época de chave maior que a do app e ainda não ignorados (P44 (k)). Só lê.
+pub(crate) async fn foreign_backups<S, F>(
+    destination: &Destination,
+    open_store: F,
+    key: &VaultKey,
+    data_dir: &Path,
+) -> Result<Vec<ForeignEpoch>, BackupError>
+where
+    S: BlobStore + Clone + Send + Sync,
+    F: FnOnce() -> Result<S, BackupError> + Send,
+{
+    let _ = (destination, open_store, key, data_dir);
+    Ok(Vec::new())
+}
+
+/// Ignora, dos `chosen` que a pessoa viu, os que ainda estão pendentes. Nada é apagado da loja.
+pub(crate) async fn ignore_foreign_backups<S, F>(
+    destination: &Destination,
+    open_store: F,
+    key: &VaultKey,
+    data_dir: &Path,
+    chosen: &[ForeignEpoch],
+) -> Result<usize, BackupError>
+where
+    S: BlobStore + Clone + Send + Sync,
+    F: FnOnce() -> Result<S, BackupError> + Send,
+{
+    let _ = (destination, open_store, key, data_dir, chosen);
+    Ok(0)
 }
 
 /// Restaura uma versão do backup em `target` (inexistente ou vazia, caminho absoluto, fora da

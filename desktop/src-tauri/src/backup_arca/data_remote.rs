@@ -9,6 +9,7 @@
 
 use std::path::Path;
 
+use arca_core::engine::ForeignEpoch;
 use arca_core::object::ObjectId;
 use arca_core::store::BlobStore;
 use arca_core::VaultKey;
@@ -41,6 +42,7 @@ where
 /// propaga (nunca vira vazio).
 pub(crate) async fn list<S, O>(
     destination: &RemoteId,
+    data_dir: &Path,
     key: &VaultKey,
     open: O,
 ) -> Result<BackupList, BackupError>
@@ -49,7 +51,38 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
     let remote = Destination::Remote { id: destination.clone() };
-    super::list_backups(&remote, || open(destination), key).await
+    super::list_backups(&remote, || open(destination), key, data_dir).await
+}
+
+/// Os manifests de época maior da loja remota (`foreign_backups`).
+pub(crate) async fn foreign<S, O>(
+    destination: &RemoteId,
+    data_dir: &Path,
+    key: &VaultKey,
+    open: O,
+) -> Result<Vec<ForeignEpoch>, BackupError>
+where
+    S: BlobStore + Clone + Send + Sync,
+    O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
+{
+    let remote = Destination::Remote { id: destination.clone() };
+    super::foreign_backups(&remote, || open(destination), key, data_dir).await
+}
+
+/// Ignora na loja remota os manifests que a pessoa viu (`ignore_foreign_backups`).
+pub(crate) async fn ignore_foreign<S, O>(
+    destination: &RemoteId,
+    data_dir: &Path,
+    key: &VaultKey,
+    chosen: &[ForeignEpoch],
+    open: O,
+) -> Result<usize, BackupError>
+where
+    S: BlobStore + Clone + Send + Sync,
+    O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
+{
+    let remote = Destination::Remote { id: destination.clone() };
+    super::ignore_foreign_backups(&remote, || open(destination), key, data_dir, chosen).await
 }
 
 /// Prepara a troca do banco vivo a partir da versão `id` da loja remota `destination` (a pessoa

@@ -23,8 +23,8 @@ use crate::backup_arca::BackupError;
 use crate::error::AppError;
 
 use super::backup_arca::{
-    data_dir, live_db_path, load_key_blocking, now_ms, BackupListView, BackupRunView, BackupVersionView,
-    RestorePreparedView,
+    data_dir, foreign_chosen, foreign_views, live_db_path, load_key_blocking, now_ms, BackupListView, BackupRunView,
+    BackupVersionView, ForeignBackupView, RestorePreparedView,
 };
 
 /// ADR 0009: com o módulo Backup desligado nenhum dos comandos faz nada; é a PRIMEIRA instrução.
@@ -66,7 +66,7 @@ pub async fn list_encrypted_backups_remote(
     let destination = config::remote_destination(&data)?;
     let key = load_key_blocking().await?;
     let open = |id: &RemoteId| account.hub(id);
-    let list = data_remote::list(&destination, &key, open).await?;
+    let list = data_remote::list(&destination, &data, &key, open).await?;
     Ok(BackupListView {
         versions: list
             .versions
@@ -108,6 +108,40 @@ pub async fn restore_encrypted_backup_remote(
     })
 }
 
+#[tauri::command]
+pub async fn list_foreign_encrypted_backups_remote(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+) -> Result<Vec<ForeignBackupView>, AppError> {
+    require_backup(db.inner()).await?;
+    let account = app.state::<RemoteAccount>();
+    let _ticket = account.try_begin()?;
+    let data = data_dir(&app)?;
+    let destination = config::remote_destination(&data)?;
+    let key = load_key_blocking().await?;
+    let open = |id: &RemoteId| account.hub(id);
+    let found = data_remote::foreign(&destination, &data, &key, open).await?;
+    Ok(foreign_views(found))
+}
+
+#[tauri::command]
+pub async fn ignore_foreign_encrypted_backups_remote(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+    files: Vec<ForeignBackupView>,
+) -> Result<usize, AppError> {
+    require_backup(db.inner()).await?;
+    let account = app.state::<RemoteAccount>();
+    let _ticket = account.try_begin()?;
+    let data = data_dir(&app)?;
+    let destination = config::remote_destination(&data)?;
+    let chosen = foreign_chosen(files)?;
+    let key = load_key_blocking().await?;
+    let open = |id: &RemoteId| account.hub(id);
+    let ignored = data_remote::ignore_foreign(&destination, &data, &key, &chosen, open).await?;
+    Ok(ignored)
+}
+
 #[cfg(test)]
 mod tests {
     use super::require_backup;
@@ -117,8 +151,13 @@ mod tests {
 
     const LIB: &str = include_str!("../lib.rs");
     const THIS_FILE: &str = include_str!("backup_data_remote.rs");
-    const COMMANDS: [&str; 3] =
-        ["run_encrypted_backup_remote", "list_encrypted_backups_remote", "restore_encrypted_backup_remote"];
+    const COMMANDS: [&str; 5] = [
+        "run_encrypted_backup_remote",
+        "list_encrypted_backups_remote",
+        "restore_encrypted_backup_remote",
+        "list_foreign_encrypted_backups_remote",
+        "ignore_foreign_encrypted_backups_remote",
+    ];
 
     fn without_line_comments(source: &str) -> String {
         source.lines().map(|line| line.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n")
@@ -152,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn the_three_remote_data_commands_are_registered() {
+    fn the_five_remote_data_commands_are_registered() {
         let items = handler_items(LIB);
         let missing: Vec<&str> = COMMANDS
             .iter()
@@ -165,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn this_file_declares_exactly_the_three_commands() {
+    fn this_file_declares_exactly_the_five_commands() {
         let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
         let attribute = concat!("#[tauri", "::command]");
         let mut declared: Vec<String> = production
@@ -203,6 +242,8 @@ mod tests {
             ("run_encrypted_backup_remote", "data_remote::run("),
             ("list_encrypted_backups_remote", "data_remote::list("),
             ("restore_encrypted_backup_remote", "data_remote::restore("),
+            ("list_foreign_encrypted_backups_remote", "data_remote::foreign("),
+            ("ignore_foreign_encrypted_backups_remote", "data_remote::ignore_foreign("),
         ];
         let mut wrong = Vec::new();
         for (name, call) in cases {
