@@ -17,6 +17,9 @@
 5. **Publicar** (só você, é o ponto sem volta): antes, confira que não há run do `build.yml` em andamento para a tag (publicar no meio do build escapa da recusa do passo 4). `gh release edit v<versão> --draft=false`. A partir daí `latest/download/latest.json` aponta para ela e os apps instalados passam a oferecer a atualização.
 6. **Registrar** em `SESSIONS.md`: a versão, o run do workflow e o que foi (ou não) verificado.
 
+## Actions do `build.yml`
+Estão fixadas por SHA, então correção de segurança não chega sozinha. Antes de uma release, confira se há versão nova (`gh api repos/<dono>/<action>/releases/latest`), atualize o SHA e o comentário num PR e ensaie (passo 2). O `rust-toolchain` usa um SHA da `master` com `toolchain: stable`.
+
 ## Se a release publicada estiver errada
 - Não apague a tag nem force push. Despublique voltando ao rascunho (`gh release edit v<versão> --draft=true`): o endpoint volta a dar 404 (ou aponta para a release publicada anterior) e ninguém mais recebe a oferta. Quem já atualizou não volta atrás; corrija e publique uma versão **maior**. Em rascunho o `build` volta a aceitar a tag: não o refaça, senão o mesmo número de versão passa a ter dois conteúdos.
 
