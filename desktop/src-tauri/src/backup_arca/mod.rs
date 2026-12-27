@@ -790,7 +790,7 @@ fn heads_error(error: EngineError) -> BackupError {
     match error {
         EngineError::NeedsNewKey { .. } => BackupError::StoreFromOtherKeyOrVersion,
         // o que `heads()` lê fora da loja é o arquivo de ignorados, ao lado do estado
-        EngineError::CorruptState | EngineError::Io(_) => BackupError::StateUnreadable,
+        EngineError::CorruptState | EngineError::Io(_) => BackupError::Store,
         _ => BackupError::Store,
     }
 }
