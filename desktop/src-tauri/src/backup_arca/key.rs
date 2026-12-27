@@ -378,7 +378,7 @@ pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone>(
     let check = async {
         let verdict = match engine.heads().await {
             Ok(heads) => phrase_verdict_of(&heads),
-            Err(EngineError::NeedsNewKey { .. }) => heads_past_a_newer_epoch(&engine, &store, key)
+            Err(EngineError::NeedsNewKey { .. }) if deadline.is_zero() => heads_past_a_newer_epoch(&engine, &store, key)
                 .await
                 .ok_or(KeyError::RemoteUnreadable)?,
             Err(_) => return Err(KeyError::RemoteUnreadable),
