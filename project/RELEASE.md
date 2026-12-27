@@ -1,6 +1,6 @@
 # Publicar uma release do desktop (runbook)
 
-> Criado na Sessão 326 (P9, PR B). Cobre o `desktop/`; o APK do mobile segue o job `apk` do mesmo `build.yml` e não é tratado aqui.
+> Criado na Sessão 326 (P9, PR B). Cobre o `desktop/`. O APK do mobile segue o job `apk` do mesmo `build.yml`; dele, aqui só há o preparo da chave (seção "Chave do APK").
 > O que este runbook **não** prova está na última seção. Leia antes de confiar nele.
 
 ## Como o updater funciona (uma tela)
@@ -28,7 +28,7 @@
 - Trocar a senha ou a chave é decisão sua e entra no §4 do `AGENTS.md` (chaves e CI/deploy): peça confirmação antes de mexer nos secrets.
 
 ## Chave do APK (P52): preparo pendente, o workflow ainda não a usa
-O environment `release` e o ruleset de tags já existem (Sessão 528). Falta, **num terminal do seu PC** (Docker e `gh`; não testado):
+O environment `release` e o ruleset de tags já existem (Sessão 528). Falta, **num mesmo terminal do seu PC** (o passo 2 usa o `$IMG` do passo 1; Docker e `gh`; não testado). Se a chave ou a senha se perder, quem instalou o app terá de desinstalar para atualizar.
 
 1. Gerar. A senha é pedida no prompt; guarde-a no gerenciador de senhas.
    ```bash
