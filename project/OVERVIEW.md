@@ -64,7 +64,7 @@ Testes e builds rodam no GitHub, não na máquina local (pedido do dono do proje
 | `ci-desktop-rust.yml` | push no `main`/PR que mexa em `desktop/src-tauri/` | `cargo test --lib` (os `#[ignore]` ao vivo ficam de fora). Cria placeholders (`dist/index.html` e um sidecar vazio) porque o `tauri-build` exige `frontendDist` e o arquivo do `externalBin` |
 | `ci-contracts.yml` | push/PR em `contracts/` | `forge test` |
 | `ci-mobile.yml` | push/PR em `mobile/` | `flutter analyze` + `flutter test` (substitui `./dev.sh flutter test` no Docker local). No "Run workflow" manual roda também o job `apk`, que gera um APK de teste como artefato |
-| `build.yml` | tag `v*` ou "Run workflow" | instaladores Linux/Windows/macOS + APK Android (jobs `apk-build` e `apk-sign`) no mesmo release em rascunho; no manual, só artefatos |
+| `build.yml` | tag `v*` ou "Run workflow" | instaladores Linux/Windows/macOS + APK Android no mesmo release em rascunho; a compilação não vê chave (`build`, `apk-build`) e a assinatura é de `updater-sign` e `apk-sign`, com aprovação do dono; no manual, só artefatos |
 
 Os da tabela têm `workflow_dispatch` (botão "Run workflow" na aba Actions).
 

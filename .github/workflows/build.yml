@@ -1,8 +1,9 @@
 name: Build
 
 # Dispara quando uma tag de versão é criada (ex: v0.1.0) e, à mão, sem tag.
-# Sem tag (workflow_dispatch) não cria release: os pacotes sobem como artefato. Na `main`,
-# o `apk-sign` ainda assina o APK, depois da aprovação do dono; em outra branch ele é pulado.
+# Sem tag (workflow_dispatch) não cria release: os pacotes sobem como artefato, sem assinatura.
+# Na `main`, o `updater-sign` e o `apk-sign` ainda assinam, cada um depois de uma aprovação do
+# dono (o `updater-sign` descarta o que assinou); em outra branch os dois são pulados.
 on:
   push:
     tags:
@@ -13,40 +14,27 @@ permissions:
   contents: read
 
 jobs:
+  # Compila sem segredo nenhum e sem escrita no repo (P53): aqui rodam as dependências, o
+  # linuxdeploy baixado pelo Tauri e actions de terceiros. Quem assina é o `updater-sign`.
+  # Sem cache (Rust nem npm) de propósito: o gravado por outro workflow viraria binário assinado.
   build:
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-22.04
-            rust_target: x86_64-unknown-linux-gnu
-            artifact: '*.deb'
-            updater_sig: '*.AppImage.sig'
-          - os: windows-latest
-            rust_target: x86_64-pc-windows-msvc
-            artifact: '*.msi'
-            updater_sig: '*.msi.sig'
-          - os: macos-latest
-            rust_target: aarch64-apple-darwin
-            artifact: '*.dmg'
-            updater_sig: '*.app.tar.gz.sig'
+        os: [ubuntu-22.04, windows-latest, macos-latest]
 
     runs-on: ${{ matrix.os }}
 
-    # Actions fixadas por SHA (P53): este job recebe a chave do updater, e uma tag ou branch móvel
-    # troca o código que roda aqui sem passar por PR. Ao atualizar, ver project/RELEASE.md.
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
+          node-version: 20 # sem `cache`: o que ele restaura pode gravar fora de `~/.npm`
 
       - name: Rust
         # SHA do histórico da `master` (o README da action avisa que os das outras branches são
@@ -54,11 +42,6 @@ jobs:
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master em 2026-12-10
         with:
           toolchain: stable
-
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: desktop/src-tauri
 
       # Dependências nativas do Linux que o Tauri e o keyring precisam
       - name: Linux deps
@@ -93,70 +76,187 @@ jobs:
             exit 1
           fi
 
-      # O tauri-action acha a release pela tag sem olhar se é rascunho e substitui os anexos de
-      # mesmo nome: rodar este job de novo numa release publicada trocaria os pacotes no ar.
-      # Se a API falhar, o passo falha (`bash -e`: a atribuição devolve o erro do `gh`). Publicar
-      # DURANTE o build escapa, e tag em commit sem este passo também (ver project/RELEASE.md).
-      - name: A release da tag ainda não foi publicada
-        if: github.ref_type == 'tag'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          published=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
-            --jq '.[] | select(.tag_name == env.TAG and .draft == false) | .id')
-          if [ -n "$published" ]; then
-            echo "A release $TAG já está publicada: rodar o build de novo trocaria os pacotes no ar. Ver project/RELEASE.md"
-            exit 1
-          fi
-
-      # Sem tag (workflow_dispatch) o tagName/releaseName ficam vazios e o tauri-action
-      # só compila, sem tocar em release.
+      # `--no-sign`: gera os pacotes do updater sem assinar (e sem exigir a chave).
       - name: Build
-        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
+        working-directory: desktop
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Chave do updater: só aqui, nunca em log, arquivo ou artefato (ver project/RELEASE.md).
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          projectPath: desktop
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-          releaseName: ${{ github.ref_type == 'tag' && format('Anchor {0}', github.ref_name) || '' }}
-          releaseDraft: true
-          includeDebug: false
+          # Sem isto, com `CI=true` o `.dmg` sai sem o arranjo da janela (o tauri-action definia).
+          TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
+        run: npm run tauri build -- --no-sign
 
-      # O updater só funciona se cada SO gerou o pacote assinado (.sig não vazio).
-      - name: Confere a assinatura do updater
-        shell: bash
-        run: |
-          found=$(find desktop/src-tauri/target -path '*/bundle/*' -name '${{ matrix.updater_sig }}' -size +0 | head -n 1)
-          if [ -z "$found" ]; then
-            echo "Nenhum ${{ matrix.updater_sig }} não vazio em desktop/src-tauri/target/**/bundle"
-            exit 1
-          fi
-          echo "OK: $found"
-
-      # Só no dispatch: sem release, os pacotes e as assinaturas sobem como artefato
-      # para eu baixar e olhar. Nunca a chave privada (ela só existe no env do Build).
-      - name: Sobe os pacotes (só dispatch)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Sobe os pacotes
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: bundles-${{ matrix.os }}
           if-no-files-found: error
+          retention-days: 7
           path: |
-            desktop/src-tauri/target/release/bundle/**/*.AppImage
-            desktop/src-tauri/target/release/bundle/**/*.AppImage.sig
-            desktop/src-tauri/target/release/bundle/**/*.deb
-            desktop/src-tauri/target/release/bundle/**/*.msi
-            desktop/src-tauri/target/release/bundle/**/*.msi.sig
-            desktop/src-tauri/target/release/bundle/**/*-setup.exe
-            desktop/src-tauri/target/release/bundle/**/*-setup.exe.sig
-            desktop/src-tauri/target/release/bundle/**/*.dmg
-            desktop/src-tauri/target/release/bundle/**/*.app.tar.gz
-            desktop/src-tauri/target/release/bundle/**/*.app.tar.gz.sig
+            desktop/src-tauri/target/release/bundle/appimage/*.AppImage
+            desktop/src-tauri/target/release/bundle/deb/*.deb
+            desktop/src-tauri/target/release/bundle/rpm/*.rpm
+            desktop/src-tauri/target/release/bundle/msi/*.msi
+            desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+            desktop/src-tauri/target/release/bundle/dmg/*.dmg
+            desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz
+
+  # Assina os pacotes com a chave do updater e cria a release em rascunho (P53). Não roda o que
+  # foi compilado: os pacotes são só bytes aqui. O environment `release` exige a aprovação do dono
+  # antes de entregar os segredos. O `npm ci --ignore-scripts` traz a CLI do Tauri (o assinador)
+  # conferida pelo lockfile, sem rodar script de dependência.
+  updater-sign:
+    needs: build
+    # O environment só aceita `main` e tags `v*`: em outra branch o job falharia sempre.
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      - name: CLI do Tauri
+        working-directory: desktop
+        run: npm ci --ignore-scripts --legacy-peer-deps
+
+      - name: minisign
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+
+      - name: Testes do latest.json
+        run: node --test .github/release/latest-json.test.mjs
+
+      # Um artefato por SO, cada um na sua pasta: juntos numa só, um SO comprometido trocaria os
+      # pacotes dos outros pelo mesmo nome.
+      - name: Recebe o pacote do Linux
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bundles-ubuntu-22.04
+          path: ${{ runner.temp }}/bundles/ubuntu-22.04
+
+      - name: Recebe o pacote do Windows
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bundles-windows-latest
+          path: ${{ runner.temp }}/bundles/windows-latest
+
+      - name: Recebe o pacote do macOS
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bundles-macos-latest
+          path: ${{ runner.temp }}/bundles/macos-latest
+
+      - name: Junta os pacotes
+        run: |
+          version=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          # Cada arquivo na pasta do SO que o gera, e nada além disso.
+          cat > "$RUNNER_TEMP/expected.txt" <<EOF
+          macos-latest/dmg/Anchor_${version}_aarch64.dmg
+          macos-latest/macos/Anchor.app.tar.gz
+          ubuntu-22.04/appimage/Anchor_${version}_amd64.AppImage
+          ubuntu-22.04/deb/Anchor_${version}_amd64.deb
+          ubuntu-22.04/rpm/Anchor-${version}-1.x86_64.rpm
+          windows-latest/msi/Anchor_${version}_x64_en-US.msi
+          windows-latest/nsis/Anchor_${version}_x64-setup.exe
+          EOF
+          diff <(LC_ALL=C sort "$RUNNER_TEMP/expected.txt") \
+            <(cd "$RUNNER_TEMP/bundles" && find . ! -type d -printf '%P\n' | LC_ALL=C sort) \
+            || { echo "Os pacotes não são os esperados"; exit 1; }
+          release="$RUNNER_TEMP/release"
+          mkdir "$release"
+          while read -r file; do cp "$RUNNER_TEMP/bundles/$file" "$release/"; done < "$RUNNER_TEMP/expected.txt"
+          # O nome que as releases anteriores publicaram (o bundler gera `Anchor.app.tar.gz`).
+          mv "$release/Anchor.app.tar.gz" "$release/Anchor_aarch64.app.tar.gz"
+          node .github/release/latest-json.mjs --names "$version" > "$RUNNER_TEMP/names.txt"
+
+      # O único passo que recebe a chave no `env`. Os segredos do environment têm outro nome de
+      # propósito: com o nome dos antigos (do repositório), o GitHub cairia neles sem avisar.
+      - name: Assina os pacotes
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_PRIVATE_KEY_PASSWORD }}
+        working-directory: desktop
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "Falta o segredo UPDATER_PRIVATE_KEY no environment release"
+            exit 1
+          fi
+          while read -r name; do
+            ./node_modules/.bin/tauri signer sign --app-version "$VERSION" "$RUNNER_TEMP/release/$name" \
+              < /dev/null > /dev/null
+          done < "$RUNNER_TEMP/names.txt"
+
+      # Confere com a chave PÚBLICA que o app instalado usa: a CLI não falha se a chave for outra.
+      # O controle negativo (um pacote alterado) mostra que a conferência distingue algo.
+      - name: Confere as assinaturas
+        run: |
+          pub="$RUNNER_TEMP/updater.pub"
+          node -p "require('./desktop/src-tauri/tauri.conf.json').plugins.updater.pubkey" | base64 --decode > "$pub"
+          check() { base64 --decode < "$1.sig" > "$RUNNER_TEMP/check.minisig" && minisign -V -q -p "$pub" -x "$RUNNER_TEMP/check.minisig" -m "$2"; }
+          count=0
+          while read -r name; do
+            check "$RUNNER_TEMP/release/$name" "$RUNNER_TEMP/release/$name" || { echo "Assinatura inválida: $name"; exit 1; }
+            grep -a -q "version:$VERSION" "$RUNNER_TEMP/check.minisig" || { echo "Assinatura sem a versão: $name"; exit 1; }
+            count=$((count + 1))
+          done < "$RUNNER_TEMP/names.txt"
+          [ "$count" = 6 ] || { echo "Esperava 6 pacotes assinados, foram $count"; exit 1; }
+          first="$RUNNER_TEMP/release/$(head -n 1 "$RUNNER_TEMP/names.txt")"
+          cp "$first" "$RUNNER_TEMP/altered"
+          printf 'x' >> "$RUNNER_TEMP/altered"
+          if check "$first" "$RUNNER_TEMP/altered" 2> /dev/null; then
+            echo "Um pacote alterado passou: a conferência não prova nada"
+            exit 1
+          fi
+          echo "OK: $count pacotes assinados e conferidos; pacote alterado recusado"
+
+      - name: Gera o latest.json
+        run: |
+          tag="v$VERSION"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag=$GITHUB_REF_NAME; fi
+          node .github/release/latest-json.mjs "$RUNNER_TEMP/release" "$VERSION" "$tag" \
+            "$GITHUB_REPOSITORY" "$RUNNER_TEMP/release/latest.json"
+
+      # Só em tag. No ensaio (dispatch) nada assinado sai do job. Release publicada é recusada:
+      # anexar de novo trocaria os pacotes no ar. Publicar DURANTE este passo escapa.
+      - name: Cria o rascunho e anexa (só tag)
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+            --jq '.[] | select(.tag_name == env.TAG) | .draft')
+          if grep -q false <<< "$releases"; then
+            echo "A release $TAG já está publicada: anexar de novo trocaria os pacotes no ar. Ver project/RELEASE.md"
+            exit 1
+          fi
+          if [ "$(grep -c true <<< "$releases")" -gt 1 ]; then
+            echo "Há mais de um rascunho para $TAG: apague os que sobram antes de continuar"
+            exit 1
+          fi
+          if [ -z "$releases" ]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "Anchor $TAG" --notes ""
+          fi
+          gh release upload "$TAG" "$RUNNER_TEMP/release"/* --repo "$GITHUB_REPOSITORY" --clobber
+          # Um rascunho que já existia não pode levar anexo estranho para a publicação.
+          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          if grep -vxF -f <(ls -A "$RUNNER_TEMP/release"; echo "anchor-$TAG.apk") <<< "$assets"; then
+            echo "O rascunho $TAG tem os anexos acima, que este run não gerou: apague-os e refaça este job antes de publicar"
+            exit 1
+          fi
 
   # O APK do companion Flutter sai em 2 jobs, para a chave não ficar ao alcance do build.
   # `apk-build` roda pub, Gradle e actions de terceiros, sem segredo nenhum, e entrega um APK
@@ -236,7 +336,8 @@ jobs:
   # Só actions oficiais do GitHub, fixadas por SHA. O environment `release` exige a aprovação
   # do dono antes de entregar os segredos (ver project/RELEASE.md, "Chave do APK").
   apk-sign:
-    needs: [build, apk-build]
+    # O `updater-sign` cria o rascunho em que o APK é anexado.
+    needs: [build, apk-build, updater-sign]
     # O environment só aceita `main` e tags `v*`: em outra branch o job falharia sempre.
     if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
     runs-on: ubuntu-24.04

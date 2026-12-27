@@ -7401,6 +7401,19 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** `arca-gateway` (token, cota, S3), TLS, portal, `RemoteAccount::hub`, keyring do sistema, comandos Tauri e tela.
 - **Produto da vez:** prova a parte "restaurável" do marco até a fronteira HTTP.
 
+### Sessão 535 — P53: o updater é assinado fora do job que compila
+
+- **Data:** 2026-12-27.
+- **Plano aprovado pelo dono** (plan mode), com duas escolhas dele: a chave vai para o environment `release`, e o ensaio assina, confere e descarta.
+- **Feito (#1421):** `build` sem segredo, sem escrita e sem cache do Rust, com `tauri build --no-sign` no lugar do `tauri-action`; job `updater-sign` assina, confere com a `pubkey` e cria o rascunho (a recusa de release publicada, do P54, mudou para ele); `.github/release/latest-json.mjs` monta o `latest.json`; `apk-sign` depende do `updater-sign`. Uma release passa a pedir duas aprovações.
+- **Rodada vermelha:** run `52132702662` (`ac1ea1f9`), 6 de 6 testes por asserção sobre o esqueleto.
+- **Ensaio local** (contêiner sem rede, CLI 2.12.4 do lockfile, `minisign` 0.11, chave descartável, pacotes publicados da v0.2.0, blocos `run:` extraídos do YAML): todos os casos passam; o `latest.json` sai com a mesma versão e as mesmas 9 URLs do publicado.
+- **Revisões** (`security-auditor` e `adversarial-reviewer`, no `811dd8ad`): nada crítico nem alto. Aplicado: cada SO numa pasta e conferido arquivo a arquivo (juntos, um SO comprometido trocava os pacotes dos outros); sem cache do npm no `build`; segredos do environment com nome novo (`UPDATER_*`), porque com o nome antigo o GitHub cairia nos do repositório e o ensaio ficaria verde; `TAURI_BUNDLER_DMG_IGNORE_CI` de volta (o `tauri-action` definia); CLI chamada sem `npx`; tag real passada ao `latest.json`; rascunho duplicado ou com anexo estranho é recusado.
+- **Ensaio dos 3 SOs** (run `52136290506`, `b5fc59b9`): os três compilaram sem chave, com os 7 nomes esperados. (No run anterior, `52133213820`, o macOS não pegou runner.)
+- **Não verificado:** o job num runner, o anexo à release (só em tag) e a assinatura com a chave real.
+- **Chave nova do updater:** o dono não tinha mais a cópia da antiga e, como só ele usa o app, decidiu trocar **sem guardar cópia**. Gerada nesta VM, em memória (`/dev/shm`), com senha aleatória; assinou e conferiu uma amostra; os 2 `UPDATER_*` foram gravados no environment `release` e os arquivos apagados. ID novo: `0EB8A4DD9F7B0282`. Quem tem até a `v0.2.0` instalada não recebe a próxima versão sozinho (P55).
+- **Pendente:** ensaio na `main`; depois dele, apagar os `TAURI_*` do repositório.
+
 ### Sessão 536 — P51: o PUT da rede local copia o corpo uma vez por passada (PR #1423)
 
 - **Data:** 2026-12-27.

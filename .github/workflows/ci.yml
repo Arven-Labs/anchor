@@ -49,7 +49,7 @@ jobs:
           {
             echo "contracts=$(match '^contracts/|^\.github/workflows/ci-contracts\.yml$')"
             echo "rust=$(match '^desktop/src-tauri/|^\.github/workflows/ci-desktop-rust\.yml$')"
-            echo "frontend=$(match '^desktop/(src/|public/|index\.html$|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|vite\.config\.ts$|components\.json$)|^\.github/workflows/ci-desktop-frontend\.yml$')"
+            echo "frontend=$(match '^desktop/(src/|public/|index\.html$|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|vite\.config\.ts$|components\.json$)|^\.github/release/|^\.github/workflows/ci-desktop-frontend\.yml$')"
             echo "e2e=$(match '^desktop/(src/|src-tauri/|e2e/|package[^/]*\.json$)|^\.github/workflows/ci-desktop-e2e\.yml$')"
             echo "mobile=$(match '^mobile/|^\.github/workflows/ci-mobile\.yml$')"
             echo "cross=$(match '^desktop/src-tauri/(src/(backup_arca/|commands/backup_arca\.rs$|db\.rs$|storage/|test_support\.rs$|error\.rs$|entity/|lib\.rs$|modules\.rs$|ingestion\.rs$)|migration/|Cargo\.toml$|Cargo\.lock$|build\.rs$|tauri\.conf\.json$|icons/|capabilities/)|^\.github/workflows/ci-desktop-rust-cross\.yml$')"
