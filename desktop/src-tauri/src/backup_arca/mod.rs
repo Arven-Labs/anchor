@@ -982,7 +982,7 @@ where
     }
     let state_path = state_path_for(data_dir, &destination.id());
     check_state_folder(&state_path)?;
-    let engine = open_engine(open_store()?, key, Some(&state_path))?;
+    let engine = open_engine(open_store()?, key, None)?;
     let failed = |error| engine_error_for(destination, error, foreign_error);
     let mut found = engine.foreign_epochs().await.map_err(failed)?;
     found.retain(|pending| chosen.contains(pending));
