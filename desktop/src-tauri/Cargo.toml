@@ -55,7 +55,7 @@ futures = "0.3"
 if-addrs = "0.13"
 hkdf = "0.12"
 # Fase 5 do arca (ADR 0011): backup cifrado. Só o núcleo, com `hub` (ADR 0013: cliente remoto) e sem `s3`.
-arca-core = { git = "https://github.com/Arven-Labs/arca", rev = "ff7cdf0951a73257c463beb1d946e39f9364606a", default-features = false, features = ["hub"] }
+arca-core = { git = "https://github.com/Arven-Labs/arca", rev = "0cc5e2f79faeed01dd5ac48a27c75d56c2a35bce", default-features = false, features = ["hub"] }
 # ADR 0012: apaga da memória a chave lida do keyring e a derivada (a crate já está no lock via `arca-core`).
 zeroize = "1"
 # ADR 0013: corpo `x-www-form-urlencoded` do pedido ao portal (a crate já está no lock via `url`).
