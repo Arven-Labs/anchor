@@ -1,6 +1,7 @@
 // Apoio dos testes de fluxo: um banco SQLite em memória com o schema **real**
 // (as mesmas migrations do app) e construtores das linhas que os fluxos
-// precisam. Só compila em teste.
+// precisam. Também instala o alocador global do binário de teste, que conta
+// alocações grandes (P51). Só compila em teste.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

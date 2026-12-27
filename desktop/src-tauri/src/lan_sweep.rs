@@ -198,7 +198,7 @@ fn lan_put_body_fits(body_len: usize) -> bool {
     body_len <= LAN_PUT_MAX_BODY_BYTES
 }
 
-/// Empurra `encrypted_bytes` pro celular via `PUT /session/<lan_session_token>/content`
+/// Empurra `body` pro celular via `PUT /session/<lan_session_token>/content`
 /// — irmã de `fetch_session_blob`, na direção contrária: o requisitante ENVIA o conteúdo a
 /// pinar (fase 1 do `/pin` cross-device), espelhando `RemoteSignerLanServer.receiveOnce` no
 /// Mobile (`mobile/lib/services/remote_signer_lan_server.dart`). Corpo cru, sem envelope
@@ -297,7 +297,7 @@ async fn push_over_targets(
         return false;
     }
     let expected_ack = lan_put_ack(session_id, encrypted_bytes);
-    // Uma cópia por passada, depois das recusas; cada PUT leva uma referência a ela.
+    // Uma cópia por passada, depois da recusa por tamanho; cada PUT leva uma referência a ela.
     let body = Bytes::copy_from_slice(encrypted_bytes);
     for batch in targets.chunks(DEFAULT_CONCURRENCY) {
         let Some(timeout) = batch_timeout(deadline, Instant::now(), body.len()) else {
@@ -1558,8 +1558,9 @@ mod tests {
         let client = local_http_client_builder()
             .build()
             .expect("build the local client");
-        let body = vec![7u8; 1024 * 1024];
-        let servers: Vec<_> = (0..3)
+        // Um alvo a mais que o lote: a cópia é por passada, não por lote.
+        let body = vec![7u8; 256 * 1024];
+        let servers: Vec<_> = (0..=DEFAULT_CONCURRENCY)
             .map(|_| spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", None))
             .collect();
         let targets: Vec<(String, u16)> = servers
@@ -1580,6 +1581,6 @@ mod tests {
                 .expect("premise: the server got the PUT");
             assert_eq!(received, body);
         }
-        assert_eq!(copies, 1, "body-sized allocations for 3 targets");
+        assert_eq!(copies, 1, "body-sized allocations for two batches");
     }
 }
