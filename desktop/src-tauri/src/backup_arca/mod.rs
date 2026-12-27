@@ -1068,6 +1068,8 @@ mod destination_tests;
 #[cfg(test)]
 mod generic_tests;
 #[cfg(test)]
+mod hub_roundtrip_tests;
+#[cfg(test)]
 mod key_flow_tests;
 #[cfg(test)]
 mod key_remote_tests;
