@@ -2,48 +2,54 @@
 //! chave do forjador: o cabeçalho em claro basta para o arca ler a época.
 
 use std::fs;
+use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use arca_core::disk::DiskStore;
 use arca_core::engine::{Engine, ForeignEpoch, Roots};
 use arca_core::object::ObjectId;
+use arca_core::store::{BlobStore, StoreError};
 use arca_core::{EpochKeys, VaultKey};
 use rand::{rngs::OsRng, RngCore};
 
-use super::destination::{remote_destination_id, Destination};
+use super::data_remote;
+use super::destination::{remote_destination_id, Destination, RemoteId};
+use super::generic_tests::FakeStore;
+use super::key::{phrase_opens_store, phrase_opens_store_in, KeyError};
+use super::key_tests::derived;
 use super::tests::{key, prepare_swap, run, setup, Setup};
+
+const LONG: Duration = Duration::from_secs(30);
 use super::{
     foreign_backups, ignore_foreign_backups, list_backups, open_disk, state_path_in, BackupError, BusyGuard,
 };
 
-/// Grava na loja um manifest da época `epoch` feito com outra chave.
-async fn plant_foreign(store: &Path, epoch: u32) {
-    let root = std::env::temp_dir().join(format!("anchor_arca_forger_{:08x}", OsRng.next_u32()));
-    let (files, forged) = (root.join("files"), root.join("store"));
+/// Grava em `target` um manifest da época `epoch` feito com a chave `vault_key`.
+async fn plant_manifest<S: BlobStore>(target: &S, vault_key: &VaultKey, epoch: u32) {
+    let files = std::env::temp_dir().join(format!("anchor_arca_forger_{:08x}", OsRng.next_u32()));
     fs::create_dir_all(&files).expect("forger folder");
     fs::write(files.join("x"), b"x").expect("forger file");
-    let other = VaultKey::from_bytes([9u8; 32]);
-    let engine = Engine::new(DiskStore::open(&forged).expect("forger store"), EpochKeys::derive(&other, epoch), "forger")
-        .expect("forger engine");
+    let forged = FakeStore::new();
+    let engine = Engine::new(forged.clone(), EpochKeys::derive(vault_key, epoch), "forger").expect("forger engine");
     engine
-        .snapshot(&Roots { vault: Some(files), ..Roots::default() }, 1)
+        .snapshot(&Roots { vault: Some(files.clone()), ..Roots::default() }, 1)
         .await
         .expect("forged snapshot");
-    copy_tree(&forged.join("manifest"), &store.join("manifest"));
-    let _ = fs::remove_dir_all(&root);
+    for id in forged.manifest_ids() {
+        let bytes = forged.get(&id).await.expect("forged get").expect("forged manifest");
+        target.put(&id, &bytes).await.expect("plant");
+    }
+    let _ = fs::remove_dir_all(&files);
 }
 
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).expect("create folder");
-    for entry in fs::read_dir(from).expect("read folder") {
-        let entry = entry.expect("entry");
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), &target).expect("copy");
-        }
-    }
+/// O forjado: outra chave, como a de quem só tem a credencial da loja.
+fn forger_key() -> VaultKey {
+    VaultKey::from_bytes([9u8; 32])
+}
+
+async fn plant_foreign(store: &Path, epoch: u32) {
+    plant_manifest(&DiskStore::open(store).expect("store"), &forger_key(), epoch).await;
 }
 
 fn local(s: &Setup) -> Destination {
@@ -218,26 +224,96 @@ async fn ignoring_on_one_destination_does_not_ignore_on_another() {
     assert_eq!(list(&s).await, Err(BackupError::StoreFromOtherKeyOrVersion));
 }
 
-// Nenhum comando passa `adopt` hoje; o caminho existe no núcleo.
+// O arca guarda 256 reconhecimentos: a resposta não pode dizer que ignorou os que sobraram.
 #[tokio::test]
-async fn a_new_installation_adopts_the_store_after_ignoring() {
-    let s = setup("data").await;
-    run(&s, false).await.expect("first backup");
-    fs::remove_file(state_path_in(&s.data)).expect("forget the state");
-    plant_foreign(&s.store, 1).await;
-    assert_eq!(ignore(&s, &pending(&s).await).await, Ok(1));
-    assert_eq!(run(&s, false).await.unwrap_err(), BackupError::StoreHasOtherBackups);
+async fn the_answer_counts_only_what_stopped_blocking() {
+    let (s, _) = blocked().await;
+    for epoch in 2..=257 {
+        plant_foreign(&s.store, epoch).await;
+    }
+    let shown = pending(&s).await;
+    assert_eq!(shown.len(), 257, "premise");
 
-    run(&s, true).await.expect("adopt");
+    assert_eq!(ignore(&s, &shown).await, Ok(256));
 
-    run(&s, false).await.expect("backup after adopting");
+    assert_eq!(pending(&s).await.len(), 1);
 }
 
 #[tokio::test]
-async fn adopting_does_not_ignore_what_the_person_did_not() {
-    let (s, _) = blocked().await;
+async fn an_unreadable_ignore_file_is_reported_as_the_state_and_not_as_the_store() {
+    let (s, version) = blocked().await;
     assert_eq!(ignore(&s, &pending(&s).await).await, Ok(1));
-    plant_foreign(&s.store, 2).await;
+    let ignored = state_path_in(&s.data).with_file_name("state.json.foreign");
+    assert!(ignored.is_file(), "premise: {:?}", state_files(&s).iter().map(|(name, _)| name).collect::<Vec<_>>());
+    fs::write(&ignored, b"not json").expect("corrupt");
 
-    assert_eq!(run(&s, true).await.unwrap_err(), BackupError::StoreStateMismatch);
+    assert_eq!(list(&s).await, Err(BackupError::StateUnreadable));
+    assert_eq!(restore_first(&s, version).await, Err(BackupError::StateUnreadable));
+    let found = foreign_backups(&local(&s), open_disk(&s.store), &key(), &s.data).await;
+    assert_eq!(found, Err(BackupError::StateUnreadable));
+}
+
+// Computador novo: a frase é conferida contra a loja antes de a chave ser guardada.
+#[tokio::test]
+async fn the_right_phrase_opens_a_local_store_with_a_foreign_manifest() {
+    let (s, _) = blocked().await;
+
+    assert_eq!(phrase_opens_store(&s.store, &key()).await, Ok(true));
+    assert_eq!(phrase_opens_store(&s.store, &derived(9)).await, Ok(false));
+}
+
+#[tokio::test]
+async fn a_newer_epoch_of_the_own_key_alone_is_still_not_opened() {
+    let s = setup("data").await;
+    plant_manifest(&DiskStore::open(&s.store).expect("store"), &key(), 1).await;
+
+    assert_eq!(phrase_opens_store(&s.store, &key()).await, Err(KeyError::StoreUnreadable));
+}
+
+/// Loja remota com um backup e um forjado.
+async fn blocked_remote() -> (Setup, RemoteId, FakeStore, ObjectId) {
+    let s = setup("data").await;
+    let dest = remote_destination_id("https://hub.example.com", "account").expect("destination");
+    let store = FakeStore::new();
+    let db_path = s.data.join("anchor.db");
+    data_remote::run(&s.db, &s.data, &db_path, &dest, &key(), 1_000, |_| Ok::<_, BackupError>(store.clone()))
+        .await
+        .expect("first backup");
+    let listed = data_remote::list(&dest, &s.data, &key(), |_| Ok::<_, BackupError>(store.clone())).await;
+    let version = listed.expect("list").versions[0].id;
+    plant_manifest(&store, &forger_key(), 1).await;
+    (s, dest, store, version)
+}
+
+#[tokio::test]
+async fn the_right_phrase_opens_a_remote_store_with_a_foreign_manifest() {
+    let (_s, _, store, _) = blocked_remote().await;
+
+    assert_eq!(phrase_opens_store_in(store.clone(), &key(), LONG).await, Ok(true));
+    assert_eq!(phrase_opens_store_in(store.clone(), &derived(9), LONG).await, Ok(false));
+}
+
+#[tokio::test]
+async fn the_remote_destination_lists_ignores_and_restores() {
+    let (s, dest, store, version) = blocked_remote().await;
+    let open = |_: &RemoteId| Ok::<_, BackupError>(store.clone());
+
+    let found = data_remote::foreign(&dest, &s.data, &key(), open).await.expect("foreign");
+    assert_eq!(found.len(), 1);
+    assert_eq!(data_remote::ignore_foreign(&dest, &s.data, &key(), &found, open).await, Ok(1));
+    let listed = data_remote::list(&dest, &s.data, &key(), open).await.expect("list");
+    assert_eq!(listed.versions.len(), 1);
+    let db_path = s.data.join("anchor.db");
+    data_remote::restore(&dest, &s.data, &db_path, &key(), version, open).await.expect("restore");
+}
+
+#[tokio::test]
+async fn a_remote_listing_failure_keeps_the_service_code() {
+    let (s, dest, store, _) = blocked_remote().await;
+    store.set_list_error(Some(StoreError::Unavailable(io::ErrorKind::TimedOut)));
+    let open = |_: &RemoteId| Ok::<_, BackupError>(store.clone());
+
+    let found = data_remote::foreign(&dest, &s.data, &key(), open).await;
+
+    assert_eq!(found, Err(BackupError::StoreServiceUnavailable));
 }

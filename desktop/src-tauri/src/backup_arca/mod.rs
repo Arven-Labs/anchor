@@ -643,18 +643,12 @@ where
     let state_path = state_path_for(data_dir, &destination.id());
     remove_leftover_copy(data_dir)?;
     check_state_folder(&state_path)?;
-    let store = open_store()?;
-    let engine = Engine::new(store.clone(), EpochKeys::derive(key, 0), DEVICE)
+    let engine = Engine::new(open_store()?, EpochKeys::derive(key, 0), DEVICE)
         .map_err(|_| BackupError::Store)?
         .with_scan_filter(Class::Vault, accept_in_backup);
     // `adopt` roda o snapshot sem o estado (para não ser barrado pelo guard do arca) e grava o
     // `DeviceState` novo só depois do sucesso; o estado antigo fica até o último passo.
-    let engine = if adopt {
-        carry_ignored(&engine, store, key, &state_path, destination).await?;
-        engine
-    } else {
-        engine.with_state(state_path.as_path())
-    };
+    let engine = if adopt { engine } else { engine.with_state(state_path.as_path()) };
     // 1ª checagem: barata, recusa antes de gastar a cópia de um banco grande
     check_store_is_ours(&engine, &state_path, adopt, destination).await?;
 
@@ -988,25 +982,6 @@ where
         })?;
     }
     Ok(found.len())
-}
-
-/// `adopt` roda o snapshot sem o estado, e o que a pessoa ignorou mora ao lado dele: repassa ao
-/// `engine` sem estado os forjados que ele vê e que o estado já não dá como pendentes.
-async fn carry_ignored<S: BlobStore>(
-    engine: &Engine<S>,
-    store: S,
-    key: &VaultKey,
-    state_path: &Path,
-    destination: &Destination,
-) -> Result<(), BackupError> {
-    let failed = |error| engine_error_for(destination, error, store_error);
-    let mut ignored = engine.foreign_epochs().await.map_err(failed)?;
-    if ignored.is_empty() {
-        return Ok(());
-    }
-    let pending = open_engine(store, key, Some(state_path))?.foreign_epochs().await.map_err(failed)?;
-    ignored.retain(|found| !pending.contains(found));
-    engine.acknowledge_foreign(&ignored).await.map_err(failed)
 }
 
 /// Restaura uma versão do backup em `target` (inexistente ou vazia, caminho absoluto, fora da

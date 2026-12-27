@@ -236,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn the_three_commands_take_the_account_gate_before_reading_the_destination_and_call_the_core() {
+    fn the_commands_take_the_account_gate_before_reading_the_destination_and_call_the_core() {
         let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
         let code = without_line_comments(production);
         let cases = [
