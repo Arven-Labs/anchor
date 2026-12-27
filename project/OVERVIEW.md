@@ -64,11 +64,11 @@ Testes e builds rodam no GitHub, não na máquina local (pedido do dono do proje
 | `ci-desktop-rust.yml` | push no `main`/PR que mexa em `desktop/src-tauri/` | `cargo test --lib` (os `#[ignore]` ao vivo ficam de fora). Cria placeholders (`dist/index.html` e um sidecar vazio) porque o `tauri-build` exige `frontendDist` e o arquivo do `externalBin` |
 | `ci-contracts.yml` | push/PR em `contracts/` | `forge test` |
 | `ci-mobile.yml` | push/PR em `mobile/` | `flutter analyze` + `flutter test` (substitui `./dev.sh flutter test` no Docker local). No "Run workflow" manual roda também o job `apk`, que gera um APK de teste como artefato |
-| `build.yml` | tag `v*` | instaladores Linux/Windows/macOS + APK Android (job `apk`, depois do `build`) no mesmo release em rascunho (ainda nunca rodou) |
+| `build.yml` | tag `v*` ou "Run workflow" | instaladores Linux/Windows/macOS + APK Android (jobs `apk-build` e `apk-sign`) no mesmo release em rascunho; no manual, só artefatos |
 
-Os quatro de CI têm `workflow_dispatch` (botão "Run workflow" na aba Actions); o `build.yml` só dispara por tag.
+Todos têm `workflow_dispatch` (botão "Run workflow" na aba Actions).
 
-**APK**: `flutter build apk --release` em `mobile/`, assinado com a chave de debug (`signingConfig` em `mobile/android/app/build.gradle.kts`). Basta pra instalar no celular, mas não serve pra Play Store. Quando houver versão oficial: criar keystore próprio, guardar nos secrets do GitHub e trocar o `signingConfig`.
+**APK**: no `build.yml`, `apk-build` compila sem segredos e `apk-sign` (environment `release`, com aprovação do dono) troca a assinatura de debug pela da chave do projeto (`project/RELEASE.md`, "Chave do APK"). O `build.gradle.kts` segue com debug, que vale para `flutter run --release` e para o APK de teste do `ci-mobile.yml`. Não vai para a Play Store.
 
 **Fluxo de desenvolvimento a partir da Sessão 103:**
 - **No PC do dono (não na VM do agente; ADR 0017 do workspace):** `cd desktop && ./dev.sh check` roda `tsc --noEmit` + `cargo check --all-targets` (só confere se compila, inclusive o código de teste, não gera binário) dentro do mesmo container/volume do app. Antes valia como "local, leve" para o agente; hoje o agente não roda isto. Medido: primeira vez ~1 min, depois ~10 s; cache em 1,3 GB. **Não rodar `cargo check` no host**: criaria um segundo `target/` fora do volume do Docker e duplicaria o espaço.

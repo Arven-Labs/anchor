@@ -7335,3 +7335,13 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Limite:** o ruleset deixa administrador passar, então não protege contra o roubo do token do dono; a aprovação do job reduz o risco, e não foi testado se o mesmo token aprova pela API.
 - **Próximo:** o dono gera a chave e grava os 2 segredos (`project/RELEASE.md`, "Chave do APK") e manda o SHA-256 do certificado; depois vem o PR do workflow.
 
+### Sessão 529 — P52: `apk-build` e `apk-sign` escritos, em PR rascunho (a chave ainda não existe)
+
+- **Data:** 2026-12-27.
+- **Pedido do dono:** "bora continuar". Com o environment `release` ainda sem segredos (lido nesta sessão), adiantei o PR do workflow: **inversão da ordem do plano** (a chave vinha antes), reversível.
+- **Feito:** `build.yml` troca o job `apk` por `apk-build` (sem segredos, `persist-credentials: false`, sem cache do Flutter) e `apk-sign` (environment `release`); `permissions` passa a `contents: read`, com escrita só em `build` e `apk-sign`; README, OVERVIEW e RELEASE atualizados.
+- **Diferenças para o plano aprovado:** o `apk-sign` usa também `actions/upload-artifact` (oficial, fixada por SHA), porque o ensaio precisa devolver o APK assinado; no dispatch, a versão vem do `tauri.conf.json` (não há tag), o que faz o ensaio exercitar o cálculo do `--build-number`.
+- **Ensaio local (antes da chave real):** os blocos `run:` do `apk-sign` e o da versão, extraídos do YAML, rodados na imagem `mobile-flutter` sem rede, com chave descartável e o APK publicado da 0.2.0 como entrada: assinatura e conferência passam; hash trocado, certificado diferente, vazio, com rótulo ou ausente, APK ainda em debug, controle negativo, segredo ausente, senha errada e 6 tags malformadas são recusados; o `zipalign` de 4 bytes se mantém. **Limites:** `build-tools` 34.0.0 (o runner usa a 36.0.0); o alinhamento de 16 KB não foi conferido; não exercita `environment`, artefatos, `gh release` nem o `flutter build`.
+- **Não verificado:** tudo o que só o ensaio no GitHub e uma release por tag provam.
+- **Próximo:** o dono gera a chave (`project/RELEASE.md`, "Chave do APK"); o `release-cert.sha256` entra neste PR; o dono mescla; ensaio por `workflow_dispatch`.
+

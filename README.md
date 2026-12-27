@@ -60,8 +60,9 @@ migrated schema, and `tsc`), an end-to-end suite that drives the real app headle
 (WebdriverIO + `tauri-driver`), contracts (`forge test`) and mobile
 (`flutter analyze`/`flutter test`) checks on every push to `main` touching each folder. The app
 applies its own database migrations on startup. Pushing a
-`v*` tag builds the Linux/Windows/macOS installers and the Android APK (debug-signed for now) into a
-draft release. See
+`v*` tag builds the Linux/Windows/macOS installers and the Android APK into a draft release. The
+APK is signed with the project's release key; APKs up to v0.2.0 used throwaway debug keys, so
+uninstall once before installing a newer one. See
 [`.github/workflows/`](.github/workflows/).
 
 ## Status

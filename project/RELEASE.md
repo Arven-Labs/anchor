@@ -1,6 +1,6 @@
 # Publicar uma release do desktop (runbook)
 
-> Criado na Sessão 326 (P9, PR B). Cobre o `desktop/`. O APK do mobile segue o job `apk` do mesmo `build.yml`; dele, aqui só há o preparo da chave (seção "Chave do APK").
+> Criado na Sessão 326 (P9, PR B). Cobre o `desktop/`. O APK do mobile segue os jobs `apk-build` e `apk-sign` do mesmo `build.yml`; a chave dele está na seção "Chave do APK".
 > O que este runbook **não** prova está na última seção. Leia antes de confiar nele.
 
 ## Como o updater funciona (uma tela)
@@ -13,7 +13,7 @@
 1. **Subir a versão** em `desktop/src-tauri/tauri.conf.json` (`version`) e, para não divergir, em `desktop/src-tauri/Cargo.toml` e `desktop/package.json`. PR normal, CI verde, merge.
 2. **Ensaiar sem tag** (recomendado): `gh workflow run build.yml --ref main`, depois `gh run watch <id>`. Nada é publicado; os pacotes e os `.sig` sobem como artefato (`gh run download <id>`). Confira que cada SO tem o pacote e um `.sig` não vazio.
 3. **Criar a tag igual à versão**: `git tag v<versão> && git push origin v<versão>`. O workflow recusa a tag se ela não bater com a `version` do `tauri.conf.json` (`v0.2.0` exige `"version": "0.2.0"`).
-4. O workflow cria uma **release em rascunho** com os pacotes, os `.sig` e o `latest.json`. **Olhe** o rascunho: os 3 SO presentes, `latest.json` com `version` certa e as 3 plataformas.
+4. O workflow cria uma **release em rascunho** com os pacotes, os `.sig` e o `latest.json`. Depois dos 3 SO, o job `apk-sign` **espera a sua aprovação** (aba Actions, "Review deployments"): aprove em até 24 h, porque o APK que ele assina é um artefato de 1 dia. Passado o prazo, use "Re-run all jobs". **Olhe** o rascunho: os 3 SO e o APK presentes, `latest.json` com `version` certa e as 3 plataformas.
 5. **Publicar** (só você, é o ponto sem volta): `gh release edit v<versão> --draft=false`. A partir daí `latest/download/latest.json` aponta para ela e os apps instalados passam a oferecer a atualização.
 6. **Registrar** em `SESSIONS.md`: a versão, o run do workflow e o que foi (ou não) verificado.
 
@@ -27,8 +27,17 @@
 - **Chave vazou (ou suspeita):** trate como incidente. Gere um par novo (`npx tauri signer generate`), troque os 2 secrets, troque a `pubkey` e publique uma versão nova **por reinstalação manual**; a chave antiga continua aceita pelos apps antigos, então até todos reinstalarem existe uma janela de risco. Despublique releases suspeitas.
 - Trocar a senha ou a chave é decisão sua e entra no §4 do `AGENTS.md` (chaves e CI/deploy): peça confirmação antes de mexer nos secrets.
 
-## Chave do APK (P52): preparo pendente, o workflow ainda não a usa
-O environment `release` e o ruleset de tags já existem (Sessão 528). Falta, **num mesmo terminal do seu PC** (o passo 2 usa o `$IMG` do passo 1; Docker e `gh`; não testado). Se a chave ou a senha se perder, quem instalou o app terá de desinstalar para atualizar.
+## Chave do APK (P52)
+Todo APK de release é assinado pela mesma chave, guardada no environment `release` do GitHub. O Android só atualiza por cima quando o certificado é o mesmo.
+
+- **Como o workflow a usa:** `apk-build` compila sem segredo nenhum (assinado com debug); `apk-sign` espera a sua aprovação, confere o hash do arquivo, assina e compara o certificado com `mobile/android/release-cert.sha256`. Aprovar **não** revisa o conteúdo: uma dependência maliciosa entraria no APK (só não levaria a chave).
+- **Ensaio:** `gh workflow run build.yml --ref main`, aprove o `apk-sign` e baixe o artefato `apk-signed`. O repo é público: até ser apagado (ou 1 dia), o APK assinado pode ser baixado por qualquer conta do GitHub.
+- **Instalação:** quem tem um APK até a `v0.2.0` (certificados de debug) precisa **desinstalar uma vez** antes de instalar o primeiro assinado. O APK de teste do `ci-mobile.yml` é de debug e não instala por cima do de release.
+- **Perdeu a chave ou a senha:** quem instalou o app terá de desinstalar para atualizar.
+- **Vazou (ou suspeita):** trate como incidente. Gere outra chave, troque os 2 segredos e o `release-cert.sha256`, e publique uma versão que exige reinstalar. Com a chave antiga em mãos existe rotação sem reinstalar (`apksigner rotate`), que o Android desaconselha antes da API 31.
+
+### Gerar a chave (uma vez)
+O environment `release` e o ruleset de tags já existem (Sessão 528). Falta, **num mesmo terminal do seu PC** (o passo 2 usa o `$IMG` do passo 1; Docker e `gh`; não testado).
 
 1. Gerar. A senha é pedida no prompt; guarde-a no gerenciador de senhas.
    ```bash
@@ -44,12 +53,12 @@ O environment `release` e o ruleset de tags já existem (Sessão 528). Falta, **
    base64 -w0 "$HOME/anchor-apk-key/anchor-release.p12" | gh secret set ANDROID_KEYSTORE_BASE64 -R Arven-Labs/anchor --env release
    gh secret set ANDROID_KEYSTORE_PASSWORD -R Arven-Labs/anchor --env release
    ```
-4. Mandar ao assistente só a linha `SHA256:` (é pública). Nunca a senha, o `.p12` ou o base64.
+4. Gravar a impressão em `mobile/android/release-cert.sha256`: só os 64 dígitos da linha `SHA256:` (com ou sem os dois-pontos, sem o rótulo). Ela é pública. Sem esse arquivo o `apk-sign` falha. Se for pedir ao assistente, mande só essa linha, nunca a senha, o `.p12` ou o base64.
 
 ## O que este runbook NÃO prova
 - A **instalação e o reinício reais** do app a cada versão: o E2E (Sessão 322) prova baixar e verificar a assinatura contra um servidor local, e o único ciclo real registrado é o 0.1.0 → 0.1.1 no Linux (abaixo).
 - A **verificação criptográfica dos `.sig`** não é feita pelo CI. Na `v0.2.0` foi feita à mão (Sessão 527): 6 `.sig` e 9 entradas do `latest.json` verificam contra a `pubkey`.
-- A **atualização do APK**: cada release até a `v0.2.0` saiu com um certificado de debug diferente (P52).
+- A **atualização do APK** num aparelho: cada release até a `v0.2.0` saiu com um certificado de debug diferente (P52), e só duas releases assinadas com a chave permitem prová-la.
 - O macOS Intel (a matriz só tem `aarch64`) e assinatura de código do SO (Apple/Microsoft: o aviso "desenvolvedor desconhecido" continua).
 - A atualização no Windows e no macOS: só a máquina do dono (Linux) é testada de ponta a ponta.
 
