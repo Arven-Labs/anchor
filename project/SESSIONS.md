@@ -7361,3 +7361,14 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Pendente do dono:** copiar `~/anchor-apk-key/` para fora da máquina, conferir a cópia e apagar a pasta, **antes da primeira release**.
 - **Próximo:** release `0.2.1` por tag (`PENDING.md`, P52), que exige subir a versão e avisar nas notas que o app antigo precisa ser desinstalado uma vez.
 
+### Sessão 531 — P54: o `build` recusa release já publicada
+
+- **Data:** 2026-12-27.
+- **Pedido do dono:** "sim" à proposta de fazer o P54 (CI, quem mescla é o dono).
+- **Feito (#1412):** passo no job `build`, antes do `Build`, que falha se houver release publicada para a tag ou se a API falhar; `RELEASE.md` com o alcance da proteção.
+- **Ensaio local:** o bloco `run:` extraído do YAML, com `bash -eo pipefail`, contra a API real: `v0.2.0` e `v0.1.0` recusadas, tag sem release e prefixo (`v0.2`) passam, 404 e API inalcançável falham. Os 2 casos de rascunho usam um `gh` falso.
+- **Revisão (`security-auditor` e `adversarial-reviewer`):** nada crítico ou alto. O que importa: as 3 releases que estão no ar ficam fora (o run de uma tag usa o workflow do commit dela). Aplicados os ajustes de comentário, mensagem e runbook.
+- **Não verificado:** o passo nunca rodou num runner (o CI de PR não executa o `build.yml`); a troca de pacotes numa release publicada foi lida na fonte, não reproduzida.
+- **Constatado:** a `v0.2.0` está publicada (dúvida aberta desde a Sessão 527).
+- **Próximo:** o dono mescla; olhar o log do passo nos 3 SO na próxima tag.
+
