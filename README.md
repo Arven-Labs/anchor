@@ -62,7 +62,7 @@ migrated schema, and `tsc`), an end-to-end suite that drives the real app headle
 applies its own database migrations on startup. Pushing a
 `v*` tag builds the Linux/Windows/macOS installers and the Android APK into a draft release. The
 APK is signed with the project's release key; APKs up to v0.2.0 used throwaway debug keys, so
-uninstall once before installing a newer one. See
+uninstall the old app once before installing a newer one (this removes its data from the phone). See
 [`.github/workflows/`](.github/workflows/).
 
 ## Status
