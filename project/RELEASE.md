@@ -28,8 +28,9 @@
 - Trocar a senha ou a chave é decisão sua e entra no §4 do `AGENTS.md` (chaves e CI/deploy): peça confirmação antes de mexer nos secrets.
 
 ## O que este runbook NÃO prova
-- A **instalação e o reinício reais** do app: o E2E (Sessão 322) prova baixar e verificar a assinatura contra um servidor local e o ensaio sem tag prova gerar os pacotes assinados, mas ninguém ainda instalou uma versão publicada por cima de uma antiga. Faça o primeiro ciclo com uma versão de teste e anote o resultado aqui.
-- A **verificação criptográfica completa** dos `.sig` gerados no CI (conferi só que o ID da chave nos `.sig` bate com a `pubkey`).
+- A **instalação e o reinício reais** do app a cada versão: o E2E (Sessão 322) prova baixar e verificar a assinatura contra um servidor local, e o único ciclo real registrado é o 0.1.0 → 0.1.1 no Linux (abaixo).
+- A **verificação criptográfica dos `.sig`** não é feita pelo CI. Na `v0.2.0` foi feita à mão (Sessão 527): 6 `.sig` e 9 entradas do `latest.json` verificam contra a `pubkey`.
+- A **atualização do APK**: cada release até a `v0.2.0` saiu com um certificado de debug diferente (P52).
 - O macOS Intel (a matriz só tem `aarch64`) e assinatura de código do SO (Apple/Microsoft: o aviso "desenvolvedor desconhecido" continua).
 - A atualização no Windows e no macOS: só a máquina do dono (Linux) é testada de ponta a ponta.
 

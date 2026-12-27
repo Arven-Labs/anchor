@@ -7315,3 +7315,13 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** assinaturas, `latest.json` e APK do rascunho; o app 0.2.0 não foi executado.
 - **Próximo:** `gh run rerun 51968686278 -R Arven-Labs/anchor --failed`; com o run verde, conferir o rascunho (as 3 plataformas no `latest.json`, assinaturas contra a `pubkey` do `tauri.conf.json`, APK); o dono faz backup do próprio `anchor.db` e publica (`project/RELEASE.md`, passo 5). O app TruthID 2.2.12, necessário para o ack do `/pin`, já está publicado.
 
+### Sessão 527 — `v0.2.0` publicada: assinaturas do updater conferidas; APK com certificado diferente a cada release
+
+- **Data:** 2026-12-26.
+- **Decisão do dono:** "segue a recomendação": conferir as assinaturas e corrigir o registro.
+- **Estado medido:** `v0.2.0` publicada em 2026-12-26T23:09:17Z, com 15 anexos. O run `51968686278` terminou `success` na 6ª tentativa (macOS e APK inclusos), às 19:56Z. **Quem publicou não foi identificado:** o `ReleaseEvent` traz `github-actions[bot]`, mas nenhum workflow criado depois das 19:56Z aparece na lista.
+- **Updater, conferido nesta VM** (script descartável, Ed25519 pelo `openssl`, `pubkey` do `tauri.conf.json` da tag, chave `29CF5A240EEE7800`): os 15 anexos batem com o `digest` do GitHub; os 6 `.sig` e as 9 entradas do `latest.json` verificam (arquivo e `trusted comment`); um bit trocado e a assinatura de outro arquivo são recusados. `releases/latest/download/latest.json` serve o mesmo arquivo. A `pubkey` e o endpoint são iguais nas tags `v0.1.1` e `v0.2.0`.
+- **APK (achado, P52):** os três APKs publicados (0.1.0, 0.1.1, 0.2.0) têm certificados "Android Debug" diferentes (`af25e157…`, `c35ebe2f…`, `dedbacdf…`).
+- **Não verificado:** a criptografia da assinatura do APK (só li o certificado); instalação do APK num celular; o app 0.2.0 não foi executado; a atualização 0.1.1 → 0.2.0 num PC.
+- **Próximo:** o dono atualiza o desktop 0.1.1 → 0.2.0 no PC dele, com cópia do `anchor.db` antes; decidir o P52.
+
