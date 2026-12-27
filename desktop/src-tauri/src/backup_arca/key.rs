@@ -404,7 +404,7 @@ async fn heads_past_a_newer_epoch<S: BlobStore>(
     key: &VaultKey,
 ) -> Option<PhraseVerdict> {
     match discover_epoch(store, key).await {
-        Ok(found) if found.epoch == 0 => Some(PhraseVerdict::Opens),
+        Ok(found) if found.epoch < 1000 => Some(PhraseVerdict::Opens),
         Ok(_) => None,
         Err(_) => {
             let newer = engine.foreign_epochs().await.ok()?;
