@@ -66,7 +66,7 @@ Testes e builds rodam no GitHub, não na máquina local (pedido do dono do proje
 | `ci-mobile.yml` | push/PR em `mobile/` | `flutter analyze` + `flutter test` (substitui `./dev.sh flutter test` no Docker local). No "Run workflow" manual roda também o job `apk`, que gera um APK de teste como artefato |
 | `build.yml` | tag `v*` ou "Run workflow" | instaladores Linux/Windows/macOS + APK Android (jobs `apk-build` e `apk-sign`) no mesmo release em rascunho; no manual, só artefatos |
 
-Todos têm `workflow_dispatch` (botão "Run workflow" na aba Actions).
+Os da tabela têm `workflow_dispatch` (botão "Run workflow" na aba Actions).
 
 **APK**: no `build.yml`, `apk-build` compila sem segredos e `apk-sign` (environment `release`, com aprovação do dono) troca a assinatura de debug pela da chave do projeto (`project/RELEASE.md`, "Chave do APK"). O `build.gradle.kts` segue com debug, que vale para `flutter run --release` e para o APK de teste do `ci-mobile.yml`. Não vai para a Play Store.
 

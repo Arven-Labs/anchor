@@ -1,7 +1,8 @@
 name: Build
 
 # Dispara quando uma tag de versão é criada (ex: v0.1.0) e, à mão, sem tag.
-# Sem tag (workflow_dispatch) só compila e confere os pacotes: não cria release.
+# Sem tag (workflow_dispatch) não cria release: os pacotes sobem como artefato. Na `main`,
+# o `apk-sign` ainda assina o APK, depois da aprovação do dono; em outra branch ele é pulado.
 on:
   push:
     tags:
@@ -156,6 +157,7 @@ jobs:
         env:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          LC_ALL: C # sem isto, [0-9] aceita dígitos de outros alfabetos em alguns locales
         run: |
           if [ "$REF_TYPE" = tag ]; then
             [[ $REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Tag fora do formato vX.Y.Z"; exit 1; }
@@ -203,13 +205,16 @@ jobs:
         with:
           name: apk-debug-signed
           path: mobile/build/app/outputs/flutter-apk/app-release.apk
-          retention-days: 1
+          # O prazo conta daqui, antes de o dono poder aprovar. É um APK de debug.
+          retention-days: 7
           if-no-files-found: error
 
   # Só actions oficiais do GitHub, fixadas por SHA. O environment `release` exige a aprovação
   # do dono antes de entregar os segredos (ver project/RELEASE.md, "Chave do APK").
   apk-sign:
     needs: [build, apk-build]
+    # O environment só aceita `main` e tags `v*`: em outra branch o job falharia sempre.
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     environment: release
     permissions:
@@ -272,7 +277,11 @@ jobs:
             [[ $1 =~ ^[0-9a-f]{64}$ ]] || { echo "Não é um SHA-256: $2"; exit 1; }
           }
           digest_of() {
-            [ "$(grep -c 'certificate SHA-256 digest:' "$1")" = 1 ] || return 1
+            if [ "$(grep -c 'certificate SHA-256 digest:' "$1")" != 1 ]; then
+              echo "Esperava 1 certificado na saída do apksigner:" >&2
+              cat "$1" >&2
+              return 1
+            fi
             sed -n 's/.*certificate SHA-256 digest://p' "$1" | normalize
           }
 

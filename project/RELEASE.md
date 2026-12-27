@@ -11,9 +11,9 @@
 
 ## Publicar uma versão
 1. **Subir a versão** em `desktop/src-tauri/tauri.conf.json` (`version`) e, para não divergir, em `desktop/src-tauri/Cargo.toml` e `desktop/package.json`. PR normal, CI verde, merge.
-2. **Ensaiar sem tag** (recomendado): `gh workflow run build.yml --ref main`, depois `gh run watch <id>`. Nada é publicado; os pacotes e os `.sig` sobem como artefato (`gh run download <id>`). Confira que cada SO tem o pacote e um `.sig` não vazio.
+2. **Ensaiar sem tag** (recomendado): `gh workflow run build.yml --ref main`, depois `gh run watch <id>`. Nenhuma release é criada; os pacotes e os `.sig` sobem como artefato (`gh run download <id>`). Na `main`, o run para no `apk-sign` à espera da sua aprovação (o `gh run watch` fica parado): aprovar gera um APK assinado com a chave definitiva, baixável por 1 dia (ver "Chave do APK"); recusar termina o run como falha, sem afetar os pacotes. Em outra branch o `apk-sign` é pulado. Confira que cada SO tem o pacote e um `.sig` não vazio.
 3. **Criar a tag igual à versão**: `git tag v<versão> && git push origin v<versão>`. O workflow recusa a tag se ela não bater com a `version` do `tauri.conf.json` (`v0.2.0` exige `"version": "0.2.0"`).
-4. O workflow cria uma **release em rascunho** com os pacotes, os `.sig` e o `latest.json`. Depois dos 3 SO, o job `apk-sign` **espera a sua aprovação** (aba Actions, "Review deployments"): aprove em até 24 h, porque o APK que ele assina é um artefato de 1 dia. Passado o prazo, use "Re-run all jobs". **Olhe** o rascunho: os 3 SO e o APK presentes, `latest.json` com `version` certa e as 3 plataformas.
+4. O workflow cria uma **release em rascunho** com os pacotes, os `.sig` e o `latest.json`. Depois dos 3 SO, o job `apk-sign` **espera a sua aprovação** (aba Actions, "Review deployments"): o APK que ele assina é um artefato de 7 dias, contados do fim do `apk-build`. Passado o prazo, refaça **só o job `apk-build`** (o GitHub refaz junto o `apk-sign`; não testado). **Nunca use "Re-run all jobs" nem refaça o `build` depois de publicar:** o `tauri-action` troca os pacotes e os `.sig` da release que já está no ar (P54). Pelo mesmo motivo, não dispare o `build.yml` sobre a tag de uma release publicada. **Olhe** o rascunho: os 3 SO e o APK presentes, `latest.json` com `version` certa e as 3 plataformas.
 5. **Publicar** (só você, é o ponto sem volta): `gh release edit v<versão> --draft=false`. A partir daí `latest/download/latest.json` aponta para ela e os apps instalados passam a oferecer a atualização.
 6. **Registrar** em `SESSIONS.md`: a versão, o run do workflow e o que foi (ou não) verificado.
 
@@ -32,9 +32,9 @@ Todo APK de release é assinado pela mesma chave, guardada no environment `relea
 
 - **Como o workflow a usa:** `apk-build` compila sem segredo nenhum (assinado com debug); `apk-sign` espera a sua aprovação, confere o hash do arquivo, assina e compara o certificado com `mobile/android/release-cert.sha256`. Aprovar **não** revisa o conteúdo: uma dependência maliciosa entraria no APK (só não levaria a chave).
 - **Ensaio:** `gh workflow run build.yml --ref main`, aprove o `apk-sign` e baixe o artefato `apk-signed`. O repo é público: até ser apagado (ou 1 dia), o APK assinado pode ser baixado por qualquer conta do GitHub.
-- **Instalação:** quem tem um APK até a `v0.2.0` (certificados de debug) precisa **desinstalar uma vez** antes de instalar o primeiro assinado. O APK de teste do `ci-mobile.yml` é de debug e não instala por cima do de release.
+- **Instalação:** quem tem um APK até a `v0.2.0` (certificados de debug) precisa **desinstalar uma vez** antes de instalar o primeiro assinado, o que remove do celular os dados do app. O APK de teste do `ci-mobile.yml` é de debug e não instala por cima do de release.
 - **Perdeu a chave ou a senha:** quem instalou o app terá de desinstalar para atualizar.
-- **Vazou (ou suspeita):** trate como incidente. Gere outra chave, troque os 2 segredos e o `release-cert.sha256`, e publique uma versão que exige reinstalar. Com a chave antiga em mãos existe rotação sem reinstalar (`apksigner rotate`), que o Android desaconselha antes da API 31.
+- **Vazou (ou suspeita):** trate como incidente. Gere outra chave, troque os 2 segredos e o `release-cert.sha256`, e publique uma versão que exige reinstalar. A rotação sem reinstalar (`apksigner rotate`) não é suportada por este workflow (a conferência recusa mais de um certificado), e o Android a desaconselha até a API 31.
 
 ### Gerar a chave (uma vez)
 O environment `release` e o ruleset de tags já existem (Sessão 528). Falta, **num mesmo terminal do seu PC** (o passo 2 usa o `$IMG` do passo 1; Docker e `gh`; não testado).
@@ -52,6 +52,11 @@ O environment `release` e o ruleset de tags já existem (Sessão 528). Falta, **
    ```bash
    base64 -w0 "$HOME/anchor-apk-key/anchor-release.p12" | gh secret set ANDROID_KEYSTORE_BASE64 -R Arven-Labs/anchor --env release
    gh secret set ANDROID_KEYSTORE_PASSWORD -R Arven-Labs/anchor --env release
+   ```
+   Conferir onde caíram: o primeiro comando lista os 2 `ANDROID_*`; o segundo **não** pode listar nenhum (o workflow funcionaria do mesmo jeito, com a chave exposta a qualquer branch).
+   ```bash
+   gh secret list -R Arven-Labs/anchor --env release
+   gh secret list -R Arven-Labs/anchor
    ```
 4. Gravar a impressão em `mobile/android/release-cert.sha256`: só os 64 dígitos da linha `SHA256:` (com ou sem os dois-pontos, sem o rótulo). Ela é pública. Sem esse arquivo o `apk-sign` falha. Se for pedir ao assistente, mande só essa linha, nunca a senha, o `.p12` ou o base64.
 
