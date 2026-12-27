@@ -7414,3 +7414,17 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Numeração:** 534 é do #1413 e 535 está no #1421, aberto.
 - **Produto da vez:** pouco: poupa memória no envio ao celular.
 
+### Sessão 537 — P44 (k): saída para o manifest de época forjada, backend (PR #1422)
+
+- **Data:** 2026-12-27.
+- **Pedido do dono:** "vamos em código", plano aprovado; depois "repassar o ignorado", "computador novo neste PR" e "tirar o repasse".
+- **Feito:** quatro comandos (local e remoto) listam os manifests de época maior e ignoram os que a pessoa escolheu, pela API do arca (`foreign_epochs`, `acknowledge_foreign`); lista e restauração passam a usar o estado do destino; na conferência da frase (PC novo) o forjado é atravessado pela descoberta de época, só época 0; arquivo de ignorados ilegível passa a ser `StateUnreadable`. Nada é apagado da loja. **Sem tela: quem usa o app ainda não alcança a saída.**
+- **Decisão revista:** o "repassar o ignorado" no `adopt` saiu. Nenhum comando usa `adopt`, e os revisores mostraram que o repasse podia ignorar o que a pessoa não viu.
+- **Vermelho:** `c025b6f`, 8 testes; `1f13a5a`, 4; `6d4e584`, 3, todos por asserção e os previstos. Três medições da etapa 0 passaram antes (commit `6a230f1`); duas viraram teste ou saíram.
+- **Revisão (`security-auditor` e `adversarial-reviewer`, três leituras):** a 1ª achou o PC novo sem saída, a contagem falsa acima de 256, o repasse e a quebra de compilação contra a `main`; a 2ª achou que, com o backup danificado, a frase certa virava "errada" e que um arquivo grande refazia o travamento; a 3ª não deixou crítico nem importante.
+- **CI:** `47f93e6` com `rust / test` 2178 passando, 0 falhas, 59 ignorados; macOS verde. O head final é posterior (merge da `main` e docs).
+- **Mutações (base `47f93e6`, PRs #1427 a #1437 fechados):** as 11 derrubaram exatamente os testes previstos.
+- **Não verificado:** tela, gateway real, `HubStore` contra o serviço com forjado, teto de 256 na restauração.
+- **Próximo (PENDING P44 (k1)):** a tela (PR B), com textos para escolher.
+- **Produto da vez:** tira um travamento do backup pago no código; falta a tela.
+
