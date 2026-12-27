@@ -985,7 +985,7 @@ where
     let engine = open_engine(open_store()?, key, Some(&state_path))?;
     let failed = |error| engine_error_for(destination, error, foreign_error);
     let mut found = engine.foreign_epochs().await.map_err(failed)?;
-    found.retain(|pending| chosen.contains(pending));
+    found.retain(|pending| !chosen.is_empty() || chosen.contains(pending));
     if found.is_empty() {
         return Ok(0);
     }
