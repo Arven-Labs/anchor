@@ -3,8 +3,9 @@
 //! com `Destination::Remote`, recebendo a loja (`SharedHub` nos comandos) pela closure `open`.
 //! O portão da conta (`RemoteAccount::try_begin()`) é do chamador (`commands/backup_data_remote.rs`).
 //! O destino aqui é sempre o remoto: config ausente/local é `RemoteConfigInvalid` (a tela escolhe
-//! o destino e chama os comandos remotos só com a conta conectada). Limites: a loja real (`HubStore`/gateway) não é
-//! exercida por teste (o `FakeStore` de `generic_tests.rs`); os prazos e a rede são do
+//! o destino e chama os comandos remotos só com a conta conectada). Limites: os testes deste
+//! módulo usam o `FakeStore` de `generic_tests.rs`; o fluxo de dados com o `HubStore` real só é
+//! exercido em `hub_roundtrip_tests.rs`, contra um servidor local (sem o gateway); os prazos e a rede são do
 //! `HubStore`/provedor; `restore` exige `id` explícito como o comando local.
 
 use std::path::Path;
