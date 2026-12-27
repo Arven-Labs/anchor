@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use arca_core::disk::DiskStore;
 use arca_core::engine::{Engine, ForeignEpoch, Roots};
-use arca_core::object::ObjectId;
+use arca_core::hub::MAX_MANIFEST_OBJECT_BYTES;
+use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::store::{BlobStore, StoreError};
 use arca_core::{EpochKeys, VaultKey};
 use rand::{rngs::OsRng, RngCore};
@@ -268,6 +269,37 @@ async fn a_newer_epoch_of_the_own_key_alone_is_still_not_opened() {
     plant_manifest(&DiskStore::open(&s.store).expect("store"), &key(), 1).await;
 
     assert_eq!(phrase_opens_store(&s.store, &key()).await, Err(KeyError::StoreUnreadable));
+}
+
+// Com o backup danificado, o forjado não pode fazer a frase certa parecer errada.
+#[tokio::test]
+async fn a_damaged_backup_beside_a_foreign_manifest_is_not_called_a_wrong_phrase() {
+    let (s, version) = blocked().await;
+    fs::write(s.store.join("manifest").join(hex::encode(version.hash)), b"rot").expect("damage");
+
+    assert_eq!(phrase_opens_store(&s.store, &key()).await, Err(KeyError::StoreUnreadable));
+}
+
+#[tokio::test]
+async fn a_missing_backup_beside_a_foreign_manifest_is_not_called_a_wrong_phrase() {
+    let store = FakeStore::new();
+    store.add_ghost(ObjectId::of(ObjectKind::Manifest, b"listed and gone"));
+    plant_manifest(&store, &forger_key(), 1).await;
+
+    let got = phrase_opens_store_in(store.clone(), &key(), LONG).await;
+
+    assert_eq!(got, Err(KeyError::RemoteBackupMissing));
+}
+
+// Um segundo arquivo plantado, grande demais para ser lido, não trava de novo a recuperação.
+#[tokio::test]
+async fn an_oversized_file_beside_a_foreign_manifest_does_not_block_the_right_phrase() {
+    let (s, _) = blocked().await;
+    let oversized = fs::File::create(s.store.join("manifest").join("ab".repeat(32))).expect("file");
+    oversized.set_len(MAX_MANIFEST_OBJECT_BYTES + 1).expect("sparse file");
+
+    assert_eq!(phrase_opens_store(&s.store, &key()).await, Ok(true));
+    assert_eq!(phrase_opens_store(&s.store, &derived(9)).await, Err(KeyError::StoreUnreadable));
 }
 
 /// Loja remota com um backup e um forjado.

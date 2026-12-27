@@ -338,6 +338,19 @@ mod tests {
     use crate::modules::{is_enabled, set_enabled, Module};
     use crate::test_support::memory_db;
 
+    // O que a tela recebe é o que ela devolve para ignorar.
+    #[test]
+    fn a_listed_foreign_backup_round_trips_and_a_bad_id_is_refused() {
+        let found = vec![arca_core::engine::ForeignEpoch {
+            epoch: 3,
+            id: arca_core::object::ObjectId::of(arca_core::object::ObjectKind::Manifest, b"forged"),
+        }];
+
+        assert_eq!(super::foreign_chosen(super::foreign_views(found.clone())), Ok(found));
+        let bad = super::ForeignBackupView { epoch: 1, id: "manifest/zz".into() };
+        assert_eq!(super::foreign_chosen(vec![bad]), Err(BackupError::UnknownVersion));
+    }
+
     // Lê os arquivos REAIS do crate: a prova é de texto (que o registro existe), não de execução.
     const LIB: &str = include_str!("../lib.rs");
     const THIS_FILE: &str = include_str!("backup_arca.rs");
