@@ -2,9 +2,68 @@
 // (as mesmas migrations do app) e construtores das linhas que os fluxos
 // precisam. Só compila em teste.
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
 use sea_orm::{ActiveModelTrait, ConnectOptions, Database, DatabaseConnection, Set};
 
 use crate::entity::{assets, bank_account, general_transaction, portfolio, transactions, workspace};
+
+thread_local! {
+    static BIG_ALLOC_MIN: Cell<usize> = const { Cell::new(usize::MAX) };
+    static BIG_ALLOCS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Alocador do binário de teste: repassa ao do sistema e conta as alocações grandes da thread que
+/// pediu a contagem (P51: prova que o corpo do PUT não é copiado por endereço).
+struct CountingAllocator;
+
+fn note_allocation(size: usize) {
+    // `try_with`: o alocador também roda enquanto a thread destrói as próprias variáveis.
+    let _ = BIG_ALLOC_MIN.try_with(|min| {
+        if size >= min.get() {
+            let _ = BIG_ALLOCS.try_with(|count| count.set(count.get() + 1));
+        }
+    });
+}
+
+// SAFETY: cada método repassa os mesmos argumentos ao `System`, que cumpre o contrato; a contagem
+// só mexe em `Cell`s da própria thread e não aloca.
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        note_allocation(layout.size());
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        note_allocation(layout.size());
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        note_allocation(new_size);
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static TEST_ALLOCATOR: CountingAllocator = CountingAllocator;
+
+/// Começa a contar, nesta thread, as alocações de `min` bytes ou mais.
+pub fn count_allocations_of_at_least(min: usize) {
+    BIG_ALLOCS.with(|count| count.set(0));
+    BIG_ALLOC_MIN.with(|threshold| threshold.set(min));
+}
+
+/// Para de contar e devolve quantas houve.
+pub fn counted_allocations() -> usize {
+    BIG_ALLOC_MIN.with(|threshold| threshold.set(usize::MAX));
+    BIG_ALLOCS.with(Cell::get)
+}
 
 /// Banco em memória já migrado. **Uma conexão só**: com `sqlite::memory:` cada
 /// conexão do pool enxerga um banco vazio e diferente, e as tabelas criadas

@@ -1546,4 +1546,36 @@ mod tests {
             "the batch path connected with a body above the phone cap"
         );
     }
+
+    #[tokio::test]
+    async fn push_over_targets_copies_the_body_once_not_once_per_target() {
+        use crate::test_support::{count_allocations_of_at_least, counted_allocations};
+
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        let body = vec![7u8; 1024 * 1024];
+        let servers: Vec<_> = (0..3)
+            .map(|_| spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", None))
+            .collect();
+        let targets: Vec<(String, u16)> = servers
+            .iter()
+            .map(|(port, _)| ("127.0.0.1".to_string(), *port))
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(10);
+
+        // `#[tokio::test]` roda os PUTs nesta thread; os servidores falsos rodam em outras.
+        count_allocations_of_at_least(body.len());
+        let ok = push_over_targets(&targets, "session-abc", &body, &client, deadline).await;
+        let copies = counted_allocations();
+
+        assert!(!ok, "premise: no server sends the ack, so every PUT runs");
+        for (_, received) in &servers {
+            let received = received
+                .recv_timeout(Duration::from_secs(5))
+                .expect("premise: the server got the PUT");
+            assert_eq!(received, body);
+        }
+        assert_eq!(copies, 1, "body-sized allocations for 3 targets");
+    }
 }
