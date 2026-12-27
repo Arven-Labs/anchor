@@ -50,7 +50,8 @@ impl BlobStore for SharedHub {
     }
 
     fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
-        self.0.get(id)
+        let _ = id;
+        std::future::ready(Ok(None))
     }
 
     fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
