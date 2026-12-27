@@ -1,6 +1,6 @@
 # Publicar uma release do desktop (runbook)
 
-> Criado na Sessão 326 (P9, PR B). Cobre o `desktop/`. O APK do mobile segue o job `apk` do mesmo `build.yml`; dele, aqui só há o preparo da chave (seção "Chave do APK").
+> Criado na Sessão 326 (P9, PR B). Cobre o `desktop/`. O APK do mobile segue os jobs `apk-build` e `apk-sign` do mesmo `build.yml`; a chave dele está na seção "Chave do APK".
 > O que este runbook **não** prova está na última seção. Leia antes de confiar nele.
 
 ## Como o updater funciona (uma tela)
@@ -11,9 +11,9 @@
 
 ## Publicar uma versão
 1. **Subir a versão** em `desktop/src-tauri/tauri.conf.json` (`version`) e, para não divergir, em `desktop/src-tauri/Cargo.toml` e `desktop/package.json`. PR normal, CI verde, merge.
-2. **Ensaiar sem tag** (recomendado): `gh workflow run build.yml --ref main`, depois `gh run watch <id>`. Nada é publicado; os pacotes e os `.sig` sobem como artefato (`gh run download <id>`). Confira que cada SO tem o pacote e um `.sig` não vazio.
+2. **Ensaiar sem tag** (recomendado): `gh workflow run build.yml --ref main`, depois `gh run watch <id>`. Nenhuma release é criada; os pacotes e os `.sig` sobem como artefato (`gh run download <id>`). Na `main`, o run para no `apk-sign` à espera da sua aprovação (o `gh run watch` fica parado): aprovar gera um APK assinado com a chave definitiva, baixável por 1 dia (ver "Chave do APK"); recusar termina o run como falha, sem afetar os pacotes. Em outra branch o `apk-sign` é pulado. Confira que cada SO tem o pacote e um `.sig` não vazio.
 3. **Criar a tag igual à versão**: `git tag v<versão> && git push origin v<versão>`. O workflow recusa a tag se ela não bater com a `version` do `tauri.conf.json` (`v0.2.0` exige `"version": "0.2.0"`).
-4. O workflow cria uma **release em rascunho** com os pacotes, os `.sig` e o `latest.json`. **Olhe** o rascunho: os 3 SO presentes, `latest.json` com `version` certa e as 3 plataformas.
+4. O workflow cria uma **release em rascunho** com os pacotes, os `.sig` e o `latest.json`. Depois dos 3 SO, o job `apk-sign` **espera a sua aprovação** (aba Actions, "Review deployments"): o APK que ele assina é um artefato de 7 dias, contados do fim do `apk-build`. Passado o prazo, refaça **só o job `apk-build`** (`gh run view <id> --json jobs --jq '.jobs[]|{name,databaseId}'` e `gh run rerun --job <databaseId>`; o GitHub refaz junto o `apk-sign`; não testado). Se a release já foi publicada sem o APK, isso não resolve (o `apk-sign` só anexa a rascunho): o APK sai na próxima versão, ou você volta a release a rascunho antes (ver "Se a release publicada estiver errada"). **Nunca use "Re-run all jobs" nem refaça o `build` depois de publicar:** o `tauri-action` troca os pacotes e os `.sig` da release que já está no ar (P54). Pelo mesmo motivo, não dispare o `build.yml` sobre a tag de uma release publicada. **Olhe** o rascunho: os 3 SO e o APK presentes, `latest.json` com `version` certa e as 3 plataformas.
 5. **Publicar** (só você, é o ponto sem volta): `gh release edit v<versão> --draft=false`. A partir daí `latest/download/latest.json` aponta para ela e os apps instalados passam a oferecer a atualização.
 6. **Registrar** em `SESSIONS.md`: a versão, o run do workflow e o que foi (ou não) verificado.
 
@@ -27,8 +27,25 @@
 - **Chave vazou (ou suspeita):** trate como incidente. Gere um par novo (`npx tauri signer generate`), troque os 2 secrets, troque a `pubkey` e publique uma versão nova **por reinstalação manual**; a chave antiga continua aceita pelos apps antigos, então até todos reinstalarem existe uma janela de risco. Despublique releases suspeitas.
 - Trocar a senha ou a chave é decisão sua e entra no §4 do `AGENTS.md` (chaves e CI/deploy): peça confirmação antes de mexer nos secrets.
 
-## Chave do APK (P52): preparo pendente, o workflow ainda não a usa
-O environment `release` e o ruleset de tags já existem (Sessão 528). Falta, **num mesmo terminal do seu PC** (o passo 2 usa o `$IMG` do passo 1; Docker e `gh`; não testado). Se a chave ou a senha se perder, quem instalou o app terá de desinstalar para atualizar.
+## Chave do APK (P52)
+Todo APK de release é assinado pela mesma chave, guardada no environment `release` do GitHub. O Android só atualiza por cima quando o certificado é o mesmo.
+
+- **Como o workflow a usa:** `apk-build` compila sem segredo nenhum (assinado com debug); `apk-sign` espera a sua aprovação, confere o hash do arquivo, assina e compara o certificado com `mobile/android/release-cert.sha256`. Aprovar **não** revisa o conteúdo: uma dependência maliciosa entraria no APK (só não levaria a chave).
+- **Ensaio:** `gh workflow run build.yml --ref main`, aprove o `apk-sign` e baixe o artefato `apk-signed`. O repo é público: até ser apagado (ou 1 dia), o APK assinado pode ser baixado por qualquer conta do GitHub.
+- **Instalação:** quem tem um APK até a `v0.2.0` (certificados de debug) precisa **desinstalar uma vez** antes de instalar o primeiro assinado, o que remove do celular os dados do app. O APK de teste do `ci-mobile.yml` é de debug e não instala por cima do de release.
+- **Perdeu a chave ou a senha:** quem instalou o app terá de desinstalar para atualizar.
+- **Vazou (ou suspeita):** trate como incidente. Gere outra chave, troque os 2 segredos e o `release-cert.sha256`, e publique uma versão que exige reinstalar. A rotação sem reinstalar (`apksigner rotate`) não é suportada por este workflow (a conferência recusa mais de um certificado), e o Android a desaconselha até a API 31.
+
+### A chave atual e a cópia dela
+Gerada em 2026-12-27 (Sessão 529) **na máquina onde rodam os agentes**, com confirmação do dono; os 2 segredos estão no environment. Em `~/anchor-apk-key/` ficaram `anchor-release.p12` e `senha.txt`. **Falta:** copiar os dois para fora desta máquina (gerenciador de senhas e o lugar da chave do updater), conferir a cópia e apagar a pasta **antes da primeira release** (até lá, trocar de chave não custa nada a ninguém, porque nenhum APK público saiu com esta). O GitHub não devolve um segredo gravado. Enquanto a pasta existir, qualquer programa do seu usuário a lê, e a aprovação do job não protege contra uma chave copiada. Apagar a pasta não desfaz uma cópia já feita (nem um snapshot da VM no host, se existir); se isso for inaceitável, gere outra no seu PC **antes da primeira release assinada**, quando a troca ainda não custa reinstalação a ninguém.
+
+Conferir a cópia. A senha pedida é a do `senha.txt`; a linha `SHA256:` tem de bater com `mobile/android/release-cert.sha256` (ignore os dois-pontos e a caixa):
+```bash
+printf 'Pasta da copia: '; read -r c && docker run --rm -it --network none --user "$(id -u):$(id -g)" -v "$c:/k:ro" eclipse-temurin@sha256:1d0ac6d98a063ae0e3971141faa815077dbf7a76aff7759fd1123d7256307ca9 keytool -list -v -keystore /k/anchor-release.p12 -alias anchor
+```
+
+### Gerar outra chave (troca ou vazamento)
+O environment `release` e o ruleset de tags já existem (Sessão 528). Rode **num mesmo terminal do seu PC, não na máquina dos agentes** (o passo 2 usa o `$IMG` do passo 1; Docker e `gh`). Guarde a cópia nova com a data no nome, sem sobrescrever a da chave em uso. O passo 1 foi testado com senha descartável; o prompt interativo, não. Se `~/anchor-apk-key` ainda existir, o `mkdir` falha e nada é sobrescrito: tire a pasta antiga antes.
 
 1. Gerar. A senha é pedida no prompt; guarde-a no gerenciador de senhas.
    ```bash
@@ -44,12 +61,17 @@ O environment `release` e o ruleset de tags já existem (Sessão 528). Falta, **
    base64 -w0 "$HOME/anchor-apk-key/anchor-release.p12" | gh secret set ANDROID_KEYSTORE_BASE64 -R Arven-Labs/anchor --env release
    gh secret set ANDROID_KEYSTORE_PASSWORD -R Arven-Labs/anchor --env release
    ```
-4. Mandar ao assistente só a linha `SHA256:` (é pública). Nunca a senha, o `.p12` ou o base64.
+   Conferir onde caíram: o primeiro comando lista os 2 `ANDROID_*`; o segundo **não** pode listar nenhum `ANDROID_*` (o workflow funcionaria do mesmo jeito, com a chave exposta a qualquer branch). Os 2 `TAURI_*` são do updater e **ficam** ali.
+   ```bash
+   gh secret list -R Arven-Labs/anchor --env release
+   gh secret list -R Arven-Labs/anchor
+   ```
+4. Gravar a impressão em `mobile/android/release-cert.sha256`: só os 64 dígitos da linha `SHA256:` (com ou sem os dois-pontos, sem o rótulo). Ela é pública. Sem esse arquivo o `apk-sign` falha. Se for pedir ao assistente, mande só essa linha, nunca a senha, o `.p12` ou o base64.
 
 ## O que este runbook NÃO prova
 - A **instalação e o reinício reais** do app a cada versão: o E2E (Sessão 322) prova baixar e verificar a assinatura contra um servidor local, e o único ciclo real registrado é o 0.1.0 → 0.1.1 no Linux (abaixo).
 - A **verificação criptográfica dos `.sig`** não é feita pelo CI. Na `v0.2.0` foi feita à mão (Sessão 527): 6 `.sig` e 9 entradas do `latest.json` verificam contra a `pubkey`.
-- A **atualização do APK**: cada release até a `v0.2.0` saiu com um certificado de debug diferente (P52).
+- A **atualização do APK** num aparelho: cada release até a `v0.2.0` saiu com um certificado de debug diferente (P52), e só duas releases assinadas com a chave permitem prová-la.
 - O macOS Intel (a matriz só tem `aarch64`) e assinatura de código do SO (Apple/Microsoft: o aviso "desenvolvedor desconhecido" continua).
 - A atualização no Windows e no macOS: só a máquina do dono (Linux) é testada de ponta a ponta.
 
