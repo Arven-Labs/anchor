@@ -246,6 +246,7 @@ dependencies = [
  "arca-core",
  "base64 0.22.1",
  "bitcoin",
+ "bytes",
  "calamine",
  "chrono",
  "csv",
