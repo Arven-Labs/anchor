@@ -7382,7 +7382,14 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Revisão (`security-auditor` e `adversarial-reviewer`):** nada crítico ou alto; o P53 **segue aberto** (ver `PENDING.md`).
 - **Não verificado:** o caminho da tag (criar o rascunho e anexar).
 
-### Sessão 533 — P53: o updater é assinado fora do job que compila
+### Sessão 533 — triagem do Dependabot: 2 alertas do `domutils` dispensados
+
+- **Data:** 2026-12-27.
+- **Pedido do dono:** triar os 2 alertas e dispensá-los.
+- **Feito:** #141 e #138 dispensados (`tolerable_risk`); nenhum código nem lockfile mudou. Contagem 2 antes, 0 depois, relida da API. Prova e condição de reabertura: `PENDING.md`, Sessão 533.
+- **Produto da vez:** não aproxima o 1º pagante; é manutenção.
+
+### Sessão 534 — P53: o updater é assinado fora do job que compila
 
 - **Data:** 2026-12-27.
 - **Plano aprovado pelo dono** (plan mode), com duas escolhas dele: a chave vai para o environment `release`, e o ensaio assina, confere e descarta.
@@ -7390,7 +7397,7 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Rodada vermelha:** run `52132702662` (`ac1ea1f9`), 6 de 6 testes por asserção sobre o esqueleto.
 - **Ensaio local** (contêiner sem rede, CLI 2.12.4 do lockfile, `minisign` 0.11, chave descartável, pacotes publicados da v0.2.0, blocos `run:` extraídos do YAML): todos os casos passam; o `latest.json` sai com a mesma versão e as mesmas 9 URLs do publicado.
 - **Revisões** (`security-auditor` e `adversarial-reviewer`, no `811dd8ad`): nada crítico nem alto. Aplicado: cada SO numa pasta e conferido arquivo a arquivo (juntos, um SO comprometido trocava os pacotes dos outros); sem cache do npm no `build`; segredos do environment com nome novo (`UPDATER_*`), porque com o nome antigo o GitHub cairia nos do repositório e o ensaio ficaria verde; `TAURI_BUNDLER_DMG_IGNORE_CI` de volta (o `tauri-action` definia); CLI chamada sem `npx`; tag real passada ao `latest.json`; rascunho duplicado ou com anexo estranho é recusado.
-- **Ensaio dos 3 SOs** (run `52133213820`): Linux e Windows compilaram sem chave, com os nomes esperados; o macOS não pegou runner (capacidade do GitHub).
+- **Ensaio dos 3 SOs** (run `52136290506`, `b5fc59b9`): os três compilaram sem chave, com os 7 nomes esperados. (No run anterior, `52133213820`, o macOS não pegou runner.)
 - **Não verificado:** o job num runner, o anexo à release (só em tag) e a assinatura com a chave real.
 - **Pendente do dono:** gravar `UPDATER_PRIVATE_KEY` e `UPDATER_PRIVATE_KEY_PASSWORD` no environment antes do ensaio; apagar os `TAURI_*` do repositório depois do ensaio verde na `main`.
 
