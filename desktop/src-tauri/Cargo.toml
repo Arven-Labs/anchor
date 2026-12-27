@@ -33,6 +33,8 @@ thiserror = "2"
 chrono = "0.4"
 tokio = { version = "1", features = ["process", "time", "macros", "rt", "net", "io-util"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+# P51: corpo do PUT da rede local compartilhado entre os envios; já vinha via reqwest.
+bytes = "1"
 k256 = { version = "0.13", features = ["ecdsa", "ecdh"] }
 sha2 = "0.10"
 # P50: HMAC-SHA256 do ack do PUT na rede local (`X-TruthID-Ack`); a 0.12.1 já vinha via hkdf 0.12.4.

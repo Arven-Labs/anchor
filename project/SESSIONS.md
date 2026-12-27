@@ -7411,5 +7411,19 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Revisões** (`security-auditor` e `adversarial-reviewer`, no `811dd8ad`): nada crítico nem alto. Aplicado: cada SO numa pasta e conferido arquivo a arquivo (juntos, um SO comprometido trocava os pacotes dos outros); sem cache do npm no `build`; segredos do environment com nome novo (`UPDATER_*`), porque com o nome antigo o GitHub cairia nos do repositório e o ensaio ficaria verde; `TAURI_BUNDLER_DMG_IGNORE_CI` de volta (o `tauri-action` definia); CLI chamada sem `npx`; tag real passada ao `latest.json`; rascunho duplicado ou com anexo estranho é recusado.
 - **Ensaio dos 3 SOs** (run `52136290506`, `b5fc59b9`): os três compilaram sem chave, com os 7 nomes esperados. (No run anterior, `52133213820`, o macOS não pegou runner.)
 - **Não verificado:** o job num runner, o anexo à release (só em tag) e a assinatura com a chave real.
-- **Pendente do dono:** gravar `UPDATER_PRIVATE_KEY` e `UPDATER_PRIVATE_KEY_PASSWORD` no environment antes do ensaio; apagar os `TAURI_*` do repositório depois do ensaio verde na `main`.
+- **Chave nova do updater:** o dono não tinha mais a cópia da antiga e, como só ele usa o app, decidiu trocar **sem guardar cópia**. Gerada nesta VM, em memória (`/dev/shm`), com senha aleatória; assinou e conferiu uma amostra; os 2 `UPDATER_*` foram gravados no environment `release` e os arquivos apagados. ID novo: `0EB8A4DD9F7B0282`. Quem tem até a `v0.2.0` instalada não recebe a próxima versão sozinho (P55).
+- **Pendente:** ensaio na `main`; depois dele, apagar os `TAURI_*` do repositório.
+
+### Sessão 536 — P51: o PUT da rede local copia o corpo uma vez por passada (PR #1423)
+
+- **Data:** 2026-12-27.
+- **Pedido do dono:** escolha do P51 com a dependência `bytes`, e plano aprovado.
+- **Feito:** `lan_sweep.rs` copia o corpo uma vez por passada em `Bytes`; cada PUT leva uma referência. `bytes` virou dependência direta (o lock ganha só a aresta). `test_support.rs` instala um alocador global **só no binário de teste**, que conta alocações grandes por thread.
+- **Vermelho (`05f8774`):** 1 teste caiu (`left: 3`, `right: 1`, 3 alvos), 2155 passaram. O teste mudou depois (51 alvos, 2 lotes, achado da revisão); a versão final não teve rodada vermelha e é provada pelas mutações.
+- **Revisão (`575f1c9`):** `security-auditor` sem achado; `adversarial-reviewer` sem crítico, 1 importante (o teste não cobria dois lotes, corrigido em `e3ce1c2`; o delta depois da leitura é só teste e comentários).
+- **CI:** `e3ce1c2` com `rust / test` 2159 passando, 0 falhas, 59 ignorados.
+- **Mutações (base `e3ce1c2`, PRs #1424 a #1426 fechados):** `to_vec` por envio, 52 alocações; `copy_from_slice` por envio, 52; cópia dentro do laço de lotes, 2. Nas três caiu só o teste novo.
+- **Não verificado:** memória do processo, celular e rede reais; a contagem só roda no Linux.
+- **Numeração:** 534 é do #1413 e 535 está no #1421, aberto.
+- **Produto da vez:** pouco: poupa memória no envio ao celular.
 

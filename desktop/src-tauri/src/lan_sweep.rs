@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
 use futures::StreamExt;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -197,7 +198,7 @@ fn lan_put_body_fits(body_len: usize) -> bool {
     body_len <= LAN_PUT_MAX_BODY_BYTES
 }
 
-/// Empurra `encrypted_bytes` pro celular via `PUT /session/<lan_session_token>/content`
+/// Empurra `body` pro celular via `PUT /session/<lan_session_token>/content`
 /// — irmã de `fetch_session_blob`, na direção contrária: o requisitante ENVIA o conteúdo a
 /// pinar (fase 1 do `/pin` cross-device), espelhando `RemoteSignerLanServer.receiveOnce` no
 /// Mobile (`mobile/lib/services/remote_signer_lan_server.dart`). Corpo cru, sem envelope
@@ -209,7 +210,7 @@ async fn put_session_content(
     host: &str,
     port: u16,
     session_id: &str,
-    encrypted_bytes: &[u8],
+    body: &Bytes,
     expected_ack: &str,
     timeout: Duration,
 ) -> bool {
@@ -217,7 +218,8 @@ async fn put_session_content(
     let url = format!("http://{host}:{port}/session/{token}/content");
     match client
         .put(&url)
-        .body(encrypted_bytes.to_vec())
+        // `Bytes::clone` só conta referência: os PUTs do lote compartilham o mesmo corpo (P51).
+        .body(body.clone())
         .timeout(timeout)
         .send()
         .await
@@ -255,7 +257,7 @@ async fn push_batch_with_ack(
     client: &reqwest::Client,
     targets: &[(String, u16)],
     session_id: &str,
-    encrypted_bytes: &[u8],
+    body: &Bytes,
     expected_ack: &str,
     timeout: Duration,
 ) -> bool {
@@ -267,7 +269,7 @@ async fn push_batch_with_ack(
                 host,
                 *port,
                 session_id,
-                encrypted_bytes,
+                body,
                 expected_ack,
                 timeout,
             )
@@ -295,15 +297,17 @@ async fn push_over_targets(
         return false;
     }
     let expected_ack = lan_put_ack(session_id, encrypted_bytes);
+    // Uma cópia por passada, depois da recusa por tamanho; cada PUT leva uma referência a ela.
+    let body = Bytes::copy_from_slice(encrypted_bytes);
     for batch in targets.chunks(DEFAULT_CONCURRENCY) {
-        let Some(timeout) = batch_timeout(deadline, Instant::now(), encrypted_bytes.len()) else {
+        let Some(timeout) = batch_timeout(deadline, Instant::now(), body.len()) else {
             return false;
         };
         if push_batch_with_ack(
             client,
             batch,
             session_id,
-            encrypted_bytes,
+            &body,
             &expected_ack,
             timeout,
         )
@@ -359,7 +363,7 @@ mod tests {
             host,
             port,
             session_id,
-            encrypted_bytes,
+            &Bytes::copy_from_slice(encrypted_bytes),
             &expected_ack,
             timeout,
         )
@@ -382,7 +386,7 @@ mod tests {
             client,
             targets,
             session_id,
-            encrypted_bytes,
+            &Bytes::copy_from_slice(encrypted_bytes),
             &expected_ack,
             timeout,
         )
@@ -1545,5 +1549,38 @@ mod tests {
             accepted.recv_timeout(Duration::from_millis(300)).is_err(),
             "the batch path connected with a body above the phone cap"
         );
+    }
+
+    #[tokio::test]
+    async fn push_over_targets_copies_the_body_once_not_once_per_target() {
+        use crate::test_support::{count_allocations_of_at_least, counted_allocations};
+
+        let client = local_http_client_builder()
+            .build()
+            .expect("build the local client");
+        // Um alvo a mais que o lote: a cópia é por passada, não por lote.
+        let body = vec![7u8; 256 * 1024];
+        let servers: Vec<_> = (0..=DEFAULT_CONCURRENCY)
+            .map(|_| spawn_put_responder(SESSION_ABC_TOKEN, "200 OK", None))
+            .collect();
+        let targets: Vec<(String, u16)> = servers
+            .iter()
+            .map(|(port, _)| ("127.0.0.1".to_string(), *port))
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(10);
+
+        // `#[tokio::test]` roda os PUTs nesta thread; os servidores falsos rodam em outras.
+        count_allocations_of_at_least(body.len());
+        let ok = push_over_targets(&targets, "session-abc", &body, &client, deadline).await;
+        let copies = counted_allocations();
+
+        assert!(!ok, "premise: no server sends the ack, so every PUT runs");
+        for (_, received) in &servers {
+            let received = received
+                .recv_timeout(Duration::from_secs(5))
+                .expect("premise: the server got the PUT");
+            assert_eq!(received, body);
+        }
+        assert_eq!(copies, 1, "body-sized allocations for two batches");
     }
 }
