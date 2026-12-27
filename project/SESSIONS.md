@@ -7325,3 +7325,13 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** a criptografia da assinatura do APK (só li o certificado); instalação do APK num celular; o app 0.2.0 não foi executado; a atualização 0.1.1 → 0.2.0 num PC.
 - **Próximo:** o dono atualiza o desktop 0.1.1 → 0.2.0 no PC dele, com cópia do `anchor.db` antes; decidir o P52.
 
+### Sessão 528 — P52: plano aprovado; environment `release` e ruleset de tags criados
+
+- **Data:** 2026-12-26.
+- **Decisões do dono:** chave própria para o APK, gerada e guardada por ele no PC dele; environment restrito com aprovação dele a cada assinatura; não há dados no celular a preservar; o `applicationId` fica. "Rode só o GitHub": o que não tem segredo foi criado nesta sessão.
+- **Feito e conferido por leitura da API:** environment `release` (revisor `masterlxz`, `prevent_self_review` falso, `can_admins_bypass` falso, só `main` como branch e `v*` como tag); ruleset `protect-release-tags` ativo (criação, alteração e exclusão de `v*`, com bypass do papel de administrador). Nenhum segredo existe no environment.
+- **Desenho aprovado (ainda sem código):** job `apk-build` sem segredo, compila e expõe `artifact-id` e SHA-256; job `apk-sign` no environment `release`, só com `actions/checkout` e `actions/download-artifact` fixadas por SHA, confere o hash, assina com `apksigner`, compara o certificado com `mobile/android/release-cert.sha256` (com controle negativo) e só sobe ao rascunho em push de tag; `--build-name` da tag e `--build-number` MAJOR*10000+MINOR*100+PATCH. O P52 só fecha depois de uma release por tag assinada.
+- **Auditoria do plano (`security-auditor`):** 3 achados altos (environment criado sem proteção, tag alterada lendo o segredo, verificação do certificado com falso verde), 6 médios e 5 baixos, incorporados ao desenho.
+- **Limite:** o ruleset deixa administrador passar, então não protege contra o roubo do token do dono; a aprovação do job reduz o risco, e não foi testado se o mesmo token aprova pela API.
+- **Próximo:** o dono gera a chave e grava os 2 segredos (`project/RELEASE.md`, "Chave do APK") e manda o SHA-256 do certificado; depois vem o PR do workflow.
+

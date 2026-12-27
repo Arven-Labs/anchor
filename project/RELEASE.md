@@ -1,6 +1,6 @@
 # Publicar uma release do desktop (runbook)
 
-> Criado na Sessão 326 (P9, PR B). Cobre o `desktop/`; o APK do mobile segue o job `apk` do mesmo `build.yml` e não é tratado aqui.
+> Criado na Sessão 326 (P9, PR B). Cobre o `desktop/`. O APK do mobile segue o job `apk` do mesmo `build.yml`; dele, aqui só há o preparo da chave (seção "Chave do APK").
 > O que este runbook **não** prova está na última seção. Leia antes de confiar nele.
 
 ## Como o updater funciona (uma tela)
@@ -26,6 +26,25 @@
 - **Perdeu a chave privada:** ninguém recebe mais atualização automática, porque os apps instalados só aceitam a chave antiga. Saída: gerar um par novo, publicar uma versão manualmente (instalador baixado) com a `pubkey` nova e orientar quem tem o app a reinstalar. Por isso a cópia de segurança importa.
 - **Chave vazou (ou suspeita):** trate como incidente. Gere um par novo (`npx tauri signer generate`), troque os 2 secrets, troque a `pubkey` e publique uma versão nova **por reinstalação manual**; a chave antiga continua aceita pelos apps antigos, então até todos reinstalarem existe uma janela de risco. Despublique releases suspeitas.
 - Trocar a senha ou a chave é decisão sua e entra no §4 do `AGENTS.md` (chaves e CI/deploy): peça confirmação antes de mexer nos secrets.
+
+## Chave do APK (P52): preparo pendente, o workflow ainda não a usa
+O environment `release` e o ruleset de tags já existem (Sessão 528). Falta, **num mesmo terminal do seu PC** (o passo 2 usa o `$IMG` do passo 1; Docker e `gh`; não testado). Se a chave ou a senha se perder, quem instalou o app terá de desinstalar para atualizar.
+
+1. Gerar. A senha é pedida no prompt; guarde-a no gerenciador de senhas.
+   ```bash
+   IMG=eclipse-temurin@sha256:1d0ac6d98a063ae0e3971141faa815077dbf7a76aff7759fd1123d7256307ca9
+   d="$HOME/anchor-apk-key" && mkdir -m 700 "$d" && docker run --rm -it --network none --user "$(id -u):$(id -g)" -v "$d:/k" "$IMG" keytool -genkeypair -keystore /k/anchor-release.p12 -storetype PKCS12 -alias anchor -keyalg RSA -keysize 4096 -validity 10000 -dname CN=Anchor && chmod 600 "$d/anchor-release.p12"
+   ```
+2. Copiar `~/anchor-apk-key/anchor-release.p12` para o lugar da chave do updater, abrir a **cópia** e anotar a linha `SHA256:`.
+   ```bash
+   printf 'Pasta da copia: '; read -r c && docker run --rm -it --network none --user "$(id -u):$(id -g)" -v "$c:/k:ro" "$IMG" keytool -list -v -keystore /k/anchor-release.p12 -alias anchor
+   ```
+3. Gravar os segredos **no environment** (sem `--env` virariam segredos do repositório, legíveis por qualquer workflow). O segundo comando pede a senha.
+   ```bash
+   base64 -w0 "$HOME/anchor-apk-key/anchor-release.p12" | gh secret set ANDROID_KEYSTORE_BASE64 -R Arven-Labs/anchor --env release
+   gh secret set ANDROID_KEYSTORE_PASSWORD -R Arven-Labs/anchor --env release
+   ```
+4. Mandar ao assistente só a linha `SHA256:` (é pública). Nunca a senha, o `.p12` ou o base64.
 
 ## O que este runbook NÃO prova
 - A **instalação e o reinício reais** do app a cada versão: o E2E (Sessão 322) prova baixar e verificar a assinatura contra um servidor local, e o único ciclo real registrado é o 0.1.0 → 0.1.1 no Linux (abaixo).
