@@ -789,7 +789,17 @@ fn is_accepted_or_descends(versions: &[Version], chosen: &Version, accepted: [u8
 fn heads_error(error: EngineError) -> BackupError {
     match error {
         EngineError::NeedsNewKey { .. } => BackupError::StoreFromOtherKeyOrVersion,
+        // o que `heads()` lê fora da loja é o arquivo de ignorados, ao lado do estado
+        EngineError::CorruptState | EngineError::Io(_) => BackupError::StateUnreadable,
         _ => BackupError::Store,
+    }
+}
+
+/// Erro de `foreign_epochs`: o arquivo de ignorados ilegível é do estado, não da loja.
+fn foreign_error(error: EngineError) -> BackupError {
+    match error {
+        EngineError::CorruptState | EngineError::Io(_) => BackupError::StateUnreadable,
+        other => store_error(other),
     }
 }
 
@@ -947,10 +957,11 @@ where
     }
     let state_path = state_path_for(data_dir, &destination.id());
     let engine = open_engine(open_store()?, key, Some(&state_path))?;
-    engine.foreign_epochs().await.map_err(|error| engine_error_for(destination, error, store_error))
+    engine.foreign_epochs().await.map_err(|error| engine_error_for(destination, error, foreign_error))
 }
 
 /// Ignora, dos `chosen` que a pessoa viu, os que ainda estão pendentes. Nada é apagado da loja.
+/// Devolve quantos deixaram de bloquear: o arca guarda os 256 reconhecimentos mais recentes.
 pub(crate) async fn ignore_foreign_backups<S, F>(
     destination: &Destination,
     open_store: F,
@@ -972,16 +983,18 @@ where
     let state_path = state_path_for(data_dir, &destination.id());
     check_state_folder(&state_path)?;
     let engine = open_engine(open_store()?, key, Some(&state_path))?;
-    let mut found =
-        engine.foreign_epochs().await.map_err(|error| engine_error_for(destination, error, store_error))?;
+    let failed = |error| engine_error_for(destination, error, foreign_error);
+    let mut found = engine.foreign_epochs().await.map_err(failed)?;
     found.retain(|pending| chosen.contains(pending));
-    if !found.is_empty() {
-        engine.acknowledge_foreign(&found).await.map_err(|error| match error {
-            EngineError::Busy => BackupError::Busy,
-            other => engine_error_for(destination, other, store_error),
-        })?;
+    if found.is_empty() {
+        return Ok(0);
     }
-    Ok(found.len())
+    engine.acknowledge_foreign(&found).await.map_err(|error| match error {
+        EngineError::Busy => BackupError::Busy,
+        other => engine_error_for(destination, other, store_error),
+    })?;
+    let still = engine.foreign_epochs().await.map_err(failed)?;
+    Ok(found.iter().filter(|ignored| !still.contains(ignored)).count())
 }
 
 /// Restaura uma versão do backup em `target` (inexistente ou vazia, caminho absoluto, fora da

@@ -128,6 +128,7 @@ impl BlobStore for CountingStore {
 }
 
 /// Loja que nunca responde a nada (gateway pendurado).
+#[derive(Clone)]
 struct Hanging;
 
 impl BlobStore for Hanging {
@@ -157,6 +158,7 @@ impl BlobStore for Hanging {
 }
 
 /// Lista um manifest mas nunca responde o `get` dele (a sonda passa, a conferência da frase pendura).
+#[derive(Clone)]
 struct HalfHanging(ObjectId);
 
 impl BlobStore for HalfHanging {

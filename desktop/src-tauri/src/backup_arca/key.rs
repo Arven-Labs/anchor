@@ -30,6 +30,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use arca_core::discover::{discover_epoch, DiscoverError};
 use arca_core::disk::DiskStore;
 use arca_core::engine::{Engine, EngineError, Heads};
 use arca_core::object::ObjectKind;
@@ -365,21 +366,40 @@ pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Dura
 /// rev fixado (`ff7cdf0`) um `404` na listagem também termina como página vazia quando o corpo é
 /// um `ListPage` válido (`check_status` devolve `false` e o booleano é ignorado), e vira
 /// `InvalidData` (`RemoteUnreadable`) quando o corpo não é.
-pub(crate) async fn phrase_opens_store_in<S: BlobStore>(
+pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone>(
     store: S,
     key: &VaultKey,
     deadline: Duration,
 ) -> Result<bool, KeyError> {
-    let engine = Engine::new(store, EpochKeys::derive(key, 0), DEVICE).map_err(|_| KeyError::RemoteUnreadable)?;
-    let heads = match tokio::time::timeout(deadline, engine.heads()).await {
-        Ok(Ok(heads)) => heads,
-        Ok(Err(_)) | Err(_) => return Err(KeyError::RemoteUnreadable),
+    let engine = Engine::new(store.clone(), EpochKeys::derive(key, 0), DEVICE)
+        .map_err(|_| KeyError::RemoteUnreadable)?;
+    let check = async {
+        let heads = match engine.heads().await {
+            Ok(heads) => heads,
+            Err(EngineError::NeedsNewKey { .. }) => {
+                return opens_past_a_newer_epoch(&store, key).await.ok_or(KeyError::RemoteUnreadable);
+            }
+            Err(_) => return Err(KeyError::RemoteUnreadable),
+        };
+        match phrase_verdict_of(&heads) {
+            PhraseVerdict::Opens => Ok(true),
+            PhraseVerdict::WrongPhrase => Ok(false),
+            PhraseVerdict::Missing => Err(KeyError::RemoteBackupMissing),
+            PhraseVerdict::Unreadable => Err(KeyError::RemoteUnreadable),
+        }
     };
-    match phrase_verdict_of(&heads) {
-        PhraseVerdict::Opens => Ok(true),
-        PhraseVerdict::WrongPhrase => Ok(false),
-        PhraseVerdict::Missing => Err(KeyError::RemoteBackupMissing),
-        PhraseVerdict::Unreadable => Err(KeyError::RemoteUnreadable),
+    tokio::time::timeout(deadline, check).await.unwrap_or(Err(KeyError::RemoteUnreadable))
+}
+
+/// A loja tem um manifest de época maior que a do app, que o `heads()` não atravessa (P44 (k)):
+/// quem decide passa a ser o que a chave de fato abre. `Some(true)` só se a maior época que abre é
+/// a 0, a única que o app usa; `Some(false)` se nenhum manifest abre (frase errada); `None` se a
+/// chave abre uma época mais nova ou a loja não respondeu. Nada é reconhecido nem gravado.
+async fn opens_past_a_newer_epoch<S: BlobStore>(store: &S, key: &VaultKey) -> Option<bool> {
+    match discover_epoch(store, key).await {
+        Ok(found) if found.epoch == 0 => Some(true),
+        Err(DiscoverError::NoneOpens) => Some(false),
+        _ => None,
     }
 }
 
@@ -507,7 +527,7 @@ pub(super) struct VerifiedRoot(RootKey);
 /// Confere a frase contra a loja remota e devolve a raiz pronta para `save_verified`. `WrongPhrase`
 /// quando a frase é válida e não abre nada; `RemoteBackupMissing`/`RemoteUnreadable` nos erros da
 /// loja; `Phrase` na frase fora da forma.
-pub(super) async fn verify_phrase_on_store_in<S: BlobStore>(
+pub(super) async fn verify_phrase_on_store_in<S: BlobStore + Clone>(
     store: S,
     phrase: &str,
     deadline: Duration,
@@ -564,6 +584,12 @@ pub(crate) async fn phrase_opens_store(store_dir: &Path, key: &VaultKey) -> Resu
     let store = DiskStore::open(store_dir).map_err(|_| KeyError::StoreUnreadable)?;
     let engine =
         Engine::new(store, EpochKeys::derive(key, 0), DEVICE).map_err(|_| KeyError::StoreUnreadable)?;
-    let heads = engine.heads().await.map_err(|_| KeyError::StoreUnreadable)?;
-    phrase_verdict(&heads)
+    match engine.heads().await {
+        Ok(heads) => phrase_verdict(&heads),
+        Err(EngineError::NeedsNewKey { .. }) => {
+            let store = DiskStore::open(store_dir).map_err(|_| KeyError::StoreUnreadable)?;
+            opens_past_a_newer_epoch(&store, key).await.ok_or(KeyError::StoreUnreadable)
+        }
+        Err(_) => Err(KeyError::StoreUnreadable),
+    }
 }
