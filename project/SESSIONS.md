@@ -7382,3 +7382,13 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Revisão (`security-auditor` e `adversarial-reviewer`):** nada crítico ou alto; o P53 **segue aberto** (ver `PENDING.md`).
 - **Não verificado:** o caminho da tag (criar o rascunho e anexar).
 
+### Sessão 533 — P53: o updater é assinado fora do job que compila
+
+- **Data:** 2026-12-27.
+- **Plano aprovado pelo dono** (plan mode), com duas escolhas dele: a chave vai para o environment `release`, e o ensaio assina, confere e descarta.
+- **Feito (#1421):** `build` sem segredo, sem escrita e sem cache do Rust, com `tauri build --no-sign` no lugar do `tauri-action`; job `updater-sign` assina, confere com a `pubkey` e cria o rascunho (a recusa de release publicada, do P54, mudou para ele); `.github/release/latest-json.mjs` monta o `latest.json`; `apk-sign` depende do `updater-sign`. Uma release passa a pedir duas aprovações.
+- **Rodada vermelha:** run `52132702662` (`ac1ea1f9`), 6 de 6 testes por asserção sobre o esqueleto.
+- **Ensaio local** (contêiner sem rede, CLI 2.12.4 do lockfile, `minisign` 0.11, chave descartável, pacotes publicados da v0.2.0, blocos `run:` extraídos do YAML): 11 casos; o `latest.json` sai com a mesma versão e as mesmas 9 URLs do publicado.
+- **Não verificado:** o job num runner, o anexo à release (só em tag) e a assinatura com a chave real.
+- **Pendente do dono:** gravar os 2 `TAURI_*` no environment antes do merge; apagar os do repositório depois do ensaio verde na `main`.
+
