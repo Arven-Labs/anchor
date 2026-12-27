@@ -86,6 +86,7 @@ async fn store_with_a_backup() -> (FakeStore, super::tests::Setup) {
 }
 
 /// Loja que NUNCA responde ao `list`/`get` de manifests (gateway pendurado).
+#[derive(Clone)]
 struct Hanging;
 
 impl BlobStore for Hanging {

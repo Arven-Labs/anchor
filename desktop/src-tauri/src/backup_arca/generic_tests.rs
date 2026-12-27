@@ -200,7 +200,7 @@ async fn a_remote_backup_uses_its_own_state_file_and_leaves_the_local_one_alone(
     let state = state_path_for(&s.data, &dest.id());
     assert!(state.is_file(), "the remote state file lives under the destination id");
     assert!(!state_path_in(&s.data).exists(), "the local state.json is not touched");
-    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
+    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &s.data).await;
     assert!(listed.is_ok(), "{listed:?}");
     assert_eq!(listed.unwrap().versions.len(), 1);
 }
@@ -233,7 +233,7 @@ async fn a_failing_remote_list_or_ancestor_read_is_an_error_not_an_empty_or_trun
         ("list quota", StoreError::QuotaExceeded, BackupError::StoreQuotaExceeded),
     ] {
         store.set_list_error(Some(error));
-        let got = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
+        let got = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &s.data).await;
         store.set_list_error(None);
         if got != Err(expected.clone()) {
             wrong.push(format!("{name}: expected Err({expected:?}), got {got:?}"));
@@ -256,7 +256,7 @@ async fn a_failing_remote_list_or_ancestor_read_is_an_error_not_an_empty_or_trun
         ("get quota", StoreError::QuotaExceeded, BackupError::StoreQuotaExceeded),
     ] {
         store.fail_get_for(first_manifest, error);
-        let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
+        let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &s.data).await;
         if listed != Err(expected.clone()) {
             ancestor_wrong.push(format!("{name}: list expected Err({expected:?}), gave {listed:?}"));
         }
@@ -276,7 +276,7 @@ async fn a_failing_remote_list_or_ancestor_read_is_an_error_not_an_empty_or_trun
     // ponta visível fica na lista. Assim o ramo `Corrupt => continue` não vira "erro propaga".
     store.clear_get_error();
     store.fail_get_for(first_manifest, StoreError::Corrupt);
-    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
+    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &s.data).await;
     assert!(listed.is_ok(), "a corrupt ancestor must not fail the list: {listed:?}");
     assert_eq!(listed.unwrap().versions.len(), 1, "only the visible tip is listed");
 }
@@ -287,7 +287,7 @@ async fn an_empty_remote_store_lists_nothing_and_has_no_backup_to_restore() {
     let store = FakeStore::new();
     let dest = remote("account-empty");
 
-    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key()).await;
+    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &s.data).await;
     assert_eq!(listed, Ok(BackupList { versions: Vec::new(), unreadable: 0 }));
     let target = s.root.join("restored-empty-remote");
     let restored = restore_to_inner(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &target, None, None).await;
@@ -367,7 +367,7 @@ async fn a_local_prepare_does_not_use_the_remote_state_of_the_same_store() {
     // A loja volta no tempo (some o manifest mais novo). Um restore local sem estado aceita a
     // ponta que restou; se ele lesse o estado remoto (que aponta para a versão sumida), recusaria
     // com NotTheAcceptedBackup. O caminho do estado é o do destino local, não o remoto.
-    let listed = list_backups(&dest, open_disk(&s.store), &key()).await.expect("list versions");
+    let listed = list_backups(&dest, open_disk(&s.store), &key(), &s.data).await.expect("list versions");
     let newest = listed.versions[0].id;
     fs::remove_file(s.store.join("manifest").join(hex::encode(newest.hash))).expect("remove newest manifest");
 

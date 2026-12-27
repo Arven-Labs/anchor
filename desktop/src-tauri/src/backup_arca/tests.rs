@@ -97,7 +97,9 @@ async fn backup(
 
 async fn list_backups(store_dir: &Path, key: &VaultKey) -> Result<BackupList, BackupError> {
     let destination = Destination::Local { store_dir: store_dir.to_path_buf() };
-    list_backups_in(&destination, open_disk(store_dir), key).await
+    // a pasta de dados do `setup("data")`; sem ela a lista só não tem o que ignorar
+    let data_dir = store_dir.with_file_name("data");
+    list_backups_in(&destination, open_disk(store_dir), key, &data_dir).await
 }
 
 pub(super) async fn prepare_swap(

@@ -7,10 +7,11 @@
 // marcador legível e o conteúdo do preparo validado.
 use std::path::{Path, PathBuf};
 
+use arca_core::engine::ForeignEpoch;
 use arca_core::object::ObjectId;
 use arca_core::VaultKey;
 use sea_orm::DatabaseConnection;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 use crate::backup_arca::config::{self, BackupConfig};
@@ -193,7 +194,7 @@ pub async fn list_encrypted_backups(
     let destination = Destination::Local { store_dir: store.clone() };
     backup_arca::check_store_location(&data, Some(&db_path), &store)?;
     let key = load_key_blocking().await?;
-    let list = backup_arca::list_backups(&destination, backup_arca::open_disk(&store), &key).await?;
+    let list = backup_arca::list_backups(&destination, backup_arca::open_disk(&store), &key, &data).await?;
     Ok(BackupListView {
         versions: list
             .versions
@@ -245,6 +246,64 @@ pub async fn encrypted_restore_pending(
     Ok(backup_arca::pending_swap(&data)?)
 }
 
+/// Um manifest de época de chave maior que a do app (P44 (k)), como a tela o mostra e o devolve.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ForeignBackupView {
+    pub epoch: u32,
+    pub id: String,
+}
+
+pub(super) fn foreign_views(found: Vec<ForeignEpoch>) -> Vec<ForeignBackupView> {
+    found.into_iter().map(|found| ForeignBackupView { epoch: found.epoch, id: found.id.to_string() }).collect()
+}
+
+pub(super) fn foreign_chosen(files: Vec<ForeignBackupView>) -> Result<Vec<ForeignEpoch>, BackupError> {
+    files
+        .into_iter()
+        .map(|file| {
+            let id: ObjectId = file.id.parse().map_err(|_| BackupError::UnknownVersion)?;
+            Ok(ForeignEpoch { epoch: file.epoch, id })
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn list_foreign_encrypted_backups(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+    store_dir: String,
+) -> Result<Vec<ForeignBackupView>, AppError> {
+    require_backup(db.inner()).await?;
+    let data = data_dir(&app)?;
+    let db_path = live_db_path(&app);
+    let store = PathBuf::from(store_dir);
+    let destination = Destination::Local { store_dir: store.clone() };
+    backup_arca::check_store_location(&data, Some(&db_path), &store)?;
+    let key = load_key_blocking().await?;
+    let found = backup_arca::foreign_backups(&destination, backup_arca::open_disk(&store), &key, &data).await?;
+    Ok(foreign_views(found))
+}
+
+#[tauri::command]
+pub async fn ignore_foreign_encrypted_backups(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+    store_dir: String,
+    files: Vec<ForeignBackupView>,
+) -> Result<usize, AppError> {
+    require_backup(db.inner()).await?;
+    let data = data_dir(&app)?;
+    let db_path = live_db_path(&app);
+    let store = PathBuf::from(store_dir);
+    let destination = Destination::Local { store_dir: store.clone() };
+    backup_arca::check_store_location(&data, Some(&db_path), &store)?;
+    let chosen = foreign_chosen(files)?;
+    let key = load_key_blocking().await?;
+    let ignored =
+        backup_arca::ignore_foreign_backups(&destination, backup_arca::open_disk(&store), &key, &data, &chosen).await?;
+    Ok(ignored)
+}
+
 /// Só reinicia quando o marcador existe E o preparo passa na checagem só-leitura de
 /// `verify_pending_swap` (a mesma de `apply_pending_swap`: `db_path`, estado, hash do banco
 /// preparado/vivo, sidecars e digests dos anexos): marcador corrompido, preparo apagado/trocado
@@ -279,10 +338,25 @@ mod tests {
     use crate::modules::{is_enabled, set_enabled, Module};
     use crate::test_support::memory_db;
 
+    // O que a tela recebe é o que ela devolve para ignorar.
+    #[test]
+    fn a_listed_foreign_backup_round_trips_and_a_bad_id_is_refused() {
+        let found = vec![arca_core::engine::ForeignEpoch {
+            epoch: 3,
+            id: arca_core::object::ObjectId::of(arca_core::object::ObjectKind::Manifest, b"forged"),
+        }];
+
+        assert_eq!(super::foreign_chosen(super::foreign_views(found.clone())), Ok(found));
+        let bad = super::ForeignBackupView { epoch: 1, id: "manifest/zz".into() };
+        assert_eq!(super::foreign_chosen(vec![bad]), Err(BackupError::UnknownVersion));
+    }
+
     // Lê os arquivos REAIS do crate: a prova é de texto (que o registro existe), não de execução.
     const LIB: &str = include_str!("../lib.rs");
     const THIS_FILE: &str = include_str!("backup_arca.rs");
-    const COMMANDS: [&str; 7] = [
+    const COMMANDS: [&str; 9] = [
+        "list_foreign_encrypted_backups",
+        "ignore_foreign_encrypted_backups",
         "get_backup_config",
         "save_backup_folder",
         "run_encrypted_backup",
@@ -352,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn the_seven_backup_commands_are_registered() {
+    fn the_nine_backup_commands_are_registered() {
         let items = handler_items(LIB);
         let missing: Vec<&str> = COMMANDS
             .iter()
@@ -365,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn this_file_declares_exactly_the_seven_commands() {
+    fn this_file_declares_exactly_the_nine_commands() {
         let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
         // Partido em dois pedaços: o vigia de guardas (`boundary_tests.rs`) conta o texto do atributo no arquivo inteiro.
         let attribute = concat!("#[tauri", "::command]");

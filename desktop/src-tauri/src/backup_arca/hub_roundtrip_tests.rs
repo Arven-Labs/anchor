@@ -233,7 +233,7 @@ async fn a_backup_sent_over_http_is_restored_on_a_second_device_from_the_phrase(
     let keyring: Keyring = Arc::new(Fake::default());
     type_phrase(&hub, &second, &keyring, phrase).await.expect("the phrase opens the remote backup");
     let key = load_required(&*keyring).expect("the typed key is stored");
-    let listed = data_remote::list(&destination(), &key, hub.open(TOKEN)).await.expect("remote list");
+    let listed = data_remote::list(&destination(), &second.data, &key, hub.open(TOKEN)).await.expect("remote list");
     assert_eq!((listed.versions.len(), listed.unreadable), (1, 0));
     let version = listed.versions[0].id;
     data_remote::restore(&destination(), &second.data, &db_path, &key, version, hub.open(TOKEN))

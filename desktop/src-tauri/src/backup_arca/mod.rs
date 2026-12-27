@@ -37,6 +37,7 @@ use arca_core::engine::{Engine, EngineError, Roots, Snapshot};
 use arca_core::manifest::{Class, FileEntry, Hash32, Manifest};
 use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::scan::{Skipped, MAX_FILE_BYTES};
+use arca_core::engine::ForeignEpoch;
 use arca_core::state::DeviceState;
 use arca_core::store::{verified_get, BlobStore, StoreError};
 use arca_core::{EpochKeys, VaultKey};
@@ -788,7 +789,17 @@ fn is_accepted_or_descends(versions: &[Version], chosen: &Version, accepted: [u8
 fn heads_error(error: EngineError) -> BackupError {
     match error {
         EngineError::NeedsNewKey { .. } => BackupError::StoreFromOtherKeyOrVersion,
+        // o que `heads()` lê fora da loja é o arquivo de ignorados, ao lado do estado
+        EngineError::CorruptState | EngineError::Io(_) => BackupError::StateUnreadable,
         _ => BackupError::Store,
+    }
+}
+
+/// Erro de `foreign_epochs`: o arquivo de ignorados ilegível é do estado, não da loja.
+fn foreign_error(error: EngineError) -> BackupError {
+    match error {
+        EngineError::CorruptState | EngineError::Io(_) => BackupError::StateUnreadable,
+        other => store_error(other),
     }
 }
 
@@ -835,10 +846,20 @@ fn resolve_path(path: &Path) -> PathBuf {
     }
 }
 
-fn open_engine<S: BlobStore>(store: S, key: &VaultKey) -> Result<Engine<S>, BackupError> {
-    Ok(Engine::new(store, EpochKeys::derive(key, 0), DEVICE)
+/// `state_path` liga o engine ao estado do destino, ao lado do qual o arca guarda o que a pessoa
+/// ignorou (ADR 0018 do arca). `heads` e `restore` não passam pela guarda de rollback.
+fn open_engine<S: BlobStore>(
+    store: S,
+    key: &VaultKey,
+    state_path: Option<&Path>,
+) -> Result<Engine<S>, BackupError> {
+    let engine = Engine::new(store, EpochKeys::derive(key, 0), DEVICE)
         .map_err(|_| BackupError::Store)?
-        .with_entry_filter(Class::Vault, accept_entry))
+        .with_entry_filter(Class::Vault, accept_entry);
+    Ok(match state_path {
+        Some(state_path) => engine.with_state(state_path),
+        None => engine,
+    })
 }
 
 /// As pontas da loja e os ancestrais delas (por `base_version` e `merged_from`), abertos pela
@@ -888,6 +909,7 @@ pub(crate) async fn list_backups<S, F>(
     destination: &Destination,
     open_store: F,
     key: &VaultKey,
+    data_dir: &Path,
 ) -> Result<BackupList, BackupError>
 where
     S: BlobStore + Clone + Send + Sync,
@@ -899,7 +921,8 @@ where
         }
     }
     let store = open_store()?;
-    let engine = open_engine(store.clone(), key)?;
+    let state_path = state_path_for(data_dir, &destination.id());
+    let engine = open_engine(store.clone(), key, Some(&state_path))?;
     let loaded = read_versions(&engine, &store, key, destination).await?;
     let mut versions: Vec<BackupVersion> = loaded
         .versions
@@ -914,6 +937,64 @@ where
         .collect();
     versions.sort_by(|a, b| b.counter.cmp(&a.counter).then(b.id.hash.cmp(&a.id.hash)));
     Ok(BackupList { versions, unreadable: loaded.rejected })
+}
+
+/// Os manifests de época de chave maior que a do app e ainda não ignorados (P44 (k)). Só lê.
+pub(crate) async fn foreign_backups<S, F>(
+    destination: &Destination,
+    open_store: F,
+    key: &VaultKey,
+    data_dir: &Path,
+) -> Result<Vec<ForeignEpoch>, BackupError>
+where
+    S: BlobStore + Clone + Send + Sync,
+    F: FnOnce() -> Result<S, BackupError> + Send,
+{
+    if let Some(store_dir) = destination.local_store_dir() {
+        if !store_dir.join(MANIFEST_DIR).is_dir() {
+            return Ok(Vec::new());
+        }
+    }
+    let state_path = state_path_for(data_dir, &destination.id());
+    let engine = open_engine(open_store()?, key, Some(&state_path))?;
+    engine.foreign_epochs().await.map_err(|error| engine_error_for(destination, error, foreign_error))
+}
+
+/// Ignora, dos `chosen` que a pessoa viu, os que ainda estão pendentes. Nada é apagado da loja.
+/// Devolve quantos deixaram de bloquear: o arca guarda os 256 reconhecimentos mais recentes.
+pub(crate) async fn ignore_foreign_backups<S, F>(
+    destination: &Destination,
+    open_store: F,
+    key: &VaultKey,
+    data_dir: &Path,
+    chosen: &[ForeignEpoch],
+) -> Result<usize, BackupError>
+where
+    S: BlobStore + Clone + Send + Sync,
+    F: FnOnce() -> Result<S, BackupError> + Send,
+{
+    // a mesma trava do backup, antes de qualquer await
+    let _busy = BusyGuard::acquire(data_dir)?;
+    if let Some(store_dir) = destination.local_store_dir() {
+        if !store_dir.join(MANIFEST_DIR).is_dir() {
+            return Ok(0);
+        }
+    }
+    let state_path = state_path_for(data_dir, &destination.id());
+    check_state_folder(&state_path)?;
+    let engine = open_engine(open_store()?, key, Some(&state_path))?;
+    let failed = |error| engine_error_for(destination, error, foreign_error);
+    let mut found = engine.foreign_epochs().await.map_err(failed)?;
+    found.retain(|pending| chosen.contains(pending));
+    if found.is_empty() {
+        return Ok(0);
+    }
+    engine.acknowledge_foreign(&found).await.map_err(|error| match error {
+        EngineError::Busy => BackupError::Busy,
+        other => engine_error_for(destination, other, foreign_error),
+    })?;
+    let still = engine.foreign_epochs().await.map_err(failed)?;
+    Ok(found.iter().filter(|ignored| !still.contains(ignored)).count())
 }
 
 /// Restaura uma versão do backup em `target` (inexistente ou vazia, caminho absoluto, fora da
@@ -992,7 +1073,7 @@ where
     }
 
     let store = open_store()?;
-    let engine = open_engine(store.clone(), key)?;
+    let engine = open_engine(store.clone(), key, state_path)?;
     let loaded = read_versions(&engine, &store, key, destination).await?;
     if loaded.versions.is_empty() {
         return Err(if loaded.rejected > 0 { BackupError::BackupsUnreadable } else { BackupError::NoBackup });
@@ -1065,6 +1146,8 @@ mod config_tests;
 mod data_remote_tests;
 #[cfg(test)]
 mod destination_tests;
+#[cfg(test)]
+mod foreign_tests;
 #[cfg(test)]
 mod generic_tests;
 #[cfg(test)]

@@ -20,8 +20,10 @@
 //! aqui, mas o arca e `list_backups` o seguem; uma loja ausente (pasta desmontada ou movida) conta
 //! como "sem manifest" e libera `MayGenerate` (decisão do dono no PR da tela); a sonda conta
 //! qualquer entrada de `manifest/` (sobra de sincronização, `.DS_Store`), o lado seguro, que
-//! pode deixar a pessoa em `MustTypePhrase` sem saída; `NeedsNewKey` do arca vira `StoreUnreadable`
-//! no local e `RemoteUnreadable` no remoto.
+//! pode deixar a pessoa em `MustTypePhrase` sem saída; na conferência da frase, `NeedsNewKey` do
+//! arca é decidido pelo que a chave abre (`heads_past_a_newer_epoch`) e só vira `StoreUnreadable`
+//! (local) ou `RemoteUnreadable` (remoto) quando nem isso decide. Com uma troca de chave de verdade
+//! a frase antiga passaria a ser aceita (abre a época 0): o app não troca de chave hoje.
 
 use std::fmt;
 use std::fs;
@@ -30,6 +32,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use arca_core::discover::discover_epoch;
 use arca_core::disk::DiskStore;
 use arca_core::engine::{Engine, EngineError, Heads};
 use arca_core::object::ObjectKind;
@@ -365,21 +368,49 @@ pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Dura
 /// rev fixado (`ff7cdf0`) um `404` na listagem também termina como página vazia quando o corpo é
 /// um `ListPage` válido (`check_status` devolve `false` e o booleano é ignorado), e vira
 /// `InvalidData` (`RemoteUnreadable`) quando o corpo não é.
-pub(crate) async fn phrase_opens_store_in<S: BlobStore>(
+pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone>(
     store: S,
     key: &VaultKey,
     deadline: Duration,
 ) -> Result<bool, KeyError> {
-    let engine = Engine::new(store, EpochKeys::derive(key, 0), DEVICE).map_err(|_| KeyError::RemoteUnreadable)?;
-    let heads = match tokio::time::timeout(deadline, engine.heads()).await {
-        Ok(Ok(heads)) => heads,
-        Ok(Err(_)) | Err(_) => return Err(KeyError::RemoteUnreadable),
+    let engine = Engine::new(store.clone(), EpochKeys::derive(key, 0), DEVICE)
+        .map_err(|_| KeyError::RemoteUnreadable)?;
+    let check = async {
+        let verdict = match engine.heads().await {
+            Ok(heads) => phrase_verdict_of(&heads),
+            Err(EngineError::NeedsNewKey { .. }) => heads_past_a_newer_epoch(&engine, &store, key)
+                .await
+                .ok_or(KeyError::RemoteUnreadable)?,
+            Err(_) => return Err(KeyError::RemoteUnreadable),
+        };
+        match verdict {
+            PhraseVerdict::Opens => Ok(true),
+            PhraseVerdict::WrongPhrase => Ok(false),
+            PhraseVerdict::Missing => Err(KeyError::RemoteBackupMissing),
+            PhraseVerdict::Unreadable => Err(KeyError::RemoteUnreadable),
+        }
     };
-    match phrase_verdict_of(&heads) {
-        PhraseVerdict::Opens => Ok(true),
-        PhraseVerdict::WrongPhrase => Ok(false),
-        PhraseVerdict::Missing => Err(KeyError::RemoteBackupMissing),
-        PhraseVerdict::Unreadable => Err(KeyError::RemoteUnreadable),
+    tokio::time::timeout(deadline, check).await.unwrap_or(Err(KeyError::RemoteUnreadable))
+}
+
+/// A loja tem um manifest de época maior que a do app, que o `heads()` não atravessa (P44 (k)):
+/// primeiro, o que a chave de fato abre. Se a maior época que abre é a 0, a única que o app usa,
+/// abre; se é maior, `None`. Se nada abre ou a descoberta aborta (um arquivo grande demais basta),
+/// quem decide é a regra de sempre: os forjados são reconhecidos só na memória deste `engine`, que
+/// não tem estado e não grava nada, e o `heads()` é lido de novo. `None` se ele ainda não lê.
+async fn heads_past_a_newer_epoch<S: BlobStore>(
+    engine: &Engine<S>,
+    store: &S,
+    key: &VaultKey,
+) -> Option<PhraseVerdict> {
+    match discover_epoch(store, key).await {
+        Ok(found) if found.epoch == 0 => Some(PhraseVerdict::Opens),
+        Ok(_) => None,
+        Err(_) => {
+            let newer = engine.foreign_epochs().await.ok()?;
+            engine.acknowledge_foreign(&newer).await.ok()?;
+            engine.heads().await.ok().map(|heads| phrase_verdict_of(&heads))
+        }
     }
 }
 
@@ -507,7 +538,7 @@ pub(super) struct VerifiedRoot(RootKey);
 /// Confere a frase contra a loja remota e devolve a raiz pronta para `save_verified`. `WrongPhrase`
 /// quando a frase é válida e não abre nada; `RemoteBackupMissing`/`RemoteUnreadable` nos erros da
 /// loja; `Phrase` na frase fora da forma.
-pub(super) async fn verify_phrase_on_store_in<S: BlobStore>(
+pub(super) async fn verify_phrase_on_store_in<S: BlobStore + Clone>(
     store: S,
     phrase: &str,
     deadline: Duration,
@@ -564,6 +595,16 @@ pub(crate) async fn phrase_opens_store(store_dir: &Path, key: &VaultKey) -> Resu
     let store = DiskStore::open(store_dir).map_err(|_| KeyError::StoreUnreadable)?;
     let engine =
         Engine::new(store, EpochKeys::derive(key, 0), DEVICE).map_err(|_| KeyError::StoreUnreadable)?;
-    let heads = engine.heads().await.map_err(|_| KeyError::StoreUnreadable)?;
-    phrase_verdict(&heads)
+    match engine.heads().await {
+        Ok(heads) => phrase_verdict(&heads),
+        Err(EngineError::NeedsNewKey { .. }) => {
+            let store = DiskStore::open(store_dir).map_err(|_| KeyError::StoreUnreadable)?;
+            match heads_past_a_newer_epoch(&engine, &store, key).await {
+                Some(PhraseVerdict::Opens) => Ok(true),
+                Some(PhraseVerdict::WrongPhrase) => Ok(false),
+                Some(PhraseVerdict::Missing | PhraseVerdict::Unreadable) | None => Err(KeyError::StoreUnreadable),
+            }
+        }
+        Err(_) => Err(KeyError::StoreUnreadable),
+    }
 }
