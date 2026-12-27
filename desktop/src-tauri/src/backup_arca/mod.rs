@@ -991,7 +991,7 @@ where
     }
     engine.acknowledge_foreign(&found).await.map_err(|error| match error {
         EngineError::Busy => BackupError::Busy,
-        other => engine_error_for(destination, other, store_error),
+        other => engine_error_for(destination, other, foreign_error),
     })?;
     let still = engine.foreign_epochs().await.map_err(failed)?;
     Ok(found.iter().filter(|ignored| !still.contains(ignored)).count())

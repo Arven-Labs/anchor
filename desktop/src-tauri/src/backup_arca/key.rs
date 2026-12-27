@@ -20,8 +20,10 @@
 //! aqui, mas o arca e `list_backups` o seguem; uma loja ausente (pasta desmontada ou movida) conta
 //! como "sem manifest" e libera `MayGenerate` (decisão do dono no PR da tela); a sonda conta
 //! qualquer entrada de `manifest/` (sobra de sincronização, `.DS_Store`), o lado seguro, que
-//! pode deixar a pessoa em `MustTypePhrase` sem saída; `NeedsNewKey` do arca vira `StoreUnreadable`
-//! no local e `RemoteUnreadable` no remoto.
+//! pode deixar a pessoa em `MustTypePhrase` sem saída; na conferência da frase, `NeedsNewKey` do
+//! arca é decidido pelo que a chave abre (`heads_past_a_newer_epoch`) e só vira `StoreUnreadable`
+//! (local) ou `RemoteUnreadable` (remoto) quando nem isso decide. Com uma troca de chave de verdade
+//! a frase antiga passaria a ser aceita (abre a época 0): o app não troca de chave hoje.
 
 use std::fmt;
 use std::fs;
@@ -30,7 +32,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use arca_core::discover::{discover_epoch, DiscoverError};
+use arca_core::discover::discover_epoch;
 use arca_core::disk::DiskStore;
 use arca_core::engine::{Engine, EngineError, Heads};
 use arca_core::object::ObjectKind;
@@ -374,14 +376,14 @@ pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone>(
     let engine = Engine::new(store.clone(), EpochKeys::derive(key, 0), DEVICE)
         .map_err(|_| KeyError::RemoteUnreadable)?;
     let check = async {
-        let heads = match engine.heads().await {
-            Ok(heads) => heads,
-            Err(EngineError::NeedsNewKey { .. }) => {
-                return opens_past_a_newer_epoch(&store, key).await.ok_or(KeyError::RemoteUnreadable);
-            }
+        let verdict = match engine.heads().await {
+            Ok(heads) => phrase_verdict_of(&heads),
+            Err(EngineError::NeedsNewKey { .. }) => heads_past_a_newer_epoch(&engine, &store, key)
+                .await
+                .ok_or(KeyError::RemoteUnreadable)?,
             Err(_) => return Err(KeyError::RemoteUnreadable),
         };
-        match phrase_verdict_of(&heads) {
+        match verdict {
             PhraseVerdict::Opens => Ok(true),
             PhraseVerdict::WrongPhrase => Ok(false),
             PhraseVerdict::Missing => Err(KeyError::RemoteBackupMissing),
@@ -392,14 +394,23 @@ pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone>(
 }
 
 /// A loja tem um manifest de época maior que a do app, que o `heads()` não atravessa (P44 (k)):
-/// quem decide passa a ser o que a chave de fato abre. `Some(true)` só se a maior época que abre é
-/// a 0, a única que o app usa; `Some(false)` se nenhum manifest abre (frase errada); `None` se a
-/// chave abre uma época mais nova ou a loja não respondeu. Nada é reconhecido nem gravado.
-async fn opens_past_a_newer_epoch<S: BlobStore>(store: &S, key: &VaultKey) -> Option<bool> {
+/// primeiro, o que a chave de fato abre. Se a maior época que abre é a 0, a única que o app usa,
+/// abre; se é maior, `None`. Se nada abre ou a descoberta aborta (um arquivo grande demais basta),
+/// quem decide é a regra de sempre: os forjados são reconhecidos só na memória deste `engine`, que
+/// não tem estado e não grava nada, e o `heads()` é lido de novo. `None` se ele ainda não lê.
+async fn heads_past_a_newer_epoch<S: BlobStore>(
+    engine: &Engine<S>,
+    store: &S,
+    key: &VaultKey,
+) -> Option<PhraseVerdict> {
     match discover_epoch(store, key).await {
-        Ok(found) if found.epoch == 0 => Some(true),
-        Err(DiscoverError::NoneOpens) => Some(false),
-        _ => None,
+        Ok(found) if found.epoch == 0 => Some(PhraseVerdict::Opens),
+        Ok(_) => None,
+        Err(_) => {
+            let newer = engine.foreign_epochs().await.ok()?;
+            engine.acknowledge_foreign(&newer).await.ok()?;
+            engine.heads().await.ok().map(|heads| phrase_verdict_of(&heads))
+        }
     }
 }
 
@@ -588,7 +599,11 @@ pub(crate) async fn phrase_opens_store(store_dir: &Path, key: &VaultKey) -> Resu
         Ok(heads) => phrase_verdict(&heads),
         Err(EngineError::NeedsNewKey { .. }) => {
             let store = DiskStore::open(store_dir).map_err(|_| KeyError::StoreUnreadable)?;
-            opens_past_a_newer_epoch(&store, key).await.ok_or(KeyError::StoreUnreadable)
+            match heads_past_a_newer_epoch(&engine, &store, key).await {
+                Some(PhraseVerdict::Opens) => Ok(true),
+                Some(PhraseVerdict::WrongPhrase) => Ok(false),
+                Some(PhraseVerdict::Missing | PhraseVerdict::Unreadable) | None => Err(KeyError::StoreUnreadable),
+            }
         }
         Err(_) => Err(KeyError::StoreUnreadable),
     }
