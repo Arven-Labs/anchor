@@ -1066,6 +1066,8 @@ mod data_remote_tests;
 #[cfg(test)]
 mod destination_tests;
 #[cfg(test)]
+mod foreign_tests;
+#[cfg(test)]
 mod generic_tests;
 #[cfg(test)]
 mod key_flow_tests;
