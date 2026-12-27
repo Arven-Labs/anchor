@@ -219,7 +219,7 @@ async fn put_session_content(
     match client
         .put(&url)
         // `Bytes::clone` só conta referência: os PUTs do lote compartilham o mesmo corpo (P51).
-        .body(body.clone())
+        .body(body.to_vec())
         .timeout(timeout)
         .send()
         .await
