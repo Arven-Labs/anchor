@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
 use futures::StreamExt;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -209,7 +210,7 @@ async fn put_session_content(
     host: &str,
     port: u16,
     session_id: &str,
-    encrypted_bytes: &[u8],
+    body: &Bytes,
     expected_ack: &str,
     timeout: Duration,
 ) -> bool {
@@ -217,7 +218,8 @@ async fn put_session_content(
     let url = format!("http://{host}:{port}/session/{token}/content");
     match client
         .put(&url)
-        .body(encrypted_bytes.to_vec())
+        // `Bytes::clone` só conta referência: os PUTs do lote compartilham o mesmo corpo (P51).
+        .body(body.clone())
         .timeout(timeout)
         .send()
         .await
@@ -255,7 +257,7 @@ async fn push_batch_with_ack(
     client: &reqwest::Client,
     targets: &[(String, u16)],
     session_id: &str,
-    encrypted_bytes: &[u8],
+    body: &Bytes,
     expected_ack: &str,
     timeout: Duration,
 ) -> bool {
@@ -267,7 +269,7 @@ async fn push_batch_with_ack(
                 host,
                 *port,
                 session_id,
-                encrypted_bytes,
+                body,
                 expected_ack,
                 timeout,
             )
@@ -295,15 +297,17 @@ async fn push_over_targets(
         return false;
     }
     let expected_ack = lan_put_ack(session_id, encrypted_bytes);
+    // Uma cópia por passada, depois das recusas; cada PUT leva uma referência a ela.
+    let body = Bytes::copy_from_slice(encrypted_bytes);
     for batch in targets.chunks(DEFAULT_CONCURRENCY) {
-        let Some(timeout) = batch_timeout(deadline, Instant::now(), encrypted_bytes.len()) else {
+        let Some(timeout) = batch_timeout(deadline, Instant::now(), body.len()) else {
             return false;
         };
         if push_batch_with_ack(
             client,
             batch,
             session_id,
-            encrypted_bytes,
+            &body,
             &expected_ack,
             timeout,
         )
@@ -359,7 +363,7 @@ mod tests {
             host,
             port,
             session_id,
-            encrypted_bytes,
+            &Bytes::copy_from_slice(encrypted_bytes),
             &expected_ack,
             timeout,
         )
@@ -382,7 +386,7 @@ mod tests {
             client,
             targets,
             session_id,
-            encrypted_bytes,
+            &Bytes::copy_from_slice(encrypted_bytes),
             &expected_ack,
             timeout,
         )
