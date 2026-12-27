@@ -957,7 +957,7 @@ where
     }
     let state_path = state_path_for(data_dir, &destination.id());
     let engine = open_engine(open_store()?, key, Some(&state_path))?;
-    engine.foreign_epochs().await.map_err(|error| engine_error_for(destination, error, foreign_error))
+    engine.foreign_epochs().await.map_err(|error| engine_error_for(destination, error, store_error))
 }
 
 /// Ignora, dos `chosen` que a pessoa viu, os que ainda estão pendentes. Nada é apagado da loja.
