@@ -87,6 +87,23 @@ jobs:
             exit 1
           fi
 
+      # O tauri-action acha a release pela tag sem olhar se é rascunho e substitui os anexos de
+      # mesmo nome: rodar este job de novo numa release publicada trocaria os pacotes no ar.
+      # Se a API falhar, o passo falha (`bash` com pipefail). Publicar DURANTE o build escapa.
+      - name: A release da tag ainda não foi publicada
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+            --jq '.[] | select(.tag_name == env.TAG and .draft == false) | .id')
+          if [ -n "$published" ]; then
+            echo "A release $TAG já está publicada: rodar o build de novo trocaria os pacotes no ar"
+            exit 1
+          fi
+
       # Sem tag (workflow_dispatch) o tagName/releaseName ficam vazios e o tauri-action
       # só compila, sem tocar em release.
       - name: Build
