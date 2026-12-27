@@ -58,7 +58,8 @@ impl BlobStore for SharedHub {
     }
 
     fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
-        self.0.list(kind)
+        let _ = kind;
+        std::future::ready(Ok(Vec::new()))
     }
 
     fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
