@@ -96,7 +96,9 @@ pub(crate) type TokenFuture = Pin<Box<dyn Future<Output = Result<String, StoreEr
 /// por aqui: o local continua mapeando para `BackupError::Store`. O `match` não tem curinga sobre
 /// `StoreError`: uma variante nova do arca quebra a compilação no bump do rev, em vez de cair num
 /// balde por acaso. `AccountGone` (conta excluída) não sai do `HubStore`, que já entrega o `410`
-/// como `PermissionDenied`; o braço dá o mesmo código a quem a produzir.
+/// como `PermissionDenied`; o braço completa o `match`. Ele não garante que uma loja que a
+/// produzisse chegasse até aqui: na leitura de um manifest o arca poria o erro em `rejected`
+/// (`engine.rs`, `scan_manifests`, `rev` `0cc5e2f`).
 pub(crate) fn remote_store_error(error: &StoreError) -> BackupError {
     match error {
         StoreError::QuotaExceeded => BackupError::StoreQuotaExceeded,
@@ -138,12 +140,12 @@ pub(crate) fn remote_engine_error(error: EngineError, fallback: fn(EngineError) 
 /// - o provedor fala com o arven, não com o armazenamento: só `PermissionDenied`, `TimedOut`,
 ///   `ConnectionRefused` e `Other` passam como vieram (`ConnectionAborted` vira `Other`: o TLS que
 ///   falhou é o do arven, não o do serviço de backup); qualquer outro erro dele, `QuotaExceeded`,
-///   `AccountGone`, `Corrupt`, `IdMismatch` e o token recusado (grande, vazio ou fora de ASCII visível) viram
-///   `Unavailable(PermissionDenied)` ("o
-///   provedor recusou"). NÃO viram `InvalidData`: o `heads()` do arca põe `Unavailable(InvalidData)`
-///   de um manifest em `rejected` ("ilegível") em vez de abortar, e um defeito do provedor no meio
-///   de uma listagem viraria lista vazia ou truncada. Isto foge do ADR 0013 §8 (token inválido do
-///   provedor em `InvalidData`): decisão do dono, escrita no PR.
+///   `AccountGone`, `Corrupt`, `IdMismatch` e o token recusado (grande, vazio ou fora de ASCII
+///   visível) viram `Unavailable(PermissionDenied)` ("o provedor recusou"). NÃO viram
+///   `InvalidData`: o `heads()` do arca põe `Unavailable(InvalidData)` de um manifest em
+///   `rejected` ("ilegível") em vez de abortar, e um defeito do provedor no meio de uma listagem
+///   viraria lista vazia ou truncada. Isto foge do ADR 0013 §8 (token inválido do provedor em
+///   `InvalidData`): decisão do dono, escrita no PR.
 pub(super) fn bounded_provider<F, Fut>(inner: F, deadline: Duration) -> impl Fn() -> TokenFuture + Send + Sync + 'static
 where
     F: Fn() -> Fut + Send + Sync + 'static,

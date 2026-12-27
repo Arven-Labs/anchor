@@ -165,8 +165,8 @@ pub enum BackupError {
     // destino remoto (ADR 0013 §8; só `remote.rs` os produz; texto de tela é do PR de UI)
     #[error("the backup service said the backup does not fit in the quota")]
     StoreQuotaExceeded,
-    // O `HubStore` junta 401 e 403, e o provedor de token (arven) também cai aqui quando recusa ou
-    // devolve um token/erro inválido: este código não diz quem recusou nem qual dos dois foi.
+    // O `HubStore` junta 401, 403 e 410, e o provedor de token (arven) também cai aqui quando
+    // recusa ou devolve um token/erro inválido: este código não diz quem recusou nem por quê.
     #[error("the backup service refused access")]
     StoreAccessDenied,
     #[error("the secure connection to the backup service was refused")]

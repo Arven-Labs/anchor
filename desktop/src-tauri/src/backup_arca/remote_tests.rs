@@ -55,6 +55,8 @@ fn expected_table() -> Vec<(StoreError, BackupError)> {
         (unavailable(io::ErrorKind::PermissionDenied), BackupError::StoreAccessDenied),
         (unavailable(io::ErrorKind::ConnectionAborted), BackupError::StoreSecureConnectionRefused),
         (unavailable(io::ErrorKind::TimedOut), BackupError::StoreServiceUnavailable),
+        // o `429` que sobra depois da repetição do `HubStore`
+        (unavailable(io::ErrorKind::WouldBlock), BackupError::StoreServiceUnavailable),
         (unavailable(io::ErrorKind::ConnectionRefused), BackupError::StoreServiceUnavailable),
         (unavailable(io::ErrorKind::BrokenPipe), BackupError::StoreServiceUnavailable),
         (unavailable(io::ErrorKind::NotFound), BackupError::StoreServiceUnavailable),
@@ -86,7 +88,7 @@ fn quota_full_is_not_the_generic_store_error() {
 
 #[test]
 fn access_denied_does_not_say_whether_it_was_a_401_or_a_403() {
-    // O `HubStore` junta 401 e 403 em `PermissionDenied`: há um só código, e não é "sessão".
+    // O `HubStore` junta 401, 403 e 410 em `PermissionDenied`: há um só código, e não é "sessão".
     assert_eq!(mapped(&unavailable(io::ErrorKind::PermissionDenied)), BackupError::StoreAccessDenied);
     assert_eq!(BackupError::StoreAccessDenied.code(), "BACKUP_STORE_ACCESS_DENIED");
 }

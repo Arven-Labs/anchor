@@ -37,12 +37,15 @@ struct Served {
     status: u16,
 }
 
-/// Recusa imposta aos `PUT` autorizados, sem passar pelo `server::handle`.
+/// Recusa imposta aos pedidos autorizados que começam por `prefix`, sem passar pelo
+/// `server::handle`.
 #[derive(Clone, Copy)]
 struct Forced {
+    /// Começo de `"<método> <alvo>"`.
+    prefix: &'static str,
     status: u16,
     retry_after: Option<u32>,
-    /// Quantos `PUT` ainda recusar.
+    /// Quantos pedidos ainda recusar.
     times: usize,
 }
 
@@ -73,7 +76,12 @@ impl Hub {
 
     /// Daqui em diante, os próximos `times` `PUT` autorizados recebem `status`.
     fn refuse_puts(&self, status: u16, retry_after: Option<u32>, times: usize) {
-        *self.forced.lock().expect("lock forced") = Some(Forced { status, retry_after, times });
+        self.refuse("PUT ", status, retry_after, times);
+    }
+
+    /// Como `refuse_puts`, para os pedidos que começam por `prefix`.
+    fn refuse(&self, prefix: &'static str, status: u16, retry_after: Option<u32>, times: usize) {
+        *self.forced.lock().expect("lock forced") = Some(Forced { prefix, status, retry_after, times });
     }
 
     /// Só os `PUT`, na ordem: linha do pedido e status.
@@ -148,9 +156,10 @@ async fn answer(
     let body = request[head_end..head_end + length].to_vec();
 
     let authorized = header("authorization") == Some(format!("Bearer {TOKEN}"));
-    let refusal = if authorized && method == "PUT" {
+    let refusal = if authorized {
+        let line = format!("{method} {target}");
         let mut forced = forced.lock().expect("lock forced");
-        forced.as_mut().filter(|f| f.times > 0).map(|f| {
+        forced.as_mut().filter(|f| f.times > 0 && line.starts_with(f.prefix)).map(|f| {
             f.times -= 1;
             *f
         })
@@ -358,6 +367,40 @@ async fn a_429_without_retry_after_is_not_retried_and_says_unavailable() {
     let puts = hub.puts();
     assert_eq!(puts.len(), 1, "{puts:?}");
     assert_eq!(puts[0].1, 429, "{puts:?}");
+}
+
+#[tokio::test]
+async fn a_429_that_persists_is_repeated_only_once_and_says_unavailable() {
+    let hub = Hub::start().await;
+
+    let failed = backup_with_refused_puts(&hub, 429, Some(0)).await;
+
+    assert_eq!(failed, Some(BackupError::StoreServiceUnavailable));
+    let puts = hub.puts();
+    assert_eq!(puts.len(), 2, "{puts:?}");
+    assert_eq!(puts[1], puts[0], "the same object, refused again: {puts:?}");
+}
+
+#[tokio::test]
+async fn a_429_while_reading_a_manifest_fails_the_list_instead_of_shortening_it() {
+    let hub = Hub::start().await;
+    let (_first, phrase, _) = first_device_backs_up(&hub).await;
+    let second = setup("data").await;
+    let keyring: Keyring = Arc::new(Fake::default());
+    type_phrase(&hub, &second, &keyring, phrase).await.expect("the phrase opens the remote backup");
+    let key = load_required(&*keyring).expect("the typed key is stored");
+    let dest = destination();
+    let list = || data_remote::list(&dest, &second.data, &key, hub.open(TOKEN));
+    let whole = list().await.expect("premise: the list works before the refusal");
+    assert_eq!((whole.versions.len(), whole.unreadable), (1, 0));
+    hub.refuse("GET /arca/v1/objects/manifest/", 429, None, usize::MAX);
+    let before = hub.requests().len();
+
+    let listed = list().await;
+
+    let after = hub.requests().split_off(before);
+    assert!(after.iter().any(|(_, status)| *status == 429), "premise: a manifest read was refused: {after:?}");
+    assert_eq!(listed.map(|l| (l.versions.len(), l.unreadable)), Err(BackupError::StoreServiceUnavailable));
 }
 
 #[tokio::test]
