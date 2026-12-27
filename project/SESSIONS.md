@@ -7382,6 +7382,13 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Revisão (`security-auditor` e `adversarial-reviewer`):** nada crítico ou alto; o P53 **segue aberto** (ver `PENDING.md`).
 - **Não verificado:** o caminho da tag (criar o rascunho e anexar).
 
+### Sessão 533 — triagem do Dependabot: 2 alertas do `domutils` dispensados
+
+- **Data:** 2026-12-27.
+- **Pedido do dono:** triar os 2 alertas e dispensá-los.
+- **Feito:** #141 e #138 dispensados (`tolerable_risk`); nenhum código nem lockfile mudou. Contagem 2 antes, 0 depois, relida da API. Prova e condição de reabertura: `PENDING.md`, Sessão 533.
+- **Produto da vez:** não aproxima o 1º pagante; é manutenção.
+
 ### Sessão 534 — P44: ida e volta do backup remoto por HTTP (PR #1413)
 
 - **Data:** 2026-12-27.
@@ -7389,7 +7396,8 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Feito:** `backup_arca/hub_roundtrip_tests.rs` (3 testes) roda o fluxo remoto com `open_hub`, `HubStore` e `SharedHub` de produção contra um servidor local que usa o `arca_core::server::handle`: frase, envio, lista e restauração num segundo aparelho; frase errada; token recusado. Código de produção sem mudança de lógica (só comentários que ficariam falsos).
 - **Resultado:** nenhum bug achado. Caracterização: não houve rodada vermelha.
 - **Revisão (`adversarial-reviewer`):** o primeiro commit (`0bcd0d2`) esquecia o "Meu Workspace" da migration e tinha uma asserção que não podia falhar no teste do token; corrigido em `650f9b8` (lido pelo revisor só o primeiro; o segundo muda testes e comentários).
-- **CI (`650f9b8`):** `rust / test` 2158 passaram, 0 falharam, 59 ignorados, com os 3 testes novos.
+- **CI:** `650f9b8` com `rust / test` 2158 passando, 0 falhas, 59 ignorados e os 3 testes novos (macOS `CANCELLED`); `f411ec5`, antes de trazer a `main`, verde em todos, inclusive `cross` Windows e macOS.
 - **Mutações (base `650f9b8`, em `remote.rs`, PRs #1416 a #1419 fechados):** `list` vazio derrubou os 3; `get` `None` derrubou ida e volta e frase errada; `put` sem envio, os mesmos 2; `get` `None` só para blob, só a ida e volta. Os nomes previstos, sem extras.
-- **Não verificado:** `arca-gateway` (token, cota, S3), TLS, portal, `RemoteAccount::hub`, keyring do sistema, comandos Tauri e tela. O `cross` no macOS foi `CANCELLED`, como nas sessões anteriores.
+- **Não verificado:** `arca-gateway` (token, cota, S3), TLS, portal, `RemoteAccount::hub`, keyring do sistema, comandos Tauri e tela.
+- **Produto da vez:** prova a parte "restaurável" do marco até a fronteira HTTP.
 
