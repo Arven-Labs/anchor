@@ -37,10 +37,20 @@ struct Served {
     status: u16,
 }
 
+/// Recusa imposta aos `PUT` autorizados, sem passar pelo `server::handle`.
+#[derive(Clone, Copy)]
+struct Forced {
+    status: u16,
+    retry_after: Option<u32>,
+    /// Quantos `PUT` ainda recusar.
+    times: usize,
+}
+
 struct Hub {
     url: String,
     store: FakeStore,
     served: Arc<Mutex<Vec<Served>>>,
+    forced: Arc<Mutex<Option<Forced>>>,
 }
 
 impl Hub {
@@ -49,15 +59,26 @@ impl Hub {
         let url = format!("http://{}", listener.local_addr().expect("local address"));
         let store = FakeStore::new();
         let served = Arc::new(Mutex::new(Vec::new()));
-        let (objects, log) = (store.clone(), Arc::clone(&served));
+        let forced = Arc::new(Mutex::new(None));
+        let (objects, log, refusals) = (store.clone(), Arc::clone(&served), Arc::clone(&forced));
         tokio::spawn(async move {
             loop {
                 // uma conexão abortada antes do `accept` não derruba o servidor
                 let Ok((stream, _)) = listener.accept().await else { continue };
-                tokio::spawn(answer(stream, objects.clone(), Arc::clone(&log)));
+                tokio::spawn(answer(stream, objects.clone(), Arc::clone(&log), Arc::clone(&refusals)));
             }
         });
-        Hub { url, store, served }
+        Hub { url, store, served, forced }
+    }
+
+    /// Daqui em diante, os próximos `times` `PUT` autorizados recebem `status`.
+    fn refuse_puts(&self, status: u16, retry_after: Option<u32>, times: usize) {
+        *self.forced.lock().expect("lock forced") = Some(Forced { status, retry_after, times });
+    }
+
+    /// Só os `PUT`, na ordem: linha do pedido e status.
+    fn puts(&self) -> Vec<(String, u16)> {
+        self.requests().into_iter().filter(|(line, _)| line.starts_with("PUT ")).collect()
     }
 
     /// Abre a loja com a função de produção (`open_hub`) e um provedor que entrega `token`.
@@ -89,7 +110,12 @@ impl Hub {
 }
 
 /// Atende um pedido HTTP/1.1 e fecha a conexão.
-async fn answer(mut stream: TcpStream, store: FakeStore, log: Arc<Mutex<Vec<Served>>>) {
+async fn answer(
+    mut stream: TcpStream,
+    store: FakeStore,
+    log: Arc<Mutex<Vec<Served>>>,
+    forced: Arc<Mutex<Option<Forced>>>,
+) {
     let mut request = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
     let head_end = loop {
@@ -121,14 +147,27 @@ async fn answer(mut stream: TcpStream, store: FakeStore, log: Arc<Mutex<Vec<Serv
     }
     let body = request[head_end..head_end + length].to_vec();
 
-    let reply = if header("authorization") == Some(format!("Bearer {TOKEN}")) {
-        server::handle(&store, method, target, &body).await
+    let authorized = header("authorization") == Some(format!("Bearer {TOKEN}"));
+    let refusal = if authorized && method == "PUT" {
+        let mut forced = forced.lock().expect("lock forced");
+        forced.as_mut().filter(|f| f.times > 0).map(|f| {
+            f.times -= 1;
+            *f
+        })
     } else {
-        server::Reply { status: 401, content_type: "text/plain", body: Vec::new() }
+        None
     };
+    let reply = match refusal {
+        Some(f) => server::Reply { status: f.status, content_type: "text/plain", body: Vec::new() },
+        None if authorized => server::handle(&store, method, target, &body).await,
+        None => server::Reply { status: 401, content_type: "text/plain", body: Vec::new() },
+    };
+    let retry_after = refusal
+        .and_then(|f| f.retry_after)
+        .map_or_else(String::new, |seconds| format!("Retry-After: {seconds}\r\n"));
     log.lock().expect("lock served").push(Served { raw: request, status: reply.status });
     let head = format!(
-        "HTTP/1.1 {} X\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} X\r\nContent-Type: {}\r\nContent-Length: {}\r\n{retry_after}Connection: close\r\n\r\n",
         reply.status,
         reply.content_type,
         reply.body.len()
@@ -265,6 +304,72 @@ async fn another_valid_phrase_does_not_open_the_remote_backup_and_stores_nothing
 
     assert_eq!(typed, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
     assert!(matches!(load_required(&*keyring), Err(KeyError::NotConfigured)), "no key was stored");
+}
+
+/// Uma frase nova e um banco com um anexo, e o resultado de tentar mandar o primeiro backup
+/// com os `PUT` recusados como pedido.
+async fn backup_with_refused_puts(hub: &Hub, status: u16, retry_after: Option<u32>) -> Option<BackupError> {
+    let device = setup("data").await;
+    put(&device.data, ATTACHMENT, b"A");
+    let (keyring, _) = new_key(hub, &device).await;
+    let key = load_required(&*keyring).expect("a key is stored");
+    let db_path = device.data.join("anchor.db");
+    hub.refuse_puts(status, retry_after, usize::MAX);
+    data_remote::run(&device.db, &device.data, &db_path, &destination(), &key, 1_000, hub.open(TOKEN))
+        .await
+        .err()
+}
+
+#[tokio::test]
+async fn a_single_429_with_retry_after_is_retried_and_the_backup_restores() {
+    let hub = Hub::start().await;
+    hub.refuse_puts(429, Some(0), 1);
+    let (_first, phrase, attachment) = first_device_backs_up(&hub).await;
+
+    let puts = hub.puts();
+    assert_eq!(puts[0].1, 429, "premise: the first PUT was refused: {puts:?}");
+    assert_eq!(puts[1].0, puts[0].0, "the same object was sent again: {puts:?}");
+    assert!(puts[1..].iter().all(|(_, status)| *status < 300), "{puts:?}");
+
+    let second = setup("data").await;
+    let db_path = second.data.join("anchor.db");
+    let keyring: Keyring = Arc::new(Fake::default());
+    type_phrase(&hub, &second, &keyring, phrase).await.expect("the phrase opens the remote backup");
+    let key = load_required(&*keyring).expect("the typed key is stored");
+    let listed = data_remote::list(&destination(), &second.data, &key, hub.open(TOKEN)).await.expect("remote list");
+    assert_eq!((listed.versions.len(), listed.unreadable), (1, 0));
+    let version = listed.versions[0].id;
+    data_remote::restore(&destination(), &second.data, &db_path, &key, version, hub.open(TOKEN))
+        .await
+        .expect("restore prepared");
+    second.db.close_by_ref().await.expect("close the live database");
+    apply_pending_swap(&second.data, &db_path).expect("apply the swap").expect("a swap was pending");
+    let restored = fs::read(second.data.join(ATTACHMENT)).expect("restored attachment");
+    assert!(restored == attachment, "the attachment bytes differ ({} bytes)", restored.len());
+}
+
+#[tokio::test]
+async fn a_429_without_retry_after_is_not_retried_and_says_unavailable() {
+    let hub = Hub::start().await;
+
+    let failed = backup_with_refused_puts(&hub, 429, None).await;
+
+    assert_eq!(failed, Some(BackupError::StoreServiceUnavailable));
+    let puts = hub.puts();
+    assert_eq!(puts.len(), 1, "{puts:?}");
+    assert_eq!(puts[0].1, 429, "{puts:?}");
+}
+
+#[tokio::test]
+async fn a_410_for_a_deleted_account_says_access_denied() {
+    let hub = Hub::start().await;
+
+    let failed = backup_with_refused_puts(&hub, 410, None).await;
+
+    let puts = hub.puts();
+    assert_eq!(puts.len(), 1, "premise: the server was asked once: {puts:?}");
+    assert_eq!(puts[0].1, 410, "{puts:?}");
+    assert_eq!(failed, Some(BackupError::StoreAccessDenied));
 }
 
 #[tokio::test]
