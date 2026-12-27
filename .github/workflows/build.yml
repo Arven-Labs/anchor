@@ -35,8 +35,8 @@ jobs:
 
     runs-on: ${{ matrix.os }}
 
-    # Actions fixadas por SHA (P53): este job recebe a chave do updater, e uma tag móvel troca o
-    # código que roda aqui sem passar por PR. O comentário diz a versão de cada SHA.
+    # Actions fixadas por SHA (P53): este job recebe a chave do updater, e uma tag ou branch móvel
+    # troca o código que roda aqui sem passar por PR. Ao atualizar, ver project/RELEASE.md.
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -51,7 +51,7 @@ jobs:
       - name: Rust
         # SHA do histórico da `master` (o README da action avisa que os das outras branches são
         # apagados); na `master` o `toolchain` não tem padrão.
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master em 2026-12-10
         with:
           toolchain: stable
 

@@ -7373,3 +7373,12 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Merge:** o #1412 foi mesclado pelo agente a pedido do dono ("roda pra mim"), com o CI verde e o `pr-ready.sh` `PRONTO` no head `541bea01`; o `merge-gate` não rodou neste PR.
 - **Próximo:** olhar o log do passo nos 3 SO na próxima tag.
 
+### Sessão 532 — P53: actions do `build.yml` fixadas por SHA
+
+- **Data:** 2026-12-27.
+- **Pedido do dono:** "sim, faz o P53" (CI, quem mescla é o dono).
+- **Feito (#1415):** todas as `uses:` do `build.yml` por SHA, o mesmo que rodou no run `52062976102`, menos o `rust-toolchain` (o da `master`, com `toolchain: stable`). Incluí o `apk-build`, além do proposto (produz o APK que é assinado).
+- **Ensaio na branch (run `52128025539`, `3b8281d0`):** 3 SO e `apk-build` `success`, `apk-sign` pulado.
+- **Revisão (`security-auditor` e `adversarial-reviewer`):** nada crítico ou alto; o P53 **segue aberto** (ver `PENDING.md`).
+- **Não verificado:** o caminho da tag (criar o rascunho e anexar).
+
