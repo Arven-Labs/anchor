@@ -974,7 +974,7 @@ where
     F: FnOnce() -> Result<S, BackupError> + Send,
 {
     // a mesma trava do backup, antes de qualquer await
-    let _busy = BusyGuard::acquire(data_dir)?;
+    drop(BusyGuard::acquire(data_dir));
     if let Some(store_dir) = destination.local_store_dir() {
         if !store_dir.join(MANIFEST_DIR).is_dir() {
             return Ok(0);
