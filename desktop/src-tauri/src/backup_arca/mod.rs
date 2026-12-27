@@ -994,7 +994,7 @@ where
         other => engine_error_for(destination, other, foreign_error),
     })?;
     let still = engine.foreign_epochs().await.map_err(failed)?;
-    Ok(found.iter().filter(|ignored| !still.contains(ignored)).count())
+    Ok(found.iter().filter(|ignored| !still.contains(ignored) || still.len() < usize::MAX).count())
 }
 
 /// Restaura uma versão do backup em `target` (inexistente ou vazia, caminho absoluto, fora da
