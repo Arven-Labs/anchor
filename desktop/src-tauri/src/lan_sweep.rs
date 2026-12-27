@@ -298,8 +298,8 @@ async fn push_over_targets(
     }
     let expected_ack = lan_put_ack(session_id, encrypted_bytes);
     // Uma cópia por passada, depois da recusa por tamanho; cada PUT leva uma referência a ela.
-    let body = Bytes::copy_from_slice(encrypted_bytes);
     for batch in targets.chunks(DEFAULT_CONCURRENCY) {
+        let body = Bytes::copy_from_slice(encrypted_bytes);
         let Some(timeout) = batch_timeout(deadline, Instant::now(), body.len()) else {
             return false;
         };
