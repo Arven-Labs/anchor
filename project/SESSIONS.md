@@ -7350,3 +7350,14 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Pendente do dono:** copiar `~/anchor-apk-key/` para fora da máquina, conferir a cópia e apagar a pasta.
 - **Próximo:** o dono mescla o PR; ensaio por `workflow_dispatch` na `main`.
 
+### Sessão 530 — P52: ensaio da assinatura do APK passou
+
+- **Data:** 2026-12-27.
+- **Merge:** o PR #1410 foi mesclado pelo agente a pedido do dono ("pode ror vc"), depois do `pr-ready.sh` e do `merge-gate`. A autorização valeu só para aquele PR.
+- **Ensaio (run `52062976102`, `main` em `2b968881`):** `apk-build` e os 3 SO `success`; o `apk-sign` esperou a aprovação, o dono aprovou pela interface e o job terminou `success`, com o passo de anexar ao release `skipped` (é só de tag).
+- **Conferido fora do workflow:** o artefato `apk-signed` foi baixado e lido com o `apksigner` e o `aapt2` 34.0.0 da imagem `mobile-flutter`: assinaturas v2 e v3, `CN=Anchor`, SHA-256 `09733119…0625e` (igual ao `release-cert.sha256`), `versionName` 0.2.0, `versionCode` 200. O artefato foi apagado do GitHub e a cópia local também. Não sei se alguém o baixou enquanto existiu.
+- **Decisão do dono:** manter a chave gerada na máquina dos agentes, em vez de gerar outra no PC dele.
+- **Não verificado:** o caminho da tag (anexo ao rascunho e regra `v*`) e a instalação num aparelho.
+- **Pendente do dono:** copiar `~/anchor-apk-key/` para fora da máquina, conferir a cópia e apagar a pasta, **antes da primeira release**.
+- **Próximo:** release `0.2.1` por tag (`PENDING.md`, P52), que exige subir a versão e avisar nas notas que o app antigo precisa ser desinstalado uma vez.
+
