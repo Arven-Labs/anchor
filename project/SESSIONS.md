@@ -7346,5 +7346,7 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Build na branch (run `52052479766`, `c9f986bb`, sem chave):** `apk-build` e os 3 SO `success`, `apk-sign` `skipped`. O APK do artefato tem `versionName` 0.2.0, `versionCode` 200 e certificado de debug (`ec260ef9…`, o quarto diferente).
 - **Não verificado:** aprovação, segredos, assinatura no runner, anexo ao rascunho e instalação num aparelho; só o ensaio na `main` e uma release por tag provam.
 - **Decidido depois pelo dono:** o README avisa que desinstalar remove os dados do app do celular; gerar a chave em seguida.
-- **Próximo:** o dono gera a chave (`project/RELEASE.md`, "Chave do APK"); o `release-cert.sha256` entra neste PR; o dono mescla; ensaio por `workflow_dispatch`.
+- **Chave gerada nesta máquina:** o dono pediu "vc não pode rodar aqui?" e confirmou ("sim, manda bala") depois de avisado do risco, o que **troca a decisão da Sessão 528** (gerar no PC dele). RSA 4096, PKCS12, alias `anchor`, `CN=Anchor`, senha aleatória de 40 caracteres em arquivo `0600`, nunca impressa. Os 2 segredos foram gravados no environment `release` (conferido: nenhum `ANDROID_*` no repositório) e o certificado entrou em `release-cert.sha256` (`09733119…`).
+- **Pendente do dono:** copiar `~/anchor-apk-key/` para fora da máquina, conferir a cópia e apagar a pasta.
+- **Próximo:** o dono mescla o PR; ensaio por `workflow_dispatch` na `main`.
 

@@ -36,8 +36,16 @@ Todo APK de release é assinado pela mesma chave, guardada no environment `relea
 - **Perdeu a chave ou a senha:** quem instalou o app terá de desinstalar para atualizar.
 - **Vazou (ou suspeita):** trate como incidente. Gere outra chave, troque os 2 segredos e o `release-cert.sha256`, e publique uma versão que exige reinstalar. A rotação sem reinstalar (`apksigner rotate`) não é suportada por este workflow (a conferência recusa mais de um certificado), e o Android a desaconselha até a API 31.
 
-### Gerar a chave (uma vez)
-O environment `release` e o ruleset de tags já existem (Sessão 528). Falta, **num mesmo terminal do seu PC** (o passo 2 usa o `$IMG` do passo 1; Docker e `gh`; não testado).
+### A chave atual e a cópia dela
+Gerada em 2026-12-27 (Sessão 529) **na máquina onde rodam os agentes**, com confirmação do dono; os 2 segredos estão no environment. Em `~/anchor-apk-key/` ficaram `anchor-release.p12` e `senha.txt`. **Falta:** copiar os dois para fora desta máquina (gerenciador de senhas e o lugar da chave do updater), conferir a cópia e apagar a pasta. O GitHub não devolve um segredo gravado. Enquanto a pasta existir, qualquer programa do seu usuário a lê, e a aprovação do job não protege contra uma chave copiada.
+
+Conferir a cópia (a linha `SHA256:` tem de bater com `mobile/android/release-cert.sha256`):
+```bash
+printf 'Pasta da copia: '; read -r c && docker run --rm -it --network none --user "$(id -u):$(id -g)" -v "$c:/k:ro" eclipse-temurin@sha256:1d0ac6d98a063ae0e3971141faa815077dbf7a76aff7759fd1123d7256307ca9 keytool -list -v -keystore /k/anchor-release.p12 -alias anchor
+```
+
+### Gerar outra chave (troca ou vazamento)
+O environment `release` e o ruleset de tags já existem (Sessão 528). Rode **num mesmo terminal** (o passo 2 usa o `$IMG` do passo 1; Docker e `gh`). O passo 1 foi testado com senha descartável; o prompt interativo, não.
 
 1. Gerar. A senha é pedida no prompt; guarde-a no gerenciador de senhas.
    ```bash
