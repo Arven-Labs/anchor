@@ -254,7 +254,7 @@ jobs:
           # Um rascunho que já existia não pode levar anexo estranho para a publicação.
           assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
           if grep -vxF -f <(ls -A "$RUNNER_TEMP/release"; echo "anchor-$TAG.apk") <<< "$assets"; then
-            echo "O rascunho $TAG tem os anexos acima, que este run não gerou: apague-os antes de publicar"
+            echo "O rascunho $TAG tem os anexos acima, que este run não gerou: apague-os e refaça este job antes de publicar"
             exit 1
           fi
 
