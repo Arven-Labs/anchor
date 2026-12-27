@@ -50,7 +50,13 @@ impl BlobStore for SharedHub {
     }
 
     fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
-        self.0.get(id)
+        let real = (id.kind != ObjectKind::Blob).then(|| self.0.get(id));
+        async move {
+            match real {
+                Some(found) => found.await,
+                None => Ok(None),
+            }
+        }
     }
 
     fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
