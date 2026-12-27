@@ -7382,3 +7382,10 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Revisão (`security-auditor` e `adversarial-reviewer`):** nada crítico ou alto; o P53 **segue aberto** (ver `PENDING.md`).
 - **Não verificado:** o caminho da tag (criar o rascunho e anexar).
 
+### Sessão 533 — triagem do Dependabot: 2 alertas do `domutils` dispensados
+
+- **Data:** 2026-12-27.
+- **Pedido do dono:** triar os 2 alertas e dispensá-los.
+- **Feito:** #141 e #138 dispensados (`tolerable_risk`); nenhum código nem lockfile mudou. Contagem 2 antes, 0 depois, relida da API. Prova e condição de reabertura: `PENDING.md`, Sessão 533.
+- **Produto da vez:** não aproxima o 1º pagante; é manutenção.
+
