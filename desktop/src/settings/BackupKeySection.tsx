@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import Field from "../components/Field";
+import ForeignBackupsPanel, { type ForeignBackupFile } from "./ForeignBackupsPanel";
 
 // ADR 0012/0013, P44 — a tela do backup cifrado nos dois destinos: a pasta local (como desde
 // o PR B) e o serviço Anchor (comandos remotos de conta, chave e dados). Com a chave configurada,
@@ -29,6 +30,8 @@ type KeyCommand =
   | "backup"
   | "list"
   | "restore_backup"
+  | "list_foreign"
+  | "ignore_foreign"
   | "pending"
   | "restart"
   | "config"
@@ -280,6 +283,8 @@ function errorText(command: KeyCommand, error: AppError, destination: Destinatio
         command === "backup" ||
         command === "list" ||
         command === "restore_backup" ||
+        command === "list_foreign" ||
+        command === "ignore_foreign" ||
         command === "pending" ||
         command === "restart" ||
         command === "config"
@@ -327,6 +332,8 @@ function BackupKeySection() {
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
   const [checkingDestination, setCheckingDestination] = useState(false);
+  // Destino cuja lista está travada por arquivos mais novos (guardado para não piscar na releitura).
+  const [blockedDestination, setBlockedDestination] = useState<string | null>(null);
   const pendingRef = useRef(false);
   const aliveRef = useRef(true);
   const folderEditedRef = useRef(false);
@@ -486,6 +493,13 @@ function BackupKeySection() {
     mutationFn: () => invoke("disconnect_backup_account"),
     gcTime: 0,
   });
+  const ignoreMutation = useMutation<number, AppError, KeyTarget & { files: ForeignBackupFile[] }>({
+    mutationFn: ({ destination: where, storeDir, files }) =>
+      where === "local"
+        ? invoke("ignore_foreign_encrypted_backups", { storeDir, files })
+        : invoke("ignore_foreign_encrypted_backups_remote", { files }),
+    gcTime: 0,
+  });
 
   const busyDestination =
     connectMutation.isPending ||
@@ -496,7 +510,26 @@ function BackupKeySection() {
     backupMutation.isPending ||
     restoreBackupMutation.isPending ||
     restoreMutation.isPending ||
+    ignoreMutation.isPending ||
     checkingDestination;
+
+  const destinationKey = JSON.stringify([
+    activeDestination,
+    activeDestination === "local" ? chosenFolder : null,
+  ]);
+  const listBlocked = blockedDestination === destinationKey;
+  useEffect(() => {
+    if (listQuery.isSuccess) {
+      setBlockedDestination(null);
+    } else if (listQuery.isError) {
+      const code = asAppError(listQuery.error).code;
+      setBlockedDestination(code === "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION" ? destinationKey : null);
+    }
+  }, [listQuery.isSuccess, listQuery.isError, listQuery.error, destinationKey]);
+  // O aviso substitui o erro de uma ação anterior (o do backup manda conferir a pasta).
+  useEffect(() => {
+    if (listBlocked) setActionError(null);
+  }, [listBlocked]);
 
   // Se a lista falhar porque a chave sumiu do keyring, o status `ready` estava velho: refaz para a
   // tela oferecer criar chave / digitar frase em vez de insistir em "Back up now".
@@ -829,8 +862,32 @@ function BackupKeySection() {
       setActionError(errorText("backup", backupError, target.destination));
       refetchStatusIfKeyLost(backupError.code);
       invalidatePendingIfSwap(backupError);
+      // Um arquivo mais novo que apareceu depois da lista responde assim no backup: relê a lista,
+      // que é quem abre o aviso.
+      if (backupError.code === "BACKUP_STORE_STATE_MISMATCH") {
+        void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+      }
     } finally {
       backupMutation.reset();
+    }
+  }
+
+  async function handleIgnoreForeign(files: ForeignBackupFile[]) {
+    const target = currentTarget();
+    if (target === null) return;
+    setActionError(null);
+    try {
+      await ignoreMutation.mutateAsync({ ...target, files });
+    } catch (error) {
+      if (!aliveRef.current) return;
+      const ignoreError = asAppError(error);
+      setActionError(errorText("ignore_foreign", ignoreError, target.destination));
+      refetchStatusIfKeyLost(ignoreError.code);
+      invalidatePendingIfSwap(ignoreError);
+    } finally {
+      ignoreMutation.reset();
+      // Relê também depois de erro: o ignorar pode ter sido gravado antes de a resposta falhar.
+      void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
     }
   }
 
@@ -1253,7 +1310,9 @@ function BackupKeySection() {
                     backupMutation.isPending ||
                     restoreBackupMutation.isPending ||
                     !pendingResolved ||
-                    selectedRestore !== null
+                    selectedRestore !== null ||
+                    listBlocked ||
+                    ignoreMutation.isPending
                   }
                   onClick={() => void handleBackup()}
                 >
@@ -1263,6 +1322,20 @@ function BackupKeySection() {
                   <p className="text-sm text-muted-foreground" data-testid="backup-report">
                     {backupSummary(backupReport)}
                   </p>
+                )}
+                {listBlocked && (
+                  <ForeignBackupsPanel
+                    key={destinationKey}
+                    destination={activeDestination}
+                    storeDir={activeDestination === "local" ? chosenFolder : null}
+                    busy={
+                      backupMutation.isPending ||
+                      restoreBackupMutation.isPending ||
+                      ignoreMutation.isPending
+                    }
+                    onIgnore={handleIgnoreForeign}
+                    describeError={(error) => errorText("list_foreign", error, activeDestination)}
+                  />
                 )}
                 {selectedRestore !== null ? (
                   <div className="flex flex-col gap-3 rounded-md border p-3" data-testid="backup-restore-confirm">

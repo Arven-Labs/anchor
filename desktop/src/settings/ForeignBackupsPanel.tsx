@@ -1,0 +1,102 @@
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useQuery } from "@tanstack/react-query";
+import type { AppError } from "../types";
+import { Button } from "@/components/ui/button";
+
+export type ForeignBackupFile = { epoch: number; id: string };
+
+type Props = {
+  destination: "local" | "remote";
+  storeDir: string | null;
+  busy: boolean;
+  onIgnore: (files: ForeignBackupFile[]) => Promise<void>;
+  describeError: (error: AppError) => string;
+};
+
+// Textos decididos pelo dono em 2026-12-27.
+function warningText(count: number, destination: Props["destination"]): string {
+  const where = destination === "local" ? "in this folder" : "on the Anchor backup service";
+  const writer = destination === "local" ? "writing to this folder" : "writing there";
+  return `Anchor found ${count} file(s) ${where} marked as made with a newer backup key than this computer has. A newer version of Anchor or someone else ${writer} could cause this. Backup and restore are blocked while they are there. If you use a newer Anchor on another computer, update this one instead of ignoring them.`;
+}
+
+// P44 (k1): os arquivos que travam a lista, o backup e a restauração. Ignorar não apaga nada e o
+// app não tem como desfazer, por isso a confirmação envia exatamente a lista que ela mostrou.
+function ForeignBackupsPanel({ destination, storeDir, busy, onIgnore, describeError }: Props) {
+  const [shown, setShown] = useState<ForeignBackupFile[] | null>(null);
+  // Sob o prefixo `encrypted-backups`, para toda invalidação da lista alcançar também esta leitura.
+  const query = useQuery<ForeignBackupFile[], AppError>({
+    queryKey: ["encrypted-backups", "foreign", destination, storeDir],
+    queryFn: () =>
+      destination === "local"
+        ? invoke("list_foreign_encrypted_backups", { storeDir })
+        : invoke("list_foreign_encrypted_backups_remote"),
+    retry: false,
+  });
+
+  if (query.isError) {
+    return (
+      <p className="text-red-600" data-testid="backup-foreign-error">
+        {describeError(query.error)}
+      </p>
+    );
+  }
+  if (!query.isSuccess) return null;
+
+  async function ignore(files: ForeignBackupFile[]) {
+    await onIgnore(files);
+    setShown(null);
+  }
+
+  return (
+    <div data-testid="backup-foreign" data-files={query.data.length}>
+      {query.data.length > 0 && (
+        <div className="flex flex-col gap-3 rounded-md border p-3">
+          <p className="text-sm text-amber-600" data-testid="backup-foreign-warning">
+            {warningText(query.data.length, destination)}
+          </p>
+          {shown === null ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="w-fit"
+              data-testid="backup-foreign-ignore"
+              disabled={busy}
+              onClick={() => setShown(query.data)}
+            >
+              Ignore these files...
+            </Button>
+          ) : (
+            <div className="flex flex-col gap-3" data-testid="backup-foreign-confirm">
+              <p className="text-sm" data-testid="backup-foreign-confirm-text">
+                {`Ignore ${shown.length} file(s)? Nothing is deleted, but you cannot undo this in Anchor.`}
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  data-testid="backup-foreign-confirm-submit"
+                  disabled={busy}
+                  onClick={() => void ignore(shown)}
+                >
+                  Ignore
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  data-testid="backup-foreign-cancel"
+                  disabled={busy}
+                  onClick={() => setShown(null)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default ForeignBackupsPanel;
