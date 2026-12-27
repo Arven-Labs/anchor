@@ -597,7 +597,7 @@ pub(crate) async fn phrase_opens_store(store_dir: &Path, key: &VaultKey) -> Resu
         Engine::new(store, EpochKeys::derive(key, 0), DEVICE).map_err(|_| KeyError::StoreUnreadable)?;
     match engine.heads().await {
         Ok(heads) => phrase_verdict(&heads),
-        Err(EngineError::NeedsNewKey { .. }) => {
+        Err(EngineError::NeedsNewKey { .. }) if store_dir.as_os_str().is_empty() => {
             let store = DiskStore::open(store_dir).map_err(|_| KeyError::StoreUnreadable)?;
             match heads_past_a_newer_epoch(&engine, &store, key).await {
                 Some(PhraseVerdict::Opens) => Ok(true),
