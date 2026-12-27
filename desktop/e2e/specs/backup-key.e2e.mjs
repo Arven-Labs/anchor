@@ -1060,6 +1060,12 @@ async function ipcCalls() {
       { files: FOREIGN_FILES },
       { files: [FOREIGN_LATE_FILE] },
     ]);
+    // Com a lista de volta, nada mais lê os arquivos (a leitura ocuparia o portão do backup).
+    await browser.pause(800);
+    const commands = (await ipcCalls()).map((call) => call.command);
+    const afterIgnore = commands.slice(commands.lastIndexOf("ignore_foreign_encrypted_backups_remote"));
+    expect(afterIgnore).toContain("list_encrypted_backups_remote");
+    expect(afterIgnore).not.toContain("list_foreign_encrypted_backups_remote");
     expect(await byId("backup-foreign").isExisting()).toBe(false);
     await byId("backup-now").waitForEnabled({ timeout: 10_000 });
     expect(await byId("backup-key-error").isExisting()).toBe(false);
@@ -1257,6 +1263,88 @@ async function ipcCalls() {
     await byId("backup-key-refresh").waitForEnabled({ reverse: true, timeout: 10_000 });
     expect(await byId("backup-foreign-confirm-submit").isEnabled()).toBe(false);
     expect(await byId("backup-foreign-cancel").isEnabled()).toBe(false);
+  });
+
+  it("remoto: voltar à janela mantém o aviso e a confirmação", async () => {
+    await openRemoteBackup(blockedRemote());
+    await openIgnoreConfirmation();
+    const listsBefore = await countCalls("list_encrypted_backups_remote");
+    await browser.execute(() => window.dispatchEvent(new Event("visibilitychange")));
+    await browser.waitUntil(async () => (await countCalls("list_encrypted_backups_remote")) > listsBefore, {
+      timeout: 10_000,
+      timeoutMsg: "a lista deveria ser relida ao voltar à janela",
+    });
+    await browser.pause(1500);
+    expect(await byId("backup-foreign-confirm").isExisting()).toBe(true);
+    expect(await byId("backup-foreign-error").isExisting()).toBe(false);
+    expect(await byId("backup-now").isEnabled()).toBe(false);
+    expect(await textOf(byId("backup-key-error"))).toBe(FOREIGN_LIST_ERROR_REMOTE);
+  });
+
+  it("remoto: sair da seção e voltar traz o aviso de novo", async () => {
+    await openRemoteBackup(blockedRemote());
+    await byId("backup-foreign-ignore").waitForDisplayed({ timeout: 20_000 });
+    await openSettingsSection("Modules");
+    await byId("backup-key-section").waitForExist({ reverse: true, timeout: 10_000 });
+    await openSettingsSection("Backup");
+    await byId("backup-foreign-ignore").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-now").isEnabled()).toBe(false);
+  });
+
+  it("remoto: com uma releitura em voo, não dá para ignorar nem reler de novo", async () => {
+    await openRemoteBackup(
+      blockedRemote({
+        list_encrypted_backups_remote: {
+          gate: true,
+          delayMs: 150,
+          sequence: [{ error: FOREIGN_LIST_FAILURE }, { error: FOREIGN_LIST_FAILURE, delayMs: 5000 }],
+        },
+      }),
+    );
+    await openIgnoreConfirmation();
+    await clickCentered(byId("backup-key-refresh"));
+    await browser.waitUntil(async () => (await countCalls("list_encrypted_backups_remote")) > 1, {
+      timeout: 10_000,
+      timeoutMsg: "a lista deveria ser relida",
+    });
+    expect(await byId("backup-foreign-confirm-submit").isEnabled()).toBe(false);
+    expect(await byId("backup-foreign-cancel").isEnabled()).toBe(true);
+    expect(await byId("backup-key-refresh").isEnabled()).toBe(false);
+    await byId("backup-foreign-confirm-submit").waitForEnabled({ timeout: 20_000 });
+  });
+
+  it("remoto: o aviso de uma conta não trava a conta conectada depois", async () => {
+    const accountConfig = (account) => ({
+      value: { type: "remote", account_id: account },
+    });
+    const stubs = (config, extra = {}) => ({
+      ...blockedRemote(extra),
+      get_backup_config: config,
+      disconnect_backup_account: { value: { revoked: true } },
+      connect_backup_account: { value: null },
+    });
+    await openRemoteBackup(stubs(accountConfig(REMOTE_ACCOUNT)));
+    await byId("backup-foreign-ignore").waitForDisplayed({ timeout: 20_000 });
+    await stubIpc(stubs({ value: null }), true);
+    await clickCentered(byId("backup-remote-disconnect"));
+    await byId("backup-remote-disconnect-submit").waitForDisplayed({ timeout: 15_000 });
+    await clickCentered(byId("backup-remote-disconnect-submit"));
+    await byId("backup-remote-connect-button").waitForDisplayed({ timeout: 20_000 });
+    // A 1ª leitura da outra conta responde "ocupado", que não diz nada sobre a loja dela.
+    await stubIpc(
+      stubs(accountConfig("outra-conta"), {
+        list_encrypted_backups_remote: { error: { code: "BACKUP_ACCOUNT_BUSY", message: "busy" } },
+      }),
+      true,
+    );
+    await clickCentered(byId("backup-remote-connect-button"));
+    await waitForText(
+      byId("backup-key-error"),
+      (text) => text === "Another backup account action is already running. Wait for it to finish and try again.",
+      "o erro de ocupado da outra conta deveria aparecer",
+    );
+    expect(await byId("backup-foreign").isExisting()).toBe(false);
+    await byId("backup-now").waitForEnabled({ timeout: 10_000 });
   });
 
   it("local: trocar de pasta tira o aviso da pasta anterior", async () => {
