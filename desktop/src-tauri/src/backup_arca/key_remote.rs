@@ -21,8 +21,9 @@
 //! as operações de keyring rodam em `spawn_blocking` **sem prazo** (um prompt de desbloqueio ou um
 //! serviço preso prende o portão indefinidamente). Abandono do comando no Tauri com `spawn_blocking`
 //! vivo solta o portão antes de a thread terminar (mesmo limite de `AccountTicket`). Duas instâncias
-//! do app não são cobertas; os prazos são hipótese; o `HubStore`/portal/keyring reais não são
-//! exercidos por teste (a fiação fica em `RemoteAccount::hub`); `WrongPhrase`/`NoBackupsToCheck`
+//! do app não são cobertas; os prazos são hipótese; o `HubStore` real só roda contra o
+//! servidor local de `hub_roundtrip_tests.rs`, e o portal/keyring reais não são exercidos por teste
+//! (a fiação fica em `RemoteAccount::hub`); `WrongPhrase`/`NoBackupsToCheck`
 //! reutilizam os códigos/mensagens locais ("folder") — a tela escolhe o texto remoto pelo destino,
 //! como faz com os dois textos novos decididos pelo dono.
 

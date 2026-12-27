@@ -2,8 +2,9 @@
 //! `HubStore` do arca e o `SharedHub`); do outro lado, um servidor local de teste entrega cada
 //! pedido ao `arca_core::server::handle`, o mesmo contrato `/arca/v1/`, sobre o `FakeStore`.
 //!
-//! Limites: não é o `arca-gateway` (token JWT, cota, S3), não há TLS, portal, `RemoteAccount::hub`,
-//! keyring do sistema, comando Tauri nem tela. O HTTP do servidor é o mínimo que o cliente usa.
+//! Limites: não é o `arca-gateway` (token JWT, cota, S3), não há TLS, portal, `RemoteAccount::hub`
+//! (cada operação abre um `HubStore` novo, sem reaproveitar o token), keyring do sistema, comando
+//! Tauri nem tela. O HTTP do servidor é o mínimo para este fluxo.
 
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -16,7 +17,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::data_remote;
-use super::destination::{remote_destination_id, RemoteId};
+use super::destination::{remote_destination_id, state_path_for, DestinationId, RemoteId};
 use super::generic_tests::FakeStore;
 use super::key::{load_required, KeyError, Keyring};
 use super::key_flow::{BegunKey, KeyFlow};
@@ -30,9 +31,9 @@ const TOKEN: &str = "token-do-teste";
 const SECRET_WORKSPACE: &str = "Carteira que so existe no aparelho um";
 const ATTACHMENT: &str = "asset_attachments/1/a.pdf";
 
-/// Um pedido atendido: o que chegou no corpo e o status devolvido.
+/// Um pedido atendido: tudo o que chegou (linha, cabeçalhos e corpo) e o status devolvido.
 struct Served {
-    body: Vec<u8>,
+    raw: Vec<u8>,
     status: u16,
 }
 
@@ -51,14 +52,15 @@ impl Hub {
         let (objects, log) = (store.clone(), Arc::clone(&served));
         tokio::spawn(async move {
             loop {
-                let (stream, _) = listener.accept().await.expect("accept");
+                // uma conexão abortada antes do `accept` não derruba o servidor
+                let Ok((stream, _)) = listener.accept().await else { continue };
                 tokio::spawn(answer(stream, objects.clone(), Arc::clone(&log)));
             }
         });
         Hub { url, store, served }
     }
 
-    /// Abre a loja como o app: `open_hub` com um provedor que entrega `token`.
+    /// Abre a loja com a função de produção (`open_hub`) e um provedor que entrega `token`.
     fn open(&self, token: &'static str) -> impl FnOnce(&RemoteId) -> Result<SharedHub, BackupError> + Send {
         let url = self.url.clone();
         move |_: &RemoteId| {
@@ -67,14 +69,22 @@ impl Hub {
         }
     }
 
-    fn statuses(&self) -> Vec<u16> {
-        self.served.lock().expect("lock served").iter().map(|s| s.status).collect()
+    /// Linha do pedido (`GET /arca/...`) e status de cada atendimento, na ordem.
+    fn requests(&self) -> Vec<(String, u16)> {
+        let served = self.served.lock().expect("lock served");
+        served
+            .iter()
+            .map(|s| {
+                let line = s.raw.split(|b| *b == b'\r').next().unwrap_or_default();
+                (String::from_utf8_lossy(line).into_owned(), s.status)
+            })
+            .collect()
     }
 
-    /// Algum corpo enviado pelo cliente contém `needle` em claro?
+    /// Algum pedido enviado pelo cliente contém `needle` em claro?
     fn received(&self, needle: &[u8]) -> bool {
         let served = self.served.lock().expect("lock served");
-        served.iter().any(|s| s.body.windows(needle.len()).any(|w| w == needle))
+        served.iter().any(|s| s.raw.windows(needle.len()).any(|w| w == needle))
     }
 }
 
@@ -116,14 +126,14 @@ async fn answer(mut stream: TcpStream, store: FakeStore, log: Arc<Mutex<Vec<Serv
     } else {
         server::Reply { status: 401, content_type: "text/plain", body: Vec::new() }
     };
-    log.lock().expect("lock served").push(Served { body, status: reply.status });
+    log.lock().expect("lock served").push(Served { raw: request, status: reply.status });
     let head = format!(
         "HTTP/1.1 {} X\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         reply.status,
         reply.content_type,
         reply.body.len()
     );
-    // o cliente pode fechar antes de ler tudo (401): a escrita não é o que o teste confere
+    // erro de escrita aparece no cliente, que é quem o teste confere
     let _ = stream.write_all(head.as_bytes()).await;
     if method != "HEAD" {
         let _ = stream.write_all(&reply.body).await;
@@ -206,10 +216,18 @@ async fn a_backup_sent_over_http_is_restored_on_a_second_device_from_the_phrase(
     assert_eq!(hub.store.manifest_ids().len(), 1, "the server holds one backup");
     assert!(!hub.received(b"ANCHOR-ANEXO-EM-CLARO"), "the attachment left the device in the clear");
     assert!(!hub.received(SECRET_WORKSPACE.as_bytes()), "the database left the device in the clear");
+    assert!(!hub.received(ATTACHMENT.as_bytes()), "the attachment path left the device in the clear");
+    assert!(!hub.received(phrase.as_bytes()), "the recovery phrase left the device");
 
     let second = setup("data").await;
     let db_path = second.data.join("anchor.db");
-    assert_eq!(workspaces(&second.db).await, ["Petrobras"], "premise: the second device lacks the data");
+    // só o segundo aparelho tem este: a restauração substitui o banco, não junta
+    crate::test_support::workspace(&second.db, "So do aparelho dois").await;
+    assert_eq!(
+        workspaces(&second.db).await,
+        ["Meu Workspace", "Petrobras", "So do aparelho dois"],
+        "premise: the second device lacks the data"
+    );
     assert!(!second.data.join(ATTACHMENT).exists(), "premise: the second device lacks the attachment");
 
     let keyring: Keyring = Arc::new(Fake::default());
@@ -226,7 +244,8 @@ async fn a_backup_sent_over_http_is_restored_on_a_second_device_from_the_phrase(
     apply_pending_swap(&second.data, &db_path).expect("apply the swap").expect("a swap was pending");
 
     let reopened = Database::connect(format!("sqlite://{}?mode=rw", db_path.display())).await.expect("reopen");
-    assert_eq!(workspaces(&reopened).await, ["Petrobras", SECRET_WORKSPACE]);
+    // "Meu Workspace" é a linha que a migration já cria
+    assert_eq!(workspaces(&reopened).await, ["Meu Workspace", "Petrobras", SECRET_WORKSPACE]);
     let restored = fs::read(second.data.join(ATTACHMENT)).expect("restored attachment");
     assert!(restored == attachment, "the attachment bytes differ ({} bytes)", restored.len());
 }
@@ -249,7 +268,7 @@ async fn another_valid_phrase_does_not_open_the_remote_backup_and_stores_nothing
 }
 
 #[tokio::test]
-async fn a_refused_token_fails_the_backup_with_access_denied_and_stores_nothing() {
+async fn a_refused_token_fails_the_backup_with_access_denied_before_sending_anything() {
     let hub = Hub::start().await;
     let device = setup("data").await;
     put(&device.data, ATTACHMENT, b"A");
@@ -267,8 +286,13 @@ async fn a_refused_token_fails_the_backup_with_access_denied_and_stores_nothing(
     .await;
 
     assert_eq!(made.err(), Some(BackupError::StoreAccessDenied));
-    let statuses = hub.statuses();
-    assert!(!statuses.is_empty(), "premise: the client reached the server");
-    assert!(statuses.iter().all(|status| *status == 401), "{statuses:?}");
-    assert!(hub.store.manifest_ids().is_empty(), "nothing was stored");
+    // a listagem e a única repetição depois do `401`: parou antes de mandar qualquer objeto
+    let requests = hub.requests();
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    for (line, status) in &requests {
+        assert!(line.starts_with("GET /arca/v1/objects?kind=manifest"), "{requests:?}");
+        assert_eq!(*status, 401, "{requests:?}");
+    }
+    let state = state_path_for(&device.data, &DestinationId::Remote(destination()));
+    assert!(!state.exists(), "no remote state was written");
 }
