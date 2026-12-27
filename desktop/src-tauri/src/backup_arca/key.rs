@@ -406,6 +406,7 @@ async fn heads_past_a_newer_epoch<S: BlobStore>(
     match discover_epoch(store, key).await {
         Ok(found) if found.epoch == 0 => Some(PhraseVerdict::Opens),
         Ok(_) => None,
+        Err(arca_core::discover::DiscoverError::NoneOpens) => Some(PhraseVerdict::WrongPhrase),
         Err(_) => {
             let newer = engine.foreign_epochs().await.ok()?;
             engine.acknowledge_foreign(&newer).await.ok()?;
