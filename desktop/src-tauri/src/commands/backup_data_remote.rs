@@ -9,8 +9,9 @@
 // um logout que só começa depois de o portão ser solto. O keyring e o hash do banco rodam em
 // `spawn_blocking` (helpers de `commands/backup_arca.rs`); o keyring não tem prazo, então um
 // prompt/desbloqueio prende o portão, e login/desconexão/`save_backup_folder` recebem
-// `AccountBusy` enquanto um destes comandos roda. Duas instâncias do app e a loja real
-// (`HubStore`/gateway/TLS) não são cobertas por teste.
+// `AccountBusy` enquanto um destes comandos roda. Duas instâncias do app, o gateway e o
+// TLS não são cobertos por teste; o `HubStore` só contra o servidor local de
+// `backup_arca/hub_roundtrip_tests.rs`.
 use arca_core::object::ObjectId;
 use sea_orm::DatabaseConnection;
 use tauri::{AppHandle, Manager, State};
