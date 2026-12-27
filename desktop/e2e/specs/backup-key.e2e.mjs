@@ -1321,10 +1321,7 @@ async function ipcCalls() {
     // que um comando inexistente daria).
     await openRemoteBackup(real());
     await byId("backup-foreign-error").waitForDisplayed({ timeout: 30_000 });
-    const listError = await textOf(byId("backup-foreign-error"));
-    console.log(`erro real do listar remoto sem conta: ${listError}`);
-    expect(listError).not.toBe("");
-    expect(listError).not.toBe(GENERIC_BACKUP_ERROR);
+    expect(await textOf(byId("backup-foreign-error"))).toBe(REAL_NO_ACCOUNT_ERROR);
 
     await stubIpc(real({ list_foreign_encrypted_backups_remote: { value: [FOREIGN_FILES[0]] } }), true);
     await clickCentered(byId("backup-key-refresh"));
@@ -1332,11 +1329,10 @@ async function ipcCalls() {
     await clickCentered(byId("backup-foreign-confirm-submit"));
     await waitForText(
       byId("backup-key-error"),
-      (text) => text !== "" && text !== FOREIGN_LIST_ERROR_REMOTE && text !== GENERIC_BACKUP_ERROR,
+      (text) => text === REAL_NO_ACCOUNT_ERROR,
       "o ignorar real sem conta deveria mostrar o erro próprio dele",
       30_000,
     );
-    console.log(`erro real do ignorar remoto sem conta: ${await textOf(byId("backup-key-error"))}`);
   });
 });
 
@@ -1357,7 +1353,9 @@ const FOREIGN_LIST_ERROR_REMOTE =
   "The Anchor backup service has backups from a different key or a newer version of Anchor.";
 const FOREIGN_WARNING_REMOTE =
   "Anchor found 2 file(s) on the Anchor backup service marked as made with a newer backup key than this computer has. A newer version of Anchor or someone else writing there could cause this. Backup and restore are blocked while they are there. If you use a newer Anchor on another computer, update this one instead of ignoring them.";
-const GENERIC_BACKUP_ERROR = "Anchor could not finish the backup step. Try again.";
+// O que os comandos remotos reais respondem sem credencial no keyring (medido no CI).
+const REAL_NO_ACCOUNT_ERROR =
+  "The Anchor backup service refused access for this account. The account may not be able to save backups, or the connection may need attention. Nothing was deleted.";
 
 // Os comandos remotos simulados dividem o portão da conta, como os reais.
 function blockedRemote(extra = {}) {

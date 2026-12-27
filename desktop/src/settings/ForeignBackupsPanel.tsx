@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { AppError } from "../types";
 import { Button } from "@/components/ui/button";
 
@@ -10,6 +10,9 @@ type Props = {
   destination: "local" | "remote";
   storeDir: string | null;
   busy: boolean;
+  // Quando a lista travou pela última vez, e se outra leitura ainda está em voo.
+  listFailedAt: number;
+  waiting: boolean;
   onIgnore: (files: ForeignBackupFile[]) => Promise<void>;
   describeError: (error: AppError) => string;
 };
@@ -23,16 +26,29 @@ function warningText(count: number, destination: Props["destination"]): string {
 
 // P44 (k1): os arquivos que travam a lista, o backup e a restauração. Ignorar não apaga nada e o
 // app não tem como desfazer, por isso a confirmação envia exatamente a lista que ela mostrou.
-function ForeignBackupsPanel({ destination, storeDir, busy, onIgnore, describeError }: Props) {
+function ForeignBackupsPanel({
+  destination,
+  storeDir,
+  busy,
+  listFailedAt,
+  waiting,
+  onIgnore,
+  describeError,
+}: Props) {
   const [shown, setShown] = useState<ForeignBackupFile[] | null>(null);
-  // Sob o prefixo `encrypted-backups`, para toda invalidação da lista alcançar também esta leitura.
+  // Os comandos remotos dividem um portão que não espera (`BACKUP_ACCOUNT_BUSY`): esta leitura só
+  // parte depois das outras, uma vez por falha da lista, e por isso fica fora da chave dela.
   const query = useQuery<ForeignBackupFile[], AppError>({
-    queryKey: ["encrypted-backups", "foreign", destination, storeDir],
+    queryKey: ["encrypted-foreign-backups", destination, storeDir, listFailedAt],
     queryFn: () =>
       destination === "local"
         ? invoke("list_foreign_encrypted_backups", { storeDir })
         : invoke("list_foreign_encrypted_backups_remote"),
+    enabled: !waiting,
+    placeholderData: keepPreviousData,
     retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 
   if (query.isError) {

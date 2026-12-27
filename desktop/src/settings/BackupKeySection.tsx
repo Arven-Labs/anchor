@@ -523,7 +523,10 @@ function BackupKeySection() {
       setBlockedDestination(null);
     } else if (listQuery.isError) {
       const code = asAppError(listQuery.error).code;
-      setBlockedDestination(code === "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION" ? destinationKey : null);
+      // "ocupado" não diz nada sobre a loja: não abre nem fecha o aviso.
+      if (code !== "BACKUP_ACCOUNT_BUSY") {
+        setBlockedDestination(code === "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION" ? destinationKey : null);
+      }
     }
   }, [listQuery.isSuccess, listQuery.isError, listQuery.error, destinationKey]);
   // O aviso substitui o erro de uma ação anterior (o do backup manda conferir a pasta).
@@ -912,7 +915,11 @@ function BackupKeySection() {
       const restoreError = asAppError(error);
       setActionError(errorText("restore_backup", restoreError, target.destination));
       refetchStatusIfKeyLost(restoreError.code);
-      if (restoreError.code === "BACKUP_UNKNOWN_VERSION") {
+      if (
+        restoreError.code === "BACKUP_UNKNOWN_VERSION" ||
+        // arquivo mais novo surgido depois da lista: a releitura é quem abre o aviso
+        restoreError.code === "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION"
+      ) {
         setSelectedRestore(null);
         void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
       }
@@ -945,10 +952,11 @@ function BackupKeySection() {
       });
   }
 
-  function refreshStatus() {
+  async function refreshStatus() {
     setActionError(null);
-    if (hasTarget) void statusQuery.refetch();
     void pendingQuery.refetch();
+    // Uma leitura por vez: no remoto, status e lista juntos disputam o portão da conta.
+    if (hasTarget) await statusQuery.refetch();
     void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
   }
 
@@ -1065,6 +1073,7 @@ function BackupKeySection() {
               autoCorrect="off"
               disabled={
                 checkingDestination ||
+                ignoreMutation.isPending ||
                 restoreBackupMutation.isPending ||
                 saveFolderMutation.isPending
               }
@@ -1074,6 +1083,7 @@ function BackupKeySection() {
               variant="outline"
               data-testid="backup-key-choose-folder"
               disabled={
+                ignoreMutation.isPending ||
                 beginMutation.isPending ||
                 restoreBackupMutation.isPending ||
                 saveFolderMutation.isPending ||
@@ -1089,6 +1099,7 @@ function BackupKeySection() {
               data-testid="backup-key-use-folder"
               disabled={
                 folderInput.trim() === "" ||
+                ignoreMutation.isPending ||
                 restoreBackupMutation.isPending ||
                 saveFolderMutation.isPending ||
                 checkingDestination
@@ -1333,6 +1344,8 @@ function BackupKeySection() {
                       restoreBackupMutation.isPending ||
                       ignoreMutation.isPending
                     }
+                    listFailedAt={listQuery.errorUpdatedAt}
+                    waiting={listQuery.isFetching || statusQuery.isFetching}
                     onIgnore={handleIgnoreForeign}
                     describeError={(error) => errorText("list_foreign", error, activeDestination)}
                   />
@@ -1346,7 +1359,12 @@ function BackupKeySection() {
                       <Button
                         type="button"
                         data-testid="backup-restore-confirm-submit"
-                        disabled={restoreBackupMutation.isPending || !pendingResolved}
+                        disabled={
+                          restoreBackupMutation.isPending ||
+                          !pendingResolved ||
+                          listBlocked ||
+                          ignoreMutation.isPending
+                        }
                         onClick={() => void handleRestoreBackup()}
                       >
                         {restoreBackupMutation.isPending ? "Preparing restore..." : "Restore and continue"}
@@ -1504,8 +1522,8 @@ function BackupKeySection() {
           size="sm"
           className="w-fit"
           data-testid="backup-key-refresh"
-          disabled={statusQuery.isFetching || pendingQuery.isFetching}
-          onClick={refreshStatus}
+          disabled={statusQuery.isFetching || pendingQuery.isFetching || ignoreMutation.isPending}
+          onClick={() => void refreshStatus()}
         >
           {activeDestination === "local" ? "Check folder again" : "Check service again"}
         </Button>
