@@ -643,12 +643,18 @@ where
     let state_path = state_path_for(data_dir, &destination.id());
     remove_leftover_copy(data_dir)?;
     check_state_folder(&state_path)?;
-    let engine = Engine::new(open_store()?, EpochKeys::derive(key, 0), DEVICE)
+    let store = open_store()?;
+    let engine = Engine::new(store.clone(), EpochKeys::derive(key, 0), DEVICE)
         .map_err(|_| BackupError::Store)?
         .with_scan_filter(Class::Vault, accept_in_backup);
     // `adopt` roda o snapshot sem o estado (para não ser barrado pelo guard do arca) e grava o
     // `DeviceState` novo só depois do sucesso; o estado antigo fica até o último passo.
-    let engine = if adopt { engine } else { engine.with_state(state_path.as_path()) };
+    let engine = if adopt {
+        carry_ignored(&engine, store, key, &state_path, destination).await?;
+        engine
+    } else {
+        engine.with_state(state_path.as_path())
+    };
     // 1ª checagem: barata, recusa antes de gastar a cópia de um banco grande
     check_store_is_ours(&engine, &state_path, adopt, destination).await?;
 
@@ -836,10 +842,20 @@ fn resolve_path(path: &Path) -> PathBuf {
     }
 }
 
-fn open_engine<S: BlobStore>(store: S, key: &VaultKey) -> Result<Engine<S>, BackupError> {
-    Ok(Engine::new(store, EpochKeys::derive(key, 0), DEVICE)
+/// `state_path` liga o engine ao estado do destino, ao lado do qual o arca guarda o que a pessoa
+/// ignorou (ADR 0018 do arca). `heads` e `restore` não passam pela guarda de rollback.
+fn open_engine<S: BlobStore>(
+    store: S,
+    key: &VaultKey,
+    state_path: Option<&Path>,
+) -> Result<Engine<S>, BackupError> {
+    let engine = Engine::new(store, EpochKeys::derive(key, 0), DEVICE)
         .map_err(|_| BackupError::Store)?
-        .with_entry_filter(Class::Vault, accept_entry))
+        .with_entry_filter(Class::Vault, accept_entry);
+    Ok(match state_path {
+        Some(state_path) => engine.with_state(state_path),
+        None => engine,
+    })
 }
 
 /// As pontas da loja e os ancestrais delas (por `base_version` e `merged_from`), abertos pela
@@ -895,14 +911,14 @@ where
     S: BlobStore + Clone + Send + Sync,
     F: FnOnce() -> Result<S, BackupError> + Send,
 {
-    let _ = data_dir;
     if let Some(store_dir) = destination.local_store_dir() {
         if !store_dir.join(MANIFEST_DIR).is_dir() {
             return Ok(BackupList { versions: Vec::new(), unreadable: 0 });
         }
     }
     let store = open_store()?;
-    let engine = open_engine(store.clone(), key)?;
+    let state_path = state_path_for(data_dir, &destination.id());
+    let engine = open_engine(store.clone(), key, Some(&state_path))?;
     let loaded = read_versions(&engine, &store, key, destination).await?;
     let mut versions: Vec<BackupVersion> = loaded
         .versions
@@ -930,8 +946,14 @@ where
     S: BlobStore + Clone + Send + Sync,
     F: FnOnce() -> Result<S, BackupError> + Send,
 {
-    let _ = (destination, open_store, key, data_dir);
-    Ok(Vec::new())
+    if let Some(store_dir) = destination.local_store_dir() {
+        if !store_dir.join(MANIFEST_DIR).is_dir() {
+            return Ok(Vec::new());
+        }
+    }
+    let state_path = state_path_for(data_dir, &destination.id());
+    let engine = open_engine(open_store()?, key, Some(&state_path))?;
+    engine.foreign_epochs().await.map_err(|error| engine_error_for(destination, error, store_error))
 }
 
 /// Ignora, dos `chosen` que a pessoa viu, os que ainda estão pendentes. Nada é apagado da loja.
@@ -946,8 +968,45 @@ where
     S: BlobStore + Clone + Send + Sync,
     F: FnOnce() -> Result<S, BackupError> + Send,
 {
-    let _ = (destination, open_store, key, data_dir, chosen);
-    Ok(0)
+    // a mesma trava do backup, antes de qualquer await
+    let _busy = BusyGuard::acquire(data_dir)?;
+    if let Some(store_dir) = destination.local_store_dir() {
+        if !store_dir.join(MANIFEST_DIR).is_dir() {
+            return Ok(0);
+        }
+    }
+    let state_path = state_path_for(data_dir, &destination.id());
+    check_state_folder(&state_path)?;
+    let engine = open_engine(open_store()?, key, Some(&state_path))?;
+    let mut found =
+        engine.foreign_epochs().await.map_err(|error| engine_error_for(destination, error, store_error))?;
+    found.retain(|pending| chosen.contains(pending));
+    if !found.is_empty() {
+        engine.acknowledge_foreign(&found).await.map_err(|error| match error {
+            EngineError::Busy => BackupError::Busy,
+            other => engine_error_for(destination, other, store_error),
+        })?;
+    }
+    Ok(found.len())
+}
+
+/// `adopt` roda o snapshot sem o estado, e o que a pessoa ignorou mora ao lado dele: repassa ao
+/// `engine` sem estado os forjados que ele vê e que o estado já não dá como pendentes.
+async fn carry_ignored<S: BlobStore>(
+    engine: &Engine<S>,
+    store: S,
+    key: &VaultKey,
+    state_path: &Path,
+    destination: &Destination,
+) -> Result<(), BackupError> {
+    let failed = |error| engine_error_for(destination, error, store_error);
+    let mut ignored = engine.foreign_epochs().await.map_err(failed)?;
+    if ignored.is_empty() {
+        return Ok(());
+    }
+    let pending = open_engine(store, key, Some(state_path))?.foreign_epochs().await.map_err(failed)?;
+    ignored.retain(|found| !pending.contains(found));
+    engine.acknowledge_foreign(&ignored).await.map_err(failed)
 }
 
 /// Restaura uma versão do backup em `target` (inexistente ou vazia, caminho absoluto, fora da
@@ -1026,7 +1085,7 @@ where
     }
 
     let store = open_store()?;
-    let engine = open_engine(store.clone(), key)?;
+    let engine = open_engine(store.clone(), key, state_path)?;
     let loaded = read_versions(&engine, &store, key, destination).await?;
     if loaded.versions.is_empty() {
         return Err(if loaded.rejected > 0 { BackupError::BackupsUnreadable } else { BackupError::NoBackup });

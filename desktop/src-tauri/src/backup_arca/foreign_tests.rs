@@ -13,7 +13,7 @@ use rand::{rngs::OsRng, RngCore};
 use super::destination::{remote_destination_id, Destination};
 use super::tests::{key, prepare_swap, run, setup, Setup};
 use super::{
-    foreign_backups, ignore_foreign_backups, list_backups, open_disk, state_path_in, BackupError, BusyGuard, DEVICE,
+    foreign_backups, ignore_foreign_backups, list_backups, open_disk, state_path_in, BackupError, BusyGuard,
 };
 
 /// Grava na loja um manifest da época `epoch` feito com outra chave.
@@ -44,20 +44,6 @@ fn copy_tree(from: &Path, to: &Path) {
             fs::copy(entry.path(), &target).expect("copy");
         }
     }
-}
-
-fn engine_with_state(s: &Setup) -> Engine<DiskStore> {
-    Engine::new(DiskStore::open(&s.store).expect("store"), EpochKeys::derive(&key(), 0), DEVICE)
-        .expect("engine")
-        .with_state(state_path_in(&s.data))
-}
-
-/// Reconhece direto no arca e devolve o que estava pendente.
-async fn acknowledge_in_arca(s: &Setup) -> Vec<ForeignEpoch> {
-    let engine = engine_with_state(s);
-    let found = engine.foreign_epochs().await.expect("foreign epochs");
-    engine.acknowledge_foreign(&found).await.expect("acknowledge");
-    found
 }
 
 fn local(s: &Setup) -> Destination {
@@ -126,7 +112,6 @@ async fn blocked() -> (Setup, ObjectId) {
     (s, version)
 }
 
-// Medição (etapa 0): o que um manifest forjado faz hoje.
 #[tokio::test]
 async fn a_foreign_manifest_stops_backup_list_and_restore() {
     let (s, version) = blocked().await;
@@ -134,19 +119,6 @@ async fn a_foreign_manifest_stops_backup_list_and_restore() {
     assert_eq!(run(&s, false).await.unwrap_err(), BackupError::StoreStateMismatch);
     assert_eq!(run(&s, true).await.unwrap_err(), BackupError::StoreStateMismatch);
     assert_eq!(restore_first(&s, version).await, Err(BackupError::StoreFromOtherKeyOrVersion));
-}
-
-// Medição: o reconhecimento do arca destrava quem usa o estado, e só esses.
-#[tokio::test]
-async fn measured_acknowledging_in_arca_frees_only_the_paths_that_use_the_state() {
-    let (s, _) = blocked().await;
-    let found = acknowledge_in_arca(&s).await;
-
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].epoch, 1);
-    assert_eq!(engine_with_state(&s).heads().await.expect("heads").tips.len(), 1);
-    run(&s, false).await.expect("backup after acknowledging");
-    assert_eq!(list(&s).await, Err(BackupError::StoreFromOtherKeyOrVersion));
 }
 
 #[tokio::test]
