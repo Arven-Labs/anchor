@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppError } from "../types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -423,7 +423,15 @@ function BackupKeySection() {
       activeDestination === "local"
         ? invoke("list_encrypted_backups", { storeDir: chosenFolder as string })
         : invoke("list_encrypted_backups_remote"),
-    enabled: hasTarget && ready && pendingResolved,
+    // No remoto, status e lista disputam o portão da conta: a lista parte depois do status, e
+    // não reage sozinha ao foco (o status reage, e ao terminar ela é relida).
+    enabled:
+      hasTarget &&
+      ready &&
+      pendingResolved &&
+      !(activeDestination === "remote" && statusQuery.isFetching),
+    refetchOnWindowFocus: activeDestination === "local",
+    refetchOnReconnect: activeDestination === "local",
     retry: false,
   });
 
@@ -515,8 +523,11 @@ function BackupKeySection() {
 
   const destinationKey = JSON.stringify([
     activeDestination,
-    activeDestination === "local" ? chosenFolder : null,
+    activeDestination === "local" ? chosenFolder : connectedAccount,
   ]);
+  const foreignFetching = useIsFetching({ queryKey: ["encrypted-foreign-backups"] });
+  const remoteReading =
+    activeDestination === "remote" && (listQuery.isFetching || foreignFetching > 0);
   const listBlocked = blockedDestination === destinationKey;
   useEffect(() => {
     if (listQuery.isSuccess) {
@@ -957,7 +968,8 @@ function BackupKeySection() {
     void pendingQuery.refetch();
     // Uma leitura por vez: no remoto, status e lista juntos disputam o portão da conta.
     if (hasTarget) await statusQuery.refetch();
-    void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+    // Sem cancelar a releitura que o fim do status já começou: o comando cancelado segue no portão.
+    void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] }, { cancelRefetch: false });
   }
 
   const shownError =
@@ -1339,13 +1351,14 @@ function BackupKeySection() {
                     key={destinationKey}
                     destination={activeDestination}
                     storeDir={activeDestination === "local" ? chosenFolder : null}
+                    destinationKey={destinationKey}
                     busy={
                       backupMutation.isPending ||
                       restoreBackupMutation.isPending ||
                       ignoreMutation.isPending
                     }
                     listFailedAt={listQuery.errorUpdatedAt}
-                    waiting={listQuery.isFetching || statusQuery.isFetching}
+                    waiting={!listQuery.isError || listQuery.isFetching || statusQuery.isFetching}
                     onIgnore={handleIgnoreForeign}
                     describeError={(error) => errorText("list_foreign", error, activeDestination)}
                   />
@@ -1522,7 +1535,12 @@ function BackupKeySection() {
           size="sm"
           className="w-fit"
           data-testid="backup-key-refresh"
-          disabled={statusQuery.isFetching || pendingQuery.isFetching || ignoreMutation.isPending}
+          disabled={
+            statusQuery.isFetching ||
+            pendingQuery.isFetching ||
+            ignoreMutation.isPending ||
+            remoteReading
+          }
           onClick={() => void refreshStatus()}
         >
           {activeDestination === "local" ? "Check folder again" : "Check service again"}

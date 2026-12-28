@@ -9,8 +9,9 @@ export type ForeignBackupFile = { epoch: number; id: string };
 type Props = {
   destination: "local" | "remote";
   storeDir: string | null;
+  destinationKey: string;
   busy: boolean;
-  // Quando a lista travou pela última vez, e se outra leitura ainda está em voo.
+  // Quando a lista travou pela última vez, e se ela ou o status ainda não se resolveram.
   listFailedAt: number;
   waiting: boolean;
   onIgnore: (files: ForeignBackupFile[]) => Promise<void>;
@@ -29,6 +30,7 @@ function warningText(count: number, destination: Props["destination"]): string {
 function ForeignBackupsPanel({
   destination,
   storeDir,
+  destinationKey,
   busy,
   listFailedAt,
   waiting,
@@ -37,9 +39,9 @@ function ForeignBackupsPanel({
 }: Props) {
   const [shown, setShown] = useState<ForeignBackupFile[] | null>(null);
   // Os comandos remotos dividem um portão que não espera (`BACKUP_ACCOUNT_BUSY`): esta leitura só
-  // parte depois das outras, uma vez por falha da lista, e por isso fica fora da chave dela.
+  // parte depois das outras, com a lista em erro, e por isso fica fora da chave dela.
   const query = useQuery<ForeignBackupFile[], AppError>({
-    queryKey: ["encrypted-foreign-backups", destination, storeDir, listFailedAt],
+    queryKey: ["encrypted-foreign-backups", destinationKey, listFailedAt],
     queryFn: () =>
       destination === "local"
         ? invoke("list_foreign_encrypted_backups", { storeDir })
@@ -59,6 +61,8 @@ function ForeignBackupsPanel({
     );
   }
   if (!query.isSuccess) return null;
+  // Ignorar com uma leitura em voo bateria no portão. "Cancel" não espera por ela.
+  const reading = waiting || query.isFetching;
 
   async function ignore(files: ForeignBackupFile[]) {
     await onIgnore(files);
@@ -78,7 +82,7 @@ function ForeignBackupsPanel({
               variant="outline"
               className="w-fit"
               data-testid="backup-foreign-ignore"
-              disabled={busy}
+              disabled={busy || reading}
               onClick={() => setShown(query.data)}
             >
               Ignore these files...
@@ -92,7 +96,7 @@ function ForeignBackupsPanel({
                 <Button
                   type="button"
                   data-testid="backup-foreign-confirm-submit"
-                  disabled={busy}
+                  disabled={busy || reading}
                   onClick={() => void ignore(shown)}
                 >
                   Ignore
