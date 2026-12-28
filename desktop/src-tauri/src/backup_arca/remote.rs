@@ -102,7 +102,7 @@ pub(crate) type TokenFuture = Pin<Box<dyn Future<Output = Result<String, StoreEr
 pub(crate) fn remote_store_error(error: &StoreError) -> BackupError {
     match error {
         StoreError::QuotaExceeded => BackupError::StoreQuotaExceeded,
-        StoreError::AccountGone => BackupError::StoreAccessDenied,
+        StoreError::AccountGone => BackupError::StoreServiceUnavailable,
         StoreError::Corrupt => BackupError::BackupDamaged,
         StoreError::IdMismatch => BackupError::Store,
         StoreError::Unavailable(kind) => match kind {
