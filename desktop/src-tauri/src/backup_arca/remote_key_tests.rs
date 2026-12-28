@@ -9,7 +9,8 @@
 use std::fs;
 use std::future::{pending, ready, Future};
 use std::io;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use arca_core::object::{ObjectId, ObjectKind};
@@ -533,4 +534,138 @@ fn a_remote_pending_key_is_bound_to_the_destination_that_generated_it() {
     assert!(keyring.writes().is_empty(), "the wrong destination must not store anything");
     assert_eq!(flow.confirm_remote_commit(&keyring, &dirs.data, &remote_id(), &ticket, probed(false)), Ok(()));
     assert_eq!(keyring.writes().len(), 1, "exactly one write on the right destination");
+}
+
+// --- P44 (bu1): quantos manifests a conferência da frase lê ---
+
+/// O `FakeStore` visto por um serviço que conta as leituras. `ahead` são ids postos na FRENTE da
+/// listagem, com o que o `get` devolve para cada um (`None`: listado e ausente; bytes de outro
+/// hash: corrompido). Depois de `slow_after` leituras o `get` não volta a tempo (o limite de
+/// pedidos do gateway, com o `Retry-After`).
+#[derive(Clone)]
+struct Metered {
+    inner: FakeStore,
+    gets: Arc<AtomicUsize>,
+    ahead: Vec<(ObjectId, Option<Vec<u8>>)>,
+    slow_after: Option<usize>,
+    fail_gets: Option<StoreError>,
+}
+
+impl Metered {
+    fn new(inner: FakeStore) -> Metered {
+        Metered { inner, gets: Arc::default(), ahead: Vec::new(), slow_after: None, fail_gets: None }
+    }
+
+    fn gets(&self) -> usize {
+        self.gets.load(Ordering::SeqCst)
+    }
+}
+
+impl BlobStore for Metered {
+    fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.put(id, bytes)
+    }
+    fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        let call = self.gets.fetch_add(1, Ordering::SeqCst) + 1;
+        let slow = self.slow_after.is_some_and(|limit| call > limit);
+        let planted = self.ahead.iter().find(|(planted, _)| planted == id).map(|(_, bytes)| bytes.clone());
+        let failure = self.fail_gets.clone();
+        let real = self.inner.get(id);
+        async move {
+            if slow {
+                tokio::time::sleep(LONG).await;
+            }
+            match (failure, planted) {
+                (Some(error), _) => Err(error),
+                (None, Some(bytes)) => Ok(bytes),
+                (None, None) => real.await,
+            }
+        }
+    }
+    fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        self.inner.has(id)
+    }
+    fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        let mut ids: Vec<ObjectId> =
+            self.ahead.iter().map(|(id, _)| *id).filter(|id| id.kind == kind).collect();
+        let real = self.inner.list(kind);
+        async move {
+            ids.extend(real.await?);
+            Ok(ids)
+        }
+    }
+    fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.delete(id)
+    }
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+}
+
+/// Uma loja remota falsa com `count` backups de verdade, um manifest cada.
+async fn store_with_backups(count: usize) -> (FakeStore, super::tests::Setup) {
+    let (store, s) = store_with_a_backup().await;
+    let db_path = s.data.join("anchor.db");
+    for round in 1..count {
+        put(&s.data, "asset_attachments/1/a.pdf", format!("version {round}").as_bytes());
+        let now = 1_000 + round as u64;
+        let made =
+            backup(&s.db, &s.data, &db_path, &remote(), || Ok::<_, BackupError>(store.clone()), &key(), now, false)
+                .await;
+        assert!(made.is_ok(), "premise: backup {round} was made: {made:?}");
+    }
+    assert_eq!(store.manifest_ids().len(), count, "premise: one manifest per backup");
+    (store, s)
+}
+
+// 17 (reproduz o bu1: com o limite de pedidos, ler todos os manifests não cabe no prazo)
+#[tokio::test]
+async fn the_right_phrase_is_accepted_even_when_reading_every_backup_would_miss_the_deadline() {
+    let (store, _setup) = store_with_backups(10).await;
+    let mut limited = Metered::new(store);
+    limited.slow_after = Some(2);
+    let got = phrase_opens_store_in(limited, &key(), Duration::from_secs(2)).await;
+    assert_eq!(got, Ok(true));
+}
+
+// 18
+#[tokio::test]
+async fn the_right_phrase_reads_a_single_manifest() {
+    let (store, _setup) = store_with_backups(10).await;
+    let metered = Metered::new(store);
+    assert_eq!(phrase_opens_store_in(metered.clone(), &key(), LONG).await, Ok(true));
+    assert_eq!(metered.gets(), 1, "one manifest that opens is proof enough");
+}
+
+// 19 (caracterização)
+#[tokio::test]
+async fn a_missing_or_corrupt_manifest_listed_first_does_not_hide_one_that_opens() {
+    let (store, _setup) = store_with_backups(2).await;
+    let mut metered = Metered::new(store);
+    metered.ahead = vec![
+        (ObjectId::of(ObjectKind::Manifest, b"listed but gone"), None),
+        (ObjectId::of(ObjectKind::Manifest, b"listed as this"), Some(b"served as that".to_vec())),
+    ];
+    assert_eq!(phrase_opens_store_in(metered, &key(), LONG).await, Ok(true));
+}
+
+// 20 (caracterização: a contagem protege a frase errada de pagar duas vezes)
+#[tokio::test]
+async fn a_wrong_phrase_reads_each_manifest_only_once() {
+    let (store, _setup) = store_with_backups(10).await;
+    let metered = Metered::new(store);
+    let other: VaultKey = derived(9);
+    assert_eq!(phrase_opens_store_in(metered.clone(), &other, LONG).await, Ok(false));
+    assert_eq!(metered.gets(), 10);
+}
+
+// 21 (caracterização)
+#[tokio::test]
+async fn a_service_failure_while_reading_stops_at_the_first_manifest() {
+    let (store, _setup) = store_with_backups(3).await;
+    let mut metered = Metered::new(store);
+    metered.fail_gets = Some(StoreError::Unavailable(io::ErrorKind::TimedOut));
+    let got = phrase_opens_store_in(metered.clone(), &key(), LONG).await;
+    assert_eq!(got, Err(KeyError::RemoteUnreadable));
+    assert_eq!(metered.gets(), 1);
 }
