@@ -1555,7 +1555,7 @@ function BackupKeySection() {
             statusQuery.isFetching ||
             pendingQuery.isFetching ||
             ignoreMutation.isPending ||
-            remoteReading
+            (remoteReading && false)
           }
           onClick={() => void refreshStatus()}
         >
