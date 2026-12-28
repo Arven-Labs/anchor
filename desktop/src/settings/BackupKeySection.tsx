@@ -985,7 +985,7 @@ function BackupKeySection() {
     // Uma leitura por vez: no remoto, status e lista juntos disputam o portão da conta.
     if (hasTarget) await statusQuery.refetch();
     // Sem cancelar a releitura que o fim do status já começou: o comando cancelado segue no portão.
-    void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] }, { cancelRefetch: false });
+    void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
   }
 
   const shownError =
