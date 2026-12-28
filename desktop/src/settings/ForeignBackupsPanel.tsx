@@ -74,7 +74,7 @@ function ForeignBackupsPanel({
       {query.data.length > 0 && (
         <div className="flex flex-col gap-3 rounded-md border p-3">
           <p className="text-sm text-amber-600" data-testid="backup-foreign-warning">
-            {warningText(query.data.length, destination)}
+            {warningText(query.data.length, "local")}
           </p>
           {shown === null ? (
             <Button
