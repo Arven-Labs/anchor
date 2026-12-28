@@ -83,7 +83,7 @@ function ForeignBackupsPanel({
               className="w-fit"
               data-testid="backup-foreign-ignore"
               disabled={busy || reading}
-              onClick={() => setShown(query.data)}
+              onClick={() => void ignore(query.data)}
             >
               Ignore these files...
             </Button>
