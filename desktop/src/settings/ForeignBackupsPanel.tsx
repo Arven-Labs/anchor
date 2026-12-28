@@ -97,7 +97,7 @@ function ForeignBackupsPanel({
                   type="button"
                   data-testid="backup-foreign-confirm-submit"
                   disabled={busy || reading}
-                  onClick={() => void ignore(shown)}
+                  onClick={() => void ignore(query.data)}
                 >
                   Ignore
                 </Button>
