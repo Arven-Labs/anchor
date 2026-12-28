@@ -945,7 +945,7 @@ function BackupKeySection() {
       if (
         restoreError.code === "BACKUP_UNKNOWN_VERSION" ||
         // arquivo mais novo surgido depois da lista: a releitura é quem abre o aviso
-        restoreError.code === "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION"
+        restoreError.code === ""
       ) {
         setSelectedRestore(null);
         void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
