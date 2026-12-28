@@ -7441,3 +7441,18 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Próximo (PENDING P44 (k1)):** a tela (PR B), com textos para escolher.
 - **Produto da vez:** tira um travamento do backup pago no código; falta a tela.
 
+---
+### Sessão 539 — P44 (k1): tela dos arquivos que travam o backup cifrado (PR #1439)
+
+- **Data:** 2026-12-27.
+- **Pedido do dono:** continuar a saída do forjado; escolheu o aviso completo, a confirmação em dois passos e "Back up now" desabilitado.
+- **Feito:** quando a lista trava, a tela mostra quantos arquivos são, permite ignorar exatamente os mostrados e relê a lista. No remoto, status, lista e arquivos são lidos um de cada vez (o backend só atende um comando da conta por vez), e a restauração recusada pelo mesmo motivo também abre o aviso.
+- **Mudança fora do plano (reversível):** a lista remota deixou de reagir sozinha ao foco da janela (é relida quando o status termina), o status não relê no foco com a conta ocupada, "Check service again" espera a leitura em voo e a troca de pasta espera o ignorar.
+- **Vermelho:** `2a7d225`, 8 testes; `afb68ec`, 9; `be28fcd`, 5; `2742d13`, 3 (2 por asserção e 1 por "stale element" do driver, num teste que passou nas rodadas seguintes).
+- **Revisão (`security-auditor` e `adversarial-reviewer`, quatro leituras):** cada uma das três primeiras achou disputa pelo portão da conta que os testes com IPC simulado não viam; a 4ª não deixou crítico nem importante.
+- **CI:** `41cc894` verde. O `1326518` caiu em `accounts.e2e.mjs` ("stale element", arquivo fora do PR); o mesmo erro reapareceu no gancho de limpeza desse spec na rodada da mutação `m03`. Causa não conhecida.
+- **Mutações (base `41cc894`, PRs #1440 a #1460 fechados):** 20 de 21 derrubaram testes; 19 no teste previsto, a `m13` (lista relendo no foco) só em "voltar à janela durante o ignorar", e não no previsto. A `m21` (`cancelRefetch`) sobreviveu, não confirmada.
+- **Não verificado:** app rodando à mão, gateway real, arquivo forjado real na tela, releitura por reconexão de rede.
+- **Próximo (PENDING P44 (k2)):** o teto de 256 reconhecimentos; não li o arca para propor o desenho.
+- **Produto da vez:** tira um travamento do backup pago, agora também na tela.
+
