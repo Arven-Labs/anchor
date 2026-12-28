@@ -570,7 +570,7 @@ function BackupKeySection() {
       code === "BACKUP_KEY_CORRUPT" ||
       code === "BACKUP_KEY_KEYRING_UNAVAILABLE"
     ) {
-      statusRereadFor.current = destinationKey;
+      statusRereadFor.current = null;
       void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
     }
   }, [listQuery.isSuccess, listQuery.isError, listQuery.error, destinationKey, queryClient]);
