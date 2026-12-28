@@ -407,7 +407,7 @@ function BackupKeySection() {
         : invoke("backup_key_status_remote"),
     enabled: hasTarget,
     // No remoto, reler com outro comando da conta em voo responde "ocupado" e derruba a seção.
-    refetchOnWindowFocus: () => activeDestination === "local" || accountIdle(),
+    refetchOnWindowFocus: () => true,
     refetchOnReconnect: () => activeDestination === "local" || accountIdle(),
     retry: false,
   });
