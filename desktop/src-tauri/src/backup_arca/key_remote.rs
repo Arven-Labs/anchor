@@ -204,7 +204,7 @@ pub(crate) async fn restore<S, O>(
     open: O,
 ) -> Result<(), RemoteKeyError>
 where
-    S: BlobStore + Clone,
+    S: BlobStore + Clone + Sync,
     O: FnOnce(&RemoteId) -> Result<S, BackupError>,
 {
     if matches!(stage(&keyring, data_dir).await?, Stage::Decided(FirstUse::Ready)) {

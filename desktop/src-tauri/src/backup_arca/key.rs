@@ -25,8 +25,10 @@
 //! (local) ou `RemoteUnreadable` (remoto) quando nem isso decide. Com uma troca de chave de verdade
 //! a frase antiga passaria a ser aceita (abre a época 0): o app não troca de chave hoje.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
+use std::future::Future;
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -35,9 +37,10 @@ use std::time::Duration;
 use arca_core::discover::discover_epoch;
 use arca_core::disk::DiskStore;
 use arca_core::engine::{Engine, EngineError, Heads};
-use arca_core::object::ObjectKind;
+use arca_core::manifest::Manifest;
+use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::recovery::{PhraseError, RecoveryPhrase};
-use arca_core::store::BlobStore;
+use arca_core::store::{verified_get, BlobStore, Capabilities, StoreError};
 use arca_core::{EpochKeys, VaultKey};
 use hkdf::Hkdf;
 use sha2::Sha256;
@@ -368,14 +371,22 @@ pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Dura
 /// rev fixado (`0cc5e2f`) um `404` na listagem também termina como página vazia quando o corpo é
 /// um `ListPage` válido (`check_status` devolve `false` e o booleano é ignorado), e vira
 /// `InvalidData` (`RemoteUnreadable`) quando o corpo não é.
-pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone>(
+///
+/// O primeiro manifest que abre já prova a frase (`any_manifest_opens`): o gateway limita os
+/// pedidos por conta, e ler todos não cabe no prazo numa loja com muitas versões (P44, bu1). Só
+/// quando nenhum abre vale o `heads()`, que lê da memória o que já foi lido.
+pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone + Sync>(
     store: S,
     key: &VaultKey,
     deadline: Duration,
 ) -> Result<bool, KeyError> {
+    let store = Remembered::new(store);
     let engine = Engine::new(store.clone(), EpochKeys::derive(key, 0), DEVICE)
         .map_err(|_| KeyError::RemoteUnreadable)?;
     let check = async {
+        if any_manifest_opens(&store, key).await? {
+            return Ok(true);
+        }
         let verdict = match engine.heads().await {
             Ok(heads) => phrase_verdict_of(&heads),
             Err(EngineError::NeedsNewKey { .. }) => heads_past_a_newer_epoch(&engine, &store, key)
@@ -391,6 +402,94 @@ pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone>(
         }
     };
     tokio::time::timeout(deadline, check).await.unwrap_or(Err(KeyError::RemoteUnreadable))
+}
+
+/// Há um manifest da época 0 que abre com a chave? Para no primeiro (abrir é a prova: cifra
+/// autenticada, e um manifest de outra época não abre com as chaves da 0). O serviço fora do ar
+/// ou sem cota é erro na hora; o objeto ausente, corrompido ou grande demais é pulado, e quem o
+/// classifica é o `heads()`.
+async fn any_manifest_opens<S: BlobStore>(store: &S, key: &VaultKey) -> Result<bool, KeyError> {
+    let keys = EpochKeys::derive(key, 0);
+    let ids = store.list(ObjectKind::Manifest).await.map_err(|_| KeyError::RemoteUnreadable)?;
+    for id in ids {
+        match verified_get(store, &id).await {
+            Ok(Some(bytes)) if Manifest::open(&keys, &bytes).is_ok() => return Ok(true),
+            Err(StoreError::Unavailable(kind)) if kind != io::ErrorKind::InvalidData => {
+                return Err(KeyError::RemoteUnreadable)
+            }
+            Err(StoreError::QuotaExceeded) => return Err(KeyError::RemoteUnreadable),
+            Ok(_) | Err(_) => {}
+        }
+    }
+    Ok(false)
+}
+
+/// A loja com a listagem e os objetos já lidos guardados em memória, para uma conferência de
+/// frase: a segunda passada não gasta outro pedido. Erros não são guardados. Só vale dentro de uma
+/// operação (não vê o que mudar na loja depois).
+#[derive(Clone)]
+struct Remembered<S> {
+    inner: S,
+    seen: Arc<Mutex<Seen>>,
+}
+
+#[derive(Default)]
+struct Seen {
+    lists: HashMap<ObjectKind, Vec<ObjectId>>,
+    objects: HashMap<ObjectId, Option<Vec<u8>>>,
+}
+
+impl<S> Remembered<S> {
+    fn new(inner: S) -> Remembered<S> {
+        Remembered { inner, seen: Arc::default() }
+    }
+
+    fn seen(&self) -> std::sync::MutexGuard<'_, Seen> {
+        self.seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl<S: BlobStore + Sync> BlobStore for Remembered<S> {
+    fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.put(id, bytes)
+    }
+
+    fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        let id = *id;
+        async move {
+            let known = self.seen().objects.get(&id).cloned();
+            if let Some(object) = known {
+                return Ok(object);
+            }
+            let object = self.inner.get(&id).await?;
+            self.seen().objects.insert(id, object.clone());
+            Ok(object)
+        }
+    }
+
+    fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        self.inner.has(id)
+    }
+
+    fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        async move {
+            let known = self.seen().lists.get(&kind).cloned();
+            if let Some(ids) = known {
+                return Ok(ids);
+            }
+            let ids = self.inner.list(kind).await?;
+            self.seen().lists.insert(kind, ids.clone());
+            Ok(ids)
+        }
+    }
+
+    fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.delete(id)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
 }
 
 /// A loja tem um manifest de época maior que a do app, que o `heads()` não atravessa (P44 (k)):
@@ -538,7 +637,7 @@ pub(super) struct VerifiedRoot(RootKey);
 /// Confere a frase contra a loja remota e devolve a raiz pronta para `save_verified`. `WrongPhrase`
 /// quando a frase é válida e não abre nada; `RemoteBackupMissing`/`RemoteUnreadable` nos erros da
 /// loja; `Phrase` na frase fora da forma.
-pub(super) async fn verify_phrase_on_store_in<S: BlobStore + Clone>(
+pub(super) async fn verify_phrase_on_store_in<S: BlobStore + Clone + Sync>(
     store: S,
     phrase: &str,
     deadline: Duration,
