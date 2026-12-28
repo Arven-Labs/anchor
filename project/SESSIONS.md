@@ -7496,3 +7496,12 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não resolvido:** lista, restauração e backup remotos seguem lendo todos os manifests (bu3); frase errada com muitas versões segue dando "não foi possível conferir". Contra o `arca-gateway` real, nada medido. Os testes acrescentados depois da revisão não tiveram rodada vermelha.
 - **Produto da vez:** pré-requisito do primeiro pagante (recuperar o backup pelo serviço num computador novo).
 
+---
+### Sessão 542 — release 0.2.1 parada no macOS (sem máquina no GitHub)
+
+- **Data:** 2026-12-28.
+- **Feito:** versão 0.2.1 na `main` (#1464, `5d95ab27`) e tag `v0.2.1` empurrada, a pedido do dono. A pasta `~/anchor-apk-key` foi apagada pelo assistente depois de o dono dizer que copiou os 2 arquivos para um gerenciador de senhas e que as somas bateram (não conferido pelo assistente).
+- **Estado do run `52304590826`** (tentativa 8): Linux, Windows e `apk-build` verdes; `build (macos-latest)` cancelado em todas, com `The job was not acquired by Runner of type hosted` (capacidade do GitHub). `updater-sign` e `apk-sign` pulados. Nenhuma release criada: a mais recente é a v0.2.0.
+- **Próximo:** (1) `gh run rerun 52304590826 -R Arven-Labs/anchor --failed` até o macOS passar (não há relançamento automático rodando); (2) o dono aprova `updater-sign` e depois `apk-sign`; (3) conferir a release em rascunho (pacotes, `.sig`, `latest.json`, APK) e escrever as notas, avisando para desinstalar o app do celular e reinstalar o do computador uma vez; (4) publicar, só o dono; (5) registrar, fechando o P52 e vendo a recusa do P54.
+- **Fica para depois:** abrir item no `PENDING.md` para Dependabot de actions e `setup-java` descontinuada (hoje só dentro do P53, já resolvido); riscar o "Não verificado" antigo da Sessão 535.
+
