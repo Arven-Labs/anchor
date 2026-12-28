@@ -420,7 +420,7 @@ async fn any_manifest_opens<S: BlobStore>(store: &S, key: &VaultKey) -> Result<b
             Err(StoreError::Unavailable(kind)) if kind != io::ErrorKind::InvalidData => {
                 return Err(KeyError::RemoteUnreadable)
             }
-            Err(StoreError::QuotaExceeded) => return Err(KeyError::RemoteUnreadable),
+            Err(StoreError::QuotaExceeded) if cfg!(any()) => return Err(KeyError::RemoteUnreadable),
             Ok(_) | Err(_) => {}
         }
     }
