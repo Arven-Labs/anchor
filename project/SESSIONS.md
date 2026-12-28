@@ -7472,3 +7472,13 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Próximo (PENDING P44 (k2)):** o teto de 256 reconhecimentos; não li o arca para propor o desenho.
 - **Produto da vez:** tira um travamento do backup pago, agora também na tela.
 
+---
+
+### Sessão 540 — CI: o `cross` (Windows e macOS) passa a bloquear o merge
+- **Data:** 2026-12-28.
+- **Pedido do dono:** aumentar o limite do job do Windows e fazer o `gate` exigir os jobs `cross` (etapa 2 do PR C, prevista na Sessão 508).
+- **Feito:** `cross` no `needs` do `gate`; `timeout-minutes` de 60 para 90 no `ci-desktop-rust-cross.yml`.
+- **Medido (150 runs mais recentes do workflow `CI`, sem as branches `mut/*`):** com sucesso, Windows de 38 a 58 min (17 jobs) e macOS de 4 a 8 min (23 jobs).
+- **Custo:** PR que toca os caminhos do `cross` só fica mesclável depois do Windows. Runner de macOS não adquirido ou job cancelado agora deixa o `gate` vermelho, e a saída é rodar de novo.
+- **Produto da vez:** nada direto; impede que código do backup que só quebra no Windows ou macOS entre na `main`.
+

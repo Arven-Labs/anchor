@@ -4,10 +4,9 @@ name: CI Desktop Rust (Windows e macOS)
 # `backup_arca/`, `db`, `storage`, `test_support`, `error`, `entity`, `migration`, `Cargo.*` e o que o
 # `cargo test --lib` compila (`lib.rs`, `modules.rs`, `ingestion.rs`, `build.rs`, `tauri.conf.json`,
 # `icons/`, `capabilities/`).
-# Em PR quem chama é o ci.yml (filtro de caminho), por `workflow_call`. ETAPA 1: o job `cross` do
-# ci.yml NÃO está no `needs` do `gate`, então aparece como check do PR mas NÃO bloqueia o merge
-# (o ruleset exige só `guard` e `gate`). Depois de medir o tempo e a instabilidade do Windows em PR,
-# a etapa 2 (outro PR) o põe no `needs` do `gate`. Disparo à mão, em qualquer branch:
+# Em PR quem chama é o ci.yml (filtro de caminho), por `workflow_call`. O job `cross` do ci.yml está
+# no `needs` do `gate` (que o ruleset exige, junto do `guard`), então bloqueia o merge.
+# Disparo à mão, em qualquer branch:
 #   gh workflow run ci-desktop-rust-cross.yml -R Arven-Labs/anchor --ref <branch>
 # Os `paths` abaixo repetem a regex `cross` do `changes` no ci.yml; mudou um, mude o outro.
 on:
@@ -50,7 +49,8 @@ jobs:
   test:
     name: backup_arca on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # O Windows sem cache de PR chegou a ~58 min e estourou 60 uma vez.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
