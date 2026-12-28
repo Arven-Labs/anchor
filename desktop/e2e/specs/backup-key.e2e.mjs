@@ -1285,7 +1285,7 @@ async function ipcCalls() {
     await openRemoteBackup(blockedRemote());
     await byId("backup-foreign-ignore").waitForDisplayed({ timeout: 20_000 });
     await openSettingsSection("Modules");
-    await byId("backup-key-section").waitForExist({ reverse: true, timeout: 10_000 });
+    await waitForGone("backup-key-section");
     await openSettingsSection("Backup");
     await byId("backup-foreign-ignore").waitForDisplayed({ timeout: 20_000 });
     expect(await byId("backup-now").isEnabled()).toBe(false);
@@ -1390,7 +1390,7 @@ async function ipcCalls() {
     });
     await byId("backup-foreign-warning").waitForDisplayed({ timeout: 20_000 });
     await useFolder(tempFolder());
-    await byId("backup-foreign-warning").waitForExist({ reverse: true, timeout: 20_000 });
+    await waitForGone("backup-foreign-warning");
     await byId("backup-now").waitForEnabled({ timeout: 10_000 });
   });
 
@@ -1491,6 +1491,15 @@ function blockedRemote(extra = {}) {
       command,
       stub.passthrough || stub.pending ? stub : { gate: true, delayMs: 150, ...stub },
     ]),
+  );
+}
+
+// Espera pelo DOM, sem referência ao elemento: o `waitForExist` reverso já respondeu "stale element"
+// quando o nó saiu no meio da consulta.
+async function waitForGone(testid) {
+  await browser.waitUntil(
+    () => browser.execute((id) => document.querySelector(`[data-testid="${id}"]`) === null, testid),
+    { timeout: 20_000, timeoutMsg: `${testid} deveria sair da tela` },
   );
 }
 
