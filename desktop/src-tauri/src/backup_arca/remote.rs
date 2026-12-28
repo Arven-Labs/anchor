@@ -170,9 +170,8 @@ where
                     io::ErrorKind::ConnectionAborted => Err(StoreError::Unavailable(io::ErrorKind::Other)),
                     _ => Err(refused()),
                 },
-                Ok(Err(
-                    StoreError::QuotaExceeded | StoreError::AccountGone | StoreError::Corrupt | StoreError::IdMismatch,
-                )) => Err(refused()),
+                Ok(Err(StoreError::AccountGone)) => Err(StoreError::AccountGone),
+                Ok(Err(StoreError::QuotaExceeded | StoreError::Corrupt | StoreError::IdMismatch)) => Err(refused()),
             }
         })
     }
