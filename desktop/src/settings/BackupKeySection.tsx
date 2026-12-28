@@ -1391,7 +1391,6 @@ function BackupKeySection() {
                         disabled={
                           restoreBackupMutation.isPending ||
                           !pendingResolved ||
-                          listBlocked ||
                           ignoreMutation.isPending
                         }
                         onClick={() => void handleRestoreBackup()}
