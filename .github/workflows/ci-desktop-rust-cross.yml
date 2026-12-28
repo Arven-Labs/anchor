@@ -64,6 +64,10 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.os || '["windows-latest","macos-latest"]') }}
     steps:
+      - name: Mutation
+        shell: bash
+        run: test "$RUNNER_OS" != Windows
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
