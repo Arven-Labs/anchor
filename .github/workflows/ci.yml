@@ -4,7 +4,8 @@ name: CI
 # caminhos deles (rodar tudo em todo PR de docs custaria ~9 min de E2E à toa). Só que um
 # check que nem dispara não pode ser exigido na `main`. Então: este workflow decide quais
 # CIs rodam, chama cada um (`workflow_call`) e termina num job `gate` que SEMPRE roda e só
-# passa se nada falhou (pulado conta como ok). A `main` exige `gate` + `guard`.
+# passa se nada do `needs` dele falhou (pulado conta como ok; o `cross-macos` fica fora e só
+# informa). A `main` exige `gate` + `guard`.
 #
 # Push na `main` e botão "Run workflow" continuam nos próprios workflows (`ci-*.yml`).
 # `ci-private-files.yml` (guard) fica de fora: já roda em todo PR, sem filtro.
@@ -80,18 +81,28 @@ jobs:
     if: needs.changes.outputs.mobile == 'true'
     uses: ./.github/workflows/ci-mobile.yml
 
-  # ETAPA 1 do `cross` (Windows e macOS, suíte `backup_arca`): roda em PR, mas de propósito FORA do
-  # `needs` do `gate` abaixo, então aparece como check e NÃO bloqueia o merge (o Windows leva ~46 min,
-  # e a instabilidade dele em PR ainda não foi medida). A etapa 2 o põe no `needs` do `gate`.
+  # Suíte `backup_arca` no Windows: está no `needs` do `gate`, então falha, cancelamento ou estouro
+  # de tempo bloqueiam o merge. Leva de ~35 a ~60 min.
   cross:
     needs: changes
     if: needs.changes.outputs.cross == 'true'
     uses: ./.github/workflows/ci-desktop-rust-cross.yml
+    with:
+      os: '["windows-latest"]'
+
+  # A mesma suíte no macOS: aparece no PR mas fica FORA do `needs` do `gate`, porque o GitHub
+  # deixa de entregar máquina de macOS em boa parte dos PRs (cancelamento, sem rodar nada).
+  cross-macos:
+    needs: changes
+    if: needs.changes.outputs.cross == 'true'
+    uses: ./.github/workflows/ci-desktop-rust-cross.yml
+    with:
+      os: '["macos-latest"]'
 
   # O único check de código exigido pela `main`. `if: always()` é o ponto: sem ele o job é
   # pulado quando um dependente falha, e check pulado conta como passado para a proteção.
   gate:
-    needs: [changes, contracts, rust, frontend, e2e, mobile]
+    needs: [changes, contracts, rust, frontend, e2e, mobile, cross]
     if: always()
     runs-on: ubuntu-24.04
     steps:
