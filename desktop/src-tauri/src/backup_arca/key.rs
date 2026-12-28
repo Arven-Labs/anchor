@@ -474,7 +474,6 @@ impl<S: BlobStore + Sync> BlobStore for Remembered<S> {
             let known = self.seen().objects.get(&id).cloned();
             if let Some(object) = known {
                 // sem ceder a vez, o prazo não interromperia uma passada feita só de memória
-                tokio::task::yield_now().await;
                 return Ok(object);
             }
             let object = self.inner.get(&id).await?;
