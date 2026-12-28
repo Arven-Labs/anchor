@@ -421,6 +421,7 @@ async fn any_manifest_opens<S: BlobStore>(store: &S, key: &VaultKey) -> Result<b
                 return Err(KeyError::RemoteUnreadable)
             }
             Err(StoreError::QuotaExceeded) => return Err(KeyError::RemoteUnreadable),
+            Ok(None) => break,
             Ok(_) | Err(_) => {}
         }
     }
