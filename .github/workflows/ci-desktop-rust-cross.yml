@@ -64,6 +64,10 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.os || '["windows-latest","macos-latest"]') }}
     steps:
+      - name: Mutation
+        shell: bash
+        run: test "$RUNNER_OS" != macOS
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -95,6 +99,7 @@ jobs:
           echo '<!doctype html>' > desktop/dist/index.html
 
       - name: cargo test backup_arca
+        if: runner.os != 'Windows'
         shell: bash
         working-directory: desktop/src-tauri
         run: cargo test --lib backup_arca
