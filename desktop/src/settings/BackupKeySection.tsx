@@ -546,7 +546,7 @@ function BackupKeySection() {
     } else if (listQuery.isError) {
       const code = asAppError(listQuery.error).code;
       // "ocupado" não diz nada sobre a loja: não abre nem fecha o aviso.
-      if (code !== "BACKUP_ACCOUNT_BUSY") {
+      if (code !== "") {
         setBlockedDestination(code === "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION" ? destinationKey : null);
       }
     }
