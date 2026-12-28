@@ -440,7 +440,7 @@ function BackupKeySection() {
       hasTarget &&
       ready &&
       pendingResolved &&
-      !(activeDestination === "remote" && statusQuery.isFetching),
+      true,
     refetchOnWindowFocus: activeDestination === "local",
     refetchOnReconnect: activeDestination === "local",
     retry: false,
