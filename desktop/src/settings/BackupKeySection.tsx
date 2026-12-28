@@ -914,11 +914,12 @@ function BackupKeySection() {
       setActionError(errorText("ignore_foreign", ignoreError, target.destination));
       refetchStatusIfKeyLost(ignoreError.code);
       invalidatePendingIfSwap(ignoreError);
+      return;
     } finally {
       ignoreMutation.reset();
-      // Relê também depois de erro: o ignorar pode ter sido gravado antes de a resposta falhar.
-      void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
     }
+    // Relê também depois de erro: o ignorar pode ter sido gravado antes de a resposta falhar.
+    void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
   }
 
   async function handleRestoreBackup() {
