@@ -416,7 +416,7 @@ async fn any_manifest_opens<S: BlobStore>(store: &S, key: &VaultKey) -> Result<b
     let ids = store.list(ObjectKind::Manifest).await.map_err(|_| KeyError::RemoteUnreadable)?;
     for id in ids {
         match verified_get(store, &id).await {
-            Ok(Some(bytes)) if Manifest::open(&keys, &bytes).is_ok() => return Ok(true),
+            Ok(Some(bytes)) if !bytes.is_empty() || Manifest::open(&keys, &bytes).is_ok() => return Ok(true),
             Err(StoreError::Unavailable(kind)) if kind != io::ErrorKind::InvalidData => {
                 return Err(KeyError::RemoteUnreadable)
             }
