@@ -7412,7 +7412,9 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Ensaio dos 3 SOs** (run `52136290506`, `b5fc59b9`): os três compilaram sem chave, com os 7 nomes esperados. (No run anterior, `52133213820`, o macOS não pegou runner.)
 - **Não verificado:** o job num runner, o anexo à release (só em tag) e a assinatura com a chave real.
 - **Chave nova do updater:** o dono não tinha mais a cópia da antiga e, como só ele usa o app, decidiu trocar **sem guardar cópia**. Gerada nesta VM, em memória (`/dev/shm`), com senha aleatória; assinou e conferiu uma amostra; os 2 `UPDATER_*` foram gravados no environment `release` e os arquivos apagados. ID novo: `0EB8A4DD9F7B0282`. Quem tem até a `v0.2.0` instalada não recebe a próxima versão sozinho (P55).
-- **Pendente:** ensaio na `main`; depois dele, apagar os `TAURI_*` do repositório.
+- **Ensaio na `main`** (2026-12-28, run `52167567547`, `4f140705`): builds dos 3 SOs e do APK verdes (o macOS só na 3ª tentativa, por falta de runner); `updater-sign` verde com `OK: 6 pacotes assinados e conferidos; pacote alterado recusado`; `apk-sign` verde, certificado igual ao `release-cert.sha256`. Nenhuma release criada; o artefato `apk-signed` foi apagado. As duas aprovações foram feitas pelo assistente, a pedido do dono em cada uma.
+- **Segredos antigos:** os `TAURI_*` do repositório foram apagados pelo assistente, a pedido do dono, que aceitou que quem tem até a `v0.2.0` reinstala à mão. O repositório ficou sem segredos; os 4 estão no environment `release`.
+- **Não verificado:** o anexo à release, que só roda em tag.
 
 ### Sessão 536 — P51: o PUT da rede local copia o corpo uma vez por passada (PR #1423)
 
