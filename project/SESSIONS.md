@@ -7485,3 +7485,12 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Limites:** o filtro não cobre todos os arquivos de backup; PR empilhado que troca de base não refaz o CI (o filtro usa a base antiga); o ruleset não exige branch atualizada; o `pr-ready.sh` do workspace ainda bloqueia com o macOS cancelado; o `cross-pr-medicao.sh` não enxerga o nome `cross-macos`.
 - **Produto da vez:** nada direto; bloqueia o merge de PR que toque os caminhos do filtro com a suíte `backup_arca` vermelha no Windows.
 
+---
+### Sessão 542 — release 0.2.1 parada no macOS (sem máquina no GitHub)
+
+- **Data:** 2026-12-28.
+- **Feito:** versão 0.2.1 na `main` (#1464, `5d95ab27`) e tag `v0.2.1` empurrada, a pedido do dono. A pasta `~/anchor-apk-key` foi apagada pelo assistente depois de o dono dizer que copiou os 2 arquivos para um gerenciador de senhas e que as somas bateram (não conferido pelo assistente).
+- **Estado do run `52304590826`** (tentativa 8): Linux, Windows e `apk-build` verdes; `build (macos-latest)` cancelado em todas, com `The job was not acquired by Runner of type hosted` (capacidade do GitHub). `updater-sign` e `apk-sign` pulados. Nenhuma release criada: a mais recente é a v0.2.0.
+- **Próximo:** (1) `gh run rerun 52304590826 -R Arven-Labs/anchor --failed` até o macOS passar (não há relançamento automático rodando); (2) o dono aprova `updater-sign` e depois `apk-sign`; (3) conferir a release em rascunho (pacotes, `.sig`, `latest.json`, APK) e escrever as notas, avisando para desinstalar o app do celular e reinstalar o do computador uma vez; (4) publicar, só o dono; (5) registrar, fechando o P52 e vendo a recusa do P54.
+- **Fica para depois:** abrir item no `PENDING.md` para Dependabot de actions e `setup-java` descontinuada (hoje só dentro do P53, já resolvido); riscar o "Não verificado" antigo da Sessão 535.
+
