@@ -7478,8 +7478,10 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Data:** 2026-12-28.
 - **Pedido do dono:** aumentar o limite do job do Windows e fazer o `gate` exigir os jobs `cross` (etapa 2 do PR C, prevista na Sessão 508).
 - **Feito:** `cross` (só Windows) no `needs` do `gate`; `cross-macos` roda no PR sem bloquear; `timeout-minutes` de 60 para 90.
-- **Decisão do dono:** só o Windows bloqueia. O auditor mediu o macOS sem máquina em 9 de 30 PRs recentes (19 de 50 na amostra toda). Uma quebra só de macOS pode entrar na `main`.
+- **Decisão do dono:** só o Windows bloqueia. O auditor mediu o macOS sem máquina em 9 de 30 runs de PR recentes, 6 de 8 branches (19 de 50 runs e 10 de 13 branches na amostra toda; a pergunta ao dono disse "PRs" onde eram runs). Uma quebra só de macOS pode entrar na `main`.
 - **Medido (150 runs mais recentes do workflow `CI`, sem as branches `mut/*`):** com sucesso, Windows de 38 a 58 min (17 jobs) e macOS de 4 a 8 min (23 jobs).
 - **Custo:** PR que toca os caminhos do `cross` só fica mesclável depois do Windows.
-- **Produto da vez:** nada direto; impede que uma quebra do `backup_arca` no Windows entre na `main` por PR que toque os caminhos do filtro.
+- **PR #1465.** Revisão (`security-auditor` e `adversarial-reviewer`): nenhum defeito no workflow.
+- **Limites:** o filtro não cobre todos os arquivos de backup; PR empilhado que troca de base não refaz o CI (o filtro usa a base antiga); o ruleset não exige branch atualizada; o `pr-ready.sh` do workspace ainda bloqueia com o macOS cancelado; o `cross-pr-medicao.sh` não enxerga o nome `cross-macos`.
+- **Produto da vez:** nada direto; bloqueia o merge de PR que toque os caminhos do filtro com a suíte `backup_arca` vermelha no Windows.
 

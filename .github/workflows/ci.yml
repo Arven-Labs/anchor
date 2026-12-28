@@ -4,7 +4,8 @@ name: CI
 # caminhos deles (rodar tudo em todo PR de docs custaria ~9 min de E2E à toa). Só que um
 # check que nem dispara não pode ser exigido na `main`. Então: este workflow decide quais
 # CIs rodam, chama cada um (`workflow_call`) e termina num job `gate` que SEMPRE roda e só
-# passa se nada falhou (pulado conta como ok). A `main` exige `gate` + `guard`.
+# passa se nada do `needs` dele falhou (pulado conta como ok; o `cross-macos` fica fora e só
+# informa). A `main` exige `gate` + `guard`.
 #
 # Push na `main` e botão "Run workflow" continuam nos próprios workflows (`ci-*.yml`).
 # `ci-private-files.yml` (guard) fica de fora: já roda em todo PR, sem filtro.
