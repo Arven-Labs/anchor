@@ -515,7 +515,7 @@ function BackupKeySection() {
   const ignoreMutation = useMutation<number, AppError, KeyTarget & { files: ForeignBackupFile[] }>({
     mutationFn: ({ destination: where, storeDir, files }) =>
       where === "local"
-        ? invoke("ignore_foreign_encrypted_backups", { storeDir, files })
+        ? invoke("ignore_foreign_encrypted_backups", { pasta: storeDir, files })
         : invoke("ignore_foreign_encrypted_backups_remote", { files }),
     gcTime: 0,
   });
