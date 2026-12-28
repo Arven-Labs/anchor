@@ -900,7 +900,7 @@ async function ipcCalls() {
       byId("backup-key-error"),
       (text) =>
         text ===
-        "The Anchor backup service refused access for this account. The account may not be able to save backups, or the connection may need attention. Nothing was deleted.",
+        "The Anchor backup service refused access for this account. The account may not be able to save backups, or the connection may need attention.",
       "acesso recusado deveria mostrar o texto aprovado",
     );
   });

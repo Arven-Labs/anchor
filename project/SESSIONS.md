@@ -7450,6 +7450,8 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **CI:** no `ed719a5`, Linux 2182 passando, 0 falhas, e E2E verde; o macOS não conseguiu runner e o Windows estourou os 60 min com 399 de 423 testes terminados (cerca de 45% mais lento que a rodada anterior, por igual; causa não confirmada).
 - **Revisão (`security-auditor` e `adversarial-reviewer`):** nenhum crítico. Os limites estão no PENDING P44, itens (bu1) a (bu5).
 - **Não verificado:** gateway real, TLS, token, S3; quantos pedidos um backup real faz.
-- **Aberto:** texto do aviso de acesso recusado.
+- **Texto (decisão do dono):** o aviso de acesso recusado perdeu a frase "Nothing was deleted.". O E2E compara o texto inteiro; não houve rodada vermelha própria.
+- **CI no `a225c4b`:** verde em Linux (2184), E2E, macOS e Windows (50 dos 60 min).
+- **Mutações (base `a225c4b`, #1461 e #1462 fechados):** cada uma derrubou só o teste previsto.
 - **Produto da vez:** pré-requisito do backup pago; falta resolver (bu1) antes de ir ao ar.
 
