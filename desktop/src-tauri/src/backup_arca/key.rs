@@ -451,7 +451,7 @@ struct Seen {
 
 impl<S> Remembered<S> {
     pub(super) fn new(inner: S) -> Remembered<S> {
-        Remembered::with_budget(inner, REMEMBER_BUDGET)
+        Remembered::with_budget(inner, REMEMBER_BUDGET.saturating_mul(1024))
     }
 
     pub(super) fn with_budget(inner: S, budget: usize) -> Remembered<S> {
