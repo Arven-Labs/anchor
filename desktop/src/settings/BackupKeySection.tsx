@@ -1374,7 +1374,7 @@ function BackupKeySection() {
                       ignoreMutation.isPending
                     }
                     listFailedAt={listQuery.errorUpdatedAt}
-                    waiting={!listQuery.isError || listQuery.isFetching || statusQuery.isFetching}
+                    waiting={listQuery.isFetching || statusQuery.isFetching}
                     onIgnore={handleIgnoreForeign}
                     describeError={(error) => errorText("list_foreign", error, activeDestination)}
                   />
