@@ -441,7 +441,7 @@ function BackupKeySection() {
       ready &&
       pendingResolved &&
       !(activeDestination === "remote" && statusQuery.isFetching),
-    refetchOnWindowFocus: activeDestination === "local",
+    refetchOnWindowFocus: true,
     refetchOnReconnect: activeDestination === "local",
     retry: false,
   });
