@@ -7485,6 +7485,17 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Limites:** o filtro não cobre todos os arquivos de backup; PR empilhado que troca de base não refaz o CI (o filtro usa a base antiga); o ruleset não exige branch atualizada; o `pr-ready.sh` do workspace ainda bloqueia com o macOS cancelado; o `cross-pr-medicao.sh` não enxerga o nome `cross-macos`.
 - **Produto da vez:** nada direto; bloqueia o merge de PR que toque os caminhos do filtro com a suíte `backup_arca` vermelha no Windows.
 
+### Sessão 541 — P44 (bu1): a frase no serviço para no primeiro backup que abre (PR #1468)
+- **Data:** 2026-12-28.
+- **Pedido do dono:** atacar o bu1 (plano aprovado; só a frase, sem texto novo).
+- **Feito:** `phrase_opens_store_in` aceita a frase no primeiro manifest de época 0 que abre. Quando nenhum abre, vale a lógica de antes, sobre um `BlobStore` que guarda em memória a listagem e os objetos já lidos, com teto de 64 MiB.
+- **Medido no CI:** rodada vermelha em `b05488e` com 2187 passando e 2 falhando (os dois previstos: `Err(RemoteUnreadable)` no lugar de `Ok(true)`, e 10 leituras no lugar de 1). Job de Rust verde em `cac7212`. Em `1a3aa35`, verdes: Rust, E2E, `guard`, `gate` e `backup_arca` no Windows; o job do macOS (informativo) não rodou, porque o GitHub não conseguiu um runner.
+- **Mutações (base `1a3aa35`, #1469 a #1478, fechados):** 10 de 10 caíram no job de Rust, com todos os testes previstos entre os que falharam. Sem o retorno antecipado (4 testes); aceitar qualquer manifest (os 6 previstos e mais 3); sem guardar objetos (4); sem guardar a listagem (1); teto 1024 vezes maior (1); sem `yield_now` (1); só `Other` aborta (1); `QuotaExceeded` não aborta (1); `InvalidData` aborta (1); objeto ausente encerra o laço (1). Não mutados: ignorar a época do cabeçalho (o `Manifest::open` já recusa outra época) e `<=` por `<` no teto (sobreviveria: não há teste na borda exata).
+- **Mudança aceita:** no serviço, uma época maior da própria chave ao lado de um manifest de época 0 deixa de recusar a frase; a pasta local continua recusando.
+- **Revisão:** o `security-auditor` e o `adversarial-reviewer` acharam que a memória não tinha teto (por leitura, um serviço hostil podia derrubar o app); teto, testes de época e do objeto ruim e docstrings entraram depois.
+- **Não resolvido:** lista, restauração e backup remotos seguem lendo todos os manifests (bu3); frase errada com muitas versões segue dando "não foi possível conferir". Contra o `arca-gateway` real, nada medido. Os testes acrescentados depois da revisão não tiveram rodada vermelha.
+- **Produto da vez:** pré-requisito do primeiro pagante (recuperar o backup pelo serviço num computador novo).
+
 ---
 ### Sessão 542 — release 0.2.1 parada no macOS (sem máquina no GitHub)
 

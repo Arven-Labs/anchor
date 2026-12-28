@@ -27,7 +27,7 @@ use super::{
 };
 
 /// Grava em `target` um manifest da época `epoch` feito com a chave `vault_key`.
-async fn plant_manifest<S: BlobStore>(target: &S, vault_key: &VaultKey, epoch: u32) {
+pub(super) async fn plant_manifest<S: BlobStore>(target: &S, vault_key: &VaultKey, epoch: u32) {
     let files = std::env::temp_dir().join(format!("anchor_arca_forger_{:08x}", OsRng.next_u32()));
     fs::create_dir_all(&files).expect("forger folder");
     fs::write(files.join("x"), b"x").expect("forger file");

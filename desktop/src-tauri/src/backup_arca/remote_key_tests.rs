@@ -9,7 +9,8 @@
 use std::fs;
 use std::future::{pending, ready, Future};
 use std::io;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use arca_core::object::{ObjectId, ObjectKind};
@@ -17,10 +18,11 @@ use arca_core::store::{BlobStore, Capabilities, StoreError};
 use arca_core::VaultKey;
 
 use super::destination::{remote_destination_id, Destination, RemoteId};
+use super::foreign_tests::plant_manifest;
 use super::generic_tests::FakeStore;
 use super::key::{
     backup_key, first_use_remote, first_use_stage, load, phrase_opens_store_in, probed, remote_has_manifests,
-    save_generated_decided, FirstUse, KeyError, RootKey, Stage,
+    save_generated_decided, FirstUse, KeyError, Remembered, RootKey, Stage,
 };
 use super::key_flow::{status_remote, BegunKey, KeyFlow, KeyStatus};
 use super::key_tests::{derived, root, state_folder, Dirs, Fake};
@@ -292,7 +294,7 @@ async fn a_manifest_that_is_listed_but_gone_is_an_error_not_a_wrong_phrase_unles
     // (não distingue frase certa de errada)
     let other: VaultKey = derived(9);
     assert_eq!(phrase_opens_store_in(store.clone(), &other, LONG).await, Err(KeyError::RemoteBackupMissing));
-    // a chave certa abre uma ponta: o fantasma ao lado não impede
+    // a chave certa abre um manifest: o fantasma ao lado não impede
     assert_eq!(phrase_opens_store_in(store.clone(), &key(), LONG).await, Ok(true));
 }
 
@@ -533,4 +535,224 @@ fn a_remote_pending_key_is_bound_to_the_destination_that_generated_it() {
     assert!(keyring.writes().is_empty(), "the wrong destination must not store anything");
     assert_eq!(flow.confirm_remote_commit(&keyring, &dirs.data, &remote_id(), &ticket, probed(false)), Ok(()));
     assert_eq!(keyring.writes().len(), 1, "exactly one write on the right destination");
+}
+
+// --- P44 (bu1): quantos manifests a conferência da frase lê ---
+
+/// O que o `get` devolve para um id plantado na frente da listagem.
+type Planted = Result<Option<Vec<u8>>, StoreError>;
+
+/// O `FakeStore` visto por um serviço que conta as leituras. `ahead` são ids postos na FRENTE da
+/// listagem, com o que o `get` devolve para cada um (`Ok(None)`: listado e ausente; bytes de outro
+/// hash: corrompido; erro: o do serviço). Depois de `slow_after` leituras o `get` não volta a tempo
+/// (o limite de pedidos do gateway, com o `Retry-After`).
+#[derive(Clone)]
+struct Metered {
+    inner: FakeStore,
+    gets: Arc<AtomicUsize>,
+    ahead: Vec<(ObjectId, Planted)>,
+    slow_after: Option<usize>,
+    fail_gets: Option<StoreError>,
+}
+
+impl Metered {
+    fn new(inner: FakeStore) -> Metered {
+        Metered { inner, gets: Arc::default(), ahead: Vec::new(), slow_after: None, fail_gets: None }
+    }
+
+    fn gets(&self) -> usize {
+        self.gets.load(Ordering::SeqCst)
+    }
+}
+
+impl BlobStore for Metered {
+    fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.put(id, bytes)
+    }
+    fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        let call = self.gets.fetch_add(1, Ordering::SeqCst) + 1;
+        let slow = self.slow_after.is_some_and(|limit| call > limit);
+        let planted = self.ahead.iter().find(|(planted, _)| planted == id).map(|(_, answer)| answer.clone());
+        let failure = self.fail_gets.clone();
+        let real = self.inner.get(id);
+        async move {
+            if slow {
+                tokio::time::sleep(LONG).await;
+            }
+            match (failure, planted) {
+                (Some(error), _) => Err(error),
+                (None, Some(answer)) => answer,
+                (None, None) => real.await,
+            }
+        }
+    }
+    fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        self.inner.has(id)
+    }
+    fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        let mut ids: Vec<ObjectId> =
+            self.ahead.iter().map(|(id, _)| *id).filter(|id| id.kind == kind).collect();
+        let real = self.inner.list(kind);
+        async move {
+            ids.extend(real.await?);
+            Ok(ids)
+        }
+    }
+    fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.delete(id)
+    }
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+}
+
+/// Uma loja remota falsa com `count` backups de verdade, um manifest cada.
+async fn store_with_backups(count: usize) -> (FakeStore, super::tests::Setup) {
+    let (store, s) = store_with_a_backup().await;
+    let db_path = s.data.join("anchor.db");
+    for round in 1..count {
+        put(&s.data, "asset_attachments/1/a.pdf", format!("version {round}").as_bytes());
+        let now = 1_000 + round as u64;
+        let made =
+            backup(&s.db, &s.data, &db_path, &remote(), || Ok::<_, BackupError>(store.clone()), &key(), now, false)
+                .await;
+        assert!(made.is_ok(), "premise: backup {round} was made: {made:?}");
+    }
+    assert_eq!(store.manifest_ids().len(), count, "premise: one manifest per backup");
+    (store, s)
+}
+
+// 22 (reproduz o bu1: com o limite de pedidos, ler todos os manifests não cabe no prazo)
+#[tokio::test]
+async fn the_right_phrase_is_accepted_even_when_reading_every_backup_would_miss_the_deadline() {
+    let (store, _setup) = store_with_backups(10).await;
+    let mut limited = Metered::new(store);
+    limited.slow_after = Some(2);
+    let got = phrase_opens_store_in(limited, &key(), Duration::from_secs(2)).await;
+    assert_eq!(got, Ok(true));
+}
+
+// 23
+#[tokio::test]
+async fn the_right_phrase_reads_a_single_manifest() {
+    let (store, _setup) = store_with_backups(10).await;
+    let metered = Metered::new(store);
+    assert_eq!(phrase_opens_store_in(metered.clone(), &key(), LONG).await, Ok(true));
+    assert_eq!(metered.gets(), 1, "one manifest that opens is proof enough");
+}
+
+// 24 (a contagem prova que é a 1ª passada que pula o objeto ruim)
+#[tokio::test]
+async fn a_bad_manifest_listed_first_does_not_hide_one_that_opens() {
+    let (store, _setup) = store_with_backups(2).await;
+    let mut metered = Metered::new(store);
+    metered.ahead = vec![
+        (ObjectId::of(ObjectKind::Manifest, b"listed but gone"), Ok(None)),
+        (ObjectId::of(ObjectKind::Manifest, b"listed as this"), Ok(Some(b"served as that".to_vec()))),
+        (
+            ObjectId::of(ObjectKind::Manifest, b"too big to read"),
+            Err(StoreError::Unavailable(io::ErrorKind::InvalidData)),
+        ),
+    ];
+    assert_eq!(phrase_opens_store_in(metered.clone(), &key(), LONG).await, Ok(true));
+    assert_eq!(metered.gets(), 4, "the three bad ones and the first that opens");
+}
+
+// 25 (caracterização: a contagem protege a frase errada de pagar duas vezes)
+#[tokio::test]
+async fn a_wrong_phrase_lists_once_and_reads_each_manifest_only_once() {
+    let (store, _setup) = store_with_backups(10).await;
+    store.reset_list_calls();
+    let metered = Metered::new(store.clone());
+    let other: VaultKey = derived(9);
+    assert_eq!(phrase_opens_store_in(metered.clone(), &other, LONG).await, Ok(false));
+    assert_eq!(metered.gets(), 10);
+    assert_eq!(store.manifest_list_calls(), 1);
+}
+
+// 26 (caracterização)
+#[tokio::test]
+async fn a_service_failure_while_reading_stops_at_the_first_manifest() {
+    for error in [StoreError::Unavailable(io::ErrorKind::TimedOut), StoreError::QuotaExceeded] {
+        // um ambiente novo por volta: o estado do 1º backup faria o 2º recusar a loja nova e vazia
+        let (store, _setup) = store_with_backups(3).await;
+        let mut metered = Metered::new(store);
+        metered.fail_gets = Some(error.clone());
+        let got = phrase_opens_store_in(metered.clone(), &key(), LONG).await;
+        assert_eq!(got, Err(KeyError::RemoteUnreadable), "{error:?}");
+        assert_eq!(metered.gets(), 1, "{error:?}");
+    }
+}
+
+// 27 (a mudança de regra em relação ao local, que recusa esta loja)
+#[tokio::test]
+async fn a_newer_epoch_of_the_own_key_beside_a_backup_does_not_refuse_the_phrase() {
+    let (store, _setup) = store_with_a_backup().await;
+    plant_manifest(&store, &key(), 1).await;
+    assert_eq!(phrase_opens_store_in(store.clone(), &key(), LONG).await, Ok(true));
+}
+
+// 28 (caracterização: só abre uma época que o app não usa)
+#[tokio::test]
+async fn a_newer_epoch_of_the_own_key_alone_is_still_not_opened_remotely() {
+    let store = FakeStore::new();
+    plant_manifest(&store, &key(), 1).await;
+    let got = phrase_opens_store_in(store.clone(), &key(), LONG).await;
+    assert_eq!(got, Err(KeyError::RemoteUnreadable));
+}
+
+// 29: o que passa do teto não fica em memória e é pedido de novo, com os mesmos bytes
+#[tokio::test]
+async fn what_does_not_fit_in_the_memory_budget_is_asked_again() {
+    let store = FakeStore::new();
+    let mut ids = Vec::new();
+    for bytes in [vec![1u8; 100], vec![2u8; 100]] {
+        let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+        store.put(&id, &bytes).await.expect("put");
+        ids.push(id);
+    }
+    let metered = Metered::new(store);
+    let remembered = Remembered::with_budget(metered.clone(), 150);
+    for _ in 0..2 {
+        assert_eq!(remembered.get(&ids[0]).await, Ok(Some(vec![1u8; 100])));
+        assert_eq!(remembered.get(&ids[1]).await, Ok(Some(vec![2u8; 100])));
+    }
+    assert_eq!(metered.gets(), 3, "the first is kept; the second does not fit and is read twice");
+}
+
+// 30: o teto que a conferência usa é o de verdade (64 MiB somados)
+#[tokio::test]
+async fn the_budget_in_use_does_not_keep_two_objects_of_forty_mib() {
+    let store = FakeStore::new();
+    let mut ids = Vec::new();
+    for fill in [1u8, 2] {
+        let bytes = vec![fill; 40 * 1024 * 1024];
+        let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+        store.put(&id, &bytes).await.expect("put");
+        ids.push(id);
+    }
+    let metered = Metered::new(store);
+    let remembered = Remembered::new(metered.clone());
+    for _ in 0..2 {
+        for id in &ids {
+            assert!(remembered.get(id).await.expect("get").is_some());
+        }
+    }
+    assert_eq!(metered.gets(), 3);
+}
+
+// 31: o acerto na memória cede a vez, senão o prazo não interrompe uma passada feita só dela
+#[tokio::test]
+async fn an_object_answered_from_memory_still_yields_to_the_deadline() {
+    let store = FakeStore::new();
+    let id = ObjectId::of(ObjectKind::Manifest, b"kept");
+    store.put(&id, b"kept").await.expect("put");
+    let remembered = Remembered::new(store);
+    assert_eq!(remembered.get(&id).await, Ok(Some(b"kept".to_vec())));
+    let pending_first = tokio::select! {
+        biased;
+        _ = remembered.get(&id) => false,
+        _ = async {} => true,
+    };
+    assert!(pending_first, "a cached answer must not be ready at the first poll");
 }
