@@ -641,7 +641,7 @@ async fn the_right_phrase_reads_a_single_manifest() {
     assert_eq!(metered.gets(), 1, "one manifest that opens is proof enough");
 }
 
-// 24 (caracterização: a contagem prova que é a 1ª passada que pula o objeto ruim)
+// 24 (a contagem prova que é a 1ª passada que pula o objeto ruim)
 #[tokio::test]
 async fn a_bad_manifest_listed_first_does_not_hide_one_that_opens() {
     let (store, _setup) = store_with_backups(2).await;
@@ -718,4 +718,41 @@ async fn what_does_not_fit_in_the_memory_budget_is_asked_again() {
         assert_eq!(remembered.get(&ids[1]).await, Ok(Some(vec![2u8; 100])));
     }
     assert_eq!(metered.gets(), 3, "the first is kept; the second does not fit and is read twice");
+}
+
+// 30: o teto que a conferência usa é o de verdade (64 MiB somados)
+#[tokio::test]
+async fn the_budget_in_use_does_not_keep_two_objects_of_forty_mib() {
+    let store = FakeStore::new();
+    let mut ids = Vec::new();
+    for fill in [1u8, 2] {
+        let bytes = vec![fill; 40 * 1024 * 1024];
+        let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+        store.put(&id, &bytes).await.expect("put");
+        ids.push(id);
+    }
+    let metered = Metered::new(store);
+    let remembered = Remembered::new(metered.clone());
+    for _ in 0..2 {
+        for id in &ids {
+            assert!(remembered.get(id).await.expect("get").is_some());
+        }
+    }
+    assert_eq!(metered.gets(), 3);
+}
+
+// 31: o acerto na memória cede a vez, senão o prazo não interrompe uma passada feita só dela
+#[tokio::test]
+async fn an_object_answered_from_memory_still_yields_to_the_deadline() {
+    let store = FakeStore::new();
+    let id = ObjectId::of(ObjectKind::Manifest, b"kept");
+    store.put(&id, b"kept").await.expect("put");
+    let remembered = Remembered::new(store);
+    assert_eq!(remembered.get(&id).await, Ok(Some(b"kept".to_vec())));
+    let pending_first = tokio::select! {
+        biased;
+        _ = remembered.get(&id) => false,
+        _ = async {} => true,
+    };
+    assert!(pending_first, "a cached answer must not be ready at the first poll");
 }

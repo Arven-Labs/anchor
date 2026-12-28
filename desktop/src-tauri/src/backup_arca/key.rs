@@ -377,7 +377,7 @@ pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Dura
 /// O primeiro manifest que abre já prova a frase (`any_manifest_opens`): o gateway limita os
 /// pedidos por conta, e pela conta (não medida) ler todos não cabe no prazo numa loja com muitas
 /// versões (P44, bu1). Só
-/// quando nenhum abre vale o `heads()`, que lê da memória o que já foi lido.
+/// quando nenhum abre vale o `heads()`, que lê da memória o que já foi lido e coube no teto.
 pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone + Sync>(
     store: S,
     key: &VaultKey,
@@ -427,8 +427,8 @@ async fn any_manifest_opens<S: BlobStore>(store: &S, key: &VaultKey) -> Result<b
     Ok(false)
 }
 
-/// Teto dos bytes que uma conferência de frase guarda em memória. O serviço não é confiável e
-/// cada manifest pode ter dezenas de MiB: sem teto, lixo listado derrubaria o app.
+/// Teto dos bytes de objetos lidos que uma conferência de frase guarda em memória. O serviço não é
+/// confiável e cada manifest pode ter dezenas de MiB: sem teto, lixo listado poderia derrubar o app.
 pub(super) const REMEMBER_BUDGET: usize = 64 * 1024 * 1024;
 
 /// A loja com a listagem e os objetos já lidos guardados em memória, para uma conferência de
@@ -450,7 +450,7 @@ struct Seen {
 }
 
 impl<S> Remembered<S> {
-    fn new(inner: S) -> Remembered<S> {
+    pub(super) fn new(inner: S) -> Remembered<S> {
         Remembered::with_budget(inner, REMEMBER_BUDGET)
     }
 

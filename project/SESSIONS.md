@@ -7491,7 +7491,7 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Feito:** `phrase_opens_store_in` aceita a frase no primeiro manifest de época 0 que abre. Quando nenhum abre, vale a lógica de antes, sobre um `BlobStore` que guarda em memória a listagem e os objetos já lidos, com teto de 64 MiB.
 - **Medido no CI:** rodada vermelha em `b05488e` com 2187 passando e 2 falhando (os dois previstos: `Err(RemoteUnreadable)` no lugar de `Ok(true)`, e 10 leituras no lugar de 1). Job de Rust verde em `cac7212`.
 - **Mudança aceita:** no serviço, uma época maior da própria chave ao lado de um manifest de época 0 deixa de recusar a frase; a pasta local continua recusando.
-- **Revisão:** o `security-auditor` e o `adversarial-reviewer` acharam que a memória não tinha teto (serviço hostil derrubava o app); teto, testes de época e do objeto ruim e docstrings entraram depois.
+- **Revisão:** o `security-auditor` e o `adversarial-reviewer` acharam que a memória não tinha teto (por leitura, um serviço hostil podia derrubar o app); teto, testes de época e do objeto ruim e docstrings entraram depois.
 - **Não resolvido:** lista, restauração e backup remotos seguem lendo todos os manifests (bu3); frase errada com muitas versões segue dando "não foi possível conferir". Contra o `arca-gateway` real, nada medido. Os testes acrescentados depois da revisão não tiveram rodada vermelha.
 - **Produto da vez:** pré-requisito do primeiro pagante (recuperar o backup pelo serviço num computador novo).
 
