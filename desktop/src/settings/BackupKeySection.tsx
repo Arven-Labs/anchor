@@ -387,6 +387,14 @@ function BackupKeySection() {
   const hasTarget =
     activeDestination === "local" ? chosenFolder !== null : remoteConnected;
 
+  function accountIdle(): boolean {
+    return (
+      queryClient.isMutating() === 0 &&
+      queryClient.isFetching({ queryKey: ["encrypted-backups"] }) === 0 &&
+      queryClient.isFetching({ queryKey: ["encrypted-foreign-backups"] }) === 0
+    );
+  }
+
   const statusQuery = useQuery<KeyStatus, AppError>({
     queryKey: [
       "backup-key-status",
@@ -398,6 +406,9 @@ function BackupKeySection() {
         ? invoke("backup_key_status", { storeDir: chosenFolder as string })
         : invoke("backup_key_status_remote"),
     enabled: hasTarget,
+    // No remoto, reler com outro comando da conta em voo responde "ocupado" e derruba a seção.
+    refetchOnWindowFocus: () => activeDestination === "local" || accountIdle(),
+    refetchOnReconnect: () => activeDestination === "local" || accountIdle(),
     retry: false,
   });
 
@@ -547,17 +558,22 @@ function BackupKeySection() {
 
   // Se a lista falhar porque a chave sumiu do keyring, o status `ready` estava velho: refaz para a
   // tela oferecer criar chave / digitar frase em vez de insistir em "Back up now".
+  // Uma vez só por destino, até a lista voltar: a lista é relida quando o status termina, e um
+  // keyring que responde a um e recusa o outro faria os dois se relerem sem fim.
+  const statusRereadFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!listQuery.isError) return;
+    if (listQuery.isSuccess) statusRereadFor.current = null;
+    if (!listQuery.isError || statusRereadFor.current === destinationKey) return;
     const code = asAppError(listQuery.error).code;
     if (
       code === "BACKUP_KEY_NOT_CONFIGURED" ||
       code === "BACKUP_KEY_CORRUPT" ||
       code === "BACKUP_KEY_KEYRING_UNAVAILABLE"
     ) {
+      statusRereadFor.current = destinationKey;
       void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
     }
-  }, [listQuery.isError, listQuery.error, queryClient]);
+  }, [listQuery.isSuccess, listQuery.isError, listQuery.error, destinationKey, queryClient]);
 
   function currentTarget(): KeyTarget | null {
     if (activeDestination === "local") {
