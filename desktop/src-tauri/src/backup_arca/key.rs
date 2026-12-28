@@ -417,7 +417,7 @@ async fn any_manifest_opens<S: BlobStore>(store: &S, key: &VaultKey) -> Result<b
     for id in ids {
         match verified_get(store, &id).await {
             Ok(Some(bytes)) if Manifest::open(&keys, &bytes).is_ok() => return Ok(true),
-            Err(StoreError::Unavailable(kind)) if kind != io::ErrorKind::InvalidData => {
+            Err(StoreError::Unavailable(kind)) if kind != io::ErrorKind::Other => {
                 return Err(KeyError::RemoteUnreadable)
             }
             Err(StoreError::QuotaExceeded) => return Err(KeyError::RemoteUnreadable),
