@@ -534,7 +534,7 @@ function BackupKeySection() {
 
   const destinationKey = JSON.stringify([
     activeDestination,
-    activeDestination === "local" ? chosenFolder : connectedAccount,
+    activeDestination === "local" ? chosenFolder : null,
   ]);
   const foreignFetching = useIsFetching({ queryKey: ["encrypted-foreign-backups"] });
   const remoteReading =
