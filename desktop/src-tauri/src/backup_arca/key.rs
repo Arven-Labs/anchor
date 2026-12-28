@@ -387,7 +387,7 @@ pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone + Sync>(
     let engine = Engine::new(store.clone(), EpochKeys::derive(key, 0), DEVICE)
         .map_err(|_| KeyError::RemoteUnreadable)?;
     let check = async {
-        if any_manifest_opens(&store, key).await? {
+        if any_manifest_opens(&store, key).await? && deadline.is_zero() {
             return Ok(true);
         }
         let verdict = match engine.heads().await {
