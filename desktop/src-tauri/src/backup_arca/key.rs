@@ -496,7 +496,7 @@ impl<S: BlobStore + Sync> BlobStore for Remembered<S> {
     fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
         async move {
             let known = self.seen().lists.get(&kind).cloned();
-            if let Some(ids) = known {
+            if let Some(ids) = known.filter(|_| false) {
                 return Ok(ids);
             }
             let ids = self.inner.list(kind).await?;
