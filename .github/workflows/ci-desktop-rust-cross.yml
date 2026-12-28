@@ -4,8 +4,9 @@ name: CI Desktop Rust (Windows e macOS)
 # `backup_arca/`, `db`, `storage`, `test_support`, `error`, `entity`, `migration`, `Cargo.*` e o que o
 # `cargo test --lib` compila (`lib.rs`, `modules.rs`, `ingestion.rs`, `build.rs`, `tauri.conf.json`,
 # `icons/`, `capabilities/`).
-# Em PR quem chama é o ci.yml (filtro de caminho), por `workflow_call`. O job `cross` do ci.yml está
-# no `needs` do `gate` (que o ruleset exige, junto do `guard`), então bloqueia o merge.
+# Em PR quem chama é o ci.yml (filtro de caminho), por `workflow_call`, uma vez por sistema: o job
+# `cross` (Windows) está no `needs` do `gate` (que o ruleset exige, junto do `guard`) e bloqueia o
+# merge; o `cross-macos` só informa. No `push` e no disparo à mão rodam os dois.
 # Disparo à mão, em qualquer branch:
 #   gh workflow run ci-desktop-rust-cross.yml -R Arven-Labs/anchor --ref <branch>
 # Os `paths` abaixo repetem a regex `cross` do `changes` no ci.yml; mudou um, mude o outro.
@@ -34,11 +35,17 @@ on:
       - 'desktop/src-tauri/capabilities/**'
       - '.github/workflows/ci-desktop-rust-cross.yml'
   workflow_call:
+    inputs:
+      os:
+        description: 'Lista JSON de runners'
+        type: string
+        required: true
   workflow_dispatch:
 
 # Grupo fixo: em `workflow_call`, `github.workflow` é o nome do chamador e os CIs se cancelariam.
+# O `inputs.os` separa as duas chamadas do ci.yml, senão uma cancelaria a outra.
 concurrency:
-  group: ci-desktop-rust-cross-${{ github.ref }}
+  group: ci-desktop-rust-cross-${{ github.ref }}-${{ inputs.os }}
   cancel-in-progress: true
 
 # O job só lê o repo: nenhum passo escreve nele nem usa segredo.
@@ -49,12 +56,13 @@ jobs:
   test:
     name: backup_arca on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # O Windows sem cache de PR chegou a ~58 min e estourou 60 uma vez.
+    # O Windows chegou a ~58 min (54 só de testes, com o cache da `main` restaurado) e estourou
+    # 60 uma vez.
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.os || '["windows-latest","macos-latest"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

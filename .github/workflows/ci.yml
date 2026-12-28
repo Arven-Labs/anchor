@@ -80,12 +80,23 @@ jobs:
     if: needs.changes.outputs.mobile == 'true'
     uses: ./.github/workflows/ci-mobile.yml
 
-  # `cross` (Windows e macOS, suíte `backup_arca`) está no `needs` do `gate`: falha, cancelamento ou
-  # estouro de tempo nele bloqueia o merge. O Windows leva de ~40 a ~60 min.
+  # Suíte `backup_arca` no Windows: está no `needs` do `gate`, então falha, cancelamento ou estouro
+  # de tempo bloqueiam o merge. Leva de ~35 a ~60 min.
   cross:
     needs: changes
     if: needs.changes.outputs.cross == 'true'
     uses: ./.github/workflows/ci-desktop-rust-cross.yml
+    with:
+      os: '["windows-latest"]'
+
+  # A mesma suíte no macOS: aparece no PR mas fica FORA do `needs` do `gate`, porque o GitHub
+  # deixa de entregar máquina de macOS em boa parte dos PRs (cancelamento, sem rodar nada).
+  cross-macos:
+    needs: changes
+    if: needs.changes.outputs.cross == 'true'
+    uses: ./.github/workflows/ci-desktop-rust-cross.yml
+    with:
+      os: '["macos-latest"]'
 
   # O único check de código exigido pela `main`. `if: always()` é o ponto: sem ele o job é
   # pulado quando um dependente falha, e check pulado conta como passado para a proteção.
