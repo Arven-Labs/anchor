@@ -1347,6 +1347,39 @@ async function ipcCalls() {
     await byId("backup-now").waitForEnabled({ timeout: 10_000 });
   });
 
+  it("remoto: voltar à janela durante o ignorar não derruba a seção", async () => {
+    await openRemoteBackup(
+      blockedRemote({
+        ignore_foreign_encrypted_backups_remote: { gate: true, delayMs: 3000, value: 2 },
+      }),
+    );
+    await openIgnoreConfirmation();
+    await clickCentered(byId("backup-foreign-confirm-submit"));
+    await browser.execute(() => window.dispatchEvent(new Event("visibilitychange")));
+    await browser.pause(1000);
+    expect(await byId("backup-foreign-confirm").isExisting()).toBe(true);
+    expect(await byId("backup-key-error").isExisting()).toBe(true);
+    expect(await textOf(byId("backup-key-error"))).toBe(FOREIGN_LIST_ERROR_REMOTE);
+  });
+
+  it("remoto: chaveiro que falha só na lista não vira um laço de releituras", async () => {
+    await openRemoteBackup(
+      blockedRemote({
+        list_encrypted_backups_remote: {
+          error: { code: "BACKUP_KEY_KEYRING_UNAVAILABLE", message: "keyring" },
+        },
+      }),
+    );
+    await browser.waitUntil(async () => (await countCalls("list_encrypted_backups_remote")) > 0, {
+      timeout: 10_000,
+      timeoutMsg: "a lista deveria ser lida",
+    });
+    await browser.pause(2000);
+    // a 1ª leitura e a releitura que vem com o status relido
+    expect(await countCalls("list_encrypted_backups_remote")).toBeLessThanOrEqual(2);
+    expect(await countCalls("backup_key_status_remote")).toBeLessThanOrEqual(2);
+  });
+
   it("local: trocar de pasta tira o aviso da pasta anterior", async () => {
     cleanBackupFixtureForRemote();
     writeLocalBackupConfig(tempFolder());
