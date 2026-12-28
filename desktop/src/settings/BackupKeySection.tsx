@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppError } from "../types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import Field from "../components/Field";
+import ForeignBackupsPanel, { type ForeignBackupFile } from "./ForeignBackupsPanel";
 
 // ADR 0012/0013, P44 — a tela do backup cifrado nos dois destinos: a pasta local (como desde
 // o PR B) e o serviço Anchor (comandos remotos de conta, chave e dados). Com a chave configurada,
@@ -29,6 +30,8 @@ type KeyCommand =
   | "backup"
   | "list"
   | "restore_backup"
+  | "list_foreign"
+  | "ignore_foreign"
   | "pending"
   | "restart"
   | "config"
@@ -280,6 +283,8 @@ function errorText(command: KeyCommand, error: AppError, destination: Destinatio
         command === "backup" ||
         command === "list" ||
         command === "restore_backup" ||
+        command === "list_foreign" ||
+        command === "ignore_foreign" ||
         command === "pending" ||
         command === "restart" ||
         command === "config"
@@ -327,6 +332,8 @@ function BackupKeySection() {
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
   const [checkingDestination, setCheckingDestination] = useState(false);
+  // Destino cuja lista está travada por arquivos mais novos (guardado para não piscar na releitura).
+  const [blockedDestination, setBlockedDestination] = useState<string | null>(null);
   const pendingRef = useRef(false);
   const aliveRef = useRef(true);
   const folderEditedRef = useRef(false);
@@ -380,6 +387,14 @@ function BackupKeySection() {
   const hasTarget =
     activeDestination === "local" ? chosenFolder !== null : remoteConnected;
 
+  function accountIdle(): boolean {
+    return (
+      queryClient.isMutating() === 0 &&
+      queryClient.isFetching({ queryKey: ["encrypted-backups"] }) === 0 &&
+      queryClient.isFetching({ queryKey: ["encrypted-foreign-backups"] }) === 0
+    );
+  }
+
   const statusQuery = useQuery<KeyStatus, AppError>({
     queryKey: [
       "backup-key-status",
@@ -391,6 +406,9 @@ function BackupKeySection() {
         ? invoke("backup_key_status", { storeDir: chosenFolder as string })
         : invoke("backup_key_status_remote"),
     enabled: hasTarget,
+    // No remoto, reler com outro comando da conta em voo responde "ocupado" e derruba a seção.
+    refetchOnWindowFocus: () => activeDestination === "local" || accountIdle(),
+    refetchOnReconnect: () => activeDestination === "local" || accountIdle(),
     retry: false,
   });
 
@@ -416,7 +434,15 @@ function BackupKeySection() {
       activeDestination === "local"
         ? invoke("list_encrypted_backups", { storeDir: chosenFolder as string })
         : invoke("list_encrypted_backups_remote"),
-    enabled: hasTarget && ready && pendingResolved,
+    // No remoto, status e lista disputam o portão da conta: a lista parte depois do status, e
+    // não reage sozinha ao foco (o status reage, e ao terminar ela é relida).
+    enabled:
+      hasTarget &&
+      ready &&
+      pendingResolved &&
+      !(activeDestination === "remote" && statusQuery.isFetching),
+    refetchOnWindowFocus: activeDestination === "local",
+    refetchOnReconnect: activeDestination === "local",
     retry: false,
   });
 
@@ -486,6 +512,13 @@ function BackupKeySection() {
     mutationFn: () => invoke("disconnect_backup_account"),
     gcTime: 0,
   });
+  const ignoreMutation = useMutation<number, AppError, KeyTarget & { files: ForeignBackupFile[] }>({
+    mutationFn: ({ destination: where, storeDir, files }) =>
+      where === "local"
+        ? invoke("ignore_foreign_encrypted_backups", { storeDir, files })
+        : invoke("ignore_foreign_encrypted_backups_remote", { files }),
+    gcTime: 0,
+  });
 
   const busyDestination =
     connectMutation.isPending ||
@@ -496,21 +529,51 @@ function BackupKeySection() {
     backupMutation.isPending ||
     restoreBackupMutation.isPending ||
     restoreMutation.isPending ||
+    ignoreMutation.isPending ||
     checkingDestination;
+
+  const destinationKey = JSON.stringify([
+    activeDestination,
+    activeDestination === "local" ? chosenFolder : connectedAccount,
+  ]);
+  const foreignFetching = useIsFetching({ queryKey: ["encrypted-foreign-backups"] });
+  const remoteReading =
+    activeDestination === "remote" && (listQuery.isFetching || foreignFetching > 0);
+  const listBlocked = blockedDestination === destinationKey;
+  useEffect(() => {
+    if (listQuery.isSuccess) {
+      setBlockedDestination(null);
+    } else if (listQuery.isError) {
+      const code = asAppError(listQuery.error).code;
+      // "ocupado" não diz nada sobre a loja: não abre nem fecha o aviso.
+      if (code !== "BACKUP_ACCOUNT_BUSY") {
+        setBlockedDestination(code === "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION" ? destinationKey : null);
+      }
+    }
+  }, [listQuery.isSuccess, listQuery.isError, listQuery.error, destinationKey]);
+  // O aviso substitui o erro de uma ação anterior (o do backup manda conferir a pasta).
+  useEffect(() => {
+    if (listBlocked) setActionError(null);
+  }, [listBlocked]);
 
   // Se a lista falhar porque a chave sumiu do keyring, o status `ready` estava velho: refaz para a
   // tela oferecer criar chave / digitar frase em vez de insistir em "Back up now".
+  // Uma vez só por destino, até a lista voltar: a lista é relida quando o status termina, e um
+  // keyring que responde a um e recusa o outro faria os dois se relerem sem fim.
+  const statusRereadFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!listQuery.isError) return;
+    if (listQuery.isSuccess) statusRereadFor.current = null;
+    if (!listQuery.isError || statusRereadFor.current === destinationKey) return;
     const code = asAppError(listQuery.error).code;
     if (
       code === "BACKUP_KEY_NOT_CONFIGURED" ||
       code === "BACKUP_KEY_CORRUPT" ||
       code === "BACKUP_KEY_KEYRING_UNAVAILABLE"
     ) {
+      statusRereadFor.current = destinationKey;
       void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
     }
-  }, [listQuery.isError, listQuery.error, queryClient]);
+  }, [listQuery.isSuccess, listQuery.isError, listQuery.error, destinationKey, queryClient]);
 
   function currentTarget(): KeyTarget | null {
     if (activeDestination === "local") {
@@ -829,8 +892,32 @@ function BackupKeySection() {
       setActionError(errorText("backup", backupError, target.destination));
       refetchStatusIfKeyLost(backupError.code);
       invalidatePendingIfSwap(backupError);
+      // Um arquivo mais novo que apareceu depois da lista responde assim no backup: relê a lista,
+      // que é quem abre o aviso.
+      if (backupError.code === "BACKUP_STORE_STATE_MISMATCH") {
+        void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+      }
     } finally {
       backupMutation.reset();
+    }
+  }
+
+  async function handleIgnoreForeign(files: ForeignBackupFile[]) {
+    const target = currentTarget();
+    if (target === null) return;
+    setActionError(null);
+    try {
+      await ignoreMutation.mutateAsync({ ...target, files });
+    } catch (error) {
+      if (!aliveRef.current) return;
+      const ignoreError = asAppError(error);
+      setActionError(errorText("ignore_foreign", ignoreError, target.destination));
+      refetchStatusIfKeyLost(ignoreError.code);
+      invalidatePendingIfSwap(ignoreError);
+    } finally {
+      ignoreMutation.reset();
+      // Relê também depois de erro: o ignorar pode ter sido gravado antes de a resposta falhar.
+      void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
     }
   }
 
@@ -855,7 +942,11 @@ function BackupKeySection() {
       const restoreError = asAppError(error);
       setActionError(errorText("restore_backup", restoreError, target.destination));
       refetchStatusIfKeyLost(restoreError.code);
-      if (restoreError.code === "BACKUP_UNKNOWN_VERSION") {
+      if (
+        restoreError.code === "BACKUP_UNKNOWN_VERSION" ||
+        // arquivo mais novo surgido depois da lista: a releitura é quem abre o aviso
+        restoreError.code === "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION"
+      ) {
         setSelectedRestore(null);
         void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
       }
@@ -888,11 +979,13 @@ function BackupKeySection() {
       });
   }
 
-  function refreshStatus() {
+  async function refreshStatus() {
     setActionError(null);
-    if (hasTarget) void statusQuery.refetch();
     void pendingQuery.refetch();
-    void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+    // Uma leitura por vez: no remoto, status e lista juntos disputam o portão da conta.
+    if (hasTarget) await statusQuery.refetch();
+    // Sem cancelar a releitura que o fim do status já começou: o comando cancelado segue no portão.
+    void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] }, { cancelRefetch: false });
   }
 
   const shownError =
@@ -1008,6 +1101,7 @@ function BackupKeySection() {
               autoCorrect="off"
               disabled={
                 checkingDestination ||
+                ignoreMutation.isPending ||
                 restoreBackupMutation.isPending ||
                 saveFolderMutation.isPending
               }
@@ -1017,6 +1111,7 @@ function BackupKeySection() {
               variant="outline"
               data-testid="backup-key-choose-folder"
               disabled={
+                ignoreMutation.isPending ||
                 beginMutation.isPending ||
                 restoreBackupMutation.isPending ||
                 saveFolderMutation.isPending ||
@@ -1032,6 +1127,7 @@ function BackupKeySection() {
               data-testid="backup-key-use-folder"
               disabled={
                 folderInput.trim() === "" ||
+                ignoreMutation.isPending ||
                 restoreBackupMutation.isPending ||
                 saveFolderMutation.isPending ||
                 checkingDestination
@@ -1253,7 +1349,9 @@ function BackupKeySection() {
                     backupMutation.isPending ||
                     restoreBackupMutation.isPending ||
                     !pendingResolved ||
-                    selectedRestore !== null
+                    selectedRestore !== null ||
+                    listBlocked ||
+                    ignoreMutation.isPending
                   }
                   onClick={() => void handleBackup()}
                 >
@@ -1264,6 +1362,23 @@ function BackupKeySection() {
                     {backupSummary(backupReport)}
                   </p>
                 )}
+                {listBlocked && (
+                  <ForeignBackupsPanel
+                    key={destinationKey}
+                    destination={activeDestination}
+                    storeDir={activeDestination === "local" ? chosenFolder : null}
+                    destinationKey={destinationKey}
+                    busy={
+                      backupMutation.isPending ||
+                      restoreBackupMutation.isPending ||
+                      ignoreMutation.isPending
+                    }
+                    listFailedAt={listQuery.errorUpdatedAt}
+                    waiting={!listQuery.isError || listQuery.isFetching || statusQuery.isFetching}
+                    onIgnore={handleIgnoreForeign}
+                    describeError={(error) => errorText("list_foreign", error, activeDestination)}
+                  />
+                )}
                 {selectedRestore !== null ? (
                   <div className="flex flex-col gap-3 rounded-md border p-3" data-testid="backup-restore-confirm">
                     <p className="text-sm">
@@ -1273,7 +1388,12 @@ function BackupKeySection() {
                       <Button
                         type="button"
                         data-testid="backup-restore-confirm-submit"
-                        disabled={restoreBackupMutation.isPending || !pendingResolved}
+                        disabled={
+                          restoreBackupMutation.isPending ||
+                          !pendingResolved ||
+                          listBlocked ||
+                          ignoreMutation.isPending
+                        }
                         onClick={() => void handleRestoreBackup()}
                       >
                         {restoreBackupMutation.isPending ? "Preparing restore..." : "Restore and continue"}
@@ -1431,8 +1551,13 @@ function BackupKeySection() {
           size="sm"
           className="w-fit"
           data-testid="backup-key-refresh"
-          disabled={statusQuery.isFetching || pendingQuery.isFetching}
-          onClick={refreshStatus}
+          disabled={
+            statusQuery.isFetching ||
+            pendingQuery.isFetching ||
+            ignoreMutation.isPending ||
+            remoteReading
+          }
+          onClick={() => void refreshStatus()}
         >
           {activeDestination === "local" ? "Check folder again" : "Check service again"}
         </Button>
