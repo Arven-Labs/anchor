@@ -927,7 +927,7 @@ async function ipcCalls() {
       byId("backup-key-error"),
       (text) =>
         text ===
-        "The Anchor backup service refused access for this account. The account may not be able to save backups, or the connection may need attention. Nothing was deleted.",
+        "The Anchor backup service refused access for this account. The account may not be able to save backups, or the connection may need attention.",
       "acesso recusado deveria mostrar o texto aprovado",
     );
   });
@@ -1476,7 +1476,7 @@ const FOREIGN_WARNING_REMOTE =
   "Anchor found 2 file(s) on the Anchor backup service marked as made with a newer backup key than this computer has. A newer version of Anchor or someone else writing there could cause this. Backup and restore are blocked while they are there. If you use a newer Anchor on another computer, update this one instead of ignoring them.";
 // O que os comandos remotos reais respondem sem credencial no keyring (medido no CI).
 const REAL_NO_ACCOUNT_ERROR =
-  "The Anchor backup service refused access for this account. The account may not be able to save backups, or the connection may need attention. Nothing was deleted.";
+  "The Anchor backup service refused access for this account. The account may not be able to save backups, or the connection may need attention.";
 
 // Os comandos remotos simulados dividem o portão da conta, como os reais.
 function blockedRemote(extra = {}) {

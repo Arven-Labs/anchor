@@ -7443,6 +7443,20 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Próximo (PENDING P44 (k1)):** a tela (PR B), com textos para escolher.
 - **Produto da vez:** tira um travamento do backup pago no código; falta a tela.
 
+### Sessão 538 — P44: `rev` do `arca-core` sobrevive ao limite de pedidos (PR #1438)
+
+- **Data:** 2026-12-27.
+- **Pedido do dono:** plano aprovado.
+- **Feito:** `rev` `ff7cdf0` → `0cc5e2f`. O `429` com `Retry-After` de até 60 s passa a ser repetido uma vez; o `410` passa a "acesso negado"; `AccountGone` entrou nos dois `match` sem curinga. O `rev` novo também reaproveita manifests já abertos e aceita raiz de caminho muito longa na restauração (lido no diff do arca, sem teste no anchor).
+- **Vermelho:** `62c2457` (rev antigo): 2 falhas, as previstas (`410` e `429` único). O `429` sem `Retry-After` passou (caracterização). Os testes de `429` persistente e `429` na leitura da lista e a linha `WouldBlock` vieram depois da revisão e não tiveram rodada vermelha.
+- **CI:** no `ed719a5`, Linux 2182 passando, 0 falhas, e E2E verde; o macOS não conseguiu runner e o Windows estourou os 60 min com 399 de 423 testes terminados (cerca de 45% mais lento que a rodada anterior, por igual; causa não confirmada).
+- **Revisão (`security-auditor` e `adversarial-reviewer`):** nenhum crítico. Os limites estão no PENDING P44, itens (bu1) a (bu5).
+- **Não verificado:** gateway real, TLS, token, S3; quantos pedidos um backup real faz.
+- **Texto (decisão do dono):** o aviso de acesso recusado perdeu a frase "Nothing was deleted.". O E2E compara o texto inteiro; não houve rodada vermelha própria.
+- **CI no `a225c4b`:** verde em Linux (2184), E2E, macOS e Windows (50 dos 60 min).
+- **Mutações (base `a225c4b`, #1461 e #1462 fechados):** cada uma derrubou só o teste previsto.
+- **Produto da vez:** pré-requisito do backup pago; falta resolver (bu1) antes de ir ao ar.
+
 ---
 ### Sessão 539 — P44 (k1): tela dos arquivos que travam o backup cifrado (PR #1439)
 

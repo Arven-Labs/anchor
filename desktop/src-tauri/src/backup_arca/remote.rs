@@ -9,8 +9,9 @@
 //!
 //! Limites desta fatia (também no PENDING P44): o `heads()` do arca põe em `rejected` o
 //! `InvalidData` e o `Corrupt` de um manifest, e esses erros nunca chegam a esta tabela; o prazo
-//! do provedor é por chamada, não por operação (o `HubStore` o chama de novo a cada `401`); `410`
-//! cai em "serviço indisponível" no rev `ff7cdf0`.
+//! do provedor é por chamada, não por operação (o `HubStore` o chama de novo a cada `401`); um
+//! `429` ou `507`/`503` com `Retry-After` de até 60 s é repetido uma vez só por pedido, dentro do
+//! `HubStore` (rev `0cc5e2f`).
 
 use std::future::Future;
 use std::io;
@@ -28,7 +29,7 @@ use super::BackupError;
 
 /// O `HubStore` único do destino em memória (`Arc`) exposto como `BlobStore` para o fluxo da
 /// chave: todos os comandos recebem o mesmo `Arc` que `RemoteAccount::hub` guarda (o `HubStore`
-/// também compartilha token e single-flight pelo seu `Clone`: `auth: Arc<Auth>` no rev `ff7cdf0`).
+/// também compartilha token e single-flight pelo seu `Clone`: `auth: Arc<Auth>` no rev `0cc5e2f`).
 /// A identidade que o cache guarda é a que o fluxo usa, não só a de um teste.
 #[derive(Clone)]
 pub(crate) struct SharedHub(Arc<HubStore>);
@@ -71,7 +72,7 @@ impl BlobStore for SharedHub {
 }
 
 /// Teto do token que o provedor pode devolver, em bytes. Copiado de `MAX_TOKEN_BYTES` do
-/// `arca-gateway` (`token.rs:22` no rev `ff7cdf0`): o anchor não depende desse crate.
+/// `arca-gateway` (`token.rs:22` no rev `0cc5e2f`): o anchor não depende desse crate.
 pub(crate) const MAX_TOKEN_BYTES: usize = 4096;
 
 /// Maior prazo aceito por chamada do provedor. **Hipótese**: o valor é de partida (o provedor do
@@ -80,7 +81,7 @@ pub(crate) const MAX_TOKEN_BYTES: usize = 4096;
 pub(crate) const MAX_PROVIDER_DEADLINE: Duration = Duration::from_secs(60);
 
 /// Token que cabe num cabeçalho: não vazio, só ASCII visível (0x21 a 0x7e). **Cópia** de
-/// `valid_token` (`hub.rs:342-344` no rev `ff7cdf0`): o `HubStore` transforma um token fora disso
+/// `valid_token` (`hub.rs:344-346` no rev `0cc5e2f`): o `HubStore` transforma um token fora disso
 /// em `Unavailable(InvalidData)`, e o `heads()` do arca põe esse erro de um manifest em `rejected`
 /// ("ilegível") em vez de abortar. Recusar antes (`PermissionDenied`) mantém o aborto. Um bump do
 /// rev não acusa se o `HubStore` mudar a regra.
@@ -93,11 +94,15 @@ pub(crate) type TokenFuture = Pin<Box<dyn Future<Output = Result<String, StoreEr
 
 /// Traduz o erro de armazenamento de um destino REMOTO (ADR 0013 §8). O `DiskStore` não passa
 /// por aqui: o local continua mapeando para `BackupError::Store`. O `match` não tem curinga sobre
-/// `StoreError`: uma variante nova do arca (a `origin/main` dele já tem `AccountGone`) quebra a
-/// compilação no bump do rev, em vez de cair num balde por acaso.
+/// `StoreError`: uma variante nova do arca quebra a compilação no bump do rev, em vez de cair num
+/// balde por acaso. `AccountGone` (conta excluída) não sai do `HubStore`, que já entrega o `410`
+/// como `PermissionDenied`; o braço completa o `match`. Ele não garante que uma loja que a
+/// produzisse chegasse até aqui: na leitura de um manifest o arca poria o erro em `rejected`
+/// (`engine.rs`, `scan_manifests`, `rev` `0cc5e2f`).
 pub(crate) fn remote_store_error(error: &StoreError) -> BackupError {
     match error {
         StoreError::QuotaExceeded => BackupError::StoreQuotaExceeded,
+        StoreError::AccountGone => BackupError::StoreAccessDenied,
         StoreError::Corrupt => BackupError::BackupDamaged,
         StoreError::IdMismatch => BackupError::Store,
         StoreError::Unavailable(kind) => match kind {
@@ -135,12 +140,12 @@ pub(crate) fn remote_engine_error(error: EngineError, fallback: fn(EngineError) 
 /// - o provedor fala com o arven, não com o armazenamento: só `PermissionDenied`, `TimedOut`,
 ///   `ConnectionRefused` e `Other` passam como vieram (`ConnectionAborted` vira `Other`: o TLS que
 ///   falhou é o do arven, não o do serviço de backup); qualquer outro erro dele, `QuotaExceeded`,
-///   `Corrupt`, `IdMismatch` e o token recusado (grande, vazio ou fora de ASCII visível) viram
-///   `Unavailable(PermissionDenied)` ("o
-///   provedor recusou"). NÃO viram `InvalidData`: o `heads()` do arca põe `Unavailable(InvalidData)`
-///   de um manifest em `rejected` ("ilegível") em vez de abortar, e um defeito do provedor no meio
-///   de uma listagem viraria lista vazia ou truncada. Isto foge do ADR 0013 §8 (token inválido do
-///   provedor em `InvalidData`): decisão do dono, escrita no PR.
+///   `AccountGone`, `Corrupt`, `IdMismatch` e o token recusado (grande, vazio ou fora de ASCII
+///   visível) viram `Unavailable(PermissionDenied)` ("o provedor recusou"). NÃO viram
+///   `InvalidData`: o `heads()` do arca põe `Unavailable(InvalidData)` de um manifest em
+///   `rejected` ("ilegível") em vez de abortar, e um defeito do provedor no meio de uma listagem
+///   viraria lista vazia ou truncada. Isto foge do ADR 0013 §8 (token inválido do provedor em
+///   `InvalidData`): decisão do dono, escrita no PR.
 pub(super) fn bounded_provider<F, Fut>(inner: F, deadline: Duration) -> impl Fn() -> TokenFuture + Send + Sync + 'static
 where
     F: Fn() -> Fut + Send + Sync + 'static,
@@ -165,7 +170,9 @@ where
                     io::ErrorKind::ConnectionAborted => Err(StoreError::Unavailable(io::ErrorKind::Other)),
                     _ => Err(refused()),
                 },
-                Ok(Err(StoreError::QuotaExceeded | StoreError::Corrupt | StoreError::IdMismatch)) => Err(refused()),
+                Ok(Err(
+                    StoreError::QuotaExceeded | StoreError::AccountGone | StoreError::Corrupt | StoreError::IdMismatch,
+                )) => Err(refused()),
             }
         })
     }

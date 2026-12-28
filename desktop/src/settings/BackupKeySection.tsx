@@ -241,7 +241,7 @@ function errorText(command: KeyCommand, error: AppError, destination: Destinatio
     case "BACKUP_STORE_QUOTA_EXCEEDED":
       return "The backup did not fit in the Anchor backup service storage quota. Nothing was deleted.";
     case "BACKUP_STORE_ACCESS_DENIED":
-      return "The Anchor backup service refused access for this account. The account may not be able to save backups, or the connection may need attention. Nothing was deleted.";
+      return "The Anchor backup service refused access for this account. The account may not be able to save backups, or the connection may need attention.";
     case "BACKUP_STORE_SECURE_CONNECTION_REFUSED":
       return "Anchor could not establish a secure connection to the Anchor backup service. Check the system date and time and your network, then try again.";
     case "BACKUP_STORE_SERVICE_UNAVAILABLE":

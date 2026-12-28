@@ -1,7 +1,7 @@
 //! Testes da fronteira com o `HubStore` (ADR 0013 §5 e §8, fatia ii-a parte 1b), sem rede: os
 //! erros do armazenamento são montados à mão e o provedor de token é um falso. A ligação de
 //! `open_hub` com o provedor limitado é provada por `has` num `HubStore` apontado para
-//! `127.0.0.1:1`: o token é conferido antes da rede (`hub.rs:232-234` no rev `ff7cdf0`). Limites
+//! `127.0.0.1:1`: o token é conferido antes da rede (`hub.rs:233-235` no rev `0cc5e2f`). Limites
 //! que estes testes NÃO provam: o `HubStore` real contra um gateway (status HTTP, `Retry-After`,
 //! TLS), quantas vezes o provedor é chamado (o `HubStore` o chama de novo a cada `401`, até uma
 //! vez por página de listagem: o prazo é por chamada, não por operação) e o comportamento contra
@@ -46,13 +46,17 @@ fn mapped(error: &StoreError) -> BackupError {
     remote_store_error(error)
 }
 
-/// Os erros que o `HubStore` do rev `ff7cdf0` produz e o que o ADR 0013 §8 manda para cada um.
+/// Os erros que o `HubStore` do rev `0cc5e2f` produz e o que o ADR 0013 §8 manda para cada um,
+/// mais `AccountGone`, que ele não produz (o `410` chega como `PermissionDenied`).
 fn expected_table() -> Vec<(StoreError, BackupError)> {
     vec![
         (StoreError::QuotaExceeded, BackupError::StoreQuotaExceeded),
+        (StoreError::AccountGone, BackupError::StoreAccessDenied),
         (unavailable(io::ErrorKind::PermissionDenied), BackupError::StoreAccessDenied),
         (unavailable(io::ErrorKind::ConnectionAborted), BackupError::StoreSecureConnectionRefused),
         (unavailable(io::ErrorKind::TimedOut), BackupError::StoreServiceUnavailable),
+        // o `429` que sobra depois da repetição do `HubStore`
+        (unavailable(io::ErrorKind::WouldBlock), BackupError::StoreServiceUnavailable),
         (unavailable(io::ErrorKind::ConnectionRefused), BackupError::StoreServiceUnavailable),
         (unavailable(io::ErrorKind::BrokenPipe), BackupError::StoreServiceUnavailable),
         (unavailable(io::ErrorKind::NotFound), BackupError::StoreServiceUnavailable),
@@ -84,7 +88,7 @@ fn quota_full_is_not_the_generic_store_error() {
 
 #[test]
 fn access_denied_does_not_say_whether_it_was_a_401_or_a_403() {
-    // O `HubStore` junta 401 e 403 em `PermissionDenied`: há um só código, e não é "sessão".
+    // O `HubStore` junta 401, 403 e 410 em `PermissionDenied`: há um só código, e não é "sessão".
     assert_eq!(mapped(&unavailable(io::ErrorKind::PermissionDenied)), BackupError::StoreAccessDenied);
     assert_eq!(BackupError::StoreAccessDenied.code(), "BACKUP_STORE_ACCESS_DENIED");
 }
@@ -243,7 +247,7 @@ async fn the_provider_passes_a_token_of_exactly_the_cap_and_refuses_one_byte_mor
     let big = "a".repeat(MAX_TOKEN_BYTES + 1);
     let at_cap = bounded_provider(move || ready(Ok::<String, StoreError>(ok.clone())), GUARD);
     let above = bounded_provider(move || ready(Ok::<String, StoreError>(big.clone())), GUARD);
-    assert_eq!(MAX_TOKEN_BYTES, 4096, "copied from the gateway (token.rs:22 at ff7cdf0)");
+    assert_eq!(MAX_TOKEN_BYTES, 4096, "copied from the gateway (token.rs:22 at 0cc5e2f)");
     assert_eq!(at_cap().await, Ok("a".repeat(MAX_TOKEN_BYTES)));
     assert_eq!(above().await, Err(unavailable(io::ErrorKind::PermissionDenied)));
 }
@@ -380,8 +384,8 @@ async fn the_provider_errors_pass_through_unchanged() {
 
 #[tokio::test]
 async fn a_provider_cannot_pose_as_the_storage() {
-    // O provedor fala com o arven, não com o armazenamento: `QuotaExceeded`, `Corrupt`,
-    // `IdMismatch` e os `ErrorKind` que só o `HubStore` produz virariam "cota cheia", "backup
+    // O provedor fala com o arven, não com o armazenamento: `QuotaExceeded`, `AccountGone`,
+    // `Corrupt`, `IdMismatch` e os `ErrorKind` que só o `HubStore` produz virariam "cota cheia", "backup
     // danificado" ou "objeto grande demais" na tabela, um texto falso sobre a loja. Viram
     // `Unavailable(PermissionDenied)` ("o provedor recusou"), e NÃO `InvalidData`: o `heads()` do
     // arca põe o `InvalidData` de um manifest em `rejected` (lista vazia ou truncada) em vez de
@@ -389,6 +393,7 @@ async fn a_provider_cannot_pose_as_the_storage() {
     let refused = unavailable(io::ErrorKind::PermissionDenied);
     let cases: Vec<(StoreError, StoreError)> = vec![
         (StoreError::QuotaExceeded, refused.clone()),
+        (StoreError::AccountGone, refused.clone()),
         (StoreError::Corrupt, refused.clone()),
         (StoreError::IdMismatch, refused.clone()),
         (unavailable(io::ErrorKind::InvalidInput), refused.clone()),
