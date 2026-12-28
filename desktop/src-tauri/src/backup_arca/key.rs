@@ -22,7 +22,8 @@
 //! qualquer entrada de `manifest/` (sobra de sincronização, `.DS_Store`), o lado seguro, que
 //! pode deixar a pessoa em `MustTypePhrase` sem saída; na conferência da frase, `NeedsNewKey` do
 //! arca é decidido pelo que a chave abre (`heads_past_a_newer_epoch`) e só vira `StoreUnreadable`
-//! (local) ou `RemoteUnreadable` (remoto) quando nem isso decide. Com uma troca de chave de verdade
+//! (local) ou `RemoteUnreadable` (remoto) quando nem isso decide (no remoto, só depois de nenhum
+//! manifest da época 0 abrir). Com uma troca de chave de verdade
 //! a frase antiga passaria a ser aceita (abre a época 0): o app não troca de chave hoje.
 
 use std::collections::HashMap;
@@ -362,9 +363,10 @@ pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Dura
     }
 }
 
-/// Como `phrase_opens_store`, sobre qualquer `BlobStore`, com prazo total. A decisão é a de
-/// `phrase_verdict_of` (a mesma do local): sem pontas, `Missing` (manifest listado que o `get` não
-/// devolveu) vira `RemoteBackupMissing` e o resto que não seja `Object` vira `RemoteUnreadable`.
+/// Como `phrase_opens_store`, sobre qualquer `BlobStore`, com prazo total. Um manifest da época 0
+/// que abra basta (diferente do local, onde uma época maior da própria chave ao lado recusa).
+/// Quando nenhum abre, a decisão é a de `phrase_verdict_of`: `Missing` (manifest listado que o `get`
+/// não devolveu) vira `RemoteBackupMissing` e o resto que não seja `Object` vira `RemoteUnreadable`.
 /// Nunca `StoreUnreadable` (o código e o texto da pasta local ficam só para o disco). Limite: um
 /// gateway hostil que lista objetos seus, de hash válido e bytes lixo, cai em `Object`; e uma loja
 /// que lista nada (página vazia ou só resíduo) dá `false` para qualquer frase. No `HubStore` do
@@ -373,7 +375,8 @@ pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Dura
 /// `InvalidData` (`RemoteUnreadable`) quando o corpo não é.
 ///
 /// O primeiro manifest que abre já prova a frase (`any_manifest_opens`): o gateway limita os
-/// pedidos por conta, e ler todos não cabe no prazo numa loja com muitas versões (P44, bu1). Só
+/// pedidos por conta, e pela conta (não medida) ler todos não cabe no prazo numa loja com muitas
+/// versões (P44, bu1). Só
 /// quando nenhum abre vale o `heads()`, que lê da memória o que já foi lido.
 pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone + Sync>(
     store: S,
@@ -424,24 +427,35 @@ async fn any_manifest_opens<S: BlobStore>(store: &S, key: &VaultKey) -> Result<b
     Ok(false)
 }
 
+/// Teto dos bytes que uma conferência de frase guarda em memória. O serviço não é confiável e
+/// cada manifest pode ter dezenas de MiB: sem teto, lixo listado derrubaria o app.
+pub(super) const REMEMBER_BUDGET: usize = 64 * 1024 * 1024;
+
 /// A loja com a listagem e os objetos já lidos guardados em memória, para uma conferência de
-/// frase: a segunda passada não gasta outro pedido. Erros não são guardados. Só vale dentro de uma
-/// operação (não vê o que mudar na loja depois).
+/// frase: a segunda passada não gasta outro pedido. O que passar do teto não é guardado, e é pedido
+/// de novo; erros também (um objeto grande demais para o `get` é pedido a cada passada). Só vale
+/// dentro de uma operação (não vê o que mudar na loja depois).
 #[derive(Clone)]
-struct Remembered<S> {
+pub(super) struct Remembered<S> {
     inner: S,
     seen: Arc<Mutex<Seen>>,
+    budget: usize,
 }
 
 #[derive(Default)]
 struct Seen {
     lists: HashMap<ObjectKind, Vec<ObjectId>>,
     objects: HashMap<ObjectId, Option<Vec<u8>>>,
+    bytes: usize,
 }
 
 impl<S> Remembered<S> {
     fn new(inner: S) -> Remembered<S> {
-        Remembered { inner, seen: Arc::default() }
+        Remembered::with_budget(inner, REMEMBER_BUDGET)
+    }
+
+    pub(super) fn with_budget(inner: S, budget: usize) -> Remembered<S> {
+        Remembered { inner, seen: Arc::default(), budget }
     }
 
     fn seen(&self) -> std::sync::MutexGuard<'_, Seen> {
@@ -459,10 +473,18 @@ impl<S: BlobStore + Sync> BlobStore for Remembered<S> {
         async move {
             let known = self.seen().objects.get(&id).cloned();
             if let Some(object) = known {
+                // sem ceder a vez, o prazo não interromperia uma passada feita só de memória
+                tokio::task::yield_now().await;
                 return Ok(object);
             }
             let object = self.inner.get(&id).await?;
-            self.seen().objects.insert(id, object.clone());
+            let size = object.as_ref().map_or(0, Vec::len);
+            let mut seen = self.seen();
+            if size <= self.budget.saturating_sub(seen.bytes) {
+                seen.bytes += size;
+                seen.objects.insert(id, object.clone());
+            }
+            drop(seen);
             Ok(object)
         }
     }
@@ -513,8 +535,9 @@ async fn heads_past_a_newer_epoch<S: BlobStore>(
     }
 }
 
-/// O que as pontas e os manifests recusados dizem sobre a frase (a regra é uma só para a loja
-/// local e a remota; os dois destinos só traduzem o resultado para o seu código de erro). `Opens`:
+/// O que as pontas e os manifests recusados dizem sobre a frase (a regra do local; o remoto só
+/// chega aqui quando nenhum manifest da época 0 abre; cada destino traduz o resultado para o seu
+/// código de erro). `Opens`:
 /// há uma ponta que abre com esta chave, e manifest recusado ao lado não a impede. Sem ponta:
 /// `Object` (o que não abre com esta chave e também manifest malformado: cabeçalho inválido, que
 /// o arca decodifica em claro, ou corpo que o manifest não aceita depois de abrir) não impede
@@ -687,7 +710,7 @@ pub(crate) fn save_generated(
 /// "digitou a frase" com manifests presentes: uma frase válida mas de outro produto não abre nada
 /// e não deve ir ao keyring (a entrada não se sobrescreve). Abre a loja (o `DiskStore` cria as
 /// pastas que faltarem): chame só depois de `store_has_manifests` dar `true`. A decisão é a de
-/// `phrase_verdict` (a mesma do remoto): manifest recusado por motivo que não seja
+/// `phrase_verdict`: manifest recusado por motivo que não seja
 /// `EngineError::Object` (`Corrupt`, `MissingObject`, `InvalidData`), sem ponta que abra, é
 /// `StoreUnreadable`, não "frase errada". Sem prazo, como sempre foi no disco local.
 pub(crate) async fn phrase_opens_store(store_dir: &Path, key: &VaultKey) -> Result<bool, KeyError> {

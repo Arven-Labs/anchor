@@ -8,7 +8,7 @@
 //! `begin` é descartada); o `Pending` remoto guarda o `RemoteId` que o gerou e a confirmação exige
 //! esse mesmo destino; a sonda e a conferência da frase usam um prazo total (constantes abaixo,
 //! hipótese); qualquer erro de leitura da loja sai como erro, nunca "vazio"; `restore` só grava a
-//! chave depois de a frase abrir uma ponta da loja remota (`VerifiedRoot`).
+//! chave depois de a frase abrir um manifest da loja remota (`VerifiedRoot`).
 //!
 //! Limites: entre a sonda e a gravação de `confirm` há uma janela (outro aparelho pode criar o 1º
 //! manifest nela, já anotada em `key_flow.rs`); os 4 comandos tomam `RemoteAccount::try_begin()`
@@ -45,7 +45,8 @@ use super::BackupError;
 /// Prazo total da sonda da loja (`list` de manifests). **Hipótese**.
 pub(crate) const PROBE_DEADLINE: Duration = Duration::from_secs(60);
 /// Prazo total da conferência da frase contra a loja (listagem mais a leitura dos manifests).
-/// **Hipótese**; cresce com o histórico do usuário.
+/// **Hipótese**. Com a frase certa costuma bastar um manifest; quando nenhum abre, lê todos, e o
+/// tempo cresce com o histórico.
 pub(crate) const PHRASE_DEADLINE: Duration = Duration::from_secs(120);
 
 /// Prazos dos dois acessos à rede do fluxo da chave (testes passam valores curtos).
@@ -188,7 +189,7 @@ where
 }
 
 /// `restore` (digitar a frase): com chave guardada recusa sem rede; senão sonda a loja e, com
-/// backup presente, só grava a chave depois de a frase abrir uma ponta da loja remota
+/// backup presente, só grava a chave depois de a frase abrir um manifest da loja remota
 /// (`VerifiedRoot`). Sucesso descarta o `Pending`. Recusa antes da gravação (`AlreadyConfigured`,
 /// `NoBackupsToCheck`, `WrongPhrase`, `RemoteBackupMissing`, `RemoteUnreadable`, `Phrase`) não grava
 /// nada nem mexe no `Pending`; falha dentro da gravação depois do `set` pode ter deixado a chave
