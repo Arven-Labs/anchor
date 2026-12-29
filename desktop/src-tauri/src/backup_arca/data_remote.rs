@@ -98,7 +98,7 @@ where
 {
     let remote = Destination::Remote { id: destination.clone() };
     let folders = folders.into();
-    super::foreign_backups(&remote, with_cache(folders, destination, open), key, folders.data).await
+    super::foreign_backups(&remote, move || open(destination), key, folders.data).await
 }
 
 /// Ignora na loja remota os manifests que a pessoa viu (`ignore_foreign_backups`).
