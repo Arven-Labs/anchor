@@ -20,12 +20,13 @@ use crate::backup_arca::account::RemoteAccount;
 use crate::backup_arca::config;
 use crate::backup_arca::data_remote;
 use crate::backup_arca::destination::RemoteId;
+use crate::backup_arca::manifest_cache::Folders;
 use crate::backup_arca::BackupError;
 use crate::error::AppError;
 
 use super::backup_arca::{
-    data_dir, foreign_chosen, foreign_views, live_db_path, load_key_blocking, now_ms, BackupListView, BackupRunView,
-    BackupVersionView, ForeignBackupView, RestorePreparedView,
+    data_dir, foreign_chosen, foreign_views, live_db_path, load_key_blocking, manifest_cache_dir, now_ms,
+    BackupListView, BackupRunView, BackupVersionView, ForeignBackupView, RestorePreparedView,
 };
 
 /// ADR 0009: com o módulo Backup desligado nenhum dos comandos faz nada; é a PRIMEIRA instrução.
@@ -45,8 +46,10 @@ pub async fn run_encrypted_backup_remote(
     let destination = config::remote_destination(&data)?;
     let key = load_key_blocking().await?;
     let db_path = live_db_path(&app);
+    let cache = manifest_cache_dir(&app);
+    let folders = Folders::cached(&data, cache.as_deref());
     let open = |id: &RemoteId| account.hub(id);
-    let report = data_remote::run(db.inner(), &data, &db_path, &destination, &key, now_ms(), open).await?;
+    let report = data_remote::run(db.inner(), folders, &db_path, &destination, &key, now_ms(), open).await?;
     Ok(BackupRunView {
         new_blobs: report.new_blobs,
         unchanged: report.unchanged,
@@ -66,8 +69,10 @@ pub async fn list_encrypted_backups_remote(
     let data = data_dir(&app)?;
     let destination = config::remote_destination(&data)?;
     let key = load_key_blocking().await?;
+    let cache = manifest_cache_dir(&app);
+    let folders = Folders::cached(&data, cache.as_deref());
     let open = |id: &RemoteId| account.hub(id);
-    let list = data_remote::list(&destination, &data, &key, open).await?;
+    let list = data_remote::list(&destination, folders, &key, open).await?;
     Ok(BackupListView {
         versions: list
             .versions
@@ -98,8 +103,10 @@ pub async fn restore_encrypted_backup_remote(
     let version: ObjectId = id.parse().map_err(|_| AppError::from(BackupError::UnknownVersion))?;
     let key = load_key_blocking().await?;
     let db_path = live_db_path(&app);
+    let cache = manifest_cache_dir(&app);
+    let folders = Folders::cached(&data, cache.as_deref());
     let open = |id: &RemoteId| account.hub(id);
-    let report = data_remote::restore(&destination, &data, &db_path, &key, version, open).await?;
+    let report = data_remote::restore(&destination, folders, &db_path, &key, version, open).await?;
     Ok(RestorePreparedView {
         id: report.id.to_string(),
         created_at: report.created_at,
@@ -120,8 +127,10 @@ pub async fn list_foreign_encrypted_backups_remote(
     let data = data_dir(&app)?;
     let destination = config::remote_destination(&data)?;
     let key = load_key_blocking().await?;
+    let cache = manifest_cache_dir(&app);
+    let folders = Folders::cached(&data, cache.as_deref());
     let open = |id: &RemoteId| account.hub(id);
-    let found = data_remote::foreign(&destination, &data, &key, open).await?;
+    let found = data_remote::foreign(&destination, folders, &key, open).await?;
     Ok(foreign_views(found))
 }
 
@@ -138,8 +147,10 @@ pub async fn ignore_foreign_encrypted_backups_remote(
     let destination = config::remote_destination(&data)?;
     let chosen = foreign_chosen(files)?;
     let key = load_key_blocking().await?;
+    let cache = manifest_cache_dir(&app);
+    let folders = Folders::cached(&data, cache.as_deref());
     let open = |id: &RemoteId| account.hub(id);
-    let ignored = data_remote::ignore_foreign(&destination, &data, &key, &chosen, open).await?;
+    let ignored = data_remote::ignore_foreign(&destination, folders, &key, &chosen, open).await?;
     Ok(ignored)
 }
 

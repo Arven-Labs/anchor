@@ -13,13 +13,38 @@ use std::path::Path;
 
 use arca_core::engine::ForeignEpoch;
 use arca_core::object::ObjectId;
+use arca_core::state::DeviceState;
 use arca_core::store::BlobStore;
 use arca_core::VaultKey;
 use sea_orm::DatabaseConnection;
 
-use super::destination::{Destination, RemoteId};
-use super::manifest_cache::Folders;
+use super::destination::{state_path_for, Destination, DestinationId, RemoteId};
+use super::manifest_cache::{Folders, ManifestCache};
 use super::{BackupError, BackupList, BackupReport, RestoreReport};
+
+/// A loja de `open` com o cache de manifests do destino por cima (`manifest_cache.rs`). Estado do
+/// aparelho ilegível: sem cache, porque não se sabe qual é o último aceito.
+fn with_cache<'a, S, O>(
+    folders: Folders<'a>,
+    destination: &'a RemoteId,
+    open: O,
+) -> impl FnOnce() -> Result<ManifestCache<S>, BackupError> + Send + 'a
+where
+    S: 'a,
+    O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send + 'a,
+{
+    move || {
+        let store = open(destination)?;
+        let state = state_path_for(folders.data, &DestinationId::Remote(destination.clone()));
+        let (folder, accepted) = match (folders.cache, DeviceState::load(&state)) {
+            (Some(cache), Ok(state)) => {
+                (Some(cache.join(destination.as_str())), state.map(|state| state.last_accepted.0))
+            }
+            _ => (None, None),
+        };
+        Ok(ManifestCache::new(store, folder, accepted))
+    }
+}
 
 /// Backup cifrado na loja remota `destination`. `open` abre a loja (nos comandos,
 /// `RemoteAccount::hub`), que recebe o mesmo `RemoteId`; `adopt` é `false` como no comando local.
@@ -38,8 +63,9 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
     let remote = Destination::Remote { id: destination.clone() };
-    let data_dir = folders.into().data;
-    super::backup(db, data_dir, db_path, &remote, || open(destination), key, now_ms, false).await
+    let folders = folders.into();
+    let store = with_cache(folders, destination, open);
+    super::backup(db, folders.data, db_path, &remote, store, key, now_ms, false).await
 }
 
 /// Lista as versões da loja remota `destination`; loja vazia é lista vazia, erro de inspeção
@@ -55,8 +81,8 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
     let remote = Destination::Remote { id: destination.clone() };
-    let data_dir = folders.into().data;
-    super::list_backups(&remote, || open(destination), key, data_dir).await
+    let folders = folders.into();
+    super::list_backups(&remote, with_cache(folders, destination, open), key, folders.data).await
 }
 
 /// Os manifests de época maior da loja remota (`foreign_backups`).
@@ -71,8 +97,8 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
     let remote = Destination::Remote { id: destination.clone() };
-    let data_dir = folders.into().data;
-    super::foreign_backups(&remote, || open(destination), key, data_dir).await
+    let folders = folders.into();
+    super::foreign_backups(&remote, with_cache(folders, destination, open), key, folders.data).await
 }
 
 /// Ignora na loja remota os manifests que a pessoa viu (`ignore_foreign_backups`).
@@ -88,8 +114,9 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
     let remote = Destination::Remote { id: destination.clone() };
-    let data_dir = folders.into().data;
-    super::ignore_foreign_backups(&remote, || open(destination), key, data_dir, chosen).await
+    let folders = folders.into();
+    let store = with_cache(folders, destination, open);
+    super::ignore_foreign_backups(&remote, store, key, folders.data, chosen).await
 }
 
 /// Prepara a troca do banco vivo a partir da versão `id` da loja remota `destination` (a pessoa
@@ -107,6 +134,7 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
     let remote = Destination::Remote { id: destination.clone() };
-    let data_dir = folders.into().data;
-    super::prepare_swap(&remote, data_dir, db_path, || open(destination), key, Some(id)).await
+    let folders = folders.into();
+    let store = with_cache(folders, destination, open);
+    super::prepare_swap(&remote, folders.data, db_path, store, key, Some(id)).await
 }

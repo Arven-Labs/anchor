@@ -305,11 +305,11 @@ async fn more_attachments_than_the_rate_limit_are_sent_and_restored() {
     assert_eq!(missing, Vec::<usize>::new());
 }
 
-/// Cada envio relê os manifests anteriores (P44, bu6), então os pedidos por envio crescem com as
-/// versões e passam do limite por minuto: o cliente espera e repete.
+/// Os manifests já vistos vêm do disco (P44, bu6), então os pedidos por envio não crescem com as
+/// versões: os envios não esperam o limite por minuto.
 #[tokio::test]
 #[ignore = "precisa do gateway: .github/gateway/testar.sh"]
-async fn every_version_is_listed_after_the_sends_pass_the_rate_limit() {
+async fn many_versions_are_sent_without_waiting_for_the_rate_limit_and_listed() {
     const VERSIONS: usize = 10;
     let token = writer(&account());
     let (device, keyring, phrase) = first_device(&token).await;

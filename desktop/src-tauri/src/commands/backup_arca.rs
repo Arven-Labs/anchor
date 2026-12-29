@@ -17,6 +17,7 @@ use tauri::{AppHandle, Manager, State};
 use crate::backup_arca::config::{self, BackupConfig};
 use crate::backup_arca::destination::Destination;
 use crate::backup_arca::key::{load_required, KeyError, KeyringStore};
+use crate::backup_arca::manifest_cache;
 use crate::backup_arca::{self, BackupError};
 use crate::error::AppError;
 
@@ -41,6 +42,11 @@ impl From<BackupError> for AppError {
 /// `BACKUP_SWAP_APPLY_FAILED` até a pasta existir. O E2E prepara o `app_data_dir` no spec.
 pub(super) fn data_dir(app: &AppHandle) -> Result<PathBuf, KeyError> {
     app.path().app_data_dir().map_err(|_| KeyError::StateUnreadable)
+}
+
+/// Onde ficam os manifests já baixados da loja remota; sem pasta de cache, `None` (sem cache).
+pub(super) fn manifest_cache_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_cache_dir().ok().map(|dir| dir.join(manifest_cache::FOLDER))
 }
 
 /// O banco vivo pelo mesmo resolvedor do `setup` (`lib.rs`): o marcador guarda este caminho
