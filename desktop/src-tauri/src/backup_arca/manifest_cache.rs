@@ -145,8 +145,12 @@ impl<S> ManifestCache<S> {
 }
 
 impl<S: BlobStore + Sync> BlobStore for ManifestCache<S> {
-    fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
-        self.inner.put(id, bytes)
+    async fn put(&self, id: &ObjectId, bytes: &[u8]) -> Result<(), StoreError> {
+        self.inner.put(id, bytes).await?;
+        if let Some(disk) = &self.disk {
+            disk.keep(id, bytes).await;
+        }
+        Ok(())
     }
 
     async fn get(&self, id: &ObjectId) -> Result<Option<Vec<u8>>, StoreError> {
