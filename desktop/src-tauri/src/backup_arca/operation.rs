@@ -75,9 +75,8 @@ impl RemoteOperation {
 
     /// Só vale enquanto a operação não passou do ponto sem volta.
     pub(crate) fn request_cancel(&self) {
-        if self.state.compare_exchange(RUNNING, CANCELLED, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
-            self.cancel.send_replace(true);
-        }
+        self.state.store(CANCELLED, Ordering::SeqCst);
+        self.cancel.send_replace(true);
     }
 
     /// Passa do ponto sem volta; `Cancelled` se o cancelamento chegou antes.
