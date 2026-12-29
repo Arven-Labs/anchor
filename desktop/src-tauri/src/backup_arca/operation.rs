@@ -171,7 +171,6 @@ impl OperationGuard<'_> {
 
 impl Drop for OperationGuard<'_> {
     fn drop(&mut self) {
-        self.operations.clear(self.operation.id);
         // o futuro do comando foi abandonado: quem espera o cancelamento não fica preso
         let error = serde_json::to_value(AppError::from(BackupError::Store)).unwrap_or_default();
         self.operation.publish(OperationOutcome::Failed { error });
