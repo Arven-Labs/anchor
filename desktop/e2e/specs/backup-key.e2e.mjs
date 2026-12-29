@@ -1468,6 +1468,53 @@ async function ipcCalls() {
     expect(await byId("backup-report").isExisting()).toBe(false);
   });
 
+  // Os comandos com o portão da conta, como os reais: o envio o segura por 4 s e, quando responde,
+  // o progresso passa a `null`.
+  const gatedRun = () =>
+    blockedRemote({
+      ...readyStubs,
+      backup_key_status_remote: { value: "ready", delayMs: 300 },
+      list_encrypted_backups_remote: { value: { versions: [version], unreadable: 0 }, delayMs: 800 },
+      run_encrypted_backup_remote: {
+        value: { unchanged: false, skipped_attachments: 0, skipped_reasons: [] },
+        delayMs: 4000,
+      },
+      remote_backup_progress: running("backup", 37),
+    });
+
+  async function startGatedBackup() {
+    await openRemoteBackup(readyStubs);
+    await byId("backup-now").waitForEnabled({ timeout: 20_000 });
+    await stubIpc(gatedRun(), true);
+    await clickCentered(byId("backup-now"));
+    await browser.execute((nothing) => {
+      setTimeout(() => {
+        window.__anchorIpcStubs.remote_backup_progress = nothing;
+      }, 4000);
+    }, idle);
+    await byId("backup-remote-progress").waitForDisplayed({ timeout: 10_000 });
+  }
+
+  it("remoto: um envio que termina bem não acaba em conta ocupada", async () => {
+    await startGatedBackup();
+
+    await byId("backup-report").waitForDisplayed({ timeout: 20_000 });
+    await browser.pause(3000);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+    expect(await byId("backup-report").isExisting()).toBe(true);
+    await byId("backup-now").waitForEnabled({ timeout: 10_000 });
+  });
+
+  it("remoto: sair e voltar no meio de um envio e deixar terminar não prende a tela", async () => {
+    await startGatedBackup();
+    await remountBackupSection();
+
+    await waitForGone("backup-remote-progress");
+    await browser.pause(3000);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+    await byId("backup-now").waitForEnabled({ timeout: 10_000 });
+  });
+
   it("remoto: a restauração mostra o contador e Cancel restore, sem o outro Cancel", async () => {
     await openRemoteBackup(readyStubs);
     await byId("backup-version-restore").waitForDisplayed({ timeout: 20_000 });
