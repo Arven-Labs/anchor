@@ -1022,7 +1022,7 @@ function BackupKeySection() {
       backupMutation.reset();
       // Recusado por conta ocupada: a operação em curso é outra, e segue acompanhada. Com a tela
       // desmontada, quem relê é a montagem nova.
-      if (!local && !refusedBusy && aliveRef.current) settleRemoteRun();
+      if (!local && !refusedBusy) settleRemoteRun();
     }
   }
 
