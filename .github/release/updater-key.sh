@@ -29,9 +29,9 @@ if [ "$1" = testar ]; then
   fi
   [ -f "$pubfile" ] || die "não achei a chave pública: passe o arquivo .pub como 3º argumento"
 else
-  [ ! -e "$dir" ] || die "$dir já existe: há uma chave gerada antes. Teste-a com: bash $0 testar $dir/anchor-updater.key"
+  [ ! -e "$dir" ] || die "$dir já existe: há uma chave gerada antes. Teste-a com: bash \"$0\" testar \"$dir/anchor-updater.key\""
   read -r -p "Pasta onde o pendrive está montado (ex.: /run/media/$USER/NOME): " usb
-  mountpoint -q -- "$usb" || die "$usb não é a raiz de um pendrive montado (confira com: lsblk -o NAME,SIZE,MOUNTPOINT)"
+  mountpoint -q -- "$usb" || die "$usb não é a raiz de um pendrive montado (confira com: lsblk -o NAME,SIZE,MOUNTPOINT; para montar: udisksctl mount -b /dev/sdX1)"
   case "$(findmnt -no FSTYPE --target "$usb")" in
     tmpfs | ramfs | overlay) die "$usb fica na memória: não é um pendrive" ;;
   esac
@@ -121,7 +121,7 @@ cp "$tmp/key/"* "$dir/"
 mkdir "$target" && cp "$tmp/key/"* "$target/" \
   || die "a cópia no pendrive falhou. A chave está em $dir: copie a pasta à mão para o pendrive"
 # `sync` com os arquivos devolve o erro de escrita; sem argumento, não.
-sync "$target"/* || die "o pendrive não confirmou a gravação. A chave está em $dir: tente outro pendrive"
+sync "$target"/* || die "o pendrive não confirmou a gravação. A chave está em $dir: copie a pasta à mão para outro pendrive"
 for f in "$tmp/key/"*; do cmp "$f" "$target/${f##*/}" || die "a cópia no pendrive saiu diferente"; done
 
 cat <<EOF
@@ -132,7 +132,7 @@ $(cat "$dir/publico.txt")
 Falta, com você, nesta ordem:
  1. No gerenciador de senhas: o conteúdo de $dir/anchor-updater.key, a senha e o conteúdo de publico.txt.
  2. Ejetar o pendrive, conectar de novo e rodar:
-    bash $0 testar $target/anchor-updater.key
- 3. Salvar num arquivo o que o gerenciador devolve e rodar: bash $0 testar ARQUIVO
+    bash "$0" testar "$target/anchor-updater.key"
+ 3. Salvar num arquivo o que o gerenciador devolve e rodar: bash "$0" testar ARQUIVO
  4. Só depois dos dois testes: apagar esse arquivo e a pasta $dir, e ejetar o pendrive.
 EOF
