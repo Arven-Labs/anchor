@@ -31,10 +31,16 @@ use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::store::{BlobStore, Capabilities, StoreError};
 
 /// A subpasta da pasta de cache do app.
-pub(crate) const FOLDER: &str = "backup-manifests";
+const FOLDER: &str = "backup-manifests";
 
-/// Teto dos bytes guardados por destino.
-pub(crate) const BUDGET: u64 = super::key::REMEMBER_BUDGET as u64;
+/// Teto dos bytes guardados por destino. Acima dele os manifests novos vêm sempre da loja, e o
+/// envio volta a pedir mais a cada versão.
+const BUDGET: u64 = 512 * 1024 * 1024;
+
+/// A pasta dos manifests dentro da pasta de cache do app.
+pub(crate) fn root(app_cache: &Path) -> PathBuf {
+    app_cache.join(FOLDER)
+}
 
 /// A pasta de dados e, se houver, a pasta do cache de manifests. Só o caminho de dados (`&Path`)
 /// quer dizer sem cache.
@@ -62,9 +68,10 @@ impl<'a> From<&'a PathBuf> for Folders<'a> {
     }
 }
 
-/// Apaga o cache de todos os destinos, em melhor esforço.
-pub(crate) fn clear(root: &Path) {
-    let _ = fs::remove_dir_all(root);
+/// Apaga o cache de todos os destinos, em melhor esforço. Recebe a pasta de cache do **app**, que
+/// tem outras coisas: só a subpasta dos manifests sai.
+pub(crate) fn clear(app_cache: &Path) {
+    let _ = fs::remove_dir_all(root(app_cache));
 }
 
 struct Disk {

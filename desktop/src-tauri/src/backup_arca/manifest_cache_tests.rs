@@ -10,7 +10,7 @@ use arca_core::store::{BlobStore, StoreError};
 use arca_core::VaultKey;
 
 use super::data_remote;
-use super::destination::{remote_destination_id, RemoteId};
+use super::destination::{remote_destination_id, state_path_for, DestinationId, RemoteId};
 use super::foreign_tests::plant_manifest;
 use super::generic_tests::FakeStore;
 use super::manifest_cache::{self, Folders, ManifestCache};
@@ -129,7 +129,6 @@ async fn a_store_that_lost_everything_is_refused_with_a_warm_cache() {
 async fn a_listed_but_lost_accepted_manifest_is_refused() {
     let store = FakeStore::new();
     let s = history(&store, 3).await;
-    versions(&s, &store).await;
     let newest = versions(&s, &store).await[0];
     store.remove(newest);
     store.add_ghost(newest);
@@ -137,7 +136,7 @@ async fn a_listed_but_lost_accepted_manifest_is_refused() {
 
     let sent = send(&s, &store, 5_000).await;
 
-    assert!(sent.is_err(), "{sent:?}");
+    assert_eq!(sent, Err(BackupError::StoreHasOtherBackups));
     assert_eq!(store.manifest_ids().len(), 2, "nothing was written");
 }
 
@@ -200,6 +199,15 @@ async fn disk_answers_only_for_what_the_last_listing_returned() {
     let (_s, folder) = folder().await;
     let id = manifest(&store, b"one");
     gets_after_listing(&store, &folder, id).await;
+    assert!(folder.join(id.to_string()).is_file(), "premise: it was kept");
+    let cache = wrapper(&store, &folder, None);
+
+    // a lista de blobs não mexe no que a de manifests trouxe
+    cache.list(ObjectKind::Manifest).await.expect("list");
+    cache.list(ObjectKind::Blob).await.expect("list");
+    store.reset_manifest_gets();
+    cache.get(&id).await.expect("get");
+    assert_eq!(store.manifest_gets(), 0);
     let cache = wrapper(&store, &folder, None);
 
     // antes de qualquer lista
@@ -230,6 +238,7 @@ async fn the_accepted_manifest_never_comes_from_disk() {
     let (_s, folder) = folder().await;
     let id = manifest(&store, b"one");
     gets_after_listing(&store, &folder, id).await;
+    assert!(folder.join(id.to_string()).is_file(), "premise: it was kept");
     let cache = wrapper(&store, &folder, Some(id));
     cache.list(ObjectKind::Manifest).await.expect("list");
     store.reset_manifest_gets();
@@ -346,14 +355,41 @@ async fn reading_the_accepted_manifest_again_does_not_spend_the_budget() {
 }
 
 #[tokio::test]
-async fn clearing_removes_the_kept_manifests() {
+async fn clearing_removes_the_kept_manifests_and_nothing_else_of_the_app_cache() {
     let store = FakeStore::new();
-    let (_s, folder) = folder().await;
+    let (_s, app_cache) = folder().await;
+    let folder = manifest_cache::root(&app_cache).join("destination");
     let id = manifest(&store, b"one");
     gets_after_listing(&store, &folder, id).await;
     assert!(folder.join(id.to_string()).is_file(), "premise: it was kept");
+    let other = app_cache.join("sources.zip");
+    fs::write(&other, b"zip").expect("another cache of the app");
 
-    manifest_cache::clear(&folder);
+    manifest_cache::clear(&app_cache);
 
-    assert!(!folder.exists());
+    assert!(!manifest_cache::root(&app_cache).exists());
+    assert!(other.is_file());
+}
+
+#[tokio::test]
+async fn each_destination_keeps_its_own_folder() {
+    let store = FakeStore::new();
+    let s = history(&store, 2).await;
+
+    assert!(cache_of(&s).join(destination().as_str()).join("manifest").is_dir());
+}
+
+#[tokio::test]
+async fn an_unreadable_device_state_turns_the_cache_off() {
+    let store = FakeStore::new();
+    let s = history(&store, 3).await;
+    versions(&s, &store).await;
+    let state = state_path_for(&s.data, &DestinationId::Remote(destination()));
+    assert!(state.is_file(), "premise: the state exists");
+    fs::write(&state, b"not a state").expect("damage");
+    store.reset_manifest_gets();
+
+    versions(&s, &store).await;
+
+    assert!(store.manifest_gets() >= 3, "{}", store.manifest_gets());
 }

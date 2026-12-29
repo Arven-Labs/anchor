@@ -46,7 +46,7 @@ pub(super) fn data_dir(app: &AppHandle) -> Result<PathBuf, KeyError> {
 
 /// Onde ficam os manifests já baixados da loja remota; sem pasta de cache, `None` (sem cache).
 pub(super) fn manifest_cache_dir(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_cache_dir().ok().map(|dir| dir.join(manifest_cache::FOLDER))
+    app.path().app_cache_dir().ok().map(|dir| manifest_cache::root(&dir))
 }
 
 /// O banco vivo pelo mesmo resolvedor do `setup` (`lib.rs`): o marcador guarda este caminho

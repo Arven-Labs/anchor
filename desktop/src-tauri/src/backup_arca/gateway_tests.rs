@@ -146,7 +146,9 @@ async fn type_phrase(token: &str, device: &Setup, keyring: &Keyring, phrase: Str
 
 async fn versions(token: &str, device: &Setup, keyring: &Keyring) -> Result<(usize, usize), BackupError> {
     let key = load_required(&**keyring).expect("a key is stored");
-    data_remote::list(&destination(), &device.data, &key, open(token)).await.map(|l| (l.versions.len(), l.unreadable))
+    let cache = device.root.join("cache");
+    let folders = Folders::cached(&device.data, Some(&cache));
+    data_remote::list(&destination(), folders, &key, open(token)).await.map(|l| (l.versions.len(), l.unreadable))
 }
 
 async fn workspaces(db: &DatabaseConnection) -> Vec<String> {

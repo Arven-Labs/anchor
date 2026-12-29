@@ -10,7 +10,6 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
-use super::backup_arca::manifest_cache_dir;
 use crate::backup_arca::account::{self, CredentialStores, RemoteAccount, SystemCredentialStores};
 use crate::backup_arca::manifest_cache;
 use crate::backup_arca::portal_login::MAX_LOGIN_WAIT;
@@ -74,8 +73,8 @@ pub async fn disconnect_backup_account(
     let stores: Arc<dyn CredentialStores> = Arc::new(SystemCredentialStores);
     let outcome = account::disconnect(|| state.portal(), data, stores).await;
     state.forget_hub();
-    if let Some(cache) = manifest_cache_dir(&app) {
-        manifest_cache::clear(&cache);
+    if let Ok(app_cache) = app.path().app_cache_dir() {
+        manifest_cache::clear(&app_cache);
     }
     let outcome = outcome?;
     Ok(BackupDisconnectView { revoked: outcome.revoked })
