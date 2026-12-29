@@ -243,7 +243,7 @@ impl<S: BlobStore + Sync> BlobStore for TrackedStore<S> {
             self.operation.commit().map_err(|_| self.operation.interrupt())?;
             return self.inner.put(id, bytes).await;
         }
-        self.operation.interruptible(self.inner.put(id, bytes)).await?;
+        self.inner.put(id, bytes).await?;
         self.transferred(id.kind);
         Ok(())
     }
