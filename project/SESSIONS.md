@@ -7543,7 +7543,6 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Data:** 2026-12-28.
 - **Decisão do dono:** fazer o teste do backup remoto contra o gateway de verdade, com job novo no CI, sem publicar nada.
 - **Feito:** `backup_arca/gateway_tests.rs` (8 testes `#[ignore]`), `.github/gateway/testar.sh` e `ci-gateway.yml` (informativo, fora do `gate`). O gateway é o do commit que o arven implanta (`643425b`), sobre um Garage descartável.
-- **Medido:** os 8 passaram na 1ª rodada (run 52428837826), ou seja, são testes de caracterização, sem rodada vermelha. Tempos e o achado sobre o envio que cresce com as versões estão no `PENDING` (P44, bu5 e bu6).
-- **Não verificado:** o token que o portal emite, o login, TLS, o proxy, o keyring do sistema, a tela; a causa do envio crescer.
-- **Próximo:** medir os pedidos por envio e decidir a retenção (bu6) e o prazo e progresso (bu3).
-
+- **Medido:** são testes de caracterização, sem rodada vermelha. A 1ª versão dos 8 passou no run 52428837826 (commit `056d667`); depois da revisão e da auditoria, os testes de limite, de cota, de isolamento e de versões mudaram, e o run da versão final está no PR #1483. Tempos e o envio que cresce com as versões: `PENDING` (P44, bu5 e bu6).
+- **Não verificado:** o token que o portal emite, o login, TLS, o proxy, o keyring do sistema, a tela.
+- **Próximo:** decidir o que fazer com o envio que cresce (bu6) e o prazo e progresso (bu3).

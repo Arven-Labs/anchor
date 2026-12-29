@@ -11,7 +11,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use arca_core::store::StoreError;
+use arca_core::store::{BlobStore, StoreError};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use rand::{rngs::OsRng, RngCore};
@@ -33,6 +33,8 @@ const ISS: &str = "https://emissor.ensaio.invalid";
 const AUD: &str = "arca-backup-ensaio";
 const PLENTY: u64 = 1 << 30;
 const ATTACHMENT: &str = "asset_attachments/1/a.pdf";
+// Abaixo disto não houve espera pelo limite de pedidos (a janela do gateway é de 60 s).
+const LIMITED: Duration = Duration::from_secs(30);
 
 fn variable(name: &str) -> String {
     env::var(name).unwrap_or_else(|_| panic!("{name} ausente: rode pelo .github/gateway/testar.sh"))
@@ -213,18 +215,23 @@ async fn a_read_only_token_restores_and_cannot_send() {
 
     assert_eq!(fs::read(second.data.join(ATTACHMENT)).expect("restored attachment"), b"ANEXO");
     assert_eq!(sent, Err(BackupError::StoreAccessDenied));
+    assert_eq!(versions(&writer(&account), &first, &keyring).await, Ok((1, 0)), "nothing was stored");
 }
 
+/// Cada anexo cabe sozinho na cota; o que não cabe é o segundo somado ao que já está guardado.
 #[tokio::test]
 #[ignore = "precisa do gateway: .github/gateway/testar.sh"]
-async fn a_full_quota_says_quota() {
+async fn the_quota_counts_what_is_already_stored() {
+    const MIB: usize = 1 << 20;
     let account = account();
-    let small = token(&account, "backup:rw", 1_000, now());
+    let limited = token(&account, "backup:rw", 5 * MIB as u64, now());
     let device = setup("data").await;
-    put(&device.data, ATTACHMENT, b"A");
-    let (keyring, _) = new_key(&small, &device).await;
+    put(&device.data, ATTACHMENT, &vec![1; 3 * MIB]);
+    let (keyring, _) = new_key(&limited, &device).await;
+    send(&limited, &device, &keyring).await.expect("premise: the first backup fits");
 
-    let sent = send(&small, &device, &keyring).await;
+    put(&device.data, "asset_attachments/1/b.pdf", &vec![2; 3 * MIB]);
+    let sent = send(&limited, &device, &keyring).await;
 
     assert_eq!(sent, Err(BackupError::StoreQuotaExceeded));
 }
@@ -249,9 +256,20 @@ async fn one_account_does_not_see_the_backups_of_another() {
     assert_eq!(versions(&token_a, &first, &keyring).await, Ok((1, 0)), "premise: the owner sees it");
 
     // a mesma chave de cifra com o token de outra conta: quem separa é o gateway, não a cifra
-    let listed = versions(&writer(&account()), &first, &keyring).await;
+    let other = writer(&account());
+    let listed = versions(&other, &first, &keyring).await;
 
     assert_eq!(listed, Ok((0, 0)));
+
+    // nem sabendo o id do objeto
+    let key = load_required(&*keyring).expect("a key is stored");
+    let mine = data_remote::list(&destination(), &first.data, &key, open(&token_a)).await.expect("list");
+    let id = mine.versions[0].id;
+    let as_owner = open(&token_a)(&destination()).expect("open");
+    assert!(as_owner.get(&id).await.expect("get").is_some(), "premise: the owner reads it by id");
+    let as_other = open(&other)(&destination()).expect("open");
+    assert!(matches!(as_other.get(&id).await, Ok(None)));
+    assert!(matches!(as_other.has(&id).await, Ok(false)));
 }
 
 /// O gateway aceita 120 pedidos por minuto por conta, e o app faz um `PUT` por anexo.
@@ -269,6 +287,7 @@ async fn more_attachments_than_the_rate_limit_are_sent_and_restored() {
     let started = Instant::now();
     send(&token, &device, &keyring).await.expect("remote backup");
     println!("MEDIDA envio de {FILES} anexos: {:?}", started.elapsed());
+    assert!(started.elapsed() >= LIMITED, "premise: the rate limit was hit");
 
     let started = Instant::now();
     let (second, _) = restore_on_a_new_device(&token, phrase).await;
@@ -283,22 +302,26 @@ async fn more_attachments_than_the_rate_limit_are_sent_and_restored() {
     assert_eq!(missing, Vec::<usize>::new());
 }
 
-/// Cada envio lê as versões anteriores, então os pedidos por envio crescem com elas e passam do
-/// limite por minuto: o cliente espera e repete. Os tempos até 20 versões estão no `PENDING` (P44).
+/// Cada envio relê os manifests anteriores (P44, bu6), então os pedidos por envio crescem com as
+/// versões e passam do limite por minuto: o cliente espera e repete.
 #[tokio::test]
 #[ignore = "precisa do gateway: .github/gateway/testar.sh"]
 async fn every_version_is_listed_after_the_sends_pass_the_rate_limit() {
     const VERSIONS: usize = 10;
     let token = writer(&account());
-    let (device, keyring, _) = first_device(&token).await;
+    let (device, keyring, phrase) = first_device(&token).await;
     let started = Instant::now();
     for i in 1..VERSIONS {
         crate::test_support::workspace(&device.db, &format!("versao {i}")).await;
         send(&token, &device, &keyring).await.expect("remote backup");
     }
-    println!("MEDIDA {VERSIONS} versões enviadas em {:?}", started.elapsed());
+    println!("MEDIDA versões 2 a {VERSIONS} enviadas em {:?}", started.elapsed());
+    assert!(started.elapsed() >= LIMITED, "premise: the rate limit was hit");
 
     let listed = versions(&token, &device, &keyring).await;
 
     assert_eq!(listed, Ok((VERSIONS, 0)));
+    // e a mais nova é a que se restaura
+    let (_second, reopened) = restore_on_a_new_device(&token, phrase).await;
+    assert_eq!(workspaces(&reopened).await.last().map(String::as_str), Some("versao 9"));
 }

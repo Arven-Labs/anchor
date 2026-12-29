@@ -45,7 +45,7 @@ for _ in $(seq 30); do
     docker exec "$GARAGE" /garage status >/dev/null 2>&1 && break
     sleep 1
 done
-node=$(docker exec "$GARAGE" /garage status | awk '/^[0-9a-f]{16}/ {print $1; exit}')
+node=$(docker exec "$GARAGE" /garage status | awk '/^[0-9a-f]{16}/ && !seen {print $1; seen=1}')
 [ -n "$node" ] || { echo "o Garage não ficou pronto"; exit 1; }
 docker exec "$GARAGE" /garage layout assign -z dc1 -c 2G "$node" >/dev/null
 docker exec "$GARAGE" /garage layout apply --version 1 >/dev/null
@@ -81,6 +81,6 @@ grep -q 'listening on' "$WORK/gateway.log" || { echo "o gateway não ficou pront
 cd "$HERE/../../desktop/src-tauri"
 # Um de cada vez: o gateway limita por conta e por IP, e os tempos medidos não se misturam.
 ANCHOR_GATEWAY_URL=http://127.0.0.1:8787 ANCHOR_GATEWAY_KEY="$WORK/chave.pem" \
-    cargo test --lib gateway_tests -- --ignored --test-threads=1 --nocapture | tee "$WORK/testes.log"
+    cargo test --locked --lib gateway_tests -- --ignored --test-threads=1 --nocapture | tee "$WORK/testes.log"
 # Um filtro que não casa com nada passa sem rodar teste algum.
 grep -q 'test result: ok. 8 passed' "$WORK/testes.log" || { echo "esperava 8 testes aprovados"; exit 1; }

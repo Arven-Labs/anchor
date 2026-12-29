@@ -6,6 +6,10 @@ on:
   pull_request:
     paths:
       - 'desktop/src-tauri/src/backup_arca/**'
+      - 'desktop/src-tauri/src/db.rs'
+      - 'desktop/src-tauri/src/storage/**'
+      - 'desktop/src-tauri/src/test_support.rs'
+      - 'desktop/src-tauri/migration/**'
       - 'desktop/src-tauri/Cargo.toml'
       - 'desktop/src-tauri/Cargo.lock'
       - '.github/gateway/**'
@@ -43,13 +47,8 @@ jobs:
         with:
           toolchain: stable
 
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            desktop/src-tauri
-            arca-src
-
+      # Sem cache: este workflow só roda em PR, e o cache de cada branch expulsaria o dos
+      # workflows obrigatórios.
       - name: Constrói o gateway
         working-directory: arca-src
         run: cargo build --release --locked -p arca-gateway
