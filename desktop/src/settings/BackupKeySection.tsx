@@ -1080,7 +1080,7 @@ function BackupKeySection() {
         restoreError.code === "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION"
       ) {
         setSelectedRestore(null);
-        if (local) void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+        void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
       }
       void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
     } finally {
