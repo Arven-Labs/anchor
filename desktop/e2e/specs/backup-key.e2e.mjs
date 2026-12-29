@@ -1380,6 +1380,130 @@ async function ipcCalls() {
     expect(await countCalls("backup_key_status_remote")).toBeLessThanOrEqual(2);
   });
 
+  // P44 bu3: contador e Cancelar. `remote_backup_progress` e `cancel_remote_backup` não tomam o
+  // portão da conta (`gate: false`).
+  const running = (kind, transferred) => ({
+    value: { id: 7, kind, transferred, cancelling: false },
+    gate: false,
+    delayMs: 0,
+  });
+  const idle = { value: null, gate: false, delayMs: 0 };
+  const cancelledLater = { value: { outcome: "cancelled" }, gate: false, delayMs: 1500 };
+  const version = {
+    id: REMOTE_VERSION_ID,
+    created_at: 1766000000000,
+    counter: 1,
+    has_database: true,
+    is_tip: true,
+  };
+  const readyStubs = {
+    backup_key_status_remote: { value: "ready" },
+    list_encrypted_backups_remote: { value: { versions: [version], unreadable: 0 } },
+    remote_backup_progress: idle,
+  };
+  const BACKUP_CANCELLED_TEXT =
+    "Backup cancelled. No new version was saved. Files already uploaded may still use storage space on the service.";
+  const RESTORE_CANCELLED_TEXT = "Restore cancelled. Nothing on this computer was changed.";
+
+  async function seeProgress(text, button) {
+    await byId("backup-remote-progress").waitForDisplayed({ timeout: 20_000 });
+    await waitForText(byId("backup-remote-progress"), (got) => got === text, `o contador deveria dizer "${text}"`);
+    await waitForText(byId("backup-remote-cancel"), (got) => got === button, `o botão deveria ser "${button}"`);
+  }
+
+  async function cancelAndRead(notice) {
+    await clickCentered(byId("backup-remote-cancel"));
+    await waitForText(byId("backup-remote-cancel"), (got) => got === "Cancelling...", "o botão deveria mudar");
+    expect(await byId("backup-remote-cancel").isEnabled()).toBe(false);
+    await byId("backup-remote-notice").waitForDisplayed({ timeout: 20_000 });
+    await waitForText(byId("backup-remote-notice"), (got) => got === notice, "texto do cancelamento");
+    const calls = await ipcCalls();
+    expect(calls.filter((call) => call.command === "cancel_remote_backup")[0].body).toEqual({ id: 7 });
+  }
+
+  it("remoto: o envio mostra o contador e Cancel backup, e cancelar mostra o texto do envio", async () => {
+    await openRemoteBackup(readyStubs);
+    await byId("backup-now").waitForDisplayed({ timeout: 20_000 });
+    await stubIpc(
+      {
+        ...readyStubs,
+        run_encrypted_backup_remote: { error: { code: "BACKUP_CANCELLED", message: "x" }, delayMs: 6000 },
+        remote_backup_progress: running("backup", 37),
+        cancel_remote_backup: cancelledLater,
+      },
+      true,
+    );
+    await clickCentered(byId("backup-now"));
+
+    await seeProgress("37 files uploaded so far.", "Cancel backup");
+    await cancelAndRead(BACKUP_CANCELLED_TEXT);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+  });
+
+  it("remoto: a restauração mostra o contador e Cancel restore, sem o outro Cancel", async () => {
+    await openRemoteBackup(readyStubs);
+    await byId("backup-version-restore").waitForDisplayed({ timeout: 20_000 });
+    await clickCentered(byId("backup-version-restore"));
+    await byId("backup-restore-confirm").waitForDisplayed({ timeout: 15_000 });
+    expect(await byId("backup-restore-cancel").isExisting()).toBe(true);
+    await stubIpc(
+      {
+        ...readyStubs,
+        restore_encrypted_backup_remote: { error: { code: "BACKUP_CANCELLED", message: "x" }, delayMs: 6000 },
+        remote_backup_progress: running("restore", 1),
+        cancel_remote_backup: cancelledLater,
+      },
+      true,
+    );
+    await clickCentered(byId("backup-restore-confirm-submit"));
+
+    await seeProgress("1 file downloaded so far.", "Cancel restore");
+    expect(await byId("backup-restore-cancel").isExisting()).toBe(false);
+    await cancelAndRead(RESTORE_CANCELLED_TEXT);
+  });
+
+  it("remoto: voltando à tela no meio de um envio, o contador aparece e cancelar mostra o texto", async () => {
+    await openRemoteBackup({
+      backup_key_status_remote: { error: { code: "BACKUP_ACCOUNT_BUSY", message: "busy" } },
+      list_encrypted_backups_remote: { error: { code: "BACKUP_ACCOUNT_BUSY", message: "busy" } },
+      remote_backup_progress: running("backup", 5),
+      cancel_remote_backup: cancelledLater,
+    });
+
+    await seeProgress("5 files uploaded so far.", "Cancel backup");
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+    await cancelAndRead(BACKUP_CANCELLED_TEXT);
+  });
+
+  it("remoto: cancelar uma operação que termina em erro mostra o erro, não o texto de cancelado", async () => {
+    await openRemoteBackup({
+      ...readyStubs,
+      remote_backup_progress: running("backup", 5),
+      cancel_remote_backup: {
+        value: { outcome: "failed", error: { code: "BACKUP_STORE", message: "x" } },
+        gate: false,
+        delayMs: 0,
+      },
+    });
+    await byId("backup-remote-cancel").waitForDisplayed({ timeout: 20_000 });
+    await clickCentered(byId("backup-remote-cancel"));
+
+    await byId("backup-key-error").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-remote-notice").isExisting()).toBe(false);
+  });
+
+  it("remoto: uma restauração que termina fora da tela mostra o pedido de reinício", async () => {
+    await openRemoteBackup({ ...readyStubs, remote_backup_progress: running("restore", 2) });
+    await byId("backup-remote-progress").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-restart-prompt").isExisting()).toBe(false);
+
+    writePendingRestoreMarker();
+    await stubIpc({ ...readyStubs, remote_backup_progress: idle }, true);
+
+    await byId("backup-restart-prompt").waitForDisplayed({ timeout: 20_000 });
+    await waitForGone("backup-remote-progress");
+  });
+
   it("local: trocar de pasta tira o aviso da pasta anterior", async () => {
     cleanBackupFixtureForRemote();
     writeLocalBackupConfig(tempFolder());

@@ -163,7 +163,9 @@ mod tests {
 
     const LIB: &str = include_str!("../lib.rs");
     const THIS_FILE: &str = include_str!("backup_data_remote.rs");
-    const COMMANDS: [&str; 5] = [
+    const COMMANDS: [&str; 7] = [
+        "remote_backup_progress",
+        "cancel_remote_backup",
         "run_encrypted_backup_remote",
         "list_encrypted_backups_remote",
         "restore_encrypted_backup_remote",
@@ -203,7 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn the_five_remote_data_commands_are_registered() {
+    fn the_seven_remote_data_commands_are_registered() {
         let items = handler_items(LIB);
         let missing: Vec<&str> = COMMANDS
             .iter()
@@ -216,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn this_file_declares_exactly_the_five_commands() {
+    fn this_file_declares_exactly_the_seven_commands() {
         let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
         let attribute = concat!("#[tauri", "::command]");
         let mut declared: Vec<String> = production
@@ -253,7 +255,7 @@ mod tests {
         let cases = [
             ("run_encrypted_backup_remote", "data_remote::run("),
             ("list_encrypted_backups_remote", "data_remote::list("),
-            ("restore_encrypted_backup_remote", "data_remote::restore("),
+            ("restore_encrypted_backup_remote", "data_remote::restore_with_commit("),
             ("list_foreign_encrypted_backups_remote", "data_remote::foreign("),
             ("ignore_foreign_encrypted_backups_remote", "data_remote::ignore_foreign("),
         ];
@@ -265,7 +267,7 @@ mod tests {
             let body = &tail[..end];
             let positions = (
                 body.find("let account = app.state::<RemoteAccount>();"),
-                body.find("let _ticket = account.try_begin()?;"),
+                body.find("ticket = account.try_begin()?;"),
                 body.find("config::remote_destination(&data)?;"),
                 body.find(call),
             );
@@ -274,8 +276,34 @@ mod tests {
                     if account < gate && gate < destination && destination < call_at => {}
                 other => wrong.push(format!("{name}: {other:?}")),
             }
-            if !body.contains("let open = |id: &RemoteId| account.hub(id);") {
-                wrong.push(format!("{name}: hub not opened from the account state"));
+            let tracked = match name {
+                "run_encrypted_backup_remote" => Some("OperationKind::Backup"),
+                "restore_encrypted_backup_remote" => Some("OperationKind::Restore"),
+                _ => None,
+            };
+            match tracked {
+                // a operação nasce depois do portão (uma chamada recusada não toca na que roda),
+                // a loja é acompanhada e o portão sai antes de o resultado ser publicado
+                Some(kind) => {
+                    let steps = [
+                        body.find("let ticket = account.try_begin()?;"),
+                        body.find(&format!("let operation = account.operations().begin({kind});")),
+                        body.find("account.hub(id).map(|hub| TrackedStore::new(hub, tracked.clone()))"),
+                        body.find("drop(ticket);"),
+                        body.find("operation.finish(result)"),
+                    ];
+                    if steps.iter().any(Option::is_none) || !steps.windows(2).all(|pair| pair[0] < pair[1]) {
+                        wrong.push(format!("{name}: the operation is not tracked: {steps:?}"));
+                    }
+                }
+                None => {
+                    if !body.contains("let open = |id: &RemoteId| account.hub(id);") {
+                        wrong.push(format!("{name}: hub not opened from the account state"));
+                    }
+                }
+            }
+            if name == "restore_encrypted_backup_remote" && !body.contains("move || commit.commit()") {
+                wrong.push(format!("{name}: the swap is not guarded by the cancel"));
             }
             if !body.contains("let cache = manifest_cache_dir(&app);")
                 || !body.contains("Folders::cached(&data, cache.as_deref())")

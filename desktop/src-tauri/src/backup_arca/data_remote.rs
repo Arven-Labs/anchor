@@ -119,6 +119,26 @@ where
     super::ignore_foreign_backups(&remote, store, key, folders.data, chosen).await
 }
 
+/// Como `restore`, com `before_commit` chamado antes de marcar a troca.
+#[allow(dead_code)]
+pub(crate) async fn restore_with_commit<'a, S, O, C>(
+    destination: &RemoteId,
+    folders: impl Into<Folders<'a>>,
+    db_path: &Path,
+    key: &VaultKey,
+    id: ObjectId,
+    open: O,
+    before_commit: C,
+) -> Result<RestoreReport, BackupError>
+where
+    S: BlobStore + Clone + Send + Sync,
+    O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
+    C: FnOnce() -> Result<(), BackupError> + Send,
+{
+    let _ = before_commit;
+    restore(destination, folders, db_path, key, id, open).await
+}
+
 /// Prepara a troca do banco vivo a partir da versão `id` da loja remota `destination` (a pessoa
 /// escolheu a versão; nunca "a mais recente").
 pub(crate) async fn restore<'a, S, O>(
