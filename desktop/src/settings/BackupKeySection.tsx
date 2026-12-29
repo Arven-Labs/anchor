@@ -1015,7 +1015,7 @@ function BackupKeySection() {
       invalidatePendingIfSwap(backupError);
       // Um arquivo mais novo que apareceu depois da lista responde assim no backup: relê a lista,
       // que é quem abre o aviso.
-      if (local && backupError.code === "BACKUP_STORE_STATE_MISMATCH") {
+      if (backupError.code === "BACKUP_STORE_STATE_MISMATCH") {
         void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
       }
     } finally {
