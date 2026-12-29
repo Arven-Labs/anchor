@@ -561,7 +561,6 @@ function BackupKeySection() {
     if (seenOperationRef.current === null || startingHere) return;
     settledOperationRef.current = seenOperationRef.current;
     seenOperationRef.current = null;
-    void rereadAfterRun();
   }, [remoteOperation, startingHere]);
 
   // O fim de um envio ou restauração começado aqui: tira o contador sem esperar a próxima consulta.
