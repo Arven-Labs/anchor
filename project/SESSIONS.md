@@ -7547,3 +7547,14 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Mutações (base `899f07f`, #1484 a #1488, fechados):** 5 quebras no código do app, e caíram no `CI Gateway` exatamente os testes previstos: cota traduzida errado (1), acesso recusado traduzido errado (2), anexos fora do backup (4), ordem das versões invertida (1) e frase errada aceita (1). O isolamento entre contas é do gateway: nenhuma mutação no app o alcança.
 - **Não verificado:** o token que o portal emite, a renovação dele no meio de um envio, o login, TLS, o proxy, o keyring do sistema, a tela.
 - **Próximo:** decidir o que fazer com o envio que cresce (bu6) e o prazo e progresso (bu3).
+
+### Sessão 547 — P44 (bu6): o envio remoto não relê o histórico inteiro
+
+- **Data:** 2026-12-29.
+- **Decisões do dono:** cache em disco, aceitando que este aparelho deixe de perceber na hora o dano em versão antiga; teto de 512 MB (o plano dizia 64); aceito também o bloqueio tardio ao reconectar a conta ou limpar o cache.
+- **Feito:** `backup_arca/manifest_cache.rs` (embrulho sobre `BlobStore`), ligado em `data_remote.rs` nas cinco operações remotas; o disco só responde o que a última lista da loja trouxe, e o último aceito vem sempre da loja; desconectar apaga a subpasta. Sem subir o `rev` do arca e sem mudança de CI.
+- **Achado no plano (`arquiteto` e `security-auditor`):** o desenho original fazia o envio dizer "sucesso" sem reenviar os anexos quando a loja tinha perdido tudo.
+- **Medido:** rodada vermelha em `69e3613` (8 testes no Linux, 6 no Windows e no macOS, 1 no gateway, com as versões 2 a 10 em 61,0 s). O 1º commit da implementação não compilava (método privado do arca), achado pelo auditor. Testes acrescentados depois da revisão não têm rodada vermelha; a prova deles são as mutações. Base `4a0289e`: `CI Gateway` verde (2,6 s); no `CI`, Linux, e2e e Windows (48 min) verdes, e o macOS verde na 2ª tentativa (na 1ª o GitHub não entregou a máquina).
+- **Mutações (base `4a0289e`, #1490 a #1505, fechados):** 16 quebras, e caíram no job `rust / test` os testes previstos em todas; a de ignorar a lista derrubou também um não previsto (`an_old_version_the_store_no_longer_has_is_not_listed_from_disk`). Só o Linux foi lido; os outros jobs foram cancelados. O gateway não foi lido nas mutações.
+- **Não verificado:** tempo e memória com histórico grande; a restauração com cache contra o gateway (só contra a loja falsa); o app de verdade, com a tela.
+- **Próximo:** prazo e progresso no envio e na restauração (`PENDING` P44, bu3; não relido nesta sessão).
