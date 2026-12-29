@@ -115,7 +115,7 @@ where
 {
     let remote = Destination::Remote { id: destination.clone() };
     let folders = folders.into();
-    let store = with_cache(folders, destination, open);
+    let store = move || open(destination);
     super::ignore_foreign_backups(&remote, store, key, folders.data, chosen).await
 }
 
