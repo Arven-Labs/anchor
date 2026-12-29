@@ -171,7 +171,7 @@ impl<S: BlobStore + Sync> BlobStore for ManifestCache<S> {
         let result = self.inner.list(kind).await;
         if kind == ObjectKind::Manifest {
             let mut listed = self.listed.lock().unwrap_or_else(PoisonError::into_inner);
-            *listed = result.as_ref().map(|ids| ids.iter().copied().collect()).unwrap_or_default();
+            listed.extend(result.as_ref().map(|ids| ids.clone()).unwrap_or_default());
         }
         result
     }
