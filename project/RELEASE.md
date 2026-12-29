@@ -54,7 +54,7 @@ O app instalado confere a atualização só com a `pubkey` que ele traz. Enquant
 
    Para regravar depois, com a chave salva do gerenciador num arquivo (**nunca** em `UPDATER_PRIVATE_KEY`, que é a chave antiga e não tem cópia):
    ```bash
-   tr -d '[:space:]' < ARQUIVO | gh secret set UPDATER_NEXT_PRIVATE_KEY -R Arven-Labs/anchor --env release
+   [ -s ARQUIVO ] && tr -d '[:space:]' < ARQUIVO | gh secret set UPDATER_NEXT_PRIVATE_KEY -R Arven-Labs/anchor --env release
    gh secret set UPDATER_NEXT_PRIVATE_KEY_PASSWORD -R Arven-Labs/anchor --env release
    ```
 5. **Versão-ponte (assistente):** antes do PR, confere onde os segredos caíram (`gh secret list -R Arven-Labs/anchor --env release` lista os dois `UPDATER_NEXT_*`; `gh secret list -R Arven-Labs/anchor` não pode listar nenhum, senão o job leria um segredo de repositório sem avisar). PR que troca a `pubkey` do `tauri.conf.json`, sobe a versão e acrescenta em `.github/release/` o `bridge-version` (a versão) e o `bridge-proof.sig` (a linha `PROVA`). O `signing.pub` **não muda**. **Antes do merge, o dono compara a `pubkey` inteira do diff com a do gerenciador.** Depois: ensaio, tag e publicação como sempre. No ensaio, o passo "Prova o segredo novo" tem de dizer que o segredo casa; se recusar, não publique: regrave os dois `UPDATER_NEXT_*` com os comandos de regravação do passo 4 e refaça só o job que falhou (`gh run rerun <run> --failed`, enquanto os pacotes do run existirem). Nenhuma outra versão sai entre este passo e o 6 (o `updater-sign` recusa).
