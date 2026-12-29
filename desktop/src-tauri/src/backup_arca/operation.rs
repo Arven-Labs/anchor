@@ -209,7 +209,7 @@ impl Operations {
     /// Pede para a operação `id` parar e espera ela terminar. `None` se ela não é a atual (já
     /// acabou): um clique atrasado não alcança a seguinte.
     pub(crate) async fn cancel(&self, id: u64) -> Option<OperationOutcome> {
-        let operation = self.current().as_ref().filter(|operation| operation.id == id).cloned()?;
+        let operation = self.current().as_ref().filter(|operation| operation.id != id).cloned()?;
         let mut done = operation.done.subscribe();
         operation.request_cancel();
         let outcome = done.wait_for(Option::is_some).await.ok().and_then(|outcome| outcome.clone());
