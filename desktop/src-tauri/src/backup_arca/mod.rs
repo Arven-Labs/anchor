@@ -1149,6 +1149,8 @@ mod destination_tests;
 #[cfg(test)]
 mod foreign_tests;
 #[cfg(test)]
+mod gateway_tests;
+#[cfg(test)]
 mod generic_tests;
 #[cfg(test)]
 mod hub_roundtrip_tests;
