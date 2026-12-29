@@ -283,29 +283,22 @@ async fn more_attachments_than_the_rate_limit_are_sent_and_restored() {
     assert_eq!(missing, Vec::<usize>::new());
 }
 
-/// Medição: quanto o envio e a lista demoram à medida que as versões se acumulam. Para depois de
-/// 40 versões ou de 8 minutos.
+/// Cada envio lê as versões anteriores, então os pedidos por envio crescem com elas e passam do
+/// limite por minuto: o cliente espera e repete. Os tempos até 20 versões estão no `PENDING` (P44).
 #[tokio::test]
 #[ignore = "precisa do gateway: .github/gateway/testar.sh"]
-async fn the_list_still_answers_as_versions_accumulate() {
+async fn every_version_is_listed_after_the_sends_pass_the_rate_limit() {
+    const VERSIONS: usize = 10;
     let token = writer(&account());
     let (device, keyring, _) = first_device(&token).await;
     let started = Instant::now();
-    let mut sent = 1;
-    while sent < 40 && started.elapsed() < Duration::from_secs(480) {
-        crate::test_support::workspace(&device.db, &format!("versao {sent}")).await;
-        let one = Instant::now();
+    for i in 1..VERSIONS {
+        crate::test_support::workspace(&device.db, &format!("versao {i}")).await;
         send(&token, &device, &keyring).await.expect("remote backup");
-        sent += 1;
-        if sent % 5 == 0 {
-            println!("MEDIDA envio da versão {sent}: {:?} (total {:?})", one.elapsed(), started.elapsed());
-            let one = Instant::now();
-            let listed = versions(&token, &device, &keyring).await;
-            println!("MEDIDA lista com {sent} versões: {:?} em {:?}", listed, one.elapsed());
-        }
     }
+    println!("MEDIDA {VERSIONS} versões enviadas em {:?}", started.elapsed());
 
     let listed = versions(&token, &device, &keyring).await;
 
-    assert_eq!(listed, Ok((sent, 0)));
+    assert_eq!(listed, Ok((VERSIONS, 0)));
 }
