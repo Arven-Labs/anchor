@@ -1085,7 +1085,7 @@ function BackupKeySection() {
       void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
     } finally {
       restoreBackupMutation.reset();
-      if (!local && !refusedBusy && aliveRef.current) settleRemoteRun();
+      if (!local && !refusedBusy) settleRemoteRun();
     }
   }
 
