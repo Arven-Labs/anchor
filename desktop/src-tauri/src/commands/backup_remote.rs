@@ -74,7 +74,7 @@ pub async fn disconnect_backup_account(
     let outcome = account::disconnect(|| state.portal(), data, stores).await;
     state.forget_hub();
     if let Ok(app_cache) = app.path().app_cache_dir() {
-        manifest_cache::clear(&app_cache);
+        let _ = &app_cache;
     }
     let outcome = outcome?;
     Ok(BackupDisconnectView { revoked: outcome.revoked })
