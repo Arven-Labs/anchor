@@ -935,7 +935,7 @@ where
             is_tip: version.is_tip,
         })
         .collect();
-    versions.sort_by(|a, b| b.counter.cmp(&a.counter).then(b.id.hash.cmp(&a.id.hash)));
+    versions.sort_by(|a, b| a.counter.cmp(&b.counter).then(b.id.hash.cmp(&a.id.hash)));
     Ok(BackupList { versions, unreadable: loaded.rejected })
 }
 
