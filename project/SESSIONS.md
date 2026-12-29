@@ -7517,3 +7517,14 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Produto da vez:** primeira release com assinatura estável no celular; não traz o backup remoto no ar nem cobrança.
 - **Próximo:** P55 (trocar a chave do updater por uma com cópia, antes do primeiro usuário de fora).
 
+---
+### Sessão 544 — P55: preparo da troca da chave do updater (versão-ponte)
+
+- **Data:** 2026-12-28.
+- **Decisões do dono:** versão-ponte (ninguém reinstala) e segunda cópia em pendrive. Gerar no PC dele, quando puder.
+- **Feito:** `.github/release/updater-key.sh` (gera, copia para o pendrive e testa a cópia; `testar` confere a chave restaurada do gerenciador); a conferência do `updater-sign` passa a ler `.github/release/signing.pub`, hoje igual à `pubkey` da config, então nada muda; roteiro em `RELEASE.md`. Nenhum segredo foi tocado.
+- **Medido na máquina dos agentes, com chaves descartáveis:** o script gerou e testou a cópia (um `tmpfs` fazendo de pendrive); recusou senha errada, chave de outro par, chave sem senha, pasta existente e destino no mesmo disco; aceitou a chave com quebra de linha no fim. O passo de conferência, extraído do YAML, aprovou os pacotes da 0.2.1 e recusou com outra chave pública.
+- **Não verificado:** o script no PC do dono e com pendrive real; o passo no GitHub (só um ensaio aprovado o roda); se o segredo colado pela página com quebra de linha assina (o ensaio do passo 6 do roteiro mostra).
+- **Produto da vez:** pré-requisito para distribuir a um usuário de fora.
+- **Próximo:** o dono roda os passos 1 a 3 do roteiro e manda a chave pública; com ela, o PR da versão-ponte.
+

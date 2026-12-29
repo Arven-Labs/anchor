@@ -33,6 +33,28 @@ Estão fixadas por SHA, então correção de segurança não chega sozinha. Ante
 - **Chave vazou (ou suspeita):** trate como incidente. Gere um par novo (`npx tauri signer generate`), troque os 2 secrets do environment `release`, troque a `pubkey` e publique uma versão nova **por reinstalação manual**; a chave antiga continua aceita pelos apps antigos, então até todos reinstalarem existe uma janela de risco. Despublique releases suspeitas.
 - Trocar a senha ou a chave é decisão sua e entra no §4 do `AGENTS.md` (chaves e CI/deploy): peça confirmação antes de mexer nos secrets.
 
+## Trocar a chave do updater (versão-ponte, P55)
+O app instalado confere a atualização só com a `pubkey` que ele traz. Enquanto a chave antiga estiver no GitHub, uma versão assinada com ela pode levar a `pubkey` nova, e ninguém reinstala.
+
+**A ordem importa.** Gravar os segredos novos **antes** de publicar a versão-ponte perde a chave antiga, e todos reinstalam.
+
+1. **Gerar (dono, no PC dele, nunca na máquina dos agentes).** Precisa de Docker e do repo atualizado. Antes, crie no gerenciador de senhas uma senha de 20 caracteres ou mais e conecte o pendrive.
+   ```bash
+   cd /home/masterlxz/Documents/workspace/anchor && git pull --ff-only && bash .github/release/updater-key.sh gerar
+   ```
+   O script pede a pasta do pendrive e a senha, gera a chave em `~/anchor-updater-key`, copia para o pendrive, testa a cópia do pendrive e mostra a chave pública.
+2. **Guardar.** No gerenciador (com 2FA): o conteúdo de `~/anchor-updater-key/anchor-updater.key`, a senha, a chave pública e a data.
+3. **Testar a cópia do gerenciador.** Salve num arquivo o que o gerenciador devolve e rode, trocando o nome se salvou em outro lugar:
+   ```bash
+   cd /home/masterlxz/Documents/workspace/anchor && bash .github/release/updater-key.sh testar ~/chave-restaurada.key
+   ```
+   Passando, apague `~/chave-restaurada.key` e a pasta `~/anchor-updater-key`, e ejete o pendrive. Mande ao assistente **só a chave pública**.
+4. **Versão-ponte (assistente):** PR que troca a `pubkey` do `tauri.conf.json` pela nova e sobe a versão. O `.github/release/signing.pub` **não muda**. Merge, ensaio (passo 2 de "Publicar uma versão"), tag e publicação como sempre.
+5. **Só depois de publicada (dono):** na página do repo, Settings → Environments → `release`, atualize `UPDATER_PRIVATE_KEY` (o conteúdo do arquivo da chave, sem quebra de linha) e `UPDATER_PRIVATE_KEY_PASSWORD`.
+6. **Fechar (assistente):** PR que põe a chave pública nova no `signing.pub`. O ensaio na `main` prova que o segredo novo casa com ela; se falhar, regrave os segredos a partir do gerenciador.
+
+Quem não atualizar para a versão-ponte antes de sair a seguinte precisa reinstalar.
+
 ## Chave do APK (P52)
 Todo APK de release é assinado pela mesma chave, guardada no environment `release` do GitHub. O Android só atualiza por cima quando o certificado é o mesmo.
 

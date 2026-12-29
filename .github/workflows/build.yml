@@ -199,11 +199,17 @@ jobs:
           done < "$RUNNER_TEMP/names.txt"
 
       # Confere com a chave PÚBLICA que o app instalado usa: a CLI não falha se a chave for outra.
+      # Ela vem do `signing.pub` (a chave que ASSINA), que numa versão-ponte difere da `pubkey` da
+      # config (a que o app passa a confiar). Ver project/RELEASE.md, "Trocar a chave do updater".
       # O controle negativo (um pacote alterado) mostra que a conferência distingue algo.
       - name: Confere as assinaturas
         run: |
           pub="$RUNNER_TEMP/updater.pub"
-          node -p "require('./desktop/src-tauri/tauri.conf.json').plugins.updater.pubkey" | base64 --decode > "$pub"
+          base64 --decode < .github/release/signing.pub > "$pub"
+          next=$(node -p "require('./desktop/src-tauri/tauri.conf.json').plugins.updater.pubkey")
+          if [ "$next" != "$(tr -d '[:space:]' < .github/release/signing.pub)" ]; then
+            echo "::warning::Versão-ponte: o app sai confiando numa chave diferente da que assina"
+          fi
           check() { base64 --decode < "$1.sig" > "$RUNNER_TEMP/check.minisig" && minisign -V -q -p "$pub" -x "$RUNNER_TEMP/check.minisig" -m "$2"; }
           count=0
           while read -r name; do
