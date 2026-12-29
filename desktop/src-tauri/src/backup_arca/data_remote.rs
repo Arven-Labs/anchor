@@ -13,19 +13,45 @@ use std::path::Path;
 
 use arca_core::engine::ForeignEpoch;
 use arca_core::object::ObjectId;
+use arca_core::state::DeviceState;
 use arca_core::store::BlobStore;
 use arca_core::VaultKey;
 use sea_orm::DatabaseConnection;
 
-use super::destination::{Destination, RemoteId};
+use super::destination::{state_path_for, Destination, DestinationId, RemoteId};
+use super::manifest_cache::{Folders, ManifestCache};
 use super::{BackupError, BackupList, BackupReport, RestoreReport};
+
+/// A loja de `open` com o cache de manifests do destino por cima (`manifest_cache.rs`). Estado do
+/// aparelho ilegível: sem cache, porque não se sabe qual é o último aceito.
+fn with_cache<'a, S, O>(
+    folders: Folders<'a>,
+    destination: &'a RemoteId,
+    open: O,
+) -> impl FnOnce() -> Result<ManifestCache<S>, BackupError> + Send + 'a
+where
+    S: 'a,
+    O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send + 'a,
+{
+    move || {
+        let store = open(destination)?;
+        let state = state_path_for(folders.data, &DestinationId::Remote(destination.clone()));
+        let (folder, accepted) = match (folders.cache, DeviceState::load(&state)) {
+            (Some(cache), Ok(state)) => {
+                (Some(cache.join(destination.as_str())), state.map(|state| state.last_accepted.0))
+            }
+            _ => (None, None),
+        };
+        Ok(ManifestCache::new(store, folder, accepted))
+    }
+}
 
 /// Backup cifrado na loja remota `destination`. `open` abre a loja (nos comandos,
 /// `RemoteAccount::hub`), que recebe o mesmo `RemoteId`; `adopt` é `false` como no comando local.
 /// O chamador mantém o portão da conta do começo ao fim.
-pub(crate) async fn run<S, O>(
+pub(crate) async fn run<'a, S, O>(
     db: &DatabaseConnection,
-    data_dir: &Path,
+    folders: impl Into<Folders<'a>>,
     db_path: &Path,
     destination: &RemoteId,
     key: &VaultKey,
@@ -37,14 +63,16 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
     let remote = Destination::Remote { id: destination.clone() };
-    super::backup(db, data_dir, db_path, &remote, || open(destination), key, now_ms, false).await
+    let folders = folders.into();
+    let store = with_cache(folders, destination, open);
+    super::backup(db, folders.data, db_path, &remote, store, key, now_ms, false).await
 }
 
 /// Lista as versões da loja remota `destination`; loja vazia é lista vazia, erro de inspeção
 /// propaga (nunca vira vazio).
-pub(crate) async fn list<S, O>(
+pub(crate) async fn list<'a, S, O>(
     destination: &RemoteId,
-    data_dir: &Path,
+    folders: impl Into<Folders<'a>>,
     key: &VaultKey,
     open: O,
 ) -> Result<BackupList, BackupError>
@@ -53,13 +81,14 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
     let remote = Destination::Remote { id: destination.clone() };
-    super::list_backups(&remote, || open(destination), key, data_dir).await
+    let folders = folders.into();
+    super::list_backups(&remote, with_cache(folders, destination, open), key, folders.data).await
 }
 
 /// Os manifests de época maior da loja remota (`foreign_backups`).
-pub(crate) async fn foreign<S, O>(
+pub(crate) async fn foreign<'a, S, O>(
     destination: &RemoteId,
-    data_dir: &Path,
+    folders: impl Into<Folders<'a>>,
     key: &VaultKey,
     open: O,
 ) -> Result<Vec<ForeignEpoch>, BackupError>
@@ -68,13 +97,14 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
     let remote = Destination::Remote { id: destination.clone() };
-    super::foreign_backups(&remote, || open(destination), key, data_dir).await
+    let folders = folders.into();
+    super::foreign_backups(&remote, with_cache(folders, destination, open), key, folders.data).await
 }
 
 /// Ignora na loja remota os manifests que a pessoa viu (`ignore_foreign_backups`).
-pub(crate) async fn ignore_foreign<S, O>(
+pub(crate) async fn ignore_foreign<'a, S, O>(
     destination: &RemoteId,
-    data_dir: &Path,
+    folders: impl Into<Folders<'a>>,
     key: &VaultKey,
     chosen: &[ForeignEpoch],
     open: O,
@@ -84,14 +114,16 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
     let remote = Destination::Remote { id: destination.clone() };
-    super::ignore_foreign_backups(&remote, || open(destination), key, data_dir, chosen).await
+    let folders = folders.into();
+    let store = with_cache(folders, destination, open);
+    super::ignore_foreign_backups(&remote, store, key, folders.data, chosen).await
 }
 
 /// Prepara a troca do banco vivo a partir da versão `id` da loja remota `destination` (a pessoa
 /// escolheu a versão; nunca "a mais recente").
-pub(crate) async fn restore<S, O>(
+pub(crate) async fn restore<'a, S, O>(
     destination: &RemoteId,
-    data_dir: &Path,
+    folders: impl Into<Folders<'a>>,
     db_path: &Path,
     key: &VaultKey,
     id: ObjectId,
@@ -102,5 +134,7 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
 {
     let remote = Destination::Remote { id: destination.clone() };
-    super::prepare_swap(&remote, data_dir, db_path, || open(destination), key, Some(id)).await
+    let folders = folders.into();
+    let store = with_cache(folders, destination, open);
+    super::prepare_swap(&remote, folders.data, db_path, store, key, Some(id)).await
 }

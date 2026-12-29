@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::backup_arca::account::{self, CredentialStores, RemoteAccount, SystemCredentialStores};
+use crate::backup_arca::manifest_cache;
 use crate::backup_arca::portal_login::MAX_LOGIN_WAIT;
 use crate::backup_arca::BackupError;
 use crate::error::AppError;
@@ -72,6 +73,9 @@ pub async fn disconnect_backup_account(
     let stores: Arc<dyn CredentialStores> = Arc::new(SystemCredentialStores);
     let outcome = account::disconnect(|| state.portal(), data, stores).await;
     state.forget_hub();
+    if let Ok(app_cache) = app.path().app_cache_dir() {
+        manifest_cache::clear(&app_cache);
+    }
     let outcome = outcome?;
     Ok(BackupDisconnectView { revoked: outcome.revoked })
 }
@@ -254,6 +258,15 @@ mod tests {
         assert!(
             disconnect_call < disconnect_forget,
             "disconnect drops the cached hub after the core ran"
+        );
+        // a pasta de cache do app (não a subpasta) e antes de um erro do núcleo sair pelo `?`
+        let clear = disconnect
+            .find("manifest_cache::clear(&app_cache)")
+            .expect("disconnect removes the manifests kept for the account");
+        assert!(disconnect.contains("app.path().app_cache_dir()"), "clear gets the app cache folder");
+        assert!(
+            clear < disconnect.find("let outcome = outcome?;").expect("disconnect returns the core error"),
+            "the manifests are removed even when the core failed"
         );
     }
 }
