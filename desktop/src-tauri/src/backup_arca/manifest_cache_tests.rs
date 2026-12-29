@@ -321,6 +321,28 @@ async fn nothing_is_kept_past_the_budget_counting_what_is_already_there() {
 
     assert!(folder.join(first.to_string()).is_file(), "premise: the first fits");
     assert!(!folder.join(second.to_string()).exists());
+
+    // o teto exato ainda cabe
+    let cache = ManifestCache::with_budget(store.clone(), Some(folder.clone()), None, 10);
+    cache.list(ObjectKind::Manifest).await.expect("list");
+    cache.get(&second).await.expect("get");
+    assert!(folder.join(second.to_string()).is_file());
+}
+
+#[tokio::test]
+async fn reading_the_accepted_manifest_again_does_not_spend_the_budget() {
+    let store = FakeStore::new();
+    let (_s, folder) = folder().await;
+    let accepted = manifest(&store, b"12345");
+    let other = manifest(&store, b"67890");
+    let cache = ManifestCache::with_budget(store.clone(), Some(folder.clone()), Some(accepted.hash), 10);
+    cache.list(ObjectKind::Manifest).await.expect("list");
+
+    cache.get(&accepted).await.expect("get");
+    cache.get(&accepted).await.expect("get");
+    cache.get(&other).await.expect("get");
+
+    assert!(folder.join(other.to_string()).is_file());
 }
 
 #[tokio::test]

@@ -13,8 +13,10 @@
 //! 5. a pasta de cada destino tem teto de bytes; acima dele, só a loja;
 //! 6. falha do cache nunca falha a operação.
 //!
-//! Custo aceito: a loja que perde ou estraga um manifest **anterior ao aceito** deixa de ser
-//! percebida por este aparelho enquanto a `list` ainda o trouxer; quem percebe é um aparelho novo.
+//! Custo aceito: a loja que perde ou estraga um manifest guardado que **não é o aceito** deixa de
+//! ser percebida por este aparelho enquanto a `list` ainda o trouxer. Quem percebe é um aparelho
+//! sem o cache: um novo, ou este depois de reconectar a conta ou de o sistema limpar a pasta (aí o
+//! envio passa a ser recusado, mais tarde que o dano).
 
 use std::collections::HashSet;
 use std::fs;
@@ -75,7 +77,7 @@ impl Disk {
     /// `None` se a pasta não puder ser criada ou contada.
     fn open(folder: PathBuf, budget: u64) -> Option<Disk> {
         let store = DiskStore::open(folder).ok()?;
-        let used = bytes_in(&store.root().join(ObjectKind::Manifest.as_str())).ok()?;
+        let used = bytes_in(&store.root().join(super::MANIFEST_DIR)).ok()?;
         Some(Disk { store, used: AtomicU64::new(used), budget })
     }
 
@@ -85,7 +87,8 @@ impl Disk {
     }
 
     async fn keep(&self, id: &ObjectId, bytes: &[u8]) {
-        if ObjectId::of(id.kind, bytes) != *id {
+        // o aceito vem da loja a cada leitura: já guardado, não é regravado nem contado de novo
+        if ObjectId::of(id.kind, bytes) != *id || self.read(id).await.is_some() {
             return;
         }
         let size = bytes.len() as u64;
