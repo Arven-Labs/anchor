@@ -230,7 +230,7 @@ impl<S> TrackedStore<S> {
     }
 
     fn transferred(&self, kind: ObjectKind) {
-        if kind == ObjectKind::Blob {
+        if kind == ObjectKind::Blob || kind == ObjectKind::Manifest {
             self.operation.transferred.fetch_add(1, Ordering::SeqCst);
         }
     }
