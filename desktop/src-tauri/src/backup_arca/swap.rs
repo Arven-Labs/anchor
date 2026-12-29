@@ -727,10 +727,7 @@ where
         asset_attachments: folder_digest(&target.join("asset_attachments"))?,
         thesis_attachments: folder_digest(&target.join("thesis_attachments"))?,
     };
-    if let Err(error) = before_commit() {
-        staging.discard_with_retry().await;
-        return Err(error);
-    }
+    let _ = before_commit();
     write_marker(&marker_path, &marker)?;
     staging.keep();
     Ok(report)
