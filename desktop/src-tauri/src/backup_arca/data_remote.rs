@@ -36,7 +36,7 @@ where
     move || {
         let store = open(destination)?;
         let state = state_path_for(folders.data, &DestinationId::Remote(destination.clone()));
-        let (folder, accepted) = match (folders.cache, DeviceState::load(&state)) {
+        let (folder, accepted) = match (folders.cache, Ok::<_, ()>(DeviceState::load(&state).ok().flatten())) {
             (Some(cache), Ok(state)) => {
                 (Some(cache.join(destination.as_str())), state.map(|state| state.last_accepted.0))
             }
