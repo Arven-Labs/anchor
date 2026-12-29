@@ -7529,3 +7529,12 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Produto da vez:** pré-requisito para distribuir a um usuário de fora.
 - **Próximo:** o dono roda os passos 1 a 3 do roteiro e manda a chave pública; com ela, o PR da versão-ponte.
 
+### Sessão 545 — P55: o ensaio da ponte prova o segredo novo antes de publicar
+
+- **Data:** 2026-12-28.
+- **Decisão do dono:** gravar os segredos novos antes de publicar a ponte. A geração da chave fica para quando quiser.
+- **Feito:** o `updater-sign` ganha o passo "Prova o segredo novo", que só roda na versão-ponte: assina um texto fixo com `UPDATER_NEXT_*` e confere com a `pubkey` nova. O roteiro grava os segredos no passo 4 (`gh secret set --env release`), antes do PR da ponte. O script lembra o `.pub` e os segredos.
+- **Medido com chaves descartáveis:** os 7 cenários da conferência seguem iguais; `BRIDGE=1` só na ponte com prova certa, e ali o passo novo aprova o segredo certo e recusa o de outra chave e o ausente.
+- **Não verificado:** o passo no GitHub (só o ensaio da ponte o roda); o `gh secret set` no PC do dono.
+- **Próximo:** o dono roda os passos 1 a 4 e manda `PUBKEY` e `PROVA`.
+

@@ -181,8 +181,8 @@ jobs:
           mv "$release/Anchor.app.tar.gz" "$release/Anchor_aarch64.app.tar.gz"
           node .github/release/latest-json.mjs --names "$version" > "$RUNNER_TEMP/names.txt"
 
-      # O único passo que recebe a chave no `env`. Os segredos do environment têm outro nome de
-      # propósito: com o nome dos antigos (do repositório), o GitHub cairia neles sem avisar.
+      # Com o "Prova o segredo novo", os únicos passos que recebem uma chave no `env`. Os segredos do
+      # environment têm outro nome de propósito: com o nome dos antigos (do repositório), o GitHub cairia neles sem avisar.
       - name: Assina os pacotes
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
@@ -217,6 +217,7 @@ jobs:
             minisign -V -q -p "$RUNNER_TEMP/next.pub" -x "$RUNNER_TEMP/proof.minisig" -m .github/release/bridge-proof.txt \
               || { echo "A prova não confere com a pubkey nova"; exit 1; }
             echo "::warning::Versão-ponte: o app sai confiando numa chave diferente da que assina"
+            echo "BRIDGE=1" >> "$GITHUB_ENV"
           fi
           check() { base64 --decode < "$1.sig" > "$RUNNER_TEMP/check.minisig" && minisign -V -q -p "$pub" -x "$RUNNER_TEMP/check.minisig" -m "$2"; }
           count=0
@@ -234,6 +235,27 @@ jobs:
             exit 1
           fi
           echo "OK: $count pacotes assinados e conferidos; pacote alterado recusado"
+
+      # Só na versão-ponte: o segredo novo, que passa a assinar depois dela, casa com a `pubkey` que
+      # ela leva? A prova do repositório só diz que a chave existe, não que o segredo gravado é ela.
+      - name: Prova o segredo novo (só na versão-ponte)
+        if: env.BRIDGE == '1'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATER_NEXT_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_NEXT_PRIVATE_KEY_PASSWORD }}
+        working-directory: desktop
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "Falta o segredo UPDATER_NEXT_PRIVATE_KEY no environment release"
+            exit 1
+          fi
+          probe="$RUNNER_TEMP/next-probe"
+          cp ../.github/release/bridge-proof.txt "$probe"
+          ./node_modules/.bin/tauri signer sign "$probe" < /dev/null > /dev/null
+          base64 --decode < "$probe.sig" > "$probe.minisig"
+          minisign -V -q -p "$RUNNER_TEMP/next.pub" -x "$probe.minisig" -m "$probe" \
+            || { echo "O segredo novo não casa com a pubkey nova"; exit 1; }
+          echo "OK: o segredo novo casa com a pubkey nova"
 
       - name: Gera o latest.json
         run: |
