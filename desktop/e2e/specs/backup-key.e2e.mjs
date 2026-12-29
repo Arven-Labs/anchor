@@ -1469,12 +1469,13 @@ async function ipcCalls() {
   });
 
   // Os comandos com o portão da conta, como os reais: o envio o segura por 4 s e, quando responde,
-  // o progresso passa a `null`.
+  // o progresso passa a `null`. A lista é lenta de propósito: uma releitura solta dela ainda precisa
+  // segurar o portão quando a tela vê o progresso em `null`, até 1 s depois da resposta.
   const gatedRun = () =>
     blockedRemote({
       ...readyStubs,
       backup_key_status_remote: { value: "ready", delayMs: 300 },
-      list_encrypted_backups_remote: { value: { versions: [version], unreadable: 0 }, delayMs: 800 },
+      list_encrypted_backups_remote: { value: { versions: [version], unreadable: 0 }, delayMs: 2500 },
       run_encrypted_backup_remote: {
         value: { unchanged: false, skipped_attachments: 0, skipped_reasons: [] },
         delayMs: 4000,

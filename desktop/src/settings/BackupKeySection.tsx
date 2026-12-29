@@ -533,34 +533,42 @@ function BackupKeySection() {
     gcTime: 0,
   });
   const [cancelNotice, setCancelNotice] = useState<string | null>(null);
-  // Uma operação que esta tela não começou acabou: o status, a lista e o pedido de reinício podem
-  // ter mudado. Um de cada vez: status e lista disputam o portão da conta.
-  const operationSeenRef = useRef(false);
+  // A única releitura do fim de uma operação remota. Uma de cada vez, porque status e lista disputam
+  // o portão da conta, e sem abandonar uma leitura em voo (o comando abandonado segue no portão). O
+  // que ainda ficar em erro é lido mais uma vez.
+  async function rereadAfterRun() {
+    const keep = { cancelRefetch: false };
+    const failed = (query: { state: { status: string } }) => query.state.status === "error";
+    void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
+    for (const queryKey of [["backup-key-status"], ["encrypted-backups"]]) {
+      await queryClient.invalidateQueries({ queryKey }, keep);
+      await queryClient.refetchQueries({ queryKey, predicate: failed }, keep);
+    }
+  }
+
+  // Cada operação é encerrada uma vez: pelo handler que a começou (`settleRemoteRun`) ou, para quem
+  // não a começou nesta montagem, quando o progresso volta a `null`.
+  const seenOperationRef = useRef<number | null>(null);
+  const settledOperationRef = useRef<number | null>(null);
   useEffect(() => {
     if (remoteOperation !== null) {
-      operationSeenRef.current = true;
+      if (remoteOperation.id !== settledOperationRef.current) {
+        seenOperationRef.current = remoteOperation.id;
+      }
       return;
     }
-    // Com a mutação desta tela ainda em voo, quem relê é o handler dela (`settleRemoteRun`).
-    if (!operationSeenRef.current || startingHere) return;
-    operationSeenRef.current = false;
-    void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
-    void queryClient
-      .invalidateQueries({ queryKey: ["backup-key-status"] })
-      .then(() =>
-        queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] }, { cancelRefetch: false }),
-      );
-  }, [remoteOperation, startingHere, queryClient]);
+    if (seenOperationRef.current === null || startingHere) return;
+    settledOperationRef.current = seenOperationRef.current;
+    seenOperationRef.current = null;
+    void rereadAfterRun();
+  }, [remoteOperation, startingHere]);
 
-  // O fim de um envio ou restauração começado aqui: tira o contador sem esperar a próxima consulta
-  // e relê o status e a lista que tenham ficado em erro ("conta ocupada" pela própria operação).
+  // O fim de um envio ou restauração começado aqui: tira o contador sem esperar a próxima consulta.
   function settleRemoteRun() {
-    operationSeenRef.current = false;
+    settledOperationRef.current = seenOperationRef.current;
+    seenOperationRef.current = null;
     void progressQuery.refetch();
-    const failed = (query: { state: { status: string } }) => query.state.status === "error";
-    void queryClient
-      .refetchQueries({ queryKey: ["backup-key-status"], predicate: failed })
-      .then(() => queryClient.refetchQueries({ queryKey: ["encrypted-backups"], predicate: failed }));
+    void rereadAfterRun();
   }
 
   // Quem pediu para cancelar e saiu da tela volta a esperar o desfecho: o pedido é o mesmo.
@@ -985,12 +993,14 @@ function BackupKeySection() {
     setCancelNotice(null);
     setSelectedRestore(null);
     setBackupReport(null);
+    // No remoto, status e lista só são relidos por `rereadAfterRun`.
+    const local = target.destination === "local";
     let refusedBusy = false;
     try {
       const report = await backupMutation.mutateAsync(target);
       if (!aliveRef.current) return;
       setBackupReport(report);
-      void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+      if (local) void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
     } catch (error) {
       if (!aliveRef.current) return;
       const backupError = asAppError(error);
@@ -1000,17 +1010,18 @@ function BackupKeySection() {
         return;
       }
       setActionError(errorText("backup", backupError, target.destination));
-      refetchStatusIfKeyLost(backupError.code);
+      if (local) refetchStatusIfKeyLost(backupError.code);
       invalidatePendingIfSwap(backupError);
       // Um arquivo mais novo que apareceu depois da lista responde assim no backup: relê a lista,
       // que é quem abre o aviso.
-      if (backupError.code === "BACKUP_STORE_STATE_MISMATCH") {
+      if (local && backupError.code === "BACKUP_STORE_STATE_MISMATCH") {
         void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
       }
     } finally {
       backupMutation.reset();
-      // Recusado por conta ocupada: a operação em curso é outra, e segue acompanhada.
-      if (target.destination === "remote" && !refusedBusy) settleRemoteRun();
+      // Recusado por conta ocupada: a operação em curso é outra, e segue acompanhada. Com a tela
+      // desmontada, quem relê é a montagem nova.
+      if (!local && !refusedBusy && aliveRef.current) settleRemoteRun();
     }
   }
 
@@ -1038,6 +1049,7 @@ function BackupKeySection() {
     if (target === null || selectedRestore === null) return;
     setActionError(null);
     setCancelNotice(null);
+    const local = target.destination === "local";
     let refusedBusy = false;
     try {
       const report = await restoreBackupMutation.mutateAsync({
@@ -1050,7 +1062,7 @@ function BackupKeySection() {
       setSelectedRestore(null);
       setBackupReport(null);
       void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
-      void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+      if (local) void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
     } catch (error) {
       if (!aliveRef.current) return;
       const restoreError = asAppError(error);
@@ -1060,19 +1072,19 @@ function BackupKeySection() {
         return;
       }
       setActionError(errorText("restore_backup", restoreError, target.destination));
-      refetchStatusIfKeyLost(restoreError.code);
+      if (local) refetchStatusIfKeyLost(restoreError.code);
       if (
         restoreError.code === "BACKUP_UNKNOWN_VERSION" ||
         // arquivo mais novo surgido depois da lista: a releitura é quem abre o aviso
         restoreError.code === "BACKUP_STORE_FROM_OTHER_KEY_OR_VERSION"
       ) {
         setSelectedRestore(null);
-        void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+        if (local) void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
       }
       void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
     } finally {
       restoreBackupMutation.reset();
-      if (target.destination === "remote" && !refusedBusy) settleRemoteRun();
+      if (!local && !refusedBusy && aliveRef.current) settleRemoteRun();
     }
   }
 

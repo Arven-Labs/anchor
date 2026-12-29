@@ -156,7 +156,7 @@ impl SwapStaging {
     }
 
     /// Apaga a pasta de preparo com tentativas repetidas (e desarma o `Drop` se conseguir). Para as saídas com o
-    /// banco já em claro no preparo: a restauração cancelada (P44, bu3) e o erro da validação do
+    /// banco já em claro no preparo: a restauração que o `before_commit` recusa (cancelada, P44 bu3) e o erro da validação do
     /// SQLite restaurado (P46): o `Database::connect` falho solta o handle do arquivo
     /// numa thread do sqlx DEPOIS de devolver o erro (magic mais zeros no Windows: solto em até ~54 e
     /// ~61 ms, 1 amostra em cada um dos runs 50549083239 e 50536060249, sondagem a cada 50 ms), e o
