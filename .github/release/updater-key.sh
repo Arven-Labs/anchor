@@ -37,7 +37,7 @@ else
   esac
   [ "$(stat -c %d -- "$usb")" != "$(stat -c %d -- "$HOME")" ] || die "$usb está no mesmo disco da sua pasta pessoal"
   target="$usb/anchor-updater-key"
-  [ ! -e "$target" ] || die "$target já existe no pendrive: nada é sobrescrito"
+  [ ! -e "$target" ] || die "$target já existe no pendrive: nada é sobrescrito. Se é de uma troca anterior, renomeie a pasta e rode de novo"
   # Antes de gerar qualquer coisa: o pendrive aceita escrita?
   probe="$usb/.anchor-escrita-$$"
   { : > "$probe" && rm -- "$probe"; } 2> /dev/null || die "não consigo escrever em $usb (só leitura, sem permissão ou cheio)"
@@ -106,7 +106,7 @@ if [ "$1" = testar ]; then
   # A chave é uma linha só; o gerenciador costuma devolver com quebra de linha, e o assinador recusa.
   tr -d '[:space:]' < "$file" > "$tmp/key/chave"
   check_key "$tmp/key" chave "$pubfile"
-  printf '\nMande ao assistente só estas duas linhas:\n'
+  printf '\nAs duas linhas públicas (mande ao assistente só elas, no fim do passo 4 do roteiro):\n'
   public_block "$pubfile"
   exit 0
 fi
@@ -126,13 +126,14 @@ for f in "$tmp/key/"*; do cmp "$f" "$target/${f##*/}" || die "a cópia no pendri
 
 cat <<EOF
 
-Pronto. Mande ao assistente só estas duas linhas (são públicas; também em $dir/publico.txt):
+Pronto. Estas duas linhas são públicas (também em $dir/publico.txt); são a única coisa que vai ao assistente, no fim:
 $(cat "$dir/publico.txt")
 
 Falta, com você, nesta ordem:
- 1. No gerenciador de senhas: o conteúdo de $dir/anchor-updater.key, a senha e o conteúdo de publico.txt.
+ 1. No gerenciador de senhas: o conteúdo de $dir/anchor-updater.key, a senha e o conteúdo de anchor-updater.key.pub e de publico.txt.
  2. Ejetar o pendrive, conectar de novo e rodar:
     bash "$0" testar "$target/anchor-updater.key"
  3. Salvar num arquivo o que o gerenciador devolve e rodar: bash "$0" testar ARQUIVO
- 4. Só depois dos dois testes: apagar esse arquivo e a pasta $dir, e ejetar o pendrive.
+ 4. Só depois dos dois testes: gravar os segredos novos (passo 4 do roteiro, em project/RELEASE.md),
+    mandar as duas linhas ao assistente, apagar esse arquivo e a pasta $dir, e ejetar o pendrive.
 EOF
