@@ -82,7 +82,7 @@ where
 {
     let remote = Destination::Remote { id: destination.clone() };
     let folders = folders.into();
-    super::list_backups(&remote, with_cache(folders, destination, open), key, folders.data).await
+    super::list_backups(&remote, move || open(destination), key, folders.data).await
 }
 
 /// Os manifests de época maior da loja remota (`foreign_backups`).
