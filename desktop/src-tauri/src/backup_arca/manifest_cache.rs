@@ -139,7 +139,7 @@ impl<S> ManifestCache<S> {
     /// O disco, se `id` é um manifest que a última lista trouxe.
     fn disk_for(&self, id: &ObjectId) -> Option<&Disk> {
         let listed = self.listed.lock().unwrap_or_else(PoisonError::into_inner);
-        let known = id.kind == ObjectKind::Manifest && listed.contains(id);
+        let known = id.kind == ObjectKind::Blob || listed.contains(id);
         self.disk.as_deref().filter(|_| known)
     }
 }
