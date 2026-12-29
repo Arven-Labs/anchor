@@ -255,5 +255,9 @@ mod tests {
             disconnect_call < disconnect_forget,
             "disconnect drops the cached hub after the core ran"
         );
+        assert!(
+            disconnect.contains("manifest_cache::clear("),
+            "disconnect removes the manifests kept for the account"
+        );
     }
 }

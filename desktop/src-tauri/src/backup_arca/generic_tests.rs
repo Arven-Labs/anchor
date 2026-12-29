@@ -34,9 +34,33 @@ struct FakeInner {
     hidden: Vec<ObjectId>,
     /// Ids que o `list` devolve mas o `get` não acha (a loja listou e depois não tem o objeto).
     ghosts: Vec<ObjectId>,
+    /// Pedidos de `get` de manifest desde o último `reset_manifest_gets`.
+    manifest_gets: usize,
 }
 
 impl FakeStore {
+    pub(super) fn manifest_gets(&self) -> usize {
+        self.inner.lock().expect("lock fake").manifest_gets
+    }
+
+    pub(super) fn reset_manifest_gets(&self) {
+        self.inner.lock().expect("lock fake").manifest_gets = 0;
+    }
+
+    /// Grava sem conferir o hash (uma loja que entrega bytes errados).
+    pub(super) fn insert(&self, id: ObjectId, bytes: &[u8]) {
+        self.inner.lock().expect("lock fake").objects.insert(id, bytes.to_vec());
+    }
+
+    /// A loja perde o objeto (diferente de `hide_from_list`, que o `get` ainda acha).
+    pub(super) fn remove(&self, id: ObjectId) {
+        self.inner.lock().expect("lock fake").objects.remove(&id);
+    }
+
+    pub(super) fn wipe(&self) {
+        self.inner.lock().expect("lock fake").objects.clear();
+    }
+
     /// O `list` passa a devolver `id`, que não existe na loja (o `get` dá `None`).
     pub(super) fn add_ghost(&self, id: ObjectId) {
         self.inner.lock().expect("lock fake").ghosts.push(id);
@@ -119,7 +143,10 @@ impl BlobStore for FakeStore {
         &self,
         id: &ObjectId,
     ) -> impl std::future::Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
-        let inner = self.inner.lock().expect("lock fake");
+        let mut inner = self.inner.lock().expect("lock fake");
+        if id.kind == ObjectKind::Manifest {
+            inner.manifest_gets += 1;
+        }
         let blob_error = if id.kind == ObjectKind::Blob { inner.blob_get_error.as_ref() } else { None };
         let result = match blob_error {
             Some(error) => Err(error.clone()),

@@ -266,6 +266,11 @@ mod tests {
             if !body.contains("let open = |id: &RemoteId| account.hub(id);") {
                 wrong.push(format!("{name}: hub not opened from the account state"));
             }
+            if !body.contains("let cache = manifest_cache_dir(&app);")
+                || !body.contains("Folders::cached(&data, cache.as_deref())")
+            {
+                wrong.push(format!("{name}: the manifest cache is not handed to the core"));
+            }
             if body.contains("store_dir") || body.contains("Destination::Local") {
                 wrong.push(format!("{name}: the remote command must not take a local folder"));
             }

@@ -23,6 +23,7 @@ use super::key::{load_required, KeyError, Keyring};
 use super::key_flow::{BegunKey, KeyFlow};
 use super::key_remote::{self, Deadlines, RemoteKeyError};
 use super::key_tests::Fake;
+use super::manifest_cache::Folders;
 use super::remote::{open_hub, SharedHub};
 use super::tests::{put, setup, Setup};
 use super::{apply_pending_swap, BackupError};
@@ -115,7 +116,9 @@ async fn new_key(token: &str, device: &Setup) -> (Keyring, String) {
 async fn send(token: &str, device: &Setup, keyring: &Keyring) -> Result<(), BackupError> {
     let key = load_required(&**keyring).expect("a key is stored");
     let db_path = device.data.join("anchor.db");
-    data_remote::run(&device.db, &device.data, &db_path, &destination(), &key, 1_000, open(token)).await.map(|_| ())
+    let cache = device.root.join("cache");
+    let folders = Folders::cached(&device.data, Some(&cache));
+    data_remote::run(&device.db, folders, &db_path, &destination(), &key, 1_000, open(token)).await.map(|_| ())
 }
 
 /// Aparelho um: um workspace só dele, um anexo, frase nova e um backup enviado.
@@ -316,7 +319,8 @@ async fn every_version_is_listed_after_the_sends_pass_the_rate_limit() {
         send(&token, &device, &keyring).await.expect("remote backup");
     }
     println!("MEDIDA versões 2 a {VERSIONS} enviadas em {:?}", started.elapsed());
-    assert!(started.elapsed() >= LIMITED, "premise: the rate limit was hit");
+    // o envio não relê o histórico a cada vez (bu6): o limite de pedidos não é atingido
+    assert!(started.elapsed() < LIMITED, "the sends waited for the rate limit");
 
     let listed = versions(&token, &device, &keyring).await;
 

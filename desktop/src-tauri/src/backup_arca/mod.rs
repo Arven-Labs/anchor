@@ -1133,6 +1133,7 @@ pub(crate) mod destination;
 pub(crate) mod key;
 pub(crate) mod key_flow;
 pub(crate) mod key_remote;
+pub(crate) mod manifest_cache;
 pub(crate) mod portal;
 pub(crate) mod portal_login;
 pub(crate) mod remote;
@@ -1156,6 +1157,8 @@ mod generic_tests;
 mod hub_roundtrip_tests;
 #[cfg(test)]
 mod key_flow_tests;
+#[cfg(test)]
+mod manifest_cache_tests;
 #[cfg(test)]
 mod key_remote_tests;
 #[cfg(test)]
