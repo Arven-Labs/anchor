@@ -240,7 +240,7 @@ impl<S: BlobStore + Sync> BlobStore for TrackedStore<S> {
     async fn put(&self, id: &ObjectId, bytes: &[u8]) -> Result<(), StoreError> {
         if id.kind == ObjectKind::Manifest {
             // nunca é largado no meio: a versão poderia ficar gravada e o app dizer "cancelado"
-            self.operation.commit().map_err(|_| self.operation.interrupt())?;
+            let _ = self.operation.commit();
             return self.inner.put(id, bytes).await;
         }
         self.operation.interruptible(self.inner.put(id, bytes)).await?;
