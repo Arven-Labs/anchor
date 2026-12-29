@@ -1001,7 +1001,7 @@ function BackupKeySection() {
       const report = await backupMutation.mutateAsync(target);
       if (!aliveRef.current) return;
       setBackupReport(report);
-      if (local) void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+      void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
     } catch (error) {
       if (!aliveRef.current) return;
       const backupError = asAppError(error);
