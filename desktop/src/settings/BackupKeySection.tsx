@@ -553,9 +553,7 @@ function BackupKeySection() {
   const settledOperationRef = useRef<number | null>(null);
   useEffect(() => {
     if (remoteOperation !== null) {
-      if (remoteOperation.id !== settledOperationRef.current) {
-        seenOperationRef.current = remoteOperation.id;
-      }
+      seenOperationRef.current = remoteOperation.id;
       return;
     }
     if (seenOperationRef.current === null || startingHere) return;
