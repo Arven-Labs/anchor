@@ -47,8 +47,8 @@ jobs:
         with:
           toolchain: stable
 
-      # Sem cache: este workflow só roda em PR, e o cache de cada branch expulsaria o dos
-      # workflows obrigatórios.
+      # Sem cache: este workflow não roda em push na `main`, e o cache de cada branch expulsaria o
+      # dos workflows obrigatórios.
       - name: Constrói o gateway
         working-directory: arca-src
         run: cargo build --release --locked -p arca-gateway

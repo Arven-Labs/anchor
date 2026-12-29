@@ -215,7 +215,7 @@ async fn a_read_only_token_restores_and_cannot_send() {
 
     assert_eq!(fs::read(second.data.join(ATTACHMENT)).expect("restored attachment"), b"ANEXO");
     assert_eq!(sent, Err(BackupError::StoreAccessDenied));
-    assert_eq!(versions(&writer(&account), &first, &keyring).await, Ok((1, 0)), "nothing was stored");
+    assert_eq!(versions(&writer(&account), &first, &keyring).await, Ok((1, 0)), "no new version");
 }
 
 /// Cada anexo cabe sozinho na cota; o que não cabe é o segundo somado ao que já está guardado.
