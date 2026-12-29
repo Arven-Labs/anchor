@@ -7517,3 +7517,15 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Produto da vez:** primeira release com assinatura estável no celular; não traz o backup remoto no ar nem cobrança.
 - **Próximo:** P55 (trocar a chave do updater por uma com cópia, antes do primeiro usuário de fora).
 
+---
+### Sessão 544 — P55: preparo da troca da chave do updater (versão-ponte)
+
+- **Data:** 2026-12-28.
+- **Decisões do dono:** versão-ponte (ninguém reinstala) e segunda cópia em pendrive. Gerar no PC dele, quando puder.
+- **Feito:** `.github/release/updater-key.sh` (gera, copia para o pendrive e testa a cópia; `testar` confere a chave restaurada do gerenciador); a conferência do `updater-sign` passa a ler `.github/release/signing.pub`, que tem de ser igual à `pubkey` da config, salvo na versão declarada em `bridge-version` com prova da chave nova (`bridge-proof.sig`); roteiro em `RELEASE.md`. Nenhum segredo foi tocado.
+- **Revisão (`security-auditor` e `adversarial-reviewer`, sobre `c6bb378`):** nada crítico. Aplicados: a divergência volta a falhar fora da ponte; nada é gravado antes de a chave ser testada; o pendrive é conferido antes. **Mudança fora do plano, reversível:** a chave nova entra em `UPDATER_NEXT_*` em vez de sobrescrever a antiga.
+- **Medido na máquina dos agentes, com chaves descartáveis:** o script gerou, testou e copiou (pasta em `/dev/shm` fazendo de pendrive, com `mountpoint` e `findmnt` simulados); recusou senha vazia sem deixar sobra, pendrive só de leitura e pasta na memória. O passo de conferência, extraído do YAML, passou 7 de 7 cenários (igual, diferente sem ponte, ponte certa, outra versão, sem prova, prova de outra chave, `pubkey` cortada).
+- **Não verificado:** o script no PC do dono e com pendrive real; o passo no GitHub (só um ensaio aprovado o roda); se o segredo colado pela página com quebra de linha assina (o ensaio do passo 6 do roteiro mostra).
+- **Produto da vez:** pré-requisito para distribuir a um usuário de fora.
+- **Próximo:** o dono roda os passos 1 a 3 do roteiro e manda a chave pública; com ela, o PR da versão-ponte.
+
