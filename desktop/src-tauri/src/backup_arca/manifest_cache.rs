@@ -71,7 +71,7 @@ impl<'a> From<&'a PathBuf> for Folders<'a> {
 /// Apaga o cache de todos os destinos, em melhor esforço. Recebe a pasta de cache do **app**, que
 /// tem outras coisas: só a subpasta dos manifests sai.
 pub(crate) fn clear(app_cache: &Path) {
-    let _ = fs::remove_dir_all(root(app_cache));
+    let _ = fs::remove_dir_all(app_cache);
 }
 
 struct Disk {
