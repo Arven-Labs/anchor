@@ -251,7 +251,8 @@ jobs:
           fi
           probe="$RUNNER_TEMP/next-probe"
           cp ../.github/release/bridge-proof.txt "$probe"
-          ./node_modules/.bin/tauri signer sign "$probe" < /dev/null > /dev/null
+          ./node_modules/.bin/tauri signer sign "$probe" < /dev/null > /dev/null \
+            || { echo "Não assinou com o segredo novo: confira UPDATER_NEXT_PRIVATE_KEY (uma linha só) e UPDATER_NEXT_PRIVATE_KEY_PASSWORD"; exit 1; }
           base64 --decode < "$probe.sig" > "$probe.minisig"
           minisign -V -q -p "$RUNNER_TEMP/next.pub" -x "$probe.minisig" -m "$probe" \
             || { echo "O segredo novo não casa com a pubkey nova"; exit 1; }
