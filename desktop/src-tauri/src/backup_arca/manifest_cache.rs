@@ -103,7 +103,7 @@ impl Disk {
         let fits = self.used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
             used.checked_add(size).filter(|total| *total <= budget)
         });
-        if fits.is_ok() {
+        if fits.is_ok() && self.budget == 0 {
             let _ = self.store.put(id, bytes).await;
         }
     }
