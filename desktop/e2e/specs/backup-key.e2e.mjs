@@ -1468,26 +1468,48 @@ async function ipcCalls() {
     expect(await byId("backup-report").isExisting()).toBe(false);
   });
 
-  // Os comandos com o portão da conta, como os reais: o envio o segura por 4 s e, quando responde,
-  // o progresso passa a `null`. A lista é lenta de propósito: uma releitura solta dela ainda precisa
-  // segurar o portão quando a tela vê o progresso em `null`, até 1 s depois da resposta.
-  const gatedRun = () =>
+  // Os comandos com o portão da conta, como os reais: o envio (ou a restauração) o segura por 4 s
+  // e, quando responde, o progresso passa a `null`. A lista é lenta de propósito: uma releitura
+  // solta dela ainda precisa segurar o portão quando a tela vê o progresso em `null`, até 1 s
+  // depois da resposta.
+  const preparedRestore = {
+    id: REMOTE_VERSION_ID,
+    created_at: 1766000000000,
+    counter: 1,
+    files: 2,
+    skipped_attachments: 0,
+  };
+  const gatedRun = (kind) =>
     blockedRemote({
       ...readyStubs,
       backup_key_status_remote: { value: "ready", delayMs: 300 },
       list_encrypted_backups_remote: { value: { versions: [version], unreadable: 0 }, delayMs: 2500 },
-      run_encrypted_backup_remote: {
-        value: { unchanged: false, skipped_attachments: 0, skipped_reasons: [] },
-        delayMs: 4000,
-      },
-      remote_backup_progress: running("backup", 37),
+      ...(kind === "restore"
+        ? { restore_encrypted_backup_remote: { value: preparedRestore, delayMs: 4000 } }
+        : {
+            run_encrypted_backup_remote: {
+              value: { unchanged: false, skipped_attachments: 0, skipped_reasons: [] },
+              delayMs: 4000,
+            },
+          }),
+      remote_backup_progress: running(kind, 37),
     });
 
-  async function startGatedBackup() {
+  async function startGatedRun(kind) {
     await openRemoteBackup(readyStubs);
-    await byId("backup-now").waitForEnabled({ timeout: 20_000 });
-    await stubIpc(gatedRun(), true);
-    await clickCentered(byId("backup-now"));
+    if (kind === "restore") {
+      await byId("backup-version-restore").waitForDisplayed({ timeout: 20_000 });
+    } else {
+      await byId("backup-now").waitForEnabled({ timeout: 20_000 });
+    }
+    await stubIpc(gatedRun(kind), true);
+    if (kind === "restore") {
+      await clickCentered(byId("backup-version-restore"));
+      await byId("backup-restore-confirm-submit").waitForDisplayed({ timeout: 15_000 });
+      await clickCentered(byId("backup-restore-confirm-submit"));
+    } else {
+      await clickCentered(byId("backup-now"));
+    }
     await browser.execute((nothing) => {
       setTimeout(() => {
         window.__anchorIpcStubs.remote_backup_progress = nothing;
@@ -1497,7 +1519,7 @@ async function ipcCalls() {
   }
 
   it("remoto: um envio que termina bem não acaba em conta ocupada", async () => {
-    await startGatedBackup();
+    await startGatedRun("backup");
 
     await byId("backup-report").waitForDisplayed({ timeout: 20_000 });
     await browser.pause(3000);
@@ -1507,8 +1529,30 @@ async function ipcCalls() {
   });
 
   it("remoto: sair e voltar no meio de um envio e deixar terminar não prende a tela", async () => {
-    await startGatedBackup();
+    await startGatedRun("backup");
     await remountBackupSection();
+    await byId("backup-remote-progress").waitForDisplayed({ timeout: 10_000 });
+
+    await waitForGone("backup-remote-progress");
+    await browser.pause(3000);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+    await byId("backup-now").waitForEnabled({ timeout: 10_000 });
+  });
+
+  it("remoto: uma restauração que termina bem não acaba em conta ocupada", async () => {
+    await startGatedRun("restore");
+
+    await byId("backup-now").waitForEnabled({ timeout: 20_000 });
+    await browser.pause(3000);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+    expect(await byId("backup-restore-confirm").isExisting()).toBe(false);
+    await byId("backup-now").waitForEnabled({ timeout: 10_000 });
+  });
+
+  it("remoto: sair e voltar no meio de uma restauração e deixar terminar não prende a tela", async () => {
+    await startGatedRun("restore");
+    await remountBackupSection();
+    await byId("backup-remote-progress").waitForDisplayed({ timeout: 10_000 });
 
     await waitForGone("backup-remote-progress");
     await browser.pause(3000);

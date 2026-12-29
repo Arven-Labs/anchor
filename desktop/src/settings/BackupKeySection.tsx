@@ -535,7 +535,8 @@ function BackupKeySection() {
   const [cancelNotice, setCancelNotice] = useState<string | null>(null);
   // A única releitura do fim de uma operação remota. Uma de cada vez, porque status e lista disputam
   // o portão da conta, e sem abandonar uma leitura em voo (o comando abandonado segue no portão). O
-  // que ainda ficar em erro é lido mais uma vez.
+  // status que ficar em erro é lido mais uma vez; a lista costuma estar desabilitada enquanto o
+  // status roda, e quem a relê é a consulta ao ser reabilitada.
   async function rereadAfterRun() {
     const keep = { cancelRefetch: false };
     const failed = (query: { state: { status: string } }) => query.state.status === "error";
