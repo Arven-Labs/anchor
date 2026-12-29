@@ -259,9 +259,14 @@ mod tests {
             disconnect_call < disconnect_forget,
             "disconnect drops the cached hub after the core ran"
         );
+        // a pasta de cache do app (não a subpasta) e antes de um erro do núcleo sair pelo `?`
+        let clear = disconnect
+            .find("manifest_cache::clear(&app_cache)")
+            .expect("disconnect removes the manifests kept for the account");
+        assert!(disconnect.contains("app.path().app_cache_dir()"), "clear gets the app cache folder");
         assert!(
-            disconnect.contains("manifest_cache::clear("),
-            "disconnect removes the manifests kept for the account"
+            clear < disconnect.find("let outcome = outcome?;").expect("disconnect returns the core error"),
+            "the manifests are removed even when the core failed"
         );
     }
 }

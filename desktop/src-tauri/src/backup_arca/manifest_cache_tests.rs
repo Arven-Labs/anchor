@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::store::{BlobStore, StoreError};
 use arca_core::VaultKey;
+use rand::{rngs::OsRng, RngCore};
 
 use super::data_remote;
 use super::destination::{remote_destination_id, state_path_for, DestinationId, RemoteId};
@@ -162,10 +163,23 @@ fn wrapper(store: &FakeStore, folder: &std::path::Path, accepted: Option<ObjectI
     ManifestCache::new(store.clone(), Some(folder.to_path_buf()), accepted.map(|id| id.hash))
 }
 
-async fn folder() -> (Setup, PathBuf) {
-    let s = setup("data").await;
-    let folder = s.root.join("cache");
-    (s, folder)
+/// Uma pasta temporária sem banco (os testes do embrulho não precisam de um, e criá-lo pesa no
+/// Windows).
+struct Scratch {
+    root: PathBuf,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+async fn folder() -> (Scratch, PathBuf) {
+    let root = std::env::temp_dir().join(format!("anchor_manifest_cache_{:08x}", OsRng.next_u32()));
+    fs::create_dir_all(&root).expect("scratch folder");
+    let folder = root.join("cache");
+    (Scratch { root }, folder)
 }
 
 /// Quantos pedidos a loja recebe num `get` por uma instância nova que acabou de listar.
