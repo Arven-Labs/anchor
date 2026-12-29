@@ -7538,3 +7538,12 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** o passo no GitHub (só o ensaio da ponte o roda); o `gh secret set` no PC do dono.
 - **Próximo:** o dono roda os passos 1 a 4 e manda `PUBKEY` e `PROVA`.
 
+### Sessão 546 — P44: o backup remoto contra o `arca-gateway` real
+
+- **Data:** 2026-12-28.
+- **Decisão do dono:** fazer o teste do backup remoto contra o gateway de verdade, com job novo no CI, sem publicar nada.
+- **Feito:** `backup_arca/gateway_tests.rs` (8 testes `#[ignore]`), `.github/gateway/testar.sh` e `ci-gateway.yml` (informativo, fora do `gate`). O gateway é o do commit que o arven implanta (`643425b`), sobre um Garage descartável.
+- **Medido:** são testes de caracterização, sem rodada vermelha. A 1ª versão dos 8 passou no run 52428837826 (commit `056d667`); depois da revisão e da auditoria, os testes de limite, de cota, de isolamento, de versões e de token de leitura mudaram, e o run da versão final está no PR #1483. Tempos e o envio que cresce com as versões: `PENDING` (P44, bu5 e bu6).
+- **Mutações (base `899f07f`, #1484 a #1488, fechados):** 5 quebras no código do app, e caíram no `CI Gateway` exatamente os testes previstos: cota traduzida errado (1), acesso recusado traduzido errado (2), anexos fora do backup (4), ordem das versões invertida (1) e frase errada aceita (1). O isolamento entre contas é do gateway: nenhuma mutação no app o alcança.
+- **Não verificado:** o token que o portal emite, a renovação dele no meio de um envio, o login, TLS, o proxy, o keyring do sistema, a tela.
+- **Próximo:** decidir o que fazer com o envio que cresce (bu6) e o prazo e progresso (bu3).
