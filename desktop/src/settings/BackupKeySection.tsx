@@ -569,7 +569,6 @@ function BackupKeySection() {
     settledOperationRef.current = seenOperationRef.current;
     seenOperationRef.current = null;
     void progressQuery.refetch();
-    void rereadAfterRun();
   }
 
   // Quem pediu para cancelar e saiu da tela volta a esperar o desfecho: o pedido é o mesmo.
