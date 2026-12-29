@@ -7505,3 +7505,15 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Próximo:** (1) `gh run rerun 52304590826 -R Arven-Labs/anchor --failed` até o macOS passar (não há relançamento automático rodando); (2) o dono aprova `updater-sign` e depois `apk-sign`; (3) conferir a release em rascunho (pacotes, `.sig`, `latest.json`, APK) e escrever as notas, avisando para desinstalar o app do celular e reinstalar o do computador uma vez; (4) publicar, só o dono; (5) registrar, fechando o P52 e vendo a recusa do P54.
 - **Fica para depois:** abrir item no `PENDING.md` para Dependabot de actions e `setup-java` descontinuada (hoje só dentro do P53, já resolvido); riscar o "Não verificado" antigo da Sessão 535.
 
+---
+### Sessão 543 — release 0.2.1 publicada, conferida sem teste manual
+
+- **Data:** 2026-12-28.
+- **Feito:** o run `52304590826` terminou verde nos 6 jobs (macOS na tentativa 9; o dono aprovou `updater-sign` e `apk-sign`). O rascunho `v0.2.1` tinha 15 anexos e as notas. **Publicado em 2026-12-29 (UTC), por autorização do dono**, ciente de que a chave do updater não tem cópia (P55, segue aberto).
+- **Conferido por script, na máquina dos agentes:** as 6 `.sig` conferem com a `pubkey` da tag (`0EB8A4DD9F7B0282`), trazem a versão e recusam o pacote alterado; `latest.json` com versão 0.2.1, 9 entradas, URLs na tag e assinaturas iguais às `.sig`; APK `0.2.1` (código 201), `apksigner verify` v2 e v3, certificado igual ao `release-cert.sha256`.
+- **Linux, em contêiner `ubuntu:22.04` com X virtual e sem rede:** o `.deb` e o `.AppImage` abrem, seguem vivos após 30 s, sem `panic` no log; a tela inicial de módulos apareceu (captura do `.deb` vista).
+- **Não verificado:** nada no Windows, no macOS nem em aparelho Android; o `.rpm`, o `.msi`, o `-setup.exe` e o `.dmg` não foram instalados; nenhuma tela além da inicial, inclusive a do backup travado; a atualização automática só pode ser provada com uma versão posterior assinada pela mesma chave. O dono disse que não quer testar à mão agora.
+- **Depois de publicar:** `releases/latest/download/latest.json` responde 200 e é igual ao conferido no rascunho; os 15 anexos respondem com o tamanho certo (pedido do 1º byte, não baixados de novo) e as 6 URLs do `latest.json` são anexos da release. P52 fechado. A recusa do P54 contra release publicada não apareceu neste run.
+- **Produto da vez:** primeira release com assinatura estável no celular; não traz o backup remoto no ar nem cobrança.
+- **Próximo:** P55 (trocar a chave do updater por uma com cópia, antes do primeiro usuário de fora).
+
