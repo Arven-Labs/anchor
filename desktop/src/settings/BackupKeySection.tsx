@@ -1063,7 +1063,7 @@ function BackupKeySection() {
       setSelectedRestore(null);
       setBackupReport(null);
       void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
-      if (local) void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
+      void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
     } catch (error) {
       if (!aliveRef.current) return;
       const restoreError = asAppError(error);
