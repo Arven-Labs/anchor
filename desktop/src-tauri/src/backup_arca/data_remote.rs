@@ -64,7 +64,7 @@ where
 {
     let remote = Destination::Remote { id: destination.clone() };
     let folders = folders.into();
-    let store = with_cache(folders, destination, open);
+    let store = move || open(destination);
     super::backup(db, folders.data, db_path, &remote, store, key, now_ms, false).await
 }
 
