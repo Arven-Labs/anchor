@@ -24,9 +24,11 @@ use super::key_flow::{BegunKey, KeyFlow};
 use super::key_remote::{self, Deadlines, RemoteKeyError};
 use super::key_tests::Fake;
 use super::manifest_cache::Folders;
+use super::operation::{OperationKind, Operations, TrackedStore};
 use super::remote::{open_hub, SharedHub};
 use super::tests::{put, setup, Setup};
 use super::{apply_pending_swap, BackupError};
+use crate::error::AppError;
 
 // Os mesmos valores do `testar.sh`.
 const KID: &str = "ensaio-1";
@@ -119,6 +121,49 @@ async fn send(token: &str, device: &Setup, keyring: &Keyring) -> Result<(), Back
     let cache = device.root.join("cache");
     let folders = Folders::cached(&device.data, Some(&cache));
     data_remote::run(&device.db, folders, &db_path, &destination(), &key, 1_000, open(token)).await.map(|_| ())
+}
+
+/// Um envio acompanhado, cancelado quando `cancel_after` arquivos subiram. Devolve o resultado
+/// (o texto do erro) e quantos arquivos o contador viu.
+async fn tracked_send(
+    token: &str,
+    device: &Setup,
+    keyring: &Keyring,
+    operations: &Operations,
+    cancel_after: Option<usize>,
+) -> (Result<(), String>, usize) {
+    let key = load_required(&**keyring).expect("a key is stored");
+    let db_path = device.data.join("anchor.db");
+    let cache = device.root.join("cache");
+    let folders = Folders::cached(&device.data, Some(&cache));
+    let guard = operations.begin(OperationKind::Backup);
+    let operation = guard.operation();
+    let open = open(token);
+    let remote = destination();
+    let sending = async {
+        let result = data_remote::run(&device.db, folders, &db_path, &remote, &key, 1_000, |id| {
+            open(id).map(|hub| TrackedStore::new(hub, operation))
+        })
+        .await;
+        let counted = operations.progress().expect("running").transferred;
+        let result = guard.finish(result.map(|_| ()).map_err(AppError::from));
+        (result.map_err(|error| error.to_string()), counted)
+    };
+    let cancelling = async {
+        let Some(after) = cancel_after else { return };
+        loop {
+            match operations.progress() {
+                Some(progress) if progress.transferred >= after => {
+                    operations.cancel(progress.id).await;
+                    return;
+                }
+                Some(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+                None => return,
+            }
+        }
+    };
+    let (sent, ()) = tokio::join!(sending, cancelling);
+    sent
 }
 
 /// Aparelho um: um workspace só dele, um anexo, frase nova e um backup enviado.
@@ -288,11 +333,19 @@ async fn more_attachments_than_the_rate_limit_are_sent_and_restored() {
         put(&device.data, &format!("asset_attachments/1/{i}.pdf"), format!("anexo {i}").as_bytes());
     }
     let (keyring, phrase) = new_key(&token, &device).await;
+    let operations = Operations::default();
+
+    // um envio cancelado no meio não grava versão (P44, bu3)
+    let (cancelled, _) = tracked_send(&token, &device, &keyring, &operations, Some(20)).await;
+    assert_eq!(cancelled, Err(BackupError::Cancelled.to_string()));
+    assert_eq!(versions(&token, &device, &keyring).await, Ok((0, 0)), "no version saved");
 
     let started = Instant::now();
-    send(&token, &device, &keyring).await.expect("remote backup");
+    let (sent, counted) = tracked_send(&token, &device, &keyring, &operations, None).await;
+    assert_eq!(sent, Ok(()), "remote backup");
     println!("MEDIDA envio de {FILES} anexos: {:?}", started.elapsed());
     assert!(started.elapsed() >= LIMITED, "premise: the rate limit was hit");
+    assert_eq!(counted, FILES + 1, "the attachments and the database");
 
     let started = Instant::now();
     let (second, _) = restore_on_a_new_device(&token, phrase).await;

@@ -119,8 +119,9 @@ where
     super::ignore_foreign_backups(&remote, store, key, folders.data, chosen).await
 }
 
-/// Como `restore`, com `before_commit` chamado antes de marcar a troca.
-#[allow(dead_code)]
+/// Prepara a troca do banco vivo a partir da versão `id` da loja remota `destination` (a pessoa
+/// escolheu a versão; nunca "a mais recente"). `before_commit` roda antes de a troca ser marcada e
+/// pode recusar (cancelamento).
 pub(crate) async fn restore_with_commit<'a, S, O, C>(
     destination: &RemoteId,
     folders: impl Into<Folders<'a>>,
@@ -135,12 +136,14 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,
     C: FnOnce() -> Result<(), BackupError> + Send,
 {
-    let _ = before_commit;
-    restore(destination, folders, db_path, key, id, open).await
+    let remote = Destination::Remote { id: destination.clone() };
+    let folders = folders.into();
+    let store = with_cache(folders, destination, open);
+    super::swap::prepare_swap_with(&remote, folders.data, db_path, store, key, Some(id), before_commit).await
 }
 
-/// Prepara a troca do banco vivo a partir da versão `id` da loja remota `destination` (a pessoa
-/// escolheu a versão; nunca "a mais recente").
+/// `restore_with_commit` sem cancelamento (os testes das outras regras).
+#[cfg(test)]
 pub(crate) async fn restore<'a, S, O>(
     destination: &RemoteId,
     folders: impl Into<Folders<'a>>,

@@ -64,6 +64,28 @@ type BackupConfig =
   | { type: "local"; store_dir: string }
   | { type: "remote"; account_id: string };
 type DisconnectView = { revoked: boolean };
+// O envio ou a restauração remotos em curso (`remote_backup_progress`) e como terminou o que se
+// pediu para cancelar (`cancel_remote_backup`).
+type RemoteOperation = {
+  id: number;
+  kind: "backup" | "restore";
+  transferred: number;
+  cancelling: boolean;
+};
+type CancelOutcome =
+  | { outcome: "completed" }
+  | { outcome: "cancelled" }
+  | { outcome: "failed"; error: unknown };
+
+const BACKUP_CANCELLED_TEXT =
+  "Backup cancelled. No new version was saved. Files already uploaded may still use storage space on the service.";
+const RESTORE_CANCELLED_TEXT = "Restore cancelled. Nothing on this computer was changed.";
+
+function progressText(operation: RemoteOperation): string {
+  const files = operation.transferred === 1 ? "file" : "files";
+  const moved = operation.kind === "backup" ? "uploaded" : "downloaded";
+  return `${operation.transferred} ${files} ${moved} so far.`;
+}
 
 // Textos decididos pelo dono em 2026-12-24 (opção A nas 3 redações).
 const REMOTE_SWITCH_WARNING =
@@ -493,6 +515,62 @@ function BackupKeySection() {
         : invoke("restore_encrypted_backup_remote", { id: target.id }),
     gcTime: 0,
   });
+  // A operação continua no Rust se a pessoa sai da tela: quem diz que há uma é o backend. A
+  // consulta corre enquanto uma mutação daqui está em voo ou a última leitura mostrou operação.
+  const startedHereRef = useRef(false);
+  const startingHere = backupMutation.isPending || restoreBackupMutation.isPending;
+  const progressQuery = useQuery<RemoteOperation | null, AppError>({
+    queryKey: ["remote-backup-progress"],
+    queryFn: () => invoke("remote_backup_progress"),
+    enabled: activeDestination === "remote" && remoteConnected,
+    refetchInterval: (query) => (startingHere || query.state.data ? 1000 : false),
+    retry: false,
+    gcTime: 0,
+  });
+  const remoteOperation =
+    activeDestination === "remote" ? (progressQuery.data ?? null) : null;
+  const cancelRunMutation = useMutation<CancelOutcome | null, AppError, number>({
+    mutationFn: (id) => invoke("cancel_remote_backup", { id }),
+    gcTime: 0,
+  });
+  const [cancelNotice, setCancelNotice] = useState<string | null>(null);
+  // Uma operação que esta tela não começou acabou: o status, a lista e o pedido de reinício podem
+  // ter mudado. Um de cada vez: status e lista disputam o portão da conta.
+  const operationSeenRef = useRef(false);
+  useEffect(() => {
+    if (remoteOperation !== null) {
+      operationSeenRef.current = true;
+      return;
+    }
+    if (!operationSeenRef.current) return;
+    operationSeenRef.current = false;
+    if (startedHereRef.current) return;
+    void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
+    void queryClient
+      .invalidateQueries({ queryKey: ["backup-key-status"] })
+      .then(() => queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] }));
+  }, [remoteOperation, queryClient]);
+
+  async function handleCancelRemote(operation: RemoteOperation) {
+    setActionError(null);
+    try {
+      const result = await cancelRunMutation.mutateAsync(operation.id);
+      if (!aliveRef.current) return;
+      if (result?.outcome === "cancelled") {
+        setCancelNotice(operation.kind === "backup" ? BACKUP_CANCELLED_TEXT : RESTORE_CANCELLED_TEXT);
+      } else if (result?.outcome === "failed") {
+        const command = operation.kind === "backup" ? "backup" : "restore_backup";
+        setActionError(errorText(command, asAppError(result.error), "remote"));
+      }
+    } catch (error) {
+      if (!aliveRef.current) return;
+      setActionError(errorText("backup", asAppError(error), "remote"));
+    } finally {
+      cancelRunMutation.reset();
+      void progressQuery.refetch();
+    }
+  }
+
   const restartMutation = useMutation<void, AppError, void>({
     mutationFn: () => invoke("restart_after_restore"),
     gcTime: 0,
@@ -880,7 +958,9 @@ function BackupKeySection() {
     const target = currentTarget();
     if (target === null) return;
     setActionError(null);
+    setCancelNotice(null);
     setSelectedRestore(null);
+    startedHereRef.current = true;
     try {
       const report = await backupMutation.mutateAsync(target);
       if (!aliveRef.current) return;
@@ -889,6 +969,10 @@ function BackupKeySection() {
     } catch (error) {
       if (!aliveRef.current) return;
       const backupError = asAppError(error);
+      if (backupError.code === "BACKUP_CANCELLED") {
+        setCancelNotice(BACKUP_CANCELLED_TEXT);
+        return;
+      }
       setActionError(errorText("backup", backupError, target.destination));
       refetchStatusIfKeyLost(backupError.code);
       invalidatePendingIfSwap(backupError);
@@ -925,6 +1009,8 @@ function BackupKeySection() {
     const target = currentTarget();
     if (target === null || selectedRestore === null) return;
     setActionError(null);
+    setCancelNotice(null);
+    startedHereRef.current = true;
     try {
       const report = await restoreBackupMutation.mutateAsync({
         destination: target.destination,
@@ -940,6 +1026,10 @@ function BackupKeySection() {
     } catch (error) {
       if (!aliveRef.current) return;
       const restoreError = asAppError(error);
+      if (restoreError.code === "BACKUP_CANCELLED") {
+        setCancelNotice(RESTORE_CANCELLED_TEXT);
+        return;
+      }
       setActionError(errorText("restore_backup", restoreError, target.destination));
       refetchStatusIfKeyLost(restoreError.code);
       if (
@@ -988,12 +1078,19 @@ function BackupKeySection() {
     void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] }, { cancelRefetch: false });
   }
 
+  // Com uma operação em curso, "conta ocupada" é ela mesma: não é um erro a mostrar.
+  const busyByOperation = (error: unknown) =>
+    remoteOperation !== null && asAppError(error).code === "BACKUP_ACCOUNT_BUSY";
   const shownError =
     actionError ??
     (configQuery.isError ? errorText("config", asAppError(configQuery.error), activeDestination) : null) ??
     (pendingQuery.isError ? errorText("pending", asAppError(pendingQuery.error), activeDestination) : null) ??
-    (statusQuery.isError ? errorText("status", asAppError(statusQuery.error), activeDestination) : null) ??
-    (ready && listQuery.isError ? errorText("list", asAppError(listQuery.error), activeDestination) : null);
+    (statusQuery.isError && !busyByOperation(statusQuery.error)
+      ? errorText("status", asAppError(statusQuery.error), activeDestination)
+      : null) ??
+    (ready && listQuery.isError && !busyByOperation(listQuery.error)
+      ? errorText("list", asAppError(listQuery.error), activeDestination)
+      : null);
 
   const backupDescription =
     activeDestination === "local"
@@ -1232,6 +1329,33 @@ function BackupKeySection() {
         </p>
       )}
 
+      {remoteOperation !== null && (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm text-muted-foreground" data-testid="backup-remote-progress">
+            {progressText(remoteOperation)}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            className="w-fit"
+            data-testid="backup-remote-cancel"
+            disabled={cancelRunMutation.isPending || remoteOperation.cancelling}
+            onClick={() => void handleCancelRemote(remoteOperation)}
+          >
+            {cancelRunMutation.isPending || remoteOperation.cancelling
+              ? "Cancelling..."
+              : remoteOperation.kind === "backup"
+                ? "Cancel backup"
+                : "Cancel restore"}
+          </Button>
+        </div>
+      )}
+      {cancelNotice && (
+        <p className="text-sm text-amber-600" data-testid="backup-remote-notice">
+          {cancelNotice}
+        </p>
+      )}
+
       {!restorePending && (begun !== null ? (
         confirming ? (
           <div className="flex flex-col gap-3" data-testid="backup-key-confirm-step">
@@ -1346,6 +1470,7 @@ function BackupKeySection() {
                   className="w-fit"
                   data-testid="backup-now"
                   disabled={
+                    remoteOperation !== null ||
                     backupMutation.isPending ||
                     restoreBackupMutation.isPending ||
                     !pendingResolved ||
@@ -1398,15 +1523,18 @@ function BackupKeySection() {
                       >
                         {restoreBackupMutation.isPending ? "Preparing restore..." : "Restore and continue"}
                       </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        data-testid="backup-restore-cancel"
-                        disabled={restoreBackupMutation.isPending}
-                        onClick={() => setSelectedRestore(null)}
-                      >
-                        Cancel
-                      </Button>
+                      {/* No serviço, quem interrompe é o "Cancel restore"; dois "Cancel" confundiriam. */}
+                      {!(activeDestination === "remote" && restoreBackupMutation.isPending) && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          data-testid="backup-restore-cancel"
+                          disabled={restoreBackupMutation.isPending}
+                          onClick={() => setSelectedRestore(null)}
+                        >
+                          Cancel
+                        </Button>
+                      )}
                     </div>
                   </div>
                 ) : (

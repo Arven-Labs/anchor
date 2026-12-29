@@ -21,6 +21,7 @@ use crate::backup_arca::config;
 use crate::backup_arca::data_remote;
 use crate::backup_arca::destination::RemoteId;
 use crate::backup_arca::manifest_cache::Folders;
+use crate::backup_arca::operation::{OperationKind, OperationOutcome, OperationProgress, TrackedStore};
 use crate::backup_arca::BackupError;
 use crate::error::AppError;
 
@@ -41,21 +42,53 @@ pub async fn run_encrypted_backup_remote(
 ) -> Result<BackupRunView, AppError> {
     require_backup(db.inner()).await?;
     let account = app.state::<RemoteAccount>();
-    let _ticket = account.try_begin()?;
-    let data = data_dir(&app)?;
-    let destination = config::remote_destination(&data)?;
-    let key = load_key_blocking().await?;
-    let db_path = live_db_path(&app);
-    let cache = manifest_cache_dir(&app);
-    let folders = Folders::cached(&data, cache.as_deref());
-    let open = |id: &RemoteId| account.hub(id);
-    let report = data_remote::run(db.inner(), folders, &db_path, &destination, &key, now_ms(), open).await?;
-    Ok(BackupRunView {
-        new_blobs: report.new_blobs,
-        unchanged: report.unchanged,
-        skipped_attachments: report.skipped_attachments,
-        skipped_reasons: report.skipped_reasons,
-    })
+    let ticket = account.try_begin()?;
+    let operation = account.operations().begin(OperationKind::Backup);
+    let tracked = operation.operation();
+    let result = async {
+        let data = data_dir(&app)?;
+        let destination = config::remote_destination(&data)?;
+        let key = load_key_blocking().await?;
+        let db_path = live_db_path(&app);
+        let cache = manifest_cache_dir(&app);
+        let folders = Folders::cached(&data, cache.as_deref());
+        let open = |id: &RemoteId| account.hub(id).map(|hub| TrackedStore::new(hub, tracked.clone()));
+        let report = data_remote::run(db.inner(), folders, &db_path, &destination, &key, now_ms(), open).await?;
+        Ok::<_, AppError>(BackupRunView {
+            new_blobs: report.new_blobs,
+            unchanged: report.unchanged,
+            skipped_attachments: report.skipped_attachments,
+            skipped_reasons: report.skipped_reasons,
+        })
+    }
+    .await;
+    // o portão sai antes de o resultado ser publicado: quem cancelou já pode reler o estado
+    drop(ticket);
+    operation.finish(result)
+}
+
+/// O envio ou a restauração em curso, ou `null`. Sem o portão da conta (ele está ocupado pela
+/// própria operação).
+#[tauri::command]
+pub async fn remote_backup_progress(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+) -> Result<Option<OperationProgress>, AppError> {
+    require_backup(db.inner()).await?;
+    Ok(app.state::<RemoteAccount>().operations().progress())
+}
+
+/// Pede para a operação `id` parar e responde quando ela termina; `null` se ela já tinha acabado.
+#[tauri::command]
+pub async fn cancel_remote_backup(
+    app: AppHandle,
+    db: State<'_, DatabaseConnection>,
+    id: u64,
+) -> Result<Option<OperationOutcome>, AppError> {
+    require_backup(db.inner()).await?;
+    let account = app.state::<RemoteAccount>();
+    let outcome = account.operations().cancel(id).await;
+    Ok(outcome)
 }
 
 #[tauri::command]
@@ -97,23 +130,32 @@ pub async fn restore_encrypted_backup_remote(
 ) -> Result<RestorePreparedView, AppError> {
     require_backup(db.inner()).await?;
     let account = app.state::<RemoteAccount>();
-    let _ticket = account.try_begin()?;
-    let data = data_dir(&app)?;
-    let destination = config::remote_destination(&data)?;
-    let version: ObjectId = id.parse().map_err(|_| AppError::from(BackupError::UnknownVersion))?;
-    let key = load_key_blocking().await?;
-    let db_path = live_db_path(&app);
-    let cache = manifest_cache_dir(&app);
-    let folders = Folders::cached(&data, cache.as_deref());
-    let open = |id: &RemoteId| account.hub(id);
-    let report = data_remote::restore(&destination, folders, &db_path, &key, version, open).await?;
-    Ok(RestorePreparedView {
-        id: report.id.to_string(),
-        created_at: report.created_at,
-        counter: report.counter,
-        files: report.files,
-        skipped_attachments: report.skipped_attachments,
-    })
+    let ticket = account.try_begin()?;
+    let operation = account.operations().begin(OperationKind::Restore);
+    let tracked = operation.operation();
+    let commit = operation.operation();
+    let result = async {
+        let data = data_dir(&app)?;
+        let destination = config::remote_destination(&data)?;
+        let version: ObjectId = id.parse().map_err(|_| AppError::from(BackupError::UnknownVersion))?;
+        let key = load_key_blocking().await?;
+        let db_path = live_db_path(&app);
+        let cache = manifest_cache_dir(&app);
+        let folders = Folders::cached(&data, cache.as_deref());
+        let open = |id: &RemoteId| account.hub(id).map(|hub| TrackedStore::new(hub, tracked.clone()));
+        let report = data_remote::restore_with_commit(&destination, folders, &db_path, &key, version, open, move || commit.commit())
+            .await?;
+        Ok::<_, AppError>(RestorePreparedView {
+            id: report.id.to_string(),
+            created_at: report.created_at,
+            counter: report.counter,
+            files: report.files,
+            skipped_attachments: report.skipped_attachments,
+        })
+    }
+    .await;
+    drop(ticket);
+    operation.finish(result)
 }
 
 #[tauri::command]

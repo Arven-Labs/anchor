@@ -639,6 +639,25 @@ where
     S: BlobStore + Clone + Send + Sync,
     F: FnOnce() -> Result<S, BackupError> + Send,
 {
+    prepare_swap_with(destination, data_dir, db_path, open_store, key, id, || Ok(())).await
+}
+
+/// Como `prepare_swap`, com `before_commit` chamado depois de tudo conferido e logo antes de o
+/// marcador ser gravado; se recusar, o preparo é apagado (é o banco em claro).
+pub(crate) async fn prepare_swap_with<S, F, C>(
+    destination: &Destination,
+    data_dir: &Path,
+    db_path: &Path,
+    open_store: F,
+    key: &VaultKey,
+    id: Option<ObjectId>,
+    before_commit: C,
+) -> Result<RestoreReport, BackupError>
+where
+    S: BlobStore + Clone + Send + Sync,
+    F: FnOnce() -> Result<S, BackupError> + Send,
+    C: FnOnce() -> Result<(), BackupError> + Send,
+{
     if !data_dir.is_absolute() {
         return Err(BackupError::TargetNotAbsolute);
     }
@@ -707,6 +726,10 @@ where
         asset_attachments: folder_digest(&target.join("asset_attachments"))?,
         thesis_attachments: folder_digest(&target.join("thesis_attachments"))?,
     };
+    if let Err(error) = before_commit() {
+        staging.discard_with_retry().await;
+        return Err(error);
+    }
     write_marker(&marker_path, &marker)?;
     staging.keep();
     Ok(report)
