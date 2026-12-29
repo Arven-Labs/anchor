@@ -1437,7 +1437,35 @@ async function ipcCalls() {
 
     await seeProgress("37 files uploaded so far.", "Cancel backup");
     await cancelAndRead(BACKUP_CANCELLED_TEXT);
+    // o próprio envio ainda responde (aos 6 s), com o erro de cancelado: não vira erro na tela
+    await browser.pause(7000);
+    await waitForText(byId("backup-now"), (got) => got === "Back up now", "o envio deveria ter respondido");
+    expect(await textOf(byId("backup-remote-notice"))).toBe(BACKUP_CANCELLED_TEXT);
     expect(await byId("backup-key-error").isExisting()).toBe(false);
+  });
+
+  it("remoto: um envio cancelado depois de um que terminou não deixa o relatório antigo", async () => {
+    await openRemoteBackup(readyStubs);
+    await byId("backup-now").waitForDisplayed({ timeout: 20_000 });
+    await stubIpc(
+      {
+        ...readyStubs,
+        run_encrypted_backup_remote: {
+          sequence: [
+            { value: { unchanged: false, skipped_attachments: 0, skipped_reasons: [] } },
+            { error: { code: "BACKUP_CANCELLED", message: "x" } },
+          ],
+        },
+      },
+      true,
+    );
+    await clickCentered(byId("backup-now"));
+    await byId("backup-report").waitForDisplayed({ timeout: 20_000 });
+    await byId("backup-now").waitForEnabled({ timeout: 10_000 });
+    await clickCentered(byId("backup-now"));
+
+    await byId("backup-remote-notice").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-report").isExisting()).toBe(false);
   });
 
   it("remoto: a restauração mostra o contador e Cancel restore, sem o outro Cancel", async () => {
@@ -1460,6 +1488,14 @@ async function ipcCalls() {
     await seeProgress("1 file downloaded so far.", "Cancel restore");
     expect(await byId("backup-restore-cancel").isExisting()).toBe(false);
     await cancelAndRead(RESTORE_CANCELLED_TEXT);
+    await browser.pause(7000);
+    await waitForText(
+      byId("backup-restore-confirm-submit"),
+      (got) => got === "Restore and continue",
+      "a restauração deveria ter respondido",
+    );
+    expect(await textOf(byId("backup-remote-notice"))).toBe(RESTORE_CANCELLED_TEXT);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
   });
 
   it("remoto: voltando à tela no meio de um envio, o contador aparece e cancelar mostra o texto", async () => {
@@ -1472,7 +1508,31 @@ async function ipcCalls() {
 
     await seeProgress("5 files uploaded so far.", "Cancel backup");
     expect(await byId("backup-key-error").isExisting()).toBe(false);
+    expect(await byId("backup-now").isExisting()).toBe(false);
     await cancelAndRead(BACKUP_CANCELLED_TEXT);
+
+    // a operação acabou: o contador some e o status é relido, sem a pessoa pedir
+    await stubIpc(readyStubs, true);
+    await waitForGone("backup-remote-progress");
+    await byId("backup-now").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+  });
+
+  it("remoto: quem pediu para cancelar e voltou à tela ainda recebe o texto", async () => {
+    await openRemoteBackup({
+      ...readyStubs,
+      remote_backup_progress: {
+        value: { id: 7, kind: "backup", transferred: 5, cancelling: true },
+        gate: false,
+        delayMs: 0,
+      },
+      cancel_remote_backup: cancelledLater,
+    });
+
+    await byId("backup-remote-notice").waitForDisplayed({ timeout: 20_000 });
+    expect(await textOf(byId("backup-remote-notice"))).toBe(BACKUP_CANCELLED_TEXT);
+    const calls = await ipcCalls();
+    expect(calls.filter((call) => call.command === "cancel_remote_backup")[0].body).toEqual({ id: 7 });
   });
 
   it("remoto: cancelar uma operação que termina em erro mostra o erro, não o texto de cancelado", async () => {

@@ -1,9 +1,10 @@
 // P44 — comandos Tauri de backup/lista/restore de DADOS no destino remoto (ADR 0013). Camada
 // fina: resolvem `data_dir`, o banco vivo, o `RemoteAccount` (o `HubStore` único por destino) e o
 // keyring do sistema, e chamam `backup_arca::data_remote` sobre o destino da config local. A tela
-// (`BackupKeySection.tsx`) chama os três no destino remoto. Guardados pelo módulo `backup` (ADR 0009): desligado, nenhum
+// (`BackupKeySection.tsx`) os chama no destino remoto. Guardados pelo módulo `backup` (ADR 0009): desligado, nenhum
 // deles faz nada; `require_backup` é a PRIMEIRA instrução de cada um (o vigia de
-// `boundary_tests.rs` confere). Cada comando toma o portão da conta
+// `boundary_tests.rs` confere). Fora `remote_backup_progress` e `cancel_remote_backup`, que só
+// olham a operação em curso, cada comando toma o portão da conta
 // (`RemoteAccount::try_begin()`, o mesmo de login/desconexão/`save_backup_folder`/chave remota)
 // antes de ler o destino: a config não troca no meio e um `HubStore`/token em voo não sobrevive a
 // um logout que só começa depois de o portão ser solto. O keyring e o hash do banco rodam em

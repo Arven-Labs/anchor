@@ -2,8 +2,8 @@
 
 use std::fs;
 use std::future::Future;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Mutex};
 use std::time::Duration;
 
 use arca_core::object::{ObjectId, ObjectKind};
@@ -34,6 +34,10 @@ enum Script {
     CancelAndBlockState,
     /// O primeiro `get` ou `list` nunca responde.
     Stall,
+    /// O `put` de um arquivo (não do manifest) nunca responde.
+    StallBlobPut,
+    /// O `get` de um arquivo (não de manifest) nunca responde.
+    StallBlobGet,
 }
 
 #[derive(Clone)]
@@ -44,6 +48,8 @@ struct Scripted {
     calls: Arc<AtomicUsize>,
     manifest_put_call: Arc<AtomicUsize>,
     state: Option<std::path::PathBuf>,
+    /// Ligado quando um pedido ficou parado.
+    stalled: Arc<AtomicBool>,
 }
 
 impl Scripted {
@@ -55,7 +61,13 @@ impl Scripted {
             calls: Arc::default(),
             manifest_put_call: Arc::default(),
             state: None,
+            stalled: Arc::default(),
         }
+    }
+
+    async fn stall(&self) {
+        self.stalled.store(true, Ordering::SeqCst);
+        std::future::pending::<()>().await;
     }
 
     fn cancel(&self) {
@@ -92,14 +104,17 @@ impl BlobStore for Scripted {
                 }
                 _ => {}
             }
+        } else if self.script == Script::StallBlobPut {
+            self.stall().await;
         }
         self.store.put(id, bytes).await
     }
 
     async fn get(&self, id: &ObjectId) -> Result<Option<Vec<u8>>, StoreError> {
         self.call();
-        if self.script == Script::Stall {
-            std::future::pending::<()>().await;
+        let blob = id.kind != ObjectKind::Manifest;
+        if self.script == Script::Stall || (blob && self.script == Script::StallBlobGet) {
+            self.stall().await;
         }
         self.store.get(id).await
     }
@@ -112,7 +127,7 @@ impl BlobStore for Scripted {
     async fn list(&self, kind: ObjectKind) -> Result<Vec<ObjectId>, StoreError> {
         self.call();
         if self.script == Script::Stall {
-            std::future::pending::<()>().await;
+            self.stall().await;
         }
         self.store.list(kind).await
     }
@@ -258,10 +273,12 @@ async fn a_restore_cancelled_during_any_call_leaves_nothing_prepared() {
     for k in 1..=calls {
         let (s, store) = one_version_and_changes().await;
         let version = store.manifest_ids()[0];
+        let database = fs::read(s.data.join("anchor.db")).expect("database");
 
         let done = restore(&s, &Operations::default(), &Scripted::new(&store, Script::CancelAt(k)), version).await;
 
         assert_eq!(code(&done), "BACKUP_CANCELLED", "call {k}");
+        assert_eq!(fs::read(s.data.join("anchor.db")).expect("database"), database, "call {k}");
         assert_eq!(swap::pending_swap(&s.data), Ok(false), "no marker, call {k}");
         assert!(!s.data.join(swap::SWAP_DIR).exists(), "no leftover, call {k}");
     }
@@ -299,22 +316,66 @@ async fn a_restore_cancelled_after_the_last_download_writes_no_marker() {
     assert_eq!(swap::DISCARDS.with(std::cell::Cell::get), 1, "the clear database is removed with retries");
 }
 
+/// Cancela assim que a loja parar num pedido.
+async fn cancel_when_stalled(ops: &Operations, store: &Scripted) -> Option<OperationOutcome> {
+    while !store.stalled.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let id = ops.progress()?.id;
+    tokio::time::timeout(Duration::from_secs(2), ops.cancel(id)).await.expect("did not stop")
+}
+
 #[tokio::test]
-async fn a_stalled_request_is_cancelled_at_once() {
+async fn a_stalled_request_of_a_send_is_cancelled_at_once() {
+    for script in [Script::Stall, Script::StallBlobPut] {
+        let (s, store) = one_version_and_changes().await;
+        let ops = Operations::default();
+        let scripted = Scripted::new(&store, script);
+
+        let both = async { tokio::join!(send(&s, &ops, &scripted, 2_000), cancel_when_stalled(&ops, &scripted)) };
+        let (sent, outcome) = tokio::time::timeout(Duration::from_secs(20), both).await.expect("did not stop");
+
+        assert_eq!(code(&sent), "BACKUP_CANCELLED");
+        assert_eq!(outcome, Some(OperationOutcome::Cancelled));
+    }
+}
+
+#[tokio::test]
+async fn a_stalled_download_is_cancelled_at_once() {
     let (s, store) = one_version_and_changes().await;
+    let version = store.manifest_ids()[0];
     let ops = Operations::default();
-    let scripted = Scripted::new(&store, Script::Stall);
+    let scripted = Scripted::new(&store, Script::StallBlobGet);
 
-    let cancel_soon = async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let id = ops.progress()?.id;
-        ops.cancel(id).await
-    };
-    let both = async { tokio::join!(send(&s, &ops, &scripted, 2_000), cancel_soon) };
-    let (sent, outcome) = tokio::time::timeout(Duration::from_secs(5), both).await.expect("did not stop");
+    let both = async { tokio::join!(restore(&s, &ops, &scripted, version), cancel_when_stalled(&ops, &scripted)) };
+    let (done, outcome) = tokio::time::timeout(Duration::from_secs(20), both).await.expect("did not stop");
 
-    assert_eq!(code(&sent), "BACKUP_CANCELLED");
+    assert_eq!(code(&done), "BACKUP_CANCELLED");
     assert_eq!(outcome, Some(OperationOutcome::Cancelled));
+}
+
+/// Cancelar e gravar disputam o mesmo estado: só um pode ganhar.
+#[test]
+fn cancelling_and_committing_at_the_same_time_let_only_one_win() {
+    for round in 0..2_000 {
+        let ops = Operations::default();
+        let guard = ops.begin(OperationKind::Backup);
+        let operation = guard.operation();
+        let start = Barrier::new(2);
+
+        let committed = std::thread::scope(|scope| {
+            let cancel = scope.spawn(|| {
+                start.wait();
+                operation.request_cancel();
+            });
+            start.wait();
+            let committed = operation.commit().is_ok();
+            cancel.join().expect("cancel");
+            committed
+        });
+
+        assert_eq!(ops.progress().expect("running").cancelling, !committed, "round {round}");
+    }
 }
 
 #[tokio::test]

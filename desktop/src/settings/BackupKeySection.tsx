@@ -517,7 +517,6 @@ function BackupKeySection() {
   });
   // A operação continua no Rust se a pessoa sai da tela: quem diz que há uma é o backend. A
   // consulta corre enquanto uma mutação daqui está em voo ou a última leitura mostrou operação.
-  const startedHereRef = useRef(false);
   const startingHere = backupMutation.isPending || restoreBackupMutation.isPending;
   const progressQuery = useQuery<RemoteOperation | null, AppError>({
     queryKey: ["remote-backup-progress"],
@@ -542,16 +541,38 @@ function BackupKeySection() {
       operationSeenRef.current = true;
       return;
     }
-    if (!operationSeenRef.current) return;
+    // Com a mutação desta tela ainda em voo, quem relê é o handler dela (`settleRemoteRun`).
+    if (!operationSeenRef.current || startingHere) return;
     operationSeenRef.current = false;
-    if (startedHereRef.current) return;
     void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
     void queryClient
       .invalidateQueries({ queryKey: ["backup-key-status"] })
-      .then(() => queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] }));
-  }, [remoteOperation, queryClient]);
+      .then(() =>
+        queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] }, { cancelRefetch: false }),
+      );
+  }, [remoteOperation, startingHere, queryClient]);
+
+  // O fim de um envio ou restauração começado aqui: tira o contador sem esperar a próxima consulta
+  // e relê o status e a lista que tenham ficado em erro ("conta ocupada" pela própria operação).
+  function settleRemoteRun() {
+    operationSeenRef.current = false;
+    void progressQuery.refetch();
+    const failed = (query: { state: { status: string } }) => query.state.status === "error";
+    void queryClient
+      .refetchQueries({ queryKey: ["backup-key-status"], predicate: failed })
+      .then(() => queryClient.refetchQueries({ queryKey: ["encrypted-backups"], predicate: failed }));
+  }
+
+  // Quem pediu para cancelar e saiu da tela volta a esperar o desfecho: o pedido é o mesmo.
+  const cancelledIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (remoteOperation?.cancelling && cancelledIdRef.current !== remoteOperation.id) {
+      void handleCancelRemote(remoteOperation);
+    }
+  }, [remoteOperation]);
 
   async function handleCancelRemote(operation: RemoteOperation) {
+    cancelledIdRef.current = operation.id;
     setActionError(null);
     try {
       const result = await cancelRunMutation.mutateAsync(operation.id);
@@ -564,7 +585,8 @@ function BackupKeySection() {
       }
     } catch (error) {
       if (!aliveRef.current) return;
-      setActionError(errorText("backup", asAppError(error), "remote"));
+      const command = operation.kind === "backup" ? "backup" : "restore_backup";
+      setActionError(errorText(command, asAppError(error), "remote"));
     } finally {
       cancelRunMutation.reset();
       void progressQuery.refetch();
@@ -679,6 +701,7 @@ function BackupKeySection() {
     setSelectedRestore(null);
     setRestorePrepared(null);
     setBackupReport(null);
+    setCancelNotice(null);
   }
 
   function clearFlow() {
@@ -817,6 +840,7 @@ function BackupKeySection() {
       setSelectedRestore(null);
       setRestorePrepared(null);
       setConfirmingDisconnect(false);
+      setCancelNotice(null);
       if (!outcome.revoked) setDisconnectNotice(DISCONNECT_NOT_REVOKED);
       void queryClient.invalidateQueries({ queryKey: ["backup-config"] });
       void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
@@ -960,7 +984,8 @@ function BackupKeySection() {
     setActionError(null);
     setCancelNotice(null);
     setSelectedRestore(null);
-    startedHereRef.current = true;
+    setBackupReport(null);
+    let refusedBusy = false;
     try {
       const report = await backupMutation.mutateAsync(target);
       if (!aliveRef.current) return;
@@ -969,6 +994,7 @@ function BackupKeySection() {
     } catch (error) {
       if (!aliveRef.current) return;
       const backupError = asAppError(error);
+      refusedBusy = backupError.code === "BACKUP_ACCOUNT_BUSY";
       if (backupError.code === "BACKUP_CANCELLED") {
         setCancelNotice(BACKUP_CANCELLED_TEXT);
         return;
@@ -983,6 +1009,8 @@ function BackupKeySection() {
       }
     } finally {
       backupMutation.reset();
+      // Recusado por conta ocupada: a operação em curso é outra, e segue acompanhada.
+      if (target.destination === "remote" && !refusedBusy) settleRemoteRun();
     }
   }
 
@@ -1010,7 +1038,7 @@ function BackupKeySection() {
     if (target === null || selectedRestore === null) return;
     setActionError(null);
     setCancelNotice(null);
-    startedHereRef.current = true;
+    let refusedBusy = false;
     try {
       const report = await restoreBackupMutation.mutateAsync({
         destination: target.destination,
@@ -1026,6 +1054,7 @@ function BackupKeySection() {
     } catch (error) {
       if (!aliveRef.current) return;
       const restoreError = asAppError(error);
+      refusedBusy = restoreError.code === "BACKUP_ACCOUNT_BUSY";
       if (restoreError.code === "BACKUP_CANCELLED") {
         setCancelNotice(RESTORE_CANCELLED_TEXT);
         return;
@@ -1043,6 +1072,7 @@ function BackupKeySection() {
       void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
     } finally {
       restoreBackupMutation.reset();
+      if (target.destination === "remote" && !refusedBusy) settleRemoteRun();
     }
   }
 
@@ -1078,9 +1108,11 @@ function BackupKeySection() {
     void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] }, { cancelRefetch: false });
   }
 
-  // Com uma operação em curso, "conta ocupada" é ela mesma: não é um erro a mostrar.
+  // Com uma operação em curso, "conta ocupada" é ela mesma: não é um erro a mostrar. Nem durante a
+  // releitura que vem logo depois dela.
   const busyByOperation = (error: unknown) =>
-    remoteOperation !== null && asAppError(error).code === "BACKUP_ACCOUNT_BUSY";
+    (remoteOperation !== null || statusQuery.isFetching || listQuery.isFetching) &&
+    asAppError(error).code === "BACKUP_ACCOUNT_BUSY";
   const shownError =
     actionError ??
     (configQuery.isError ? errorText("config", asAppError(configQuery.error), activeDestination) : null) ??
@@ -1514,6 +1546,7 @@ function BackupKeySection() {
                         type="button"
                         data-testid="backup-restore-confirm-submit"
                         disabled={
+                          remoteOperation !== null ||
                           restoreBackupMutation.isPending ||
                           !pendingResolved ||
                           listBlocked ||
@@ -1683,7 +1716,9 @@ function BackupKeySection() {
             statusQuery.isFetching ||
             pendingQuery.isFetching ||
             ignoreMutation.isPending ||
-            remoteReading
+            remoteReading ||
+            remoteOperation !== null ||
+            (activeDestination === "remote" && startingHere)
           }
           onClick={() => void refreshStatus()}
         >
