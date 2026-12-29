@@ -728,7 +728,6 @@ where
         thesis_attachments: folder_digest(&target.join("thesis_attachments"))?,
     };
     if let Err(error) = before_commit() {
-        staging.discard_with_retry().await;
         return Err(error);
     }
     write_marker(&marker_path, &marker)?;
