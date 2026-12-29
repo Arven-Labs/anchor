@@ -540,7 +540,6 @@ function BackupKeySection() {
   async function rereadAfterRun() {
     const keep = { cancelRefetch: false };
     const failed = (query: { state: { status: string } }) => query.state.status === "error";
-    void queryClient.invalidateQueries({ queryKey: ["encrypted-restore-pending"] });
     for (const queryKey of [["backup-key-status"], ["encrypted-backups"]]) {
       await queryClient.invalidateQueries({ queryKey }, keep);
       await queryClient.refetchQueries({ queryKey, predicate: failed }, keep);
