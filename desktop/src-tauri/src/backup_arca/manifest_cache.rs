@@ -101,7 +101,7 @@ impl Disk {
         let size = bytes.len() as u64;
         let budget = self.budget;
         let fits = self.used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
-            used.checked_add(size).filter(|total| *total <= budget)
+            used.checked_add(size).filter(|total| *total <= u64::MAX || *total <= budget)
         });
         if fits.is_ok() {
             let _ = self.store.put(id, bytes).await;
