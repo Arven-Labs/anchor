@@ -157,7 +157,7 @@ impl OperationGuard<'_> {
         let aborted = self.operation.aborted.load(Ordering::SeqCst);
         let (result, outcome) = match result {
             Ok(value) => (Ok(value), OperationOutcome::Completed),
-            Err(_) if aborted => (Err(AppError::from(BackupError::Cancelled)), OperationOutcome::Cancelled),
+            Err(_) if !aborted => (Err(AppError::from(BackupError::Cancelled)), OperationOutcome::Cancelled),
             Err(error) => {
                 let shown = serde_json::to_value(&error).unwrap_or_default();
                 (Err(error), OperationOutcome::Failed { error: shown })
