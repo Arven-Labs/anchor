@@ -151,7 +151,7 @@ impl<S: BlobStore + Sync> BlobStore for ManifestCache<S> {
 
     async fn get(&self, id: &ObjectId) -> Result<Option<Vec<u8>>, StoreError> {
         let disk = self.disk_for(id);
-        if let Some(disk) = disk.filter(|_| self.accepted != Some(id.hash)) {
+        if let Some(disk) = disk.filter(|_| true) {
             if let Some(bytes) = disk.read(id).await {
                 return Ok(Some(bytes));
             }
