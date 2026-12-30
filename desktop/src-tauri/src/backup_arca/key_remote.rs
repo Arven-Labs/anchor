@@ -22,8 +22,9 @@
 //! as operações de keyring rodam em `spawn_blocking` **sem prazo** (um prompt de desbloqueio ou um
 //! serviço preso prende o portão indefinidamente). Abandono do comando no Tauri com `spawn_blocking`
 //! vivo solta o portão antes de a thread terminar (mesmo limite de `AccountTicket`). Duas instâncias
-//! do app não são cobertas; os prazos são hipótese; a conferência da frase não tem prazo total (a
-//! frase errada lê todos os manifests; ver `PHRASE_DEADLINE`); o `HubStore` real roda contra o servidor
+//! do app não são cobertas; os prazos são hipótese; na conferência da frase `phrase_op` é o prazo
+//! por operação e o total é limitado a `PHRASE_MAX_STEPS` passos-base (a frase errada lê todos os
+//! manifests até esse teto); o `HubStore` real roda contra o servidor
 //! local de `hub_roundtrip_tests.rs` e o gateway de `gateway_tests.rs`, e o portal/keyring reais não são exercidos por teste
 //! (a fiação fica em `RemoteAccount::hub`); `WrongPhrase`/`NoBackupsToCheck`
 //! reutilizam os códigos/mensagens locais ("folder") — a tela escolhe o texto remoto pelo destino,
@@ -46,21 +47,22 @@ use super::BackupError;
 
 /// Prazo total da sonda da loja (`list` de manifests). **Hipótese**.
 pub(crate) const PROBE_DEADLINE: Duration = Duration::from_secs(60);
-/// Prazo POR OPERAÇÃO (`list` e cada `get`) da conferência da frase contra a loja. **Hipótese**.
-/// Não é o prazo total: com a frase certa costuma bastar um manifest; com a errada, lê todos, e o
-/// tempo total cresce com o histórico (o gateway limita a 120 pedidos/min; P44, bu1). O prazo
-/// total fixo fazia uma loja grande responder `RemoteUnreadable` em vez de `WrongPhrase`.
-pub(crate) const PHRASE_DEADLINE: Duration = Duration::from_secs(120);
+/// Prazo POR OPERAÇÃO (`list`, `get` e `has`) da conferência da frase contra a loja. **Hipótese**.
+/// Não é o prazo total: com a frase certa costuma bastar um manifest; com a errada, lê até o teto
+/// de `PHRASE_MAX_STEPS` desses prazos (16 min no padrão; ver `key.rs`), porque o gateway limita
+/// a 120 pedidos/min (P44, bu1). O prazo total fixo de 120 s fazia uma loja grande responder
+/// `RemoteUnreadable` em vez de `WrongPhrase`.
+pub(crate) const PHRASE_OP_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Prazos dos dois acessos à rede do fluxo da chave (testes passam valores curtos).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Deadlines {
     pub probe: Duration,
-    pub phrase: Duration,
+    pub phrase_op: Duration,
 }
 
 impl Deadlines {
-    pub(crate) const DEFAULT: Deadlines = Deadlines { probe: PROBE_DEADLINE, phrase: PHRASE_DEADLINE };
+    pub(crate) const DEFAULT: Deadlines = Deadlines { probe: PROBE_DEADLINE, phrase_op: PHRASE_OP_TIMEOUT };
 }
 
 /// Erro dos comandos remotos da chave: a chave (`KeyError`, código `BACKUP_KEY_*`) ou a config/loja
@@ -224,7 +226,7 @@ where
     if !has_manifests {
         return Err(KeyError::NoBackupsToCheck.into());
     }
-    let verified = verify_phrase_on_store_in(store, &phrase, deadlines.phrase).await?;
+    let verified = verify_phrase_on_store_in(store, &phrase, deadlines.phrase_op).await?;
     blocking(move || {
         save_verified(&*keyring, verified, &KEY_LOCK)?;
         flow.cancel();

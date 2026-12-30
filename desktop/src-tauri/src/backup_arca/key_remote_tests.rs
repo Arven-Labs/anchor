@@ -30,7 +30,8 @@ use super::BackupError;
 const ACCOUNT: &str = "0190b7a2-0000-7000-8000-000000000001";
 /// `service_destination(ACCOUNT)`, calculado fora do Rust (`portal_login_tests.rs`).
 const ACCOUNT_DESTINATION: &str = "2cf7890543b29c7d3038b926bd7d41b12cbfd5281fcdb98267b8b424eaac7c54";
-const SHORT: Deadlines = Deadlines { probe: Duration::from_millis(50), phrase: Duration::from_millis(50) };
+const SHORT: Deadlines =
+    Deadlines { probe: Duration::from_millis(50), phrase_op: Duration::from_millis(50) };
 
 fn destination() -> RemoteId {
     remote_destination_id("https://hub.example.com", "account-a").expect("valid destination")
@@ -1159,27 +1160,21 @@ fn the_remote_key_futures_can_cross_threads() {
     ));
 }
 
-// 18 (P44, bu1: frase errada numa loja lenta vira WrongPhrase, não estouro de prazo total)
+// 21 (P44, bu1: frase errada numa loja lenta vira WrongPhrase, não estouro de prazo total)
 #[tokio::test]
 async fn a_wrong_phrase_on_a_slow_store_is_refused_as_wrong_phrase_not_a_remote_timeout() {
     let dirs = Dirs::new();
     let (keyring, fake_keyring) = shared(Fake::default());
     let (_, sealing_key) = new_phrase();
-    let (store, source) = store_sealed_with(&sealing_key).await;
-    let source = source.root.join("source");
-    for round in 1..5u64 {
-        fs::write(source.join("a.txt"), format!("version {round}")).expect("write source file");
-        let engine =
-            Engine::new(store.clone(), EpochKeys::derive(&sealing_key, 0), "key-remote-test").expect("engine");
-        let roots = Roots { vault: Some(source.clone()), ..Roots::default() };
-        match engine.snapshot(&roots, 1_000 + round).await.expect("snapshot") {
-            Snapshot::Created { .. } => {}
-            Snapshot::Unchanged { .. } => panic!("premise: snapshot {round} wrote a manifest"),
-        }
+    let (store, _source) = store_sealed_with(&sealing_key).await;
+    for round in 0..11 {
+        let bytes = format!("opaque manifest {round}").into_bytes();
+        let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+        store.put(&id, &bytes).await.expect("put opaque manifest");
     }
-    assert_eq!(store.manifest_ids().len(), 5, "premise: five manifests in the store");
-    let slow = Slow(store, Duration::from_millis(50));
-    let deadlines = Deadlines { probe: Duration::from_millis(150), phrase: Duration::from_millis(150) };
+    assert_eq!(store.manifest_ids().len(), 12, "premise: twelve manifests in the store");
+    let slow = Slow(store, Duration::from_millis(20));
+    let deadlines = Deadlines { probe: Duration::from_millis(200), phrase_op: Duration::from_millis(200) };
     let (other_phrase, _) = new_phrase();
     let started = Instant::now();
     let flow = Arc::new(KeyFlow::default());
@@ -1196,7 +1191,7 @@ async fn a_wrong_phrase_on_a_slow_store_is_refused_as_wrong_phrase_not_a_remote_
     assert_eq!(refused, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
     assert!(fake_keyring.writes().is_empty(), "nothing is written on a wrong phrase");
     assert!(
-        started.elapsed() >= Duration::from_millis(220),
-        "premise: five 50 ms reads outlast the 150 ms total"
+        started.elapsed() >= Duration::from_millis(200),
+        "premise: twelve 20 ms reads outlast the 200 ms total"
     );
 }

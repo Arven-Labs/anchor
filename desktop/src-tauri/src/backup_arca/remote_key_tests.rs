@@ -754,9 +754,9 @@ async fn the_budget_in_use_does_not_keep_two_objects_of_forty_mib() {
     assert_eq!(metered.gets(), 3);
 }
 
-// 31: o acerto na memória cede a vez, senão o prazo não interrompe uma passada feita só dela
+// 31: o acerto na memória cede a vez ao executor (senão uma passada só de memória o prende)
 #[tokio::test]
-async fn an_object_answered_from_memory_still_yields_to_the_deadline() {
+async fn an_object_answered_from_memory_yields_to_the_runtime() {
     let store = FakeStore::new();
     let id = ObjectId::of(ObjectKind::Manifest, b"kept");
     store.put(&id, b"kept").await.expect("put");
@@ -767,22 +767,27 @@ async fn an_object_answered_from_memory_still_yields_to_the_deadline() {
         _ = remembered.get(&id) => false,
         _ = async {} => true,
     };
-    assert!(pending_first, "a cached answer must not be ready at the first poll");
+    assert!(pending_first, "a cached answer must yield to the runtime at the first poll");
 }
 
 // 32 (reproduz o bu1 restante: a frase errada não pode virar prazo estourado numa loja lenta)
 #[tokio::test]
 async fn a_wrong_phrase_gets_a_verdict_when_the_whole_check_outlasts_the_deadline() {
-    let (store, _setup) = store_with_backups(4).await;
+    let (store, _setup) = store_with_a_backup().await;
+    for round in 0..29 {
+        let bytes = format!("opaque manifest {round}").into_bytes();
+        let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+        store.put(&id, &bytes).await.expect("put opaque manifest");
+    }
     let mut metered = Metered::new(store);
-    metered.per_get_delay = Duration::from_millis(40);
+    metered.per_get_delay = Duration::from_millis(10);
     let started = Instant::now();
-    let got = phrase_opens_store_in(metered.clone(), &derived(9), Duration::from_millis(100)).await;
+    let got = phrase_opens_store_in(metered.clone(), &derived(9), Duration::from_millis(200)).await;
     assert_eq!(got, Ok(false));
-    assert_eq!(metered.gets(), 4, "the wrong phrase reads every manifest");
+    assert_eq!(metered.gets(), 30, "the wrong phrase reads every manifest");
     assert!(
-        started.elapsed() >= Duration::from_millis(160),
-        "premise: the whole check outlasts the 100 ms deadline"
+        started.elapsed() >= Duration::from_millis(250),
+        "premise: the whole check (30 x 10 ms) outlasts the 200 ms deadline"
     );
     assert!(started.elapsed() < Duration::from_secs(3), "the check must not wait on a hung read");
 }
@@ -792,12 +797,33 @@ async fn a_wrong_phrase_gets_a_verdict_when_the_whole_check_outlasts_the_deadlin
 async fn a_read_slower_than_the_per_operation_deadline_ends_as_unreadable() {
     let (store, _setup) = store_with_a_backup().await;
     let mut metered = Metered::new(store);
-    metered.per_get_delay = Duration::from_millis(200);
+    metered.per_get_delay = Duration::from_secs(1);
     let started = Instant::now();
-    let got = phrase_opens_store_in(metered.clone(), &derived(9), Duration::from_millis(50)).await;
+    let got = phrase_opens_store_in(metered.clone(), &derived(9), Duration::from_millis(100)).await;
     assert_eq!(got, Err(KeyError::RemoteUnreadable));
     assert!(
-        started.elapsed() < Duration::from_millis(180),
-        "the read was cut at the 50 ms per-operation deadline, not after the 200 ms sleep"
+        started.elapsed() < Duration::from_millis(900),
+        "the read was cut at the 100 ms per-operation deadline, not after the 1 s sleep"
     );
+}
+
+// 34 (o teto total de 8 passos-base corta uma loja que responde sempre antes do prazo por operação)
+#[tokio::test]
+async fn the_total_cap_ends_a_wrong_phrase_on_a_very_slow_store_as_unreadable() {
+    let store = FakeStore::new();
+    for round in 0..50 {
+        let bytes = format!("opaque manifest {round}").into_bytes();
+        let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+        store.put(&id, &bytes).await.expect("put opaque manifest");
+    }
+    let mut metered = Metered::new(store);
+    metered.per_get_delay = Duration::from_millis(20);
+    let started = Instant::now();
+    let got = phrase_opens_store_in(metered.clone(), &derived(9), Duration::from_millis(100)).await;
+    assert_eq!(got, Err(KeyError::RemoteUnreadable));
+    assert!(
+        started.elapsed() >= Duration::from_millis(750),
+        "premise: the 8 x 100 ms cap cut the check, not the 100 ms deadline"
+    );
+    assert!(started.elapsed() < Duration::from_secs(3), "the cap must stop the check");
 }
