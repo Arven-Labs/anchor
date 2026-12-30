@@ -114,7 +114,7 @@ function backupSummary(report: BackupRunReport): string {
 
 function ignoreNoticeText(outcome: IgnoreOutcome, blocking: number): string {
   const base = `Ignored ${outcome.ignored} file(s).`;
-  return blocking > 0
+  return blocking > 1
     ? `${base} ${blocking} file(s) still block backup and restore.`
     : base;
 }
