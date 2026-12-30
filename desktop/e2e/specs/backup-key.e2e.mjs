@@ -1858,6 +1858,17 @@ async function ipcCalls() {
     expect(await textOf(byId("backup-remote-cancel"))).toBe("Cancel check");
     expect(await byId("backup-key-error").isExisting()).toBe(false);
     await cancelAndExpectNotice(PHRASE_CHECK_CANCELLED_TEXT);
+    // Depois do cancelamento, a releitura traz a área da frase de volta sem erro.
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "must_type_phrase" },
+        remote_backup_progress: { value: null, gate: false, delayMs: 0 },
+      },
+      true,
+    );
+    await waitForGone("backup-remote-progress");
+    await byId("backup-key-restore-phrase").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
   });
 
   it("remoto: nova tentativa de conferência limpa o aviso de cancelado", async () => {
@@ -1878,7 +1889,9 @@ async function ipcCalls() {
       },
       true,
     );
+    await waitForGone("backup-remote-progress");
     await byId("backup-key-restore-phrase").setValue("abandon");
+    await byId("backup-key-restore-submit").waitForEnabled({ timeout: 10_000 });
     await clickCentered(byId("backup-key-restore-submit"));
     await waitForGone("backup-remote-notice");
     expect(await byId("backup-key-error").isExisting()).toBe(false);
@@ -1896,6 +1909,7 @@ async function ipcCalls() {
       remote_backup_progress: phraseProgress(2),
       cancel_remote_backup: cancelledLater,
     });
+    await byId("backup-remote-progress").waitForDisplayed({ timeout: 20_000 });
     await byId("backup-key-restore-phrase").waitForDisplayed({ timeout: 20_000 });
     await byId("backup-key-restore-phrase").setValue("abandon");
     expect(await byId("backup-key-restore-submit").isEnabled()).toBe(false);
