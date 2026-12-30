@@ -107,7 +107,7 @@ pub async fn restore_backup_key_remote(
     require_backup(db.inner()).await?;
     let account = app.state::<RemoteAccount>();
     let ticket = account.try_begin()?;
-    let operation = account.operations().begin(OperationKind::PhraseCheck);
+    let operation = account.operations().begin(OperationKind::Restore);
     let tracked = operation.operation();
     let commit = operation.operation();
     let result = async {
