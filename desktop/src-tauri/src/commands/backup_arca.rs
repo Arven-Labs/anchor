@@ -296,7 +296,7 @@ pub async fn ignore_foreign_encrypted_backups(
     db: State<'_, DatabaseConnection>,
     store_dir: String,
     files: Vec<ForeignBackupView>,
-) -> Result<usize, AppError> {
+) -> Result<backup_arca::IgnoreOutcome, AppError> {
     require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
     let db_path = live_db_path(&app);

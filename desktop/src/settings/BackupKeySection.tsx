@@ -64,6 +64,7 @@ type BackupConfig =
   | { type: "local"; store_dir: string }
   | { type: "remote"; account_id: string };
 type DisconnectView = { revoked: boolean };
+type IgnoreOutcome = { ignored: number; blocking: number };
 // O envio ou a restauração remotos em curso (`remote_backup_progress`) e como terminou o que se
 // pediu para cancelar (`cancel_remote_backup`).
 type RemoteOperation = {
@@ -109,6 +110,13 @@ function backupSummary(report: BackupRunReport): string {
   const count = report.skipped_attachments;
   const reasons = report.skipped_reasons.length > 0 ? ` (${report.skipped_reasons.join(", ")})` : "";
   return `${base} ${count} attachment ${count === 1 ? "file was" : "files were"} left out of the backup${reasons}.`;
+}
+
+function ignoreNoticeText(outcome: IgnoreOutcome): string {
+  const base = `Ignored ${outcome.ignored} file(s).`;
+  return outcome.blocking > 0
+    ? `${base} ${outcome.blocking} file(s) still block backup and restore.`
+    : base;
 }
 
 function errorText(command: KeyCommand, error: AppError, destination: Destination): string {
@@ -353,12 +361,14 @@ function BackupKeySection() {
   const [restarting, setRestarting] = useState(false);
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
+  const [ignoreNotice, setIgnoreNotice] = useState<string | null>(null);
   const [checkingDestination, setCheckingDestination] = useState(false);
   // Destino cuja lista está travada por arquivos mais novos (guardado para não piscar na releitura).
   const [blockedDestination, setBlockedDestination] = useState<string | null>(null);
   const pendingRef = useRef(false);
   const aliveRef = useRef(true);
   const folderEditedRef = useRef(false);
+  const destinationKeyRef = useRef("");
 
   // Ao desmontar com uma frase pendente, descarta o `Pending` no Rust. `catch` silencioso: com o
   // módulo desligado o `cancel` é recusado (limite registrado no PENDING/P44 f) e a tela já sumiu.
@@ -621,7 +631,7 @@ function BackupKeySection() {
     mutationFn: () => invoke("disconnect_backup_account"),
     gcTime: 0,
   });
-  const ignoreMutation = useMutation<number, AppError, KeyTarget & { files: ForeignBackupFile[] }>({
+  const ignoreMutation = useMutation<IgnoreOutcome, AppError, KeyTarget & { files: ForeignBackupFile[] }>({
     mutationFn: ({ destination: where, storeDir, files }) =>
       where === "local"
         ? invoke("ignore_foreign_encrypted_backups", { storeDir, files })
@@ -645,6 +655,7 @@ function BackupKeySection() {
     activeDestination,
     activeDestination === "local" ? chosenFolder : connectedAccount,
   ]);
+  destinationKeyRef.current = destinationKey;
   const foreignFetching = useIsFetching({ queryKey: ["encrypted-foreign-backups"] });
   const remoteReading =
     activeDestination === "remote" && (listQuery.isFetching || foreignFetching > 0);
@@ -711,6 +722,7 @@ function BackupKeySection() {
     setRestorePrepared(null);
     setBackupReport(null);
     setCancelNotice(null);
+    setIgnoreNotice(null);
   }
 
   function clearFlow() {
@@ -728,6 +740,7 @@ function BackupKeySection() {
     setBackupReport(null);
     setSelectedRestore(null);
     setRestorePrepared(null);
+    setIgnoreNotice(null);
     setChosenFolder(folder);
     void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
     void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
@@ -770,6 +783,7 @@ function BackupKeySection() {
     if (checkingDestination || next === activeDestination) return;
     setActionError(null);
     setDisconnectNotice(null);
+    setIgnoreNotice(null);
     setConfirmingDisconnect(false);
     if (next === "remote") {
       // Não decide o aviso sobre cache stale (ex.: refetch ainda em voo depois de salvar a pasta):
@@ -991,6 +1005,7 @@ function BackupKeySection() {
     const target = currentTarget();
     if (target === null) return;
     setActionError(null);
+    setIgnoreNotice(null);
     setCancelNotice(null);
     setSelectedRestore(null);
     setBackupReport(null);
@@ -1029,11 +1044,17 @@ function BackupKeySection() {
   async function handleIgnoreForeign(files: ForeignBackupFile[]) {
     const target = currentTarget();
     if (target === null) return;
+    const targetKey = destinationKeyRef.current;
     setActionError(null);
+    setIgnoreNotice(null);
     try {
-      await ignoreMutation.mutateAsync({ ...target, files });
+      const outcome = await ignoreMutation.mutateAsync({ ...target, files });
+      if (aliveRef.current && destinationKeyRef.current === targetKey) {
+        setIgnoreNotice(ignoreNoticeText(outcome));
+      }
     } catch (error) {
       if (!aliveRef.current) return;
+      setIgnoreNotice(null);
       const ignoreError = asAppError(error);
       setActionError(errorText("ignore_foreign", ignoreError, target.destination));
       refetchStatusIfKeyLost(ignoreError.code);
@@ -1049,6 +1070,7 @@ function BackupKeySection() {
     const target = currentTarget();
     if (target === null || selectedRestore === null) return;
     setActionError(null);
+    setIgnoreNotice(null);
     setCancelNotice(null);
     const local = target.destination === "local";
     let refusedBusy = false;
@@ -1365,6 +1387,12 @@ function BackupKeySection() {
       {disconnectNotice && (
         <p className="text-sm text-amber-600" data-testid="backup-disconnect-notice">
           {disconnectNotice}
+        </p>
+      )}
+
+      {ignoreNotice && (
+        <p className="text-sm text-muted-foreground" data-testid="backup-foreign-notice">
+          {ignoreNotice}
         </p>
       )}
 

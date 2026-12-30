@@ -1033,7 +1033,7 @@ async function ipcCalls() {
     await stubIpc(
       blockedRemote({
         list_foreign_encrypted_backups_remote: { value: [FOREIGN_LATE_FILE] },
-        ignore_foreign_encrypted_backups_remote: { value: 2 },
+        ignore_foreign_encrypted_backups_remote: { value: { ignored: 2, blocking: 1 } },
       }),
       true,
     );
@@ -1047,7 +1047,7 @@ async function ipcCalls() {
     await stubIpc(
       blockedRemote({
         list_encrypted_backups_remote: { value: ONE_VERSION },
-        ignore_foreign_encrypted_backups_remote: { value: 1 },
+        ignore_foreign_encrypted_backups_remote: { value: { ignored: 1, blocking: 0 } },
       }),
       true,
     );
@@ -1077,7 +1077,7 @@ async function ipcCalls() {
     await stubIpc(
       blockedRemote({
         list_foreign_encrypted_backups_remote: { value: [FOREIGN_LATE_FILE] },
-        ignore_foreign_encrypted_backups_remote: { value: 2 },
+        ignore_foreign_encrypted_backups_remote: { value: { ignored: 2, blocking: 1 } },
       }),
       true,
     );
@@ -1097,7 +1097,7 @@ async function ipcCalls() {
     await stubIpc(
       blockedRemote({
         list_encrypted_backups_remote: { value: ONE_VERSION },
-        ignore_foreign_encrypted_backups_remote: { value: 2 },
+        ignore_foreign_encrypted_backups_remote: { value: { ignored: 2, blocking: 0 } },
       }),
       true,
     );
@@ -1389,7 +1389,11 @@ async function ipcCalls() {
   it("remoto: voltar à janela durante o ignorar não derruba a seção", async () => {
     await openRemoteBackup(
       blockedRemote({
-        ignore_foreign_encrypted_backups_remote: { gate: true, delayMs: 3000, value: 2 },
+        ignore_foreign_encrypted_backups_remote: {
+          gate: true,
+          delayMs: 3000,
+          value: { ignored: 2, blocking: 0 },
+        },
       }),
     );
     await openIgnoreConfirmation();
@@ -1702,10 +1706,19 @@ async function ipcCalls() {
       backup_key_status: { value: "ready" },
       list_encrypted_backups: { sequence: [{ error: FOREIGN_LIST_FAILURE }, { pending: true }] },
       list_foreign_encrypted_backups: { value: FOREIGN_FILES },
+      ignore_foreign_encrypted_backups: { value: { ignored: 2, blocking: 0 } },
     });
     await byId("backup-foreign-warning").waitForDisplayed({ timeout: 20_000 });
+    await openIgnoreConfirmation();
+    await clickCentered(byId("backup-foreign-confirm-submit"));
+    await waitForText(
+      byId("backup-foreign-notice"),
+      (text) => text === "Ignored 2 file(s).",
+      "o aviso de ignorados deveria aparecer na pasta",
+    );
     await useFolder(tempFolder());
     await waitForGone("backup-foreign-warning");
+    await waitForGone("backup-foreign-notice");
     await byId("backup-now").waitForEnabled({ timeout: 10_000 });
   });
 

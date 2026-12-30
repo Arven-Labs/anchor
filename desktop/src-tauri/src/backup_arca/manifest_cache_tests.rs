@@ -16,7 +16,7 @@ use super::foreign_tests::plant_manifest;
 use super::generic_tests::FakeStore;
 use super::manifest_cache::{self, Folders, ManifestCache};
 use super::tests::{key, put, setup, Setup};
-use super::BackupError;
+use super::{BackupError, IgnoreOutcome};
 
 fn destination() -> RemoteId {
     remote_destination_id("https://hub.example.com", "account-a").expect("valid remote destination")
@@ -100,7 +100,10 @@ async fn every_remote_operation_reads_the_old_manifests_from_disk() {
     assert_eq!(found.len(), 1, "premise: something to ignore");
     asked.push(("foreign", store.manifest_gets()));
     store.reset_manifest_gets();
-    assert_eq!(data_remote::ignore_foreign(&destination(), folders, &key(), &found, open).await, Ok(1));
+    assert_eq!(
+        data_remote::ignore_foreign(&destination(), folders, &key(), &found, open).await,
+        Ok(IgnoreOutcome { ignored: 1, blocking: 0 })
+    );
     asked.push(("ignore_foreign", store.manifest_gets()));
     store.reset_manifest_gets();
     data_remote::restore(&destination(), folders, &db_path, &key(), all[3], open).await.expect("restore");

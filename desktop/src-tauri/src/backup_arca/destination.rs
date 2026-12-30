@@ -118,7 +118,7 @@ fn is_loopback_url(url: &reqwest::Url) -> bool {
 }
 
 /// Identidade do destino remoto: `sha256(base_canonica + "\0" + account_id)` em hex minúsculo.
-/// A base é canonicalizada igual ao `HubStore` (rev `0cc5e2f`, `hub.rs`): só `https`, ou `http` em
+/// A base é canonicalizada igual ao `HubStore` (rev `9587095`, `hub.rs`): só `https`, ou `http` em
 /// loopback; sem credenciais, caminho, consulta nem fragmento; host minúsculo, porta padrão
 /// omitida, sem barra final. Entrada fora disso é recusada (nunca gera outro id para a mesma
 /// loja). A conta vem do canal de login do arven, nunca do `sub` de um token lido pelo app; ela é

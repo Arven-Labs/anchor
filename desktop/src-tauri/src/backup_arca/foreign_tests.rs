@@ -24,6 +24,7 @@ use super::tests::{key, prepare_swap, run, setup, Setup};
 const LONG: Duration = Duration::from_secs(30);
 use super::{
     foreign_backups, ignore_foreign_backups, list_backups, open_disk, state_path_in, BackupError, BusyGuard,
+    IgnoreOutcome,
 };
 
 /// Grava em `target` um manifest da época `epoch` feito com a chave `vault_key`.
@@ -75,12 +76,20 @@ async fn pending(s: &Setup) -> Vec<ForeignEpoch> {
     foreign_backups(&local(s), open_disk(&s.store), &key(), &s.data).await.expect("foreign backups")
 }
 
-async fn ignore_at(s: &Setup, destination: &Destination, chosen: &[ForeignEpoch]) -> Result<usize, BackupError> {
+async fn ignore_at(
+    s: &Setup,
+    destination: &Destination,
+    chosen: &[ForeignEpoch],
+) -> Result<IgnoreOutcome, BackupError> {
     ignore_foreign_backups(destination, open_disk(&s.store), &key(), &s.data, chosen).await
 }
 
-async fn ignore(s: &Setup, chosen: &[ForeignEpoch]) -> Result<usize, BackupError> {
+async fn ignore(s: &Setup, chosen: &[ForeignEpoch]) -> Result<IgnoreOutcome, BackupError> {
     ignore_at(s, &local(s), chosen).await
+}
+
+fn ignored(ignored: usize, blocking: usize) -> IgnoreOutcome {
+    IgnoreOutcome { ignored, blocking }
 }
 
 /// Os arquivos da pasta de estado, com o conteúdo: prova que uma operação não gravou nada.
@@ -144,7 +153,7 @@ async fn the_foreign_manifest_is_listed_without_writing_anything() {
 async fn ignoring_it_brings_back_list_restore_and_backup() {
     let (s, version) = blocked().await;
 
-    assert_eq!(ignore(&s, &pending(&s).await).await, Ok(1));
+    assert_eq!(ignore(&s, &pending(&s).await).await, Ok(ignored(1, 0)));
 
     assert_eq!(list(&s).await, Ok(1));
     run(&s, false).await.expect("backup");
@@ -155,7 +164,7 @@ async fn ignoring_it_brings_back_list_restore_and_backup() {
 #[tokio::test]
 async fn a_second_foreign_manifest_blocks_again_and_is_the_only_one_listed() {
     let (s, _) = blocked().await;
-    assert_eq!(ignore(&s, &pending(&s).await).await, Ok(1));
+    assert_eq!(ignore(&s, &pending(&s).await).await, Ok(ignored(1, 0)));
     plant_foreign(&s.store, 2).await;
 
     assert_eq!(list(&s).await, Err(BackupError::StoreFromOtherKeyOrVersion));
@@ -170,10 +179,28 @@ async fn only_what_the_person_saw_is_ignored() {
     let shown = pending(&s).await;
     plant_foreign(&s.store, 2).await;
 
-    assert_eq!(ignore(&s, &shown).await, Ok(1), "the one that arrived after the list stays");
+    assert_eq!(
+        ignore(&s, &shown).await,
+        Ok(ignored(1, 1)),
+        "the one that arrived after the list stays"
+    );
 
     assert_eq!(list(&s).await, Err(BackupError::StoreFromOtherKeyOrVersion));
     assert_eq!(pending(&s).await.iter().map(|found| found.epoch).collect::<Vec<_>>(), vec![2]);
+}
+
+// A conta é sobre o que a chamada mandou e o que ainda bloqueia depois, inclusive quem voltou.
+#[test]
+fn the_ignore_outcome_counts_stopped_and_everything_still_blocking() {
+    let id = |byte: u8| ObjectId::of(ObjectKind::Manifest, &[byte]);
+    let a = ForeignEpoch { epoch: 2, id: id(1) };
+    let b = ForeignEpoch { epoch: 2, id: id(2) };
+    let c = ForeignEpoch { epoch: 3, id: id(3) };
+
+    assert_eq!(
+        super::ignore_outcome(&[a, b], &[b, c]),
+        IgnoreOutcome { ignored: 1, blocking: 2 }
+    );
 }
 
 #[tokio::test]
@@ -182,7 +209,8 @@ async fn an_id_that_is_not_in_the_list_writes_nothing() {
     let before = state_files(&s);
     let invented = ForeignEpoch { epoch: 1, id: version };
 
-    assert_eq!(ignore(&s, &[invented]).await, Ok(0));
+    assert_eq!(ignore(&s, &[invented]).await, Ok(ignored(0, 1)));
+    assert_eq!(pending(&s).await.len(), 1);
 
     assert_eq!(state_files(&s), before);
 }
@@ -194,7 +222,7 @@ async fn a_store_without_a_foreign_manifest_is_left_alone() {
     let before = state_files(&s);
 
     assert!(pending(&s).await.is_empty());
-    assert_eq!(ignore(&s, &[]).await, Ok(0));
+    assert_eq!(ignore(&s, &[]).await, Ok(ignored(0, 0)));
 
     assert_eq!(state_files(&s), before);
     assert_eq!(list(&s).await, Ok(1));
@@ -211,7 +239,7 @@ async fn ignoring_waits_for_a_running_backup() {
 
     assert_eq!(state_files(&s), before);
     drop(running);
-    assert_eq!(ignore(&s, &found).await, Ok(1));
+    assert_eq!(ignore(&s, &found).await, Ok(ignored(1, 0)));
 }
 
 #[tokio::test]
@@ -219,7 +247,7 @@ async fn ignoring_on_one_destination_does_not_ignore_on_another() {
     let (s, _) = blocked().await;
     let found = pending(&s).await;
 
-    assert_eq!(ignore_at(&s, &remote(), &found).await, Ok(1));
+    assert_eq!(ignore_at(&s, &remote(), &found).await, Ok(ignored(1, 0)));
 
     assert_eq!(list_at(&s, &remote()).await, Ok(1));
     assert_eq!(list(&s).await, Err(BackupError::StoreFromOtherKeyOrVersion));
@@ -246,7 +274,7 @@ async fn ignoring_three_hundred_foreign_manifests_unblocks_list_backup_and_resto
 #[tokio::test]
 async fn an_unreadable_ignore_file_is_reported_as_the_state_and_not_as_the_store() {
     let (s, version) = blocked().await;
-    assert_eq!(ignore(&s, &pending(&s).await).await, Ok(1));
+    assert_eq!(ignore(&s, &pending(&s).await).await, Ok(ignored(1, 0)));
     let ignored = state_path_in(&s.data).with_file_name("state.json.foreign");
     assert!(ignored.is_file(), "premise: {:?}", state_files(&s).iter().map(|(name, _)| name).collect::<Vec<_>>());
     fs::write(&ignored, b"not json").expect("corrupt");
@@ -350,7 +378,10 @@ async fn the_remote_destination_lists_ignores_and_restores() {
 
     let found = data_remote::foreign(&dest, &s.data, &key(), open).await.expect("foreign");
     assert_eq!(found.len(), 1);
-    assert_eq!(data_remote::ignore_foreign(&dest, &s.data, &key(), &found, open).await, Ok(1));
+    assert_eq!(
+        data_remote::ignore_foreign(&dest, &s.data, &key(), &found, open).await,
+        Ok(ignored(1, 0))
+    );
     let listed = data_remote::list(&dest, &s.data, &key(), open).await.expect("list");
     assert_eq!(listed.versions.len(), 1);
     let db_path = s.data.join("anchor.db");

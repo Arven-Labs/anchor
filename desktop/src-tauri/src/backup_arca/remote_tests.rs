@@ -1,7 +1,7 @@
 //! Testes da fronteira com o `HubStore` (ADR 0013 §5 e §8, fatia ii-a parte 1b), sem rede: os
 //! erros do armazenamento são montados à mão e o provedor de token é um falso. A ligação de
 //! `open_hub` com o provedor limitado é provada por `has` num `HubStore` apontado para
-//! `127.0.0.1:1`: o token é conferido antes da rede (`hub.rs:233-235` no rev `0cc5e2f`). Limites
+//! `127.0.0.1:1`: o token é conferido antes da rede (`hub.rs:233-235` no rev `9587095`). Limites
 //! que estes testes NÃO provam: o `HubStore` real contra um gateway (status HTTP, `Retry-After`,
 //! TLS), quantas vezes o provedor é chamado (o `HubStore` o chama de novo a cada `401`, até uma
 //! vez por página de listagem: o prazo é por chamada, não por operação) e o comportamento contra
@@ -46,7 +46,7 @@ fn mapped(error: &StoreError) -> BackupError {
     remote_store_error(error)
 }
 
-/// Os erros que o `HubStore` do rev `0cc5e2f` produz e o que o ADR 0013 §8 manda para cada um,
+/// Os erros que o `HubStore` do rev `9587095` produz e o que o ADR 0013 §8 manda para cada um,
 /// mais `AccountGone`, que ele não produz (o `410` chega como `PermissionDenied`).
 fn expected_table() -> Vec<(StoreError, BackupError)> {
     vec![
@@ -247,7 +247,7 @@ async fn the_provider_passes_a_token_of_exactly_the_cap_and_refuses_one_byte_mor
     let big = "a".repeat(MAX_TOKEN_BYTES + 1);
     let at_cap = bounded_provider(move || ready(Ok::<String, StoreError>(ok.clone())), GUARD);
     let above = bounded_provider(move || ready(Ok::<String, StoreError>(big.clone())), GUARD);
-    assert_eq!(MAX_TOKEN_BYTES, 4096, "copied from the gateway (token.rs:22 at 0cc5e2f)");
+    assert_eq!(MAX_TOKEN_BYTES, 4096, "copied from the gateway (token.rs:22 at 9587095)");
     assert_eq!(at_cap().await, Ok("a".repeat(MAX_TOKEN_BYTES)));
     assert_eq!(above().await, Err(unavailable(io::ErrorKind::PermissionDenied)));
 }

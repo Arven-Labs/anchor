@@ -23,7 +23,7 @@ use crate::backup_arca::data_remote;
 use crate::backup_arca::destination::RemoteId;
 use crate::backup_arca::manifest_cache::Folders;
 use crate::backup_arca::operation::{OperationKind, OperationOutcome, OperationProgress, TrackedStore};
-use crate::backup_arca::BackupError;
+use crate::backup_arca::{BackupError, IgnoreOutcome};
 use crate::error::AppError;
 
 use super::backup_arca::{
@@ -182,7 +182,7 @@ pub async fn ignore_foreign_encrypted_backups_remote(
     app: AppHandle,
     db: State<'_, DatabaseConnection>,
     files: Vec<ForeignBackupView>,
-) -> Result<usize, AppError> {
+) -> Result<IgnoreOutcome, AppError> {
     require_backup(db.inner()).await?;
     let account = app.state::<RemoteAccount>();
     let _ticket = account.try_begin()?;
