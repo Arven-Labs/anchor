@@ -393,20 +393,7 @@ impl CopyDir {
         let Some(dir) = self.0.clone() else {
             return;
         };
-        let remove = |path: &Path| {
-            #[cfg(test)]
-            if let Some(remover) = COPY_REMOVER.with(|slot| *slot.borrow()) {
-                return remover(path);
-            }
-            fs::remove_dir_all(path)
-        };
-        let removed = swap::remove_dir_with_retry(
-            &dir,
-            swap::REMOVE_DIR_RETRY_ATTEMPTS,
-            swap::REMOVE_DIR_RETRY_PAUSE,
-            remove,
-        )
-        .await;
+        let removed = fs::remove_dir_all(&dir).is_ok();
         if removed {
             self.0 = None;
         }
