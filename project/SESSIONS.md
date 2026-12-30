@@ -7572,3 +7572,19 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** a janela real (WebKit) e o app contra o gateway de verdade na tela; o domínio Windows/macOS do cancelamento (o CI roda a suíte no Windows); cancelar durante a renovação do token.
 - **Produto da vez:** o assinante vê o andamento e pode cancelar o envio e a restauração pelo serviço; aproxima o requisito mínimo do primeiro pagante.
 - **Próximo:** o que o dono decidir do P44 (restam os limites no PENDING); P55 espera o dono gerar a chave.
+
+---
+
+### Sessão 549 — P46 (d): a cópia em claro do backup limpa com retentativas (anchor#1526)
+
+- **Data:** 2026-12-30.
+- **Pedido do dono:** seguir com a próxima fatia segura do PENDING; o PR #1506 (P44 bu3) foi mesclado na mesma conversa.
+- **Feito:** `backup_arca/mod.rs`: `CopyDir` passa a `Option<PathBuf>`, ganha `discard_with_retry` (mesmo padrão do `SwapStaging`, orçamento compartilhado em `swap.rs:195-196`), chamado no erro de `make_database_copy` e no fim de `backup` (sucesso ou erro); o `Drop` fica de fallback e só é desarmado quando a pasta sai. Seam `COPY_REMOVER` em `cfg(test)` prova o laço com removedor que falha 2 vezes e remove na 3.
+- **Revisão (`security-auditor` e `adversarial-reviewer`):** relatórios literais em `/tmp/opencode/p46-copy-retry/` (`relatorio-*` e `delta-*`). 1ª leitura sem crítico; achados aplicados no delta `10a06a6d` (teste não provava o laço, constantes duplicadas, Drop não desarmado, docstring sobre o erro 32 no backup). Reread do delta sem crítico/importante; restam limites documentados.
+- **Medido:** rodada vermelha `808bba45` (`rust / test`, run `52645623882`): 3 falhas por asserção, as previstas (`a_cascading_reference_to_a_market_row_aborts_the_backup`, `a_database_copy_over_the_limit_is_refused_before_the_snapshot`, `a_successful_backup_cleans_the_plain_copy_with_retries`; 2223 passaram, 3 falharam, 67 ignorados). O teste novo `the_plain_copy_cleanup_retries_until_the_removal_succeeds` (adicionado com o seam) não teve rodada vermelha própria; provado pelas mutações m3/m4.
+- **CI:** no `10a06a6d` (mesmo código do commit de registro): `changes`, `rust / test`, `e2e`, `gateway`, `guard`, `cross` Windows e `gate` verdes; o `cross-macos` foi cancelado pelo GitHub na 1ª tentativa (sem máquina) e passou na 2ª (`gh run rerun 52647018742 --failed`, attempt 2, run `52647018742`); o run terminou `success`.
+- **Mutações (base `10a06a6d`, PRs #1527 a #1530, fechados):** m1 (remover `plain_copy.discard_with_retry()` no fim do backup) derrubou `a_successful_backup_cleans_the_plain_copy_with_retries` e `a_database_copy_over_the_limit_is_refused_before_the_snapshot` (2 falharam); m2 (remover o discard no erro de `make_database_copy`) derrubou `a_cascading_reference_to_a_market_row_aborts_the_backup` (1); m3 (trocar o retry por `fs::remove_dir_all` direto) derrubou `the_plain_copy_cleanup_retries_until_the_removal_succeeds` (1); m4 (orçamento 20→1) derrubou o mesmo teste (1). Todas no `rust / test`, as previstas.
+- **Limites (PENDING, P46):** erro 32 no Windows no backup é hipótese (medido só no restore); queda do future durante um `await` deixa uma tentativa do `Drop`; `remove_leftover_copy` segue com uma tentativa e devolve `DatabaseCopy`; o desarme do `Drop` não tem teste (limite (a) do swap).
+- **Não verificado:** o erro 32 real no backup (antivírus/handle no Windows), a queda do future e o desarme do `Drop`.
+- **Produto da vez:** hardening do backup cifrado; não muda o requisito do primeiro pagante.
+- **Próximo:** o que o dono decidir do PENDING (P44 bu1/bu2, P46 restantes, P55 espera o dono gerar a chave).
