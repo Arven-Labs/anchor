@@ -155,8 +155,9 @@ impl SwapStaging {
         self.0 = None;
     }
 
-    /// Apaga a pasta de preparo com tentativas repetidas (e desarma o `Drop` se conseguir). Só para a saída de erro
-    /// da validação do SQLite restaurado (P46): o `Database::connect` falho solta o handle do arquivo
+    /// Apaga a pasta de preparo com tentativas repetidas (e desarma o `Drop` se conseguir). Para as saídas com o
+    /// banco já em claro no preparo: a restauração que o `before_commit` recusa (cancelada, P44 bu3) e o erro da validação do
+    /// SQLite restaurado (P46): o `Database::connect` falho solta o handle do arquivo
     /// numa thread do sqlx DEPOIS de devolver o erro (magic mais zeros no Windows: solto em até ~54 e
     /// ~61 ms, 1 amostra em cada um dos runs 50549083239 e 50536060249, sondagem a cada 50 ms), e o
     /// `remove_dir_all` imediato do `Drop` falha com o erro 32. Se esgotar o orçamento, a pasta fica
@@ -639,6 +640,25 @@ where
     S: BlobStore + Clone + Send + Sync,
     F: FnOnce() -> Result<S, BackupError> + Send,
 {
+    prepare_swap_with(destination, data_dir, db_path, open_store, key, id, || Ok(())).await
+}
+
+/// Como `prepare_swap`, com `before_commit` chamado depois de tudo conferido e logo antes de o
+/// marcador ser gravado; se recusar, o preparo é apagado (é o banco em claro).
+pub(crate) async fn prepare_swap_with<S, F, C>(
+    destination: &Destination,
+    data_dir: &Path,
+    db_path: &Path,
+    open_store: F,
+    key: &VaultKey,
+    id: Option<ObjectId>,
+    before_commit: C,
+) -> Result<RestoreReport, BackupError>
+where
+    S: BlobStore + Clone + Send + Sync,
+    F: FnOnce() -> Result<S, BackupError> + Send,
+    C: FnOnce() -> Result<(), BackupError> + Send,
+{
     if !data_dir.is_absolute() {
         return Err(BackupError::TargetNotAbsolute);
     }
@@ -707,6 +727,10 @@ where
         asset_attachments: folder_digest(&target.join("asset_attachments"))?,
         thesis_attachments: folder_digest(&target.join("thesis_attachments"))?,
     };
+    if let Err(error) = before_commit() {
+        staging.discard_with_retry().await;
+        return Err(error);
+    }
     write_marker(&marker_path, &marker)?;
     staging.keep();
     Ok(report)

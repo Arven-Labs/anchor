@@ -32,6 +32,7 @@ use zeroize::Zeroizing;
 use super::config::{self, BackupConfig};
 use super::destination::{service_destination, RemoteId, GATEWAY_URL};
 use super::key::{map_get, KeyError, SecretStore, KEYRING_SERVICE, KEYRING_USER};
+use super::operation::Operations;
 use super::portal::{
     self, is_credential, save_credential, token_provider, CredentialStore, Grant, Portal, PortalError, RefusalCode,
     PROVIDER_DEADLINE,
@@ -70,6 +71,7 @@ pub(crate) struct RemoteAccount {
     hub: Mutex<Option<(RemoteId, SharedHub)>>,
     busy: Arc<AtomicBool>,
     cancel: Mutex<Option<watch::Sender<bool>>>,
+    operations: Operations,
 }
 
 impl Default for RemoteAccount {
@@ -79,6 +81,7 @@ impl Default for RemoteAccount {
             hub: Mutex::new(None),
             busy: Arc::new(AtomicBool::new(false)),
             cancel: Mutex::new(None),
+            operations: Operations::default(),
         }
     }
 }
@@ -103,6 +106,11 @@ impl RemoteAccount {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map(|_| AccountTicket { busy: Arc::clone(&self.busy) })
             .map_err(|_| BackupError::AccountBusy)
+    }
+
+    /// O envio ou a restauração em curso (progresso e cancelamento), sem o portão.
+    pub(crate) fn operations(&self) -> &Operations {
+        &self.operations
     }
 
     /// O `Portal` único do app, criado na primeira chamada. Falha de criação do cliente não fica

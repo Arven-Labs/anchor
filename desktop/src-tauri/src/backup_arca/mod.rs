@@ -187,6 +187,8 @@ pub enum BackupError {
     RemoteConnected,
     #[error("the backup device id could not be read or saved")]
     DeviceIdUnavailable,
+    #[error("the backup operation was cancelled")]
+    Cancelled,
     #[error("another backup account operation is already running")]
     AccountBusy,
     #[error("could not open the browser for the backup account sign-in")]
@@ -260,6 +262,7 @@ impl BackupError {
             BackupError::RemoteConfigInvalid => "BACKUP_REMOTE_CONFIG_INVALID",
             BackupError::RemoteConnected => "BACKUP_REMOTE_CONNECTED",
             BackupError::DeviceIdUnavailable => "BACKUP_DEVICE_ID_UNAVAILABLE",
+            BackupError::Cancelled => "BACKUP_CANCELLED",
             BackupError::AccountBusy => "BACKUP_ACCOUNT_BUSY",
             BackupError::AccountBrowser => "BACKUP_ACCOUNT_BROWSER",
             BackupError::AccountListener => "BACKUP_ACCOUNT_LISTENER",
@@ -1134,6 +1137,7 @@ pub(crate) mod key;
 pub(crate) mod key_flow;
 pub(crate) mod key_remote;
 pub(crate) mod manifest_cache;
+pub(crate) mod operation;
 pub(crate) mod portal;
 pub(crate) mod portal_login;
 pub(crate) mod remote;
@@ -1159,6 +1163,8 @@ mod hub_roundtrip_tests;
 mod key_flow_tests;
 #[cfg(test)]
 mod manifest_cache_tests;
+#[cfg(test)]
+mod operation_tests;
 #[cfg(test)]
 mod key_remote_tests;
 #[cfg(test)]

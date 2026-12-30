@@ -236,6 +236,8 @@ pub fn run() {
             commands::backup_data_remote::list_foreign_encrypted_backups_remote,
             commands::backup_data_remote::ignore_foreign_encrypted_backups_remote,
             commands::backup_data_remote::restore_encrypted_backup_remote,
+            commands::backup_data_remote::remote_backup_progress,
+            commands::backup_data_remote::cancel_remote_backup,
             commands::workspace_file::export_workspace_file,
             commands::workspace_file::import_workspace_file,
             commands::backup::import_workspace_backup,

@@ -357,8 +357,8 @@ static GUARDS: [GuardRule; 8] = [
     GuardRule { scope: "commands/backup_key_remote.rs", first_statement: "require_backup(db.inner()).await?;", floor: 4, exempt: &[] },
     // P44: os 9 comandos do backup cifrado/restauração e da config local do destino, sem exceção.
     GuardRule { scope: "commands/backup_arca.rs", first_statement: "require_backup(db.inner()).await?;", floor: 9, exempt: &[] },
-    // P44: os 5 comandos de backup/lista/restore de dados no destino remoto, sem exceção.
-    GuardRule { scope: "commands/backup_data_remote.rs", first_statement: "require_backup(db.inner()).await?;", floor: 5, exempt: &[] },
+    // P44: os 7 comandos de backup/lista/restore de dados no destino remoto, sem exceção.
+    GuardRule { scope: "commands/backup_data_remote.rs", first_statement: "require_backup(db.inner()).await?;", floor: 7, exempt: &[] },
     // P44, fatia 3: os 3 comandos da conta remota do backup (login, cancelar, desconectar), sem exceção.
     GuardRule { scope: "commands/backup_remote.rs", first_statement: "require_backup(db.inner()).await?;", floor: 3, exempt: &[] },
     GuardRule {

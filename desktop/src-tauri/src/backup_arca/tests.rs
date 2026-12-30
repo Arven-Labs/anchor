@@ -1853,6 +1853,7 @@ fn backup_error_codes_are_stable_and_unique() {
         (BackupError::RemoteConfigInvalid, "BACKUP_REMOTE_CONFIG_INVALID"),
         (BackupError::RemoteConnected, "BACKUP_REMOTE_CONNECTED"),
         (BackupError::DeviceIdUnavailable, "BACKUP_DEVICE_ID_UNAVAILABLE"),
+        (BackupError::Cancelled, "BACKUP_CANCELLED"),
         (BackupError::AccountBusy, "BACKUP_ACCOUNT_BUSY"),
         (BackupError::AccountBrowser, "BACKUP_ACCOUNT_BROWSER"),
         (BackupError::AccountListener, "BACKUP_ACCOUNT_LISTENER"),
