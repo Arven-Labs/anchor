@@ -989,9 +989,6 @@ async fn read_versions<S: BlobStore + Sync>(
                     return Err(engine_error_for(destination, EngineError::Store(error), store_error))
                 }
             };
-            if ObjectId::of(id.kind, &bytes) != id {
-                continue;
-            }
             let Ok(manifest) = Manifest::open(&keys, &bytes) else {
                 continue;
             };
