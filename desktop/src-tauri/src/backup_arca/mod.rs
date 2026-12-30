@@ -542,7 +542,7 @@ async fn make_database_copy(db: &DatabaseConnection, data_dir: &Path) -> Result<
     }
     .await;
     if let Err(error) = prepared {
-        guard.discard_with_retry().await;
+        let _ = guard;
         return Err(error);
     }
     Ok((guard, copy))
