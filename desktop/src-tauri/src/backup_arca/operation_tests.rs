@@ -365,9 +365,10 @@ async fn a_stalled_batch_is_cancelled_at_once() {
     *scripted.operation.lock().expect("lock") = Some(Arc::clone(&operation));
     let tracked = TrackedStore::new(scripted.clone(), operation);
 
+    let ids = [id];
     let (got, outcome) = tokio::time::timeout(Duration::from_secs(20), async {
         tokio::join!(
-            tracked.get_manifests(&[id]),
+            tracked.get_manifests(&ids),
             cancel_when_stalled(&ops, &scripted)
         )
     })
