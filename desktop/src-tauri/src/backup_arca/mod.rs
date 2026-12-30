@@ -365,11 +365,59 @@ impl Drop for BusyGuard {
 
 /// A pasta de preparo com o banco em claro. O `Drop` a apaga em qualquer saída (sucesso, erro ou
 /// pânico). Uma queda do processo a deixa: o `backup` seguinte a apaga antes de começar.
-struct CopyDir(PathBuf);
+struct CopyDir(Option<PathBuf>);
+
+#[cfg(test)]
+thread_local! {
+    /// Costura de teste: quantas vezes o `discard_with_retry` da cópia rodou NESTA thread.
+    pub(super) static COPY_DISCARDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Quando Some, troca o `fs::remove_dir_all` da limpeza da cópia (só teste).
+    pub(super) static COPY_REMOVER: std::cell::RefCell<Option<fn(&Path) -> io::Result<()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+impl CopyDir {
+    fn new(dir: PathBuf) -> Self {
+        CopyDir(Some(dir))
+    }
+
+    /// Apaga a cópia com tentativas antes do `Drop` (P46, limite (d)): no Windows um handle ou um
+    /// antivírus pode segurar o arquivo recém-escrito e o `remove_dir_all` imediato falha com o
+    /// erro 32 (medido no preparo do restore, Sessão 505; no backup é hipótese). O `Drop` só é
+    /// desarmado quando a pasta sai; se o orçamento acabar, ele tenta uma vez (em geral falha de
+    /// novo; se o handle já soltou, apaga). Se ainda ficar, o próximo `backup` a apaga em
+    /// `remove_leftover_copy` (uma tentativa só, que devolve erro em vez de ignorar).
+    async fn discard_with_retry(mut self) {
+        #[cfg(test)]
+        COPY_DISCARDS.with(|count| count.set(count.get() + 1));
+        let Some(dir) = self.0.clone() else {
+            return;
+        };
+        let remove = |path: &Path| {
+            #[cfg(test)]
+            if let Some(remover) = COPY_REMOVER.with(|slot| *slot.borrow()) {
+                return remover(path);
+            }
+            fs::remove_dir_all(path)
+        };
+        let removed = swap::remove_dir_with_retry(
+            &dir,
+            swap::REMOVE_DIR_RETRY_ATTEMPTS,
+            swap::REMOVE_DIR_RETRY_PAUSE,
+            remove,
+        )
+        .await;
+        if removed {
+            self.0 = None;
+        }
+    }
+}
 
 impl Drop for CopyDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if let Some(dir) = self.0.take() {
+            let _ = fs::remove_dir_all(dir);
+        }
     }
 }
 
@@ -482,13 +530,21 @@ async fn strip_regenerable_rows(copy: &Path) -> Result<(), BackupError> {
 async fn make_database_copy(db: &DatabaseConnection, data_dir: &Path) -> Result<(CopyDir, PathBuf), BackupError> {
     let dir = data_dir.join(COPY_DIR);
     make_private_dir(&dir).map_err(|_| BackupError::DatabaseCopy)?;
-    let guard = CopyDir(dir.clone());
+    let guard = CopyDir::new(dir.clone());
     let copy = dir.join("anchor.db");
-    let target = copy.to_str().ok_or(BackupError::DatabaseCopy)?.to_owned();
-    db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, "VACUUM INTO ?", [Value::from(target)]))
-        .await
-        .map_err(|_| BackupError::DatabaseCopy)?;
-    strip_regenerable_rows(&copy).await?;
+    let prepared: Result<(), BackupError> = async {
+        let target = copy.to_str().ok_or(BackupError::DatabaseCopy)?.to_owned();
+        db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, "VACUUM INTO ?", [Value::from(target)]))
+            .await
+            .map_err(|_| BackupError::DatabaseCopy)?;
+        strip_regenerable_rows(&copy).await?;
+        Ok(())
+    }
+    .await;
+    if let Err(error) = prepared {
+        guard.discard_with_retry().await;
+        return Err(error);
+    }
     Ok((guard, copy))
 }
 
@@ -655,47 +711,52 @@ where
     // 1ª checagem: barata, recusa antes de gastar a cópia de um banco grande
     check_store_is_ours(&engine, &state_path, adopt, destination).await?;
 
-    let (_plain_copy, copy) = make_database_copy(db, data_dir).await?;
-    let copy_len = fs::metadata(&copy).map_err(|_| BackupError::DatabaseCopy)?.len();
-    check_db_copy_len(copy_len)?;
-    let copy_sha = sha256_of(copy).await?;
+    let (plain_copy, copy) = make_database_copy(db, data_dir).await?;
+    let result: Result<BackupReport, BackupError> = async {
+        let copy_len = fs::metadata(&copy).map_err(|_| BackupError::DatabaseCopy)?.len();
+        check_db_copy_len(copy_len)?;
+        let copy_sha = sha256_of(copy).await?;
 
-    // 2ª checagem, colada no snapshot: a cópia leva segundos num banco grande, e outra instalação
-    // pode ter gravado na loja nesse intervalo. A janela que sobra (entre esta leitura e a trava
-    // do estado dentro do snapshot) só o arca fecha, com uma API de "pai esperado".
-    check_store_is_ours(&engine, &state_path, adopt, destination).await?;
+        // 2ª checagem, colada no snapshot: a cópia leva segundos num banco grande, e outra instalação
+        // pode ter gravado na loja nesse intervalo. A janela que sobra (entre esta leitura e a trava
+        // do estado dentro do snapshot) só o arca fecha, com uma API de "pai esperado".
+        check_store_is_ours(&engine, &state_path, adopt, destination).await?;
 
-    let roots = Roots { vault: Some(data_dir.to_path_buf()), ..Roots::default() };
-    let snapshot = engine
-        .snapshot(&roots, now_ms)
-        .await
-        .map_err(|error| engine_error_for(destination, error, snapshot_error))?;
-    let (new_blobs, unchanged, skipped, tip_id) = match snapshot {
-        Snapshot::Created { id, manifest, new_blobs, skipped } => {
-            check_database_entry(&manifest, copy_sha)?;
-            (new_blobs, false, skipped, id)
+        let roots = Roots { vault: Some(data_dir.to_path_buf()), ..Roots::default() };
+        let snapshot = engine
+            .snapshot(&roots, now_ms)
+            .await
+            .map_err(|error| engine_error_for(destination, error, snapshot_error))?;
+        let (new_blobs, unchanged, skipped, tip_id) = match snapshot {
+            Snapshot::Created { id, manifest, new_blobs, skipped } => {
+                check_database_entry(&manifest, copy_sha)?;
+                (new_blobs, false, skipped, id)
+            }
+            Snapshot::Unchanged { head, skipped } => {
+                let heads = engine
+                    .heads()
+                    .await
+                    .map_err(|error| engine_error_for(destination, error, |_| BackupError::Store))?;
+                let tip = heads.tips.iter().find(|tip| tip.id == head).ok_or(BackupError::Store)?;
+                check_database_entry(&tip.manifest, copy_sha)?;
+                (0, true, skipped, head)
+            }
+        };
+        if adopt {
+            DeviceState { key_epoch: 0, last_accepted: Hash32(tip_id.hash) }
+                .save(&state_path)
+                .map_err(|_| BackupError::Store)?;
         }
-        Snapshot::Unchanged { head, skipped } => {
-            let heads = engine
-                .heads()
-                .await
-                .map_err(|error| engine_error_for(destination, error, |_| BackupError::Store))?;
-            let tip = heads.tips.iter().find(|tip| tip.id == head).ok_or(BackupError::Store)?;
-            check_database_entry(&tip.manifest, copy_sha)?;
-            (0, true, skipped, head)
-        }
-    };
-    if adopt {
-        DeviceState { key_epoch: 0, last_accepted: Hash32(tip_id.hash) }
-            .save(&state_path)
-            .map_err(|_| BackupError::Store)?;
+
+        let warnings = attachment_warnings(&skipped);
+        let mut reasons: Vec<&'static str> = warnings.iter().map(|item| item.reason).collect();
+        reasons.sort_unstable();
+        reasons.dedup();
+        Ok(BackupReport { new_blobs, unchanged, skipped_attachments: warnings.len(), skipped_reasons: reasons })
     }
-
-    let warnings = attachment_warnings(&skipped);
-    let mut reasons: Vec<&'static str> = warnings.iter().map(|item| item.reason).collect();
-    reasons.sort_unstable();
-    reasons.dedup();
-    Ok(BackupReport { new_blobs, unchanged, skipped_attachments: warnings.len(), skipped_reasons: reasons })
+    .await;
+    plain_copy.discard_with_retry().await;
+    result
 }
 
 /// Uma versão do backup que a pessoa pode escolher. Sem `Manifest` nem caminho de arquivo: o
