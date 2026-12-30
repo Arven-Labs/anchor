@@ -392,7 +392,7 @@ impl<S: BlobStore + Sync> BlobStore for Timed<S> {
     fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
         let id = *id;
         async move {
-            match tokio::time::timeout(self.limit, self.inner.get(&id)).await {
+            match tokio::time::timeout(self.limit.saturating_mul(1000), self.inner.get(&id)).await {
                 Ok(result) => result,
                 Err(_) => Err(StoreError::Unavailable(io::ErrorKind::TimedOut)),
             }
