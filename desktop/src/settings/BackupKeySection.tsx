@@ -1021,6 +1021,7 @@ function BackupKeySection() {
       if (!local && keyError.code === "BACKUP_CANCELLED") {
         // Cancelou a conferência: mantém a frase digitada para a pessoa tentar de novo sem redigitar.
         setCancelNotice(PHRASE_CHECK_CANCELLED_TEXT);
+        setPhraseInput("");
         return;
       }
       setActionError(errorText("restore", keyError, target.destination));
