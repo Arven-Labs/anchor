@@ -187,6 +187,42 @@ impl BlobStore for HalfHanging {
     }
 }
 
+/// Loja que demora `Slow.1` em cada `get` (uma loja lenta que responde antes do prazo de cada
+/// operação; o total passa do prazo-base).
+#[derive(Clone)]
+struct Slow(FakeStore, Duration);
+
+impl BlobStore for Slow {
+    fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.0.put(id, bytes)
+    }
+
+    fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        let id = *id;
+        let delay = self.1;
+        async move {
+            tokio::time::sleep(delay).await;
+            self.0.get(&id).await
+        }
+    }
+
+    fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        self.0.has(id)
+    }
+
+    fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        self.0.list(kind)
+    }
+
+    fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.0.delete(id)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.0.capabilities()
+    }
+}
+
 /// Keyring falso que só mostra uma chave depois de `reveal` (o evento é disparado pela leitura de
 /// um manifest na conferência da frase, não por um número fixo de leituras).
 struct LateKey {
@@ -1121,4 +1157,46 @@ fn the_remote_key_futures_can_cross_threads() {
         SHORT,
         |_dest: &RemoteId| Ok(fake.clone()),
     ));
+}
+
+// 18 (P44, bu1: frase errada numa loja lenta vira WrongPhrase, não estouro de prazo total)
+#[tokio::test]
+async fn a_wrong_phrase_on_a_slow_store_is_refused_as_wrong_phrase_not_a_remote_timeout() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let (_, sealing_key) = new_phrase();
+    let (store, source) = store_sealed_with(&sealing_key).await;
+    let source = source.root.join("source");
+    for round in 1..5u64 {
+        fs::write(source.join("a.txt"), format!("version {round}")).expect("write source file");
+        let engine =
+            Engine::new(store.clone(), EpochKeys::derive(&sealing_key, 0), "key-remote-test").expect("engine");
+        let roots = Roots { vault: Some(source.clone()), ..Roots::default() };
+        match engine.snapshot(&roots, 1_000 + round).await.expect("snapshot") {
+            Snapshot::Created { .. } => {}
+            Snapshot::Unchanged { .. } => panic!("premise: snapshot {round} wrote a manifest"),
+        }
+    }
+    assert_eq!(store.manifest_ids().len(), 5, "premise: five manifests in the store");
+    let slow = Slow(store, Duration::from_millis(50));
+    let deadlines = Deadlines { probe: Duration::from_millis(150), phrase: Duration::from_millis(150) };
+    let (other_phrase, _) = new_phrase();
+    let started = Instant::now();
+    let flow = Arc::new(KeyFlow::default());
+    let refused = key_remote::restore(
+        flow,
+        keyring,
+        &dirs.data,
+        &destination(),
+        other_phrase,
+        deadlines,
+        |_| Ok(slow.clone()),
+    )
+    .await;
+    assert_eq!(refused, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
+    assert!(fake_keyring.writes().is_empty(), "nothing is written on a wrong phrase");
+    assert!(
+        started.elapsed() >= Duration::from_millis(220),
+        "premise: five 50 ms reads outlast the 150 ms total"
+    );
 }

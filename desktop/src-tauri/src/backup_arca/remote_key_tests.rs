@@ -545,19 +545,28 @@ type Planted = Result<Option<Vec<u8>>, StoreError>;
 /// O `FakeStore` visto por um serviço que conta as leituras. `ahead` são ids postos na FRENTE da
 /// listagem, com o que o `get` devolve para cada um (`Ok(None)`: listado e ausente; bytes de outro
 /// hash: corrompido; erro: o do serviço). Depois de `slow_after` leituras o `get` não volta a tempo
-/// (o limite de pedidos do gateway, com o `Retry-After`).
+/// (o limite de pedidos do gateway, com o `Retry-After`). `per_get_delay` põe uma espera curta em
+/// todo `get` (uma loja lenta que responde antes do prazo de cada operação).
 #[derive(Clone)]
 struct Metered {
     inner: FakeStore,
     gets: Arc<AtomicUsize>,
     ahead: Vec<(ObjectId, Planted)>,
     slow_after: Option<usize>,
+    per_get_delay: Duration,
     fail_gets: Option<StoreError>,
 }
 
 impl Metered {
     fn new(inner: FakeStore) -> Metered {
-        Metered { inner, gets: Arc::default(), ahead: Vec::new(), slow_after: None, fail_gets: None }
+        Metered {
+            inner,
+            gets: Arc::default(),
+            ahead: Vec::new(),
+            slow_after: None,
+            per_get_delay: Duration::ZERO,
+            fail_gets: None,
+        }
     }
 
     fn gets(&self) -> usize {
@@ -574,10 +583,14 @@ impl BlobStore for Metered {
         let slow = self.slow_after.is_some_and(|limit| call > limit);
         let planted = self.ahead.iter().find(|(planted, _)| planted == id).map(|(_, answer)| answer.clone());
         let failure = self.fail_gets.clone();
+        let delay = self.per_get_delay;
         let real = self.inner.get(id);
         async move {
             if slow {
                 tokio::time::sleep(LONG).await;
+            }
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
             }
             match (failure, planted) {
                 (Some(error), _) => Err(error),
@@ -755,4 +768,36 @@ async fn an_object_answered_from_memory_still_yields_to_the_deadline() {
         _ = async {} => true,
     };
     assert!(pending_first, "a cached answer must not be ready at the first poll");
+}
+
+// 32 (reproduz o bu1 restante: a frase errada não pode virar prazo estourado numa loja lenta)
+#[tokio::test]
+async fn a_wrong_phrase_gets_a_verdict_when_the_whole_check_outlasts_the_deadline() {
+    let (store, _setup) = store_with_backups(4).await;
+    let mut metered = Metered::new(store);
+    metered.per_get_delay = Duration::from_millis(40);
+    let started = Instant::now();
+    let got = phrase_opens_store_in(metered.clone(), &derived(9), Duration::from_millis(100)).await;
+    assert_eq!(got, Ok(false));
+    assert_eq!(metered.gets(), 4, "the wrong phrase reads every manifest");
+    assert!(
+        started.elapsed() >= Duration::from_millis(160),
+        "premise: the whole check outlasts the 100 ms deadline"
+    );
+    assert!(started.elapsed() < Duration::from_secs(3), "the check must not wait on a hung read");
+}
+
+// 33 (o prazo por operação continua cortando uma leitura que não volta a tempo)
+#[tokio::test]
+async fn a_read_slower_than_the_per_operation_deadline_ends_as_unreadable() {
+    let (store, _setup) = store_with_a_backup().await;
+    let mut metered = Metered::new(store);
+    metered.per_get_delay = Duration::from_millis(200);
+    let started = Instant::now();
+    let got = phrase_opens_store_in(metered.clone(), &derived(9), Duration::from_millis(50)).await;
+    assert_eq!(got, Err(KeyError::RemoteUnreadable));
+    assert!(
+        started.elapsed() < Duration::from_millis(180),
+        "the read was cut at the 50 ms per-operation deadline, not after the 200 ms sleep"
+    );
 }
