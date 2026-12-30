@@ -442,6 +442,12 @@ async fn the_phrase_check_progress_counts_manifests_checked_and_serializes_its_k
 
     tracked.get(&manifest).await.expect("get manifest");
     assert_eq!(ops.progress().expect("running").checked, 1, "a manifest read is a backup checked");
+    tracked.get(&manifest).await.expect("get the same manifest again");
+    assert_eq!(
+        ops.progress().expect("running").checked,
+        1,
+        "reading the same manifest again does not count a second backup"
+    );
 
     tracked.get(&blob).await.expect("get blob");
     let progress = ops.progress().expect("running");
@@ -459,6 +465,16 @@ async fn the_phrase_check_progress_counts_manifests_checked_and_serializes_its_k
     drop(tracked);
     let _ = guard.finish(Ok::<(), AppError>(()));
     assert_eq!(ops.progress(), None, "the progress is gone after finishing");
+
+    // outras operações não contam `checked` (o contrato do campo é da conferência da frase)
+    let restore = ops.begin(OperationKind::Restore);
+    let restore_operation = restore.operation();
+    let tracked = TrackedStore::new(store.clone(), restore_operation);
+    tracked.get(&manifest).await.expect("get manifest in a restore");
+    let progress = ops.progress().expect("running restore");
+    assert_eq!((progress.kind, progress.checked), (OperationKind::Restore, 0), "only the phrase check counts checked");
+    drop(tracked);
+    let _ = restore.finish(Ok::<(), AppError>(()));
 }
 
 #[tokio::test]

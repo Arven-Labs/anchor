@@ -667,6 +667,7 @@ function BackupKeySection() {
     backupMutation.isPending ||
     restoreBackupMutation.isPending ||
     restoreMutation.isPending ||
+    remoteOperation !== null ||
     ignoreMutation.isPending ||
     checkingDestination;
 
@@ -1023,7 +1024,8 @@ function BackupKeySection() {
         return;
       }
       setActionError(errorText("restore", keyError, target.destination));
-      // Só erro de digitação da frase justifica mantê-la no campo; os demais limpam o texto digitado.
+      // Erros de digitação da frase mantêm o campo (o cancelamento da conferência, acima, também);
+      // os demais limpam o texto digitado.
       if (
         keyError.code !== "BACKUP_KEY_WRONG_PHRASE" &&
         keyError.code !== "BACKUP_KEY_PHRASE"
@@ -1787,7 +1789,11 @@ function BackupKeySection() {
                 type="button"
                 className="w-fit"
                 data-testid="backup-key-restore-submit"
-                disabled={restoreMutation.isPending || phraseInput.trim() === ""}
+                disabled={
+                  restoreMutation.isPending ||
+                  remoteOperation !== null ||
+                  phraseInput.trim() === ""
+                }
                 onClick={() => void handleRestore()}
               >
                 {restoreMutation.isPending ? "Checking..." : "Use recovery phrase"}
