@@ -440,7 +440,7 @@ pub(super) fn phrase_total_budget(op_timeout: Duration, manifests: usize) -> Dur
     let steps = u32::try_from(manifests)
         .unwrap_or(u32::MAX)
         .saturating_mul(2)
-        .clamp(1, PHRASE_MAX_STEPS);
+        .clamp(1, PHRASE_MAX_STEPS.saturating_mul(1000));
     op_timeout.saturating_mul(steps)
 }
 
