@@ -4,9 +4,10 @@
 use std::fs;
 use std::io;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use arca_core::object::{ObjectId, ObjectKind};
-use arca_core::store::{BlobStore, StoreError};
+use arca_core::store::{BlobStore, Capabilities, StoreError};
 use arca_core::VaultKey;
 use rand::{rngs::OsRng, RngCore};
 
@@ -409,4 +410,95 @@ async fn an_unreadable_device_state_turns_the_cache_off() {
     versions(&s, &store).await;
 
     assert!(store.manifest_gets() >= 3, "{}", store.manifest_gets());
+}
+
+/// Uma loja que sabe agrupar (como o `HubStore`): registra cada `get_manifests` e responde pelo
+/// `FakeStore`.
+#[derive(Clone)]
+struct BatchStore {
+    inner: FakeStore,
+    batches: Arc<Mutex<Vec<Vec<ObjectId>>>>,
+}
+
+impl BlobStore for BatchStore {
+    async fn put(&self, id: &ObjectId, bytes: &[u8]) -> Result<(), StoreError> {
+        self.inner.put(id, bytes).await
+    }
+
+    async fn get(&self, id: &ObjectId) -> Result<Option<Vec<u8>>, StoreError> {
+        self.inner.get(id).await
+    }
+
+    fn manifest_batch_limit(&self) -> usize {
+        32
+    }
+
+    async fn get_manifests(&self, ids: &[ObjectId]) -> Vec<Result<Option<Vec<u8>>, StoreError>>
+    where
+        Self: Sync,
+    {
+        self.batches.lock().unwrap().push(ids.to_vec());
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            out.push(self.inner.get(id).await);
+        }
+        out
+    }
+
+    async fn has(&self, id: &ObjectId) -> Result<bool, StoreError> {
+        self.inner.has(id).await
+    }
+
+    async fn list(&self, kind: ObjectKind) -> Result<Vec<ObjectId>, StoreError> {
+        self.inner.list(kind).await
+    }
+
+    async fn delete(&self, id: &ObjectId) -> Result<(), StoreError> {
+        self.inner.delete(id).await
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+}
+
+#[tokio::test]
+async fn a_batch_read_serves_the_disk_hits_and_batches_only_the_rest() {
+    let inner = FakeStore::new();
+    let store = BatchStore { inner: inner.clone(), batches: Arc::default() };
+    let (_s, folder) = folder().await;
+    let a = manifest(&inner, b"a");
+    let b = manifest(&inner, b"b");
+    let missing = ObjectId::of(ObjectKind::Manifest, b"missing");
+    let cache = ManifestCache::new(store.clone(), Some(folder.clone()), None);
+    cache.list(ObjectKind::Manifest).await.expect("list");
+    assert_eq!(cache.get(&a).await, Ok(Some(b"a".to_vec())));
+    assert!(folder.join(a.to_string()).is_file(), "premise: a is on disk");
+
+    store.batches.lock().unwrap().clear();
+    let got = cache.get_manifests(&[a, b, missing]).await;
+
+    assert_eq!(got, vec![Ok(Some(b"a".to_vec())), Ok(Some(b"b".to_vec())), Ok(None)]);
+    assert_eq!(*store.batches.lock().unwrap(), vec![vec![b, missing]]);
+    assert!(folder.join(b.to_string()).is_file(), "b was kept");
+}
+
+#[tokio::test]
+async fn a_batch_read_asks_the_store_for_the_accepted_manifest() {
+    let inner = FakeStore::new();
+    let store = BatchStore { inner: inner.clone(), batches: Arc::default() };
+    let (_s, folder) = folder().await;
+    let a = manifest(&inner, b"a");
+    let b = manifest(&inner, b"b");
+    let warm = ManifestCache::new(store.clone(), Some(folder.clone()), None);
+    warm.list(ObjectKind::Manifest).await.expect("list");
+    warm.get_manifests(&[a, b]).await;
+
+    let cache = ManifestCache::new(store.clone(), Some(folder.clone()), Some(a.hash));
+    cache.list(ObjectKind::Manifest).await.expect("list");
+    store.batches.lock().unwrap().clear();
+    let got = cache.get_manifests(&[a, b]).await;
+
+    assert_eq!(got, vec![Ok(Some(b"a".to_vec())), Ok(Some(b"b".to_vec()))]);
+    assert_eq!(*store.batches.lock().unwrap(), vec![vec![a]]);
 }

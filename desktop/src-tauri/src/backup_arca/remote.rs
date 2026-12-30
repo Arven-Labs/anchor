@@ -54,6 +54,20 @@ impl BlobStore for SharedHub {
         self.0.get(id)
     }
 
+    fn manifest_batch_limit(&self) -> usize {
+        self.0.manifest_batch_limit()
+    }
+
+    fn get_manifests(
+        &self,
+        ids: &[ObjectId],
+    ) -> impl Future<Output = Vec<Result<Option<Vec<u8>>, StoreError>>> + Send
+    where
+        Self: Sync,
+    {
+        self.0.get_manifests(ids)
+    }
+
     fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
         self.0.has(id)
     }

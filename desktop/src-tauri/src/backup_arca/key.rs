@@ -611,7 +611,7 @@ impl<S: BlobStore + Sync> BlobStore for Remembered<S> {
 /// abre; se é maior, `None`. Se nada abre ou a descoberta aborta (um arquivo grande demais basta),
 /// quem decide é a regra de sempre: os forjados são reconhecidos só na memória deste `engine`, que
 /// não tem estado e não grava nada, e o `heads()` é lido de novo. `None` se ele ainda não lê.
-async fn heads_past_a_newer_epoch<S: BlobStore>(
+async fn heads_past_a_newer_epoch<S: BlobStore + Sync>(
     engine: &Engine<S>,
     store: &S,
     key: &VaultKey,
