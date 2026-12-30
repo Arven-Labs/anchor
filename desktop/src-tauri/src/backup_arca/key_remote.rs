@@ -234,8 +234,8 @@ where
     if !has_manifests {
         return Err(KeyError::NoBackupsToCheck.into());
     }
+    let _ = before_commit;
     let verified = verify_phrase_on_store_in(store, &phrase, deadlines.phrase_op).await?;
-    before_commit()?;
     blocking(move || {
         save_verified(&*keyring, verified, &KEY_LOCK)?;
         flow.cancel();
