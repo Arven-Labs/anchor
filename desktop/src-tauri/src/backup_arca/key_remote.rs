@@ -24,8 +24,8 @@
 //! vivo solta o portão antes de a thread terminar (mesmo limite de `AccountTicket`). Duas instâncias
 //! do app não são cobertas; os prazos são hipótese; na conferência da frase `phrase_op` é o prazo
 //! por operação e o total é limitado a `PHRASE_MAX_STEPS` passos-base (a frase errada lê todos os
-//! manifests até esse teto, sem progresso nem Cancelar e com o portão preso; ~19 min no pior caso
-//! com os padrões); o `HubStore` real roda contra o servidor
+//! manifests até esse teto, com progresso e Cancelar pelo comando que envolve a loja num
+//! `TrackedStore`; ~19 min no pior caso com os padrões); o `HubStore` real roda contra o servidor
 //! local de `hub_roundtrip_tests.rs` e o gateway de `gateway_tests.rs`, e o portal/keyring reais não são exercidos por teste
 //! (a fiação fica em `RemoteAccount::hub`); `WrongPhrase`/`NoBackupsToCheck`
 //! reutilizam os códigos/mensagens locais ("folder") — a tela escolhe o texto remoto pelo destino,
@@ -197,11 +197,13 @@ where
 
 /// `restore` (digitar a frase): com chave guardada recusa sem rede; senão sonda a loja e, com
 /// backup presente, só grava a chave depois de a frase abrir um manifest da loja remota
-/// (`VerifiedRoot`). Sucesso descarta o `Pending`. Recusa antes da gravação (`AlreadyConfigured`,
-/// `NoBackupsToCheck`, `WrongPhrase`, `RemoteBackupMissing`, `RemoteUnreadable`, `Phrase`) não grava
-/// nada nem mexe no `Pending`; falha dentro da gravação depois do `set` pode ter deixado a chave
-/// gravada (`StoredUnverified`/`NotStored`, contrato de `store_checked`) e também não descarta o
-/// `Pending`. O chamador mantém `RemoteAccount::try_begin()`.
+/// (`VerifiedRoot`). `before_commit` roda depois de a frase conferir e antes de gravar no keyring:
+/// é o ponto sem volta do cancelamento (a gravação da chave). Sucesso descarta o `Pending`. Recusa
+/// antes da gravação (`AlreadyConfigured`, `NoBackupsToCheck`, `WrongPhrase`, `RemoteBackupMissing`,
+/// `RemoteUnreadable`, `Phrase`) não grava nada nem mexe no `Pending`; falha dentro da gravação
+/// depois do `set` pode ter deixado a chave gravada (`StoredUnverified`/`NotStored`, contrato de
+/// `store_checked`) e também não descarta o `Pending`. O chamador mantém
+/// `RemoteAccount::try_begin()`.
 pub(crate) async fn restore<S, O, C>(
     flow: Arc<KeyFlow>,
     keyring: Keyring,
@@ -217,7 +219,6 @@ where
     O: FnOnce(&RemoteId) -> Result<S, BackupError>,
     C: FnOnce() -> Result<(), BackupError> + Send,
 {
-    let _ = before_commit;
     if matches!(stage(&keyring, data_dir).await?, Stage::Decided(FirstUse::Ready)) {
         return Err(KeyError::AlreadyConfigured.into());
     }
@@ -232,6 +233,7 @@ where
         return Err(KeyError::NoBackupsToCheck.into());
     }
     let verified = verify_phrase_on_store_in(store, &phrase, deadlines.phrase_op).await?;
+    before_commit()?;
     blocking(move || {
         save_verified(&*keyring, verified, &KEY_LOCK)?;
         flow.cancel();

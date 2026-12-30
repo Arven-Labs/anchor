@@ -1,9 +1,11 @@
-//! Acompanhamento e cancelamento do envio e da restauração remotos (P44 bu3).
+//! Acompanhamento e cancelamento do envio, da restauração e da conferência da frase remotos
+//! (P44 bu3 e progresso/Cancelar da conferência da frase).
 //!
 //! Cancelar não derruba a tarefa: a loja passa a responder erro, o motor aborta como numa queda de
-//! rede e a limpeza é a mesma. O ponto sem volta é o `put` do manifest (envio) e o marcador de troca
-//! (restauração): os dois passam a operação para `COMMITTING`, que disputa o mesmo estado atômico
-//! com o cancelamento, e depois disso não se cancela.
+//! rede e a limpeza é a mesma. O ponto sem volta é o `put` do manifest (envio), o marcador de troca
+//! (restauração) e a gravação da chave no keyring (conferência da frase): os dois primeiros passam a
+//! operação para `COMMITTING`, e o terceiro é barrado pelo `commit` antes de gravar; `COMMITTING`
+//! disputa o mesmo estado atômico com o cancelamento, e depois disso não se cancela.
 //!
 //! A parada é imediata só na espera da loja: cópia do banco, hash, prompt do keyring e o `put` do
 //! manifest terminam antes.
@@ -57,6 +59,7 @@ pub(crate) struct RemoteOperation {
     id: u64,
     kind: OperationKind,
     transferred: AtomicUsize,
+    checked: AtomicUsize,
     state: AtomicU8,
     /// A operação foi de fato interrompida pelo cancelamento: só então o erro é `Cancelled`.
     aborted: AtomicBool,
@@ -70,6 +73,7 @@ impl RemoteOperation {
             id,
             kind,
             transferred: AtomicUsize::new(0),
+            checked: AtomicUsize::new(0),
             state: AtomicU8::new(RUNNING),
             aborted: AtomicBool::new(false),
             cancel: watch::Sender::new(false),
@@ -206,7 +210,7 @@ impl Operations {
             id: operation.id,
             kind: operation.kind,
             transferred: operation.transferred.load(Ordering::SeqCst),
-            checked: 0,
+            checked: operation.checked.load(Ordering::SeqCst),
             cancelling: operation.is_cancelled(),
         })
     }
@@ -234,9 +238,16 @@ impl<S> TrackedStore<S> {
         TrackedStore { inner, operation }
     }
 
+    /// Conta a leitura de um objeto que existe: um arquivo (blob) em `transferred` ou um manifest
+    /// em `checked` (uma versão de backup verificada na conferência da frase).
     fn transferred(&self, kind: ObjectKind) {
-        if kind == ObjectKind::Blob {
-            self.operation.transferred.fetch_add(1, Ordering::SeqCst);
+        match kind {
+            ObjectKind::Blob => {
+                self.operation.transferred.fetch_add(1, Ordering::SeqCst);
+            }
+            ObjectKind::Manifest => {
+                self.operation.checked.fetch_add(1, Ordering::SeqCst);
+            }
         }
     }
 }

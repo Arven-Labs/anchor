@@ -68,8 +68,8 @@ pub async fn run_encrypted_backup_remote(
     operation.finish(result)
 }
 
-/// O envio ou a restauração em curso, ou `null`. Sem o portão da conta (ele está ocupado pela
-/// própria operação).
+/// O envio, a restauração ou a conferência da frase em curso, ou `null`. Sem o portão da conta
+/// (ele está ocupado pela própria operação).
 #[tauri::command]
 pub async fn remote_backup_progress(
     app: AppHandle,

@@ -2,7 +2,9 @@
 // comandos da conta remota). Camada fina sobre `backup_arca::key_remote`: resolve `data_dir`, o
 // `KeyFlow`, o `RemoteAccount` (o `HubStore` único por destino) e o keyring do sistema. A tela
 // (`BackupKeySection.tsx`) chama os quatro no destino remoto. `cancel` reusa o `cancel_backup_key` local (o
-// `Pending` é o mesmo e não depende de destino). Guardados pelo módulo `backup` (ADR 0009):
+// `Pending` é o mesmo e não depende de destino); a conferência da frase do `restore` é uma operação
+// remota acompanhada (`OperationKind::PhraseCheck`), com progresso e cancelamento por
+// `remote_backup_progress`/`cancel_remote_backup`. Guardados pelo módulo `backup` (ADR 0009):
 // desligado, nenhum deles faz nada; `require_backup` é a PRIMEIRA instrução de cada um (o vigia de
 // `boundary_tests.rs` confere). O keyring roda atrás de `key_remote` em `spawn_blocking`; a rede,
 // na sonda e na conferência da frase, com o `HubStore` único por destino de `RemoteAccount`. Cada
@@ -20,6 +22,7 @@ use crate::backup_arca::destination::RemoteId;
 use crate::backup_arca::key::{KeyError, Keyring, KeyringStore};
 use crate::backup_arca::key_flow::{BegunKey, KeyFlow, KeyStatus};
 use crate::backup_arca::key_remote::{self, Deadlines, RemoteKeyError};
+use crate::backup_arca::operation::{OperationKind, TrackedStore};
 use crate::error::AppError;
 
 /// ADR 0009: com o módulo Backup desligado nenhum dos comandos faz nada; é a PRIMEIRA instrução.
@@ -103,14 +106,33 @@ pub async fn restore_backup_key_remote(
 ) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
     let account = app.state::<RemoteAccount>();
-    let _ticket = account.try_begin()?;
-    let data = data_dir(&app)?;
-    let destination = key_remote::configured_destination(&data)?;
-    let open = |id: &RemoteId| account.hub(id);
-    let flow = current_flow(&app);
-    key_remote::restore(flow, keyring(), &data, &destination, phrase, Deadlines::DEFAULT, open, || Ok(()))
-        .await
-        .map_err(AppError::from)
+    let ticket = account.try_begin()?;
+    let operation = account.operations().begin(OperationKind::PhraseCheck);
+    let tracked = operation.operation();
+    let commit = operation.operation();
+    let result = async {
+        let data = data_dir(&app)?;
+        let destination = key_remote::configured_destination(&data)?;
+        let open = |id: &RemoteId| account.hub(id).map(|hub| TrackedStore::new(hub, tracked.clone()));
+        let flow = current_flow(&app);
+        key_remote::restore(
+            flow,
+            keyring(),
+            &data,
+            &destination,
+            phrase,
+            Deadlines::DEFAULT,
+            open,
+            move || commit.commit(),
+        )
+        .await?;
+        Ok::<(), RemoteKeyError>(())
+    }
+    .await
+    .map_err(AppError::from);
+    // o portão sai antes de o resultado ser publicado: quem cancelou já pode reler o estado
+    drop(ticket);
+    operation.finish(result)
 }
 
 #[cfg(test)]

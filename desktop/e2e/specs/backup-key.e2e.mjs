@@ -1532,6 +1532,16 @@ async function ipcCalls() {
     expect(calls.filter((call) => call.command === "cancel_remote_backup")[0].body).toEqual({ id: 7 });
   }
 
+  async function cancelAndExpectNotice(notice) {
+    await clickCentered(byId("backup-remote-cancel"));
+    await waitForText(byId("backup-remote-cancel"), (got) => got === "Cancelling...", "o botão deveria mudar");
+    expect(await byId("backup-remote-cancel").isEnabled()).toBe(false);
+    await byId("backup-remote-notice").waitForDisplayed({ timeout: 20_000 });
+    expect(await textOf(byId("backup-remote-notice"))).toBe(notice);
+    const calls = await ipcCalls();
+    expect(calls.filter((call) => call.command === "cancel_remote_backup")[0].body).toEqual({ id: 7 });
+  }
+
   it("remoto: o envio mostra o contador e Cancel backup, e cancelar mostra o texto do envio", async () => {
     await openRemoteBackup(readyStubs);
     await byId("backup-now").waitForDisplayed({ timeout: 20_000 });
@@ -1784,8 +1794,13 @@ async function ipcCalls() {
     await byId("backup-key-restore-phrase").setValue("abandon");
     await clickCentered(byId("backup-key-restore-submit"));
 
-    await seeProgress("2 backups checked so far.", "Cancel check");
-    await cancelAndRead(PHRASE_CHECK_CANCELLED_TEXT);
+    // a 1ª leitura foi `null` (antes de a operação existir); a contagem aparece pela consulta
+    // periódica enquanto a mutação está em voo.
+    await browser.pause(3500);
+    expect(await byId("backup-remote-progress").isExisting()).toBe(true);
+    expect(await textOf(byId("backup-remote-progress"))).toBe("2 backups checked so far.");
+    expect(await textOf(byId("backup-remote-cancel"))).toBe("Cancel check");
+    await cancelAndExpectNotice(PHRASE_CHECK_CANCELLED_TEXT);
     await waitForText(
       byId("backup-key-restore-submit"),
       (got) => got === "Use recovery phrase",
@@ -1834,10 +1849,14 @@ async function ipcCalls() {
       remote_backup_progress: phraseProgress(4),
       cancel_remote_backup: cancelledLater,
     });
-    await seeProgress("4 backups checked so far.", "Cancel check");
+    await byId("backup-remote-progress").waitForDisplayed({ timeout: 20_000 });
+    expect(await textOf(byId("backup-remote-progress"))).toBe("4 backups checked so far.");
+    expect(await textOf(byId("backup-remote-cancel"))).toBe("Cancel check");
     await remountBackupSection();
-    await seeProgress("4 backups checked so far.", "Cancel check");
-    await cancelAndRead(PHRASE_CHECK_CANCELLED_TEXT);
+    await byId("backup-remote-progress").waitForDisplayed({ timeout: 20_000 });
+    expect(await textOf(byId("backup-remote-progress"))).toBe("4 backups checked so far.");
+    expect(await textOf(byId("backup-remote-cancel"))).toBe("Cancel check");
+    await cancelAndExpectNotice(PHRASE_CHECK_CANCELLED_TEXT);
   });
 
   it("local: trocar de pasta tira o aviso da pasta anterior", async () => {

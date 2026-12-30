@@ -65,12 +65,13 @@ type BackupConfig =
   | { type: "remote"; account_id: string };
 type DisconnectView = { revoked: boolean };
 type IgnoreOutcome = { ignored: number; blocking: number };
-// O envio ou a restauração remotos em curso (`remote_backup_progress`) e como terminou o que se
-// pediu para cancelar (`cancel_remote_backup`).
+// O envio, a restauração ou a conferência da frase remotos em curso (`remote_backup_progress`) e
+// como terminou o que se pediu para cancelar (`cancel_remote_backup`).
 type RemoteOperation = {
   id: number;
-  kind: "backup" | "restore";
+  kind: "backup" | "restore" | "phrase_check";
   transferred: number;
+  checked: number;
   cancelling: boolean;
 };
 type CancelOutcome =
@@ -81,11 +82,29 @@ type CancelOutcome =
 const BACKUP_CANCELLED_TEXT =
   "Backup cancelled. No new version was saved. Files already uploaded may still use storage space on the service.";
 const RESTORE_CANCELLED_TEXT = "Restore cancelled. Nothing on this computer was changed.";
+const PHRASE_CHECK_CANCELLED_TEXT =
+  "Recovery phrase check cancelled. The key was not saved.";
 
 function progressText(operation: RemoteOperation): string {
+  if (operation.kind === "phrase_check") {
+    const backups = operation.checked === 1 ? "backup" : "backups";
+    return `${operation.checked} ${backups} checked so far.`;
+  }
   const files = operation.transferred === 1 ? "file" : "files";
   const moved = operation.kind === "backup" ? "uploaded" : "downloaded";
   return `${operation.transferred} ${files} ${moved} so far.`;
+}
+
+function cancelledNotice(kind: RemoteOperation["kind"]): string {
+  if (kind === "backup") return BACKUP_CANCELLED_TEXT;
+  if (kind === "restore") return RESTORE_CANCELLED_TEXT;
+  return PHRASE_CHECK_CANCELLED_TEXT;
+}
+
+function cancelCommand(kind: RemoteOperation["kind"]): KeyCommand {
+  if (kind === "backup") return "backup";
+  if (kind === "restore") return "restore_backup";
+  return "restore";
 }
 
 // Textos decididos pelo dono em 2026-12-24 (opção A nas 3 redações).
@@ -528,7 +547,8 @@ function BackupKeySection() {
   });
   // A operação continua no Rust se a pessoa sai da tela: quem diz que há uma é o backend. A
   // consulta corre enquanto uma mutação daqui está em voo ou a última leitura mostrou operação.
-  const startingHere = backupMutation.isPending || restoreBackupMutation.isPending;
+  const startingHere =
+    backupMutation.isPending || restoreBackupMutation.isPending || restoreMutation.isPending;
   const progressQuery = useQuery<RemoteOperation | null, AppError>({
     queryKey: ["remote-backup-progress"],
     queryFn: () => invoke("remote_backup_progress"),
@@ -598,15 +618,13 @@ function BackupKeySection() {
       const result = await cancelRunMutation.mutateAsync(operation.id);
       if (!aliveRef.current) return;
       if (result?.outcome === "cancelled") {
-        setCancelNotice(operation.kind === "backup" ? BACKUP_CANCELLED_TEXT : RESTORE_CANCELLED_TEXT);
+        setCancelNotice(cancelledNotice(operation.kind));
       } else if (result?.outcome === "failed") {
-        const command = operation.kind === "backup" ? "backup" : "restore_backup";
-        setActionError(errorText(command, asAppError(result.error), "remote"));
+        setActionError(errorText(cancelCommand(operation.kind), asAppError(result.error), "remote"));
       }
     } catch (error) {
       if (!aliveRef.current) return;
-      const command = operation.kind === "backup" ? "backup" : "restore_backup";
-      setActionError(errorText(command, asAppError(error), "remote"));
+      setActionError(errorText(cancelCommand(operation.kind), asAppError(error), "remote"));
     } finally {
       cancelRunMutation.reset();
       void progressQuery.refetch();
@@ -984,6 +1002,9 @@ function BackupKeySection() {
     if (target === null) return;
     setActionError(null);
     clearIgnoreNotice();
+    setCancelNotice(null);
+    const local = target.destination === "local";
+    let refusedBusy = false;
     const phrase = phraseInput;
     try {
       await restoreMutation.mutateAsync({
@@ -993,7 +1014,14 @@ function BackupKeySection() {
       });
       setPhraseInput("");
     } catch (error) {
+      if (!aliveRef.current) return;
       const keyError = asAppError(error);
+      refusedBusy = keyError.code === "BACKUP_ACCOUNT_BUSY";
+      if (!local && keyError.code === "BACKUP_CANCELLED") {
+        // Cancelou a conferência: mantém a frase digitada para a pessoa tentar de novo sem redigitar.
+        setCancelNotice(PHRASE_CHECK_CANCELLED_TEXT);
+        return;
+      }
       setActionError(errorText("restore", keyError, target.destination));
       // Só erro de digitação da frase justifica mantê-la no campo; os demais limpam o texto digitado.
       if (
@@ -1005,6 +1033,7 @@ function BackupKeySection() {
     } finally {
       restoreMutation.reset();
       void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
+      if (!local && !refusedBusy && aliveRef.current) settleRemoteRun();
     }
   }
 
@@ -1438,7 +1467,9 @@ function BackupKeySection() {
               ? "Cancelling..."
               : remoteOperation.kind === "backup"
                 ? "Cancel backup"
-                : "Cancel restore"}
+                : remoteOperation.kind === "restore"
+                  ? "Cancel restore"
+                  : "Cancel check"}
           </Button>
         </div>
       )}
