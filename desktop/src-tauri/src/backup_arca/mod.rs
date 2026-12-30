@@ -1069,7 +1069,7 @@ where
     let mut found = pending_before.clone();
     found.retain(|pending| chosen.contains(pending));
     if found.is_empty() {
-        return Ok(IgnoreOutcome { ignored: 0, blocking: pending_before.len() });
+        return Ok(IgnoreOutcome { ignored: 0, blocking: 0 });
     }
     engine.acknowledge_foreign(&found).await.map_err(|error| match error {
         EngineError::Busy => BackupError::Busy,
