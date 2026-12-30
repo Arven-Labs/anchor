@@ -804,7 +804,7 @@ pub struct IgnoreOutcome {
 fn ignore_outcome(found: &[ForeignEpoch], still: &[ForeignEpoch]) -> IgnoreOutcome {
     IgnoreOutcome {
         ignored: found.iter().filter(|ignored| !still.contains(ignored)).count(),
-        blocking: still.len(),
+        blocking: 0,
     }
 }
 
