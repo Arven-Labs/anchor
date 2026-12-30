@@ -1100,7 +1100,9 @@ async function ipcCalls() {
     await openIgnoreConfirmation();
     await stubIpc(
       blockedRemote({
-        list_foreign_encrypted_backups_remote: { value: [FOREIGN_LATE_FILE, FOREIGN_FILES[0]] },
+        list_foreign_encrypted_backups_remote: {
+          value: [FOREIGN_LATE_FILE, ...FOREIGN_FILES],
+        },
         ignore_foreign_encrypted_backups_remote: { value: { ignored: 2, blocking: 1 } },
       }),
       true,
@@ -1108,12 +1110,12 @@ async function ipcCalls() {
     await clickCentered(byId("backup-foreign-confirm-submit"));
     await waitForText(
       byId("backup-foreign-warning"),
-      (text) => text.startsWith("Anchor found 2 file(s)"),
-      "o painel deveria mostrar os 2 arquivos da releitura",
+      (text) => text.startsWith("Anchor found 3 file(s)"),
+      "o painel deveria mostrar os 3 arquivos da releitura",
     );
     await waitForText(
       byId("backup-foreign-notice"),
-      (text) => text === "Ignored 2 file(s). 2 file(s) still block backup and restore.",
+      (text) => text === "Ignored 2 file(s). 3 file(s) still block backup and restore.",
       "o aviso deveria acompanhar a contagem atual do painel",
     );
   });

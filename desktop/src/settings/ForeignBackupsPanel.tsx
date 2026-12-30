@@ -57,7 +57,7 @@ function ForeignBackupsPanel({
 
   useEffect(() => {
     onPendingCount(query.isSuccess ? query.data.length : null);
-  }, [query.isSuccess, query.data, onPendingCount]);
+  }, [query.isSuccess, query.data, query.dataUpdatedAt, onPendingCount]);
   useEffect(() => () => onPendingCount(null), [onPendingCount]);
 
   if (query.isError) {
