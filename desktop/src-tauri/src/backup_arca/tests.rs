@@ -2,6 +2,7 @@
 //! arquivo, com o schema real) e uma loja em pasta, e confere o que o arca guardou lendo a loja
 //! pelo próprio `Engine` do arca. Nenhum teste liga em rede.
 
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -20,7 +21,8 @@ use super::swap::{SWAP_DIR, SWAP_MARKER};
 use super::{
     attachment_warnings, backup as backup_in, check_db_copy_len, check_store_location, list_backups as list_backups_in,
     open_disk, pending_swap, prepare_swap as prepare_swap_in, resolve_path, restore_to as restore_to_in, state_path_in,
-    BackupError, BackupList, BackupReport, BackupVersion, BusyGuard, RestoreReport, COPY_DIR, COPY_FILE, STATE_DIR,
+    BackupError, BackupList, BackupReport, BackupVersion, BusyGuard, RestoreReport, COPY_DISCARDS, COPY_DIR, COPY_FILE,
+    STATE_DIR,
 };
 use crate::storage::is_attachment_file_path;
 
@@ -533,11 +535,25 @@ async fn a_cascading_reference_to_a_market_row_aborts_the_backup() {
     )
     .await
     .expect("create a user table cascading from a market row");
+    COPY_DISCARDS.with(|count| count.set(0));
 
     let result = run(&s, false).await;
 
     assert_eq!(result, Err(BackupError::DatabaseCopy));
     assert_eq!(manifest_count(&s.store), 0, "the store has no new manifest");
+    assert_eq!(COPY_DISCARDS.with(Cell::get), 1, "the plain copy went through the retrying cleanup");
+    assert!(!s.data.join(COPY_DIR).exists(), "the plain copy is gone");
+}
+
+#[tokio::test]
+async fn a_successful_backup_cleans_the_plain_copy_with_retries() {
+    let s = setup("data").await;
+    COPY_DISCARDS.with(|count| count.set(0));
+
+    let result = run(&s, false).await;
+
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(COPY_DISCARDS.with(Cell::get), 1, "the plain copy went through the retrying cleanup");
     assert!(!s.data.join(COPY_DIR).exists(), "the plain copy is gone");
 }
 
@@ -623,11 +639,13 @@ async fn a_database_copy_over_the_limit_is_refused_before_the_snapshot() {
         .await
         .expect("make the database bigger than the limit");
     assert!(fs::metadata(s.data.join("anchor.db")).expect("live database").len() > MAX_FILE_BYTES);
+    COPY_DISCARDS.with(|count| count.set(0));
 
     let result = run(&s, false).await;
 
     assert_eq!(result, Err(BackupError::DatabaseTooLarge));
     assert_eq!(manifest_count(&s.store), 0, "the store has no new manifest");
+    assert_eq!(COPY_DISCARDS.with(Cell::get), 1, "the plain copy went through the retrying cleanup");
     assert!(!s.data.join(COPY_DIR).exists(), "the plain copy is gone");
 }
 

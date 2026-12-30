@@ -367,6 +367,12 @@ impl Drop for BusyGuard {
 /// pânico). Uma queda do processo a deixa: o `backup` seguinte a apaga antes de começar.
 struct CopyDir(PathBuf);
 
+#[cfg(test)]
+thread_local! {
+    /// Costura de teste: quantas vezes o `discard_with_retry` da cópia rodou NESTA thread.
+    pub(super) static COPY_DISCARDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 impl Drop for CopyDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
