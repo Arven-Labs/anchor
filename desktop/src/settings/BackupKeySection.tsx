@@ -112,10 +112,10 @@ function backupSummary(report: BackupRunReport): string {
   return `${base} ${count} attachment ${count === 1 ? "file was" : "files were"} left out of the backup${reasons}.`;
 }
 
-function ignoreNoticeText(outcome: IgnoreOutcome): string {
+function ignoreNoticeText(outcome: IgnoreOutcome, blocking: number): string {
   const base = `Ignored ${outcome.ignored} file(s).`;
-  return outcome.blocking > 0
-    ? `${base} ${outcome.blocking} file(s) still block backup and restore.`
+  return blocking > 0
+    ? `${base} ${blocking} file(s) still block backup and restore.`
     : base;
 }
 
@@ -361,7 +361,8 @@ function BackupKeySection() {
   const [restarting, setRestarting] = useState(false);
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
-  const [ignoreNotice, setIgnoreNotice] = useState<string | null>(null);
+  const [ignoreOutcome, setIgnoreOutcome] = useState<IgnoreOutcome | null>(null);
+  const [foreignPending, setForeignPending] = useState<number | null>(null);
   const [checkingDestination, setCheckingDestination] = useState(false);
   // Destino cuja lista está travada por arquivos mais novos (guardado para não piscar na releitura).
   const [blockedDestination, setBlockedDestination] = useState<string | null>(null);
@@ -655,7 +656,11 @@ function BackupKeySection() {
     activeDestination,
     activeDestination === "local" ? chosenFolder : connectedAccount,
   ]);
-  destinationKeyRef.current = destinationKey;
+  useEffect(() => {
+    destinationKeyRef.current = destinationKey;
+    setIgnoreOutcome(null);
+    setForeignPending(null);
+  }, [destinationKey]);
   const foreignFetching = useIsFetching({ queryKey: ["encrypted-foreign-backups"] });
   const remoteReading =
     activeDestination === "remote" && (listQuery.isFetching || foreignFetching > 0);
@@ -713,6 +718,11 @@ function BackupKeySection() {
   // Limpa o estado do fluxo de frase/restore ao trocar de destino (a troca só é oferecida com
   // `begun === null`): uma frase digitada no local não reaparece no remoto. `pendingRef` não é
   // tocado aqui: quem o solta é confirmar/cancelar/desmontar.
+  function clearIgnoreNotice() {
+    setIgnoreOutcome(null);
+    setForeignPending(null);
+  }
+
   function resetDestinationFlow() {
     setPhraseInput("");
     setConfirming(false);
@@ -722,7 +732,7 @@ function BackupKeySection() {
     setRestorePrepared(null);
     setBackupReport(null);
     setCancelNotice(null);
-    setIgnoreNotice(null);
+    clearIgnoreNotice();
   }
 
   function clearFlow() {
@@ -740,7 +750,7 @@ function BackupKeySection() {
     setBackupReport(null);
     setSelectedRestore(null);
     setRestorePrepared(null);
-    setIgnoreNotice(null);
+    clearIgnoreNotice();
     setChosenFolder(folder);
     void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
     void queryClient.invalidateQueries({ queryKey: ["encrypted-backups"] });
@@ -783,7 +793,7 @@ function BackupKeySection() {
     if (checkingDestination || next === activeDestination) return;
     setActionError(null);
     setDisconnectNotice(null);
-    setIgnoreNotice(null);
+    clearIgnoreNotice();
     setConfirmingDisconnect(false);
     if (next === "remote") {
       // Não decide o aviso sobre cache stale (ex.: refetch ainda em voo depois de salvar a pasta):
@@ -823,6 +833,7 @@ function BackupKeySection() {
   async function handleConnect() {
     setActionError(null);
     setDisconnectNotice(null);
+    clearIgnoreNotice();
     try {
       await connectMutation.mutateAsync(undefined);
       void queryClient.invalidateQueries({ queryKey: ["backup-config"] });
@@ -839,6 +850,7 @@ function BackupKeySection() {
 
   async function handleCancelLogin() {
     setActionError(null);
+    clearIgnoreNotice();
     try {
       await cancelLoginMutation.mutateAsync(undefined);
     } catch (error) {
@@ -851,6 +863,7 @@ function BackupKeySection() {
   async function handleDisconnect() {
     setActionError(null);
     setDisconnectNotice(null);
+    clearIgnoreNotice();
     try {
       const outcome = await disconnectMutation.mutateAsync(undefined);
       pendingRef.current = false;
@@ -884,6 +897,7 @@ function BackupKeySection() {
     const target = currentTarget();
     if (target === null) return;
     setActionError(null);
+    clearIgnoreNotice();
     try {
       const data = await beginMutation.mutateAsync(target);
       if (!aliveRef.current) {
@@ -914,6 +928,7 @@ function BackupKeySection() {
     const target = currentTarget();
     if (target === null) return;
     setActionError(null);
+    clearIgnoreNotice();
     try {
       await confirmMutation.mutateAsync({ target, answers });
       pendingRef.current = false;
@@ -948,6 +963,7 @@ function BackupKeySection() {
 
   async function handleCancel() {
     setActionError(null);
+    clearIgnoreNotice();
     try {
       await cancelMutation.mutateAsync(undefined);
       pendingRef.current = false;
@@ -967,6 +983,7 @@ function BackupKeySection() {
     const target = currentTarget();
     if (target === null) return;
     setActionError(null);
+    clearIgnoreNotice();
     const phrase = phraseInput;
     try {
       await restoreMutation.mutateAsync({
@@ -1005,7 +1022,7 @@ function BackupKeySection() {
     const target = currentTarget();
     if (target === null) return;
     setActionError(null);
-    setIgnoreNotice(null);
+    clearIgnoreNotice();
     setCancelNotice(null);
     setSelectedRestore(null);
     setBackupReport(null);
@@ -1046,15 +1063,16 @@ function BackupKeySection() {
     if (target === null) return;
     const targetKey = destinationKeyRef.current;
     setActionError(null);
-    setIgnoreNotice(null);
+    clearIgnoreNotice();
     try {
       const outcome = await ignoreMutation.mutateAsync({ ...target, files });
       if (aliveRef.current && destinationKeyRef.current === targetKey) {
-        setIgnoreNotice(ignoreNoticeText(outcome));
+        setForeignPending(null);
+        setIgnoreOutcome(outcome);
       }
     } catch (error) {
-      if (!aliveRef.current) return;
-      setIgnoreNotice(null);
+      if (!aliveRef.current || destinationKeyRef.current !== targetKey) return;
+      clearIgnoreNotice();
       const ignoreError = asAppError(error);
       setActionError(errorText("ignore_foreign", ignoreError, target.destination));
       refetchStatusIfKeyLost(ignoreError.code);
@@ -1070,7 +1088,7 @@ function BackupKeySection() {
     const target = currentTarget();
     if (target === null || selectedRestore === null) return;
     setActionError(null);
-    setIgnoreNotice(null);
+    clearIgnoreNotice();
     setCancelNotice(null);
     const local = target.destination === "local";
     let refusedBusy = false;
@@ -1136,6 +1154,7 @@ function BackupKeySection() {
 
   async function refreshStatus() {
     setActionError(null);
+    clearIgnoreNotice();
     void pendingQuery.refetch();
     // Uma leitura por vez: no remoto, status e lista juntos disputam o portão da conta.
     if (hasTarget) await statusQuery.refetch();
@@ -1390,9 +1409,9 @@ function BackupKeySection() {
         </p>
       )}
 
-      {ignoreNotice && (
+      {ignoreOutcome && (
         <p className="text-sm text-muted-foreground" data-testid="backup-foreign-notice">
-          {ignoreNotice}
+          {ignoreNoticeText(ignoreOutcome, listBlocked ? (foreignPending ?? ignoreOutcome.blocking) : 0)}
         </p>
       )}
 
@@ -1574,6 +1593,7 @@ function BackupKeySection() {
                     listFailedAt={listQuery.errorUpdatedAt}
                     waiting={!listQuery.isError || listQuery.isFetching || statusQuery.isFetching}
                     onIgnore={handleIgnoreForeign}
+                    onPendingCount={setForeignPending}
                     describeError={(error) => errorText("list_foreign", error, activeDestination)}
                   />
                 )}

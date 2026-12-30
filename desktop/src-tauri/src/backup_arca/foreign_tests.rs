@@ -196,11 +196,18 @@ fn the_ignore_outcome_counts_stopped_and_everything_still_blocking() {
     let a = ForeignEpoch { epoch: 2, id: id(1) };
     let b = ForeignEpoch { epoch: 2, id: id(2) };
     let c = ForeignEpoch { epoch: 3, id: id(3) };
+    let d = ForeignEpoch { epoch: 3, id: id(4) };
 
     assert_eq!(
-        super::ignore_outcome(&[a, b], &[b, c]),
-        IgnoreOutcome { ignored: 1, blocking: 2 }
+        super::ignore_outcome(&[a, b, d], &[b, c]),
+        IgnoreOutcome { ignored: 2, blocking: 2 }
     );
+}
+
+#[test]
+fn the_ignore_outcome_serializes_with_the_field_names_the_screen_reads() {
+    let json = serde_json::to_string(&IgnoreOutcome { ignored: 2, blocking: 1 }).expect("serialize");
+    assert_eq!(json, r#"{"ignored":2,"blocking":1}"#);
 }
 
 #[tokio::test]
@@ -263,7 +270,7 @@ async fn ignoring_three_hundred_foreign_manifests_unblocks_list_backup_and_resto
     let shown = pending(&s).await;
     assert_eq!(shown.len(), 300, "premise");
 
-    let _ = ignore(&s, &shown).await.expect("ignore");
+    assert_eq!(ignore(&s, &shown).await, Ok(ignored(300, 0)));
 
     assert!(pending(&s).await.is_empty());
     assert_eq!(list(&s).await, Ok(1));
