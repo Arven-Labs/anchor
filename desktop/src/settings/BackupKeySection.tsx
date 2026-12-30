@@ -1003,7 +1003,6 @@ function BackupKeySection() {
     if (target === null) return;
     setActionError(null);
     clearIgnoreNotice();
-    setCancelNotice(null);
     const local = target.destination === "local";
     let refusedBusy = false;
     const phrase = phraseInput;
