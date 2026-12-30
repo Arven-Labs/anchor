@@ -235,11 +235,11 @@ where
         return Err(KeyError::NoBackupsToCheck.into());
     }
     let verified = verify_phrase_on_store_in(store, &phrase, deadlines.phrase_op).await?;
-    before_commit()?;
     blocking(move || {
         save_verified(&*keyring, verified, &KEY_LOCK)?;
         flow.cancel();
         Ok(())
     })
-    .await
+    .await?;
+    before_commit().map_err(RemoteKeyError::Backup)
 }
