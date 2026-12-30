@@ -326,7 +326,9 @@ async fn a_failing_remote_list_or_ancestor_read_is_an_error_not_an_empty_or_trun
         .into_iter()
         .find(|id| *id != first_manifest)
         .expect("the second manifest");
+    store.clear_get_error();
     store.answer_with(first_manifest, Some(second_manifest));
+    assert_eq!(store.get(&first_manifest).await, Ok(Some(store.get(&second_manifest).await.unwrap().unwrap())));
     let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &s.data).await;
     assert!(listed.is_ok(), "wrong bytes under an ancestor id must not fail the list: {listed:?}");
     assert_eq!(listed.unwrap().versions.len(), 1, "the wrong-hash ancestor is skipped");

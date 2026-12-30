@@ -354,6 +354,31 @@ async fn a_stalled_download_is_cancelled_at_once() {
     assert_eq!(outcome, Some(OperationOutcome::Cancelled));
 }
 
+#[tokio::test]
+async fn a_stalled_batch_is_cancelled_at_once() {
+    let inner = FakeStore::new();
+    let id = ObjectId::of(ObjectKind::Manifest, b"x");
+    let scripted = Scripted::new(&inner, Script::Stall);
+    let ops = Operations::default();
+    let guard = ops.begin(OperationKind::Backup);
+    let operation = guard.operation();
+    *scripted.operation.lock().expect("lock") = Some(Arc::clone(&operation));
+    let tracked = TrackedStore::new(scripted.clone(), operation);
+
+    let (got, outcome) = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(
+            tracked.get_manifests(&[id]),
+            cancel_when_stalled(&ops, &scripted)
+        )
+    })
+    .await
+    .expect("did not stop");
+
+    assert_eq!(got, vec![Err(StoreError::Unavailable(std::io::ErrorKind::Interrupted))]);
+    assert_eq!(outcome, Some(OperationOutcome::Cancelled));
+    drop(guard);
+}
+
 /// Cancelar e gravar disputam o mesmo estado: só um pode ganhar.
 #[test]
 fn cancelling_and_committing_at_the_same_time_let_only_one_win() {

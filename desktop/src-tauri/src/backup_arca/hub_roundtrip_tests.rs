@@ -409,7 +409,7 @@ async fn a_429_while_reading_a_manifest_fails_the_list_instead_of_shortening_it(
 }
 
 #[tokio::test]
-async fn a_list_batches_the_ancestor_manifests_too() {
+async fn a_list_without_cache_batches_heads_and_reads_each_ancestor_in_one_post() {
     let hub = Hub::start().await;
     let device = setup("data").await;
     put(&device.data, ATTACHMENT, b"A");
@@ -437,7 +437,9 @@ async fn a_list_batches_the_ancestor_manifests_too() {
         .iter()
         .filter(|(line, _)| line.starts_with("POST /arca/v1/manifests/batch"))
         .count();
-    assert_eq!(posts, 2, "one batch for heads and one for the ancestors: {after:?}");
+    // Sem cache: `heads` lê os 3 num lote e `read_versions` descobre e lê cada ancestral em
+    // separado (cadeia linear: 1 POST por nível).
+    assert_eq!(posts, 3, "one batch for heads and one POST per ancestor level: {after:?}");
     assert!(
         !after.iter().any(|(line, _)| line.starts_with("GET /arca/v1/objects/manifest/")),
         "an ancestor was read one by one: {after:?}"
@@ -472,7 +474,7 @@ async fn a_list_reads_the_manifests_in_one_batch_post() {
 }
 
 #[tokio::test]
-async fn a_list_through_the_production_tracked_store_uses_two_batches() {
+async fn a_list_through_the_production_tracked_store_with_cache_uses_one_batch() {
     let hub = Hub::start().await;
     let device = setup("data").await;
     put(&device.data, ATTACHMENT, b"A");
@@ -491,9 +493,11 @@ async fn a_list_through_the_production_tracked_store_uses_two_batches() {
     let guard = operations.begin(OperationKind::Restore);
     let operation = guard.operation();
     let open_shared = hub.open(TOKEN);
+    let cache = device.data.join("cache-lote");
+    let folders = super::manifest_cache::Folders::cached(&device.data, Some(&cache));
     let before = hub.requests().len();
 
-    let listed = data_remote::list(&destination(), &device.data, &key, move |id: &RemoteId| {
+    let listed = data_remote::list(&destination(), folders, &key, move |id: &RemoteId| {
         Ok::<_, BackupError>(TrackedStore::new(open_shared(id)?, Arc::clone(&operation)))
     })
     .await
@@ -505,7 +509,9 @@ async fn a_list_through_the_production_tracked_store_uses_two_batches() {
         .iter()
         .filter(|(line, _)| line.starts_with("POST /arca/v1/manifests/batch"))
         .count();
-    assert_eq!(posts, 2, "one batch for heads and one for the ancestors: {after:?}");
+    // Com o cache em disco dos comandos: `heads` baixa os 3 num lote e os ancestrais saem do
+    // disco (o aceito é a ponta, não está no caminho dos ancestrais).
+    assert_eq!(posts, 1, "one batch for heads; ancestors come from disk: {after:?}");
     assert!(
         !after.iter().any(|(line, _)| line.starts_with("GET /arca/v1/objects/manifest/")),
         "a manifest was read one by one: {after:?}"
@@ -558,12 +564,40 @@ async fn the_phrase_check_reads_the_manifest_with_get_not_the_batch() {
 
     let after: Vec<_> = hub.requests().into_iter().skip(before).collect();
     assert!(
-        after.iter().any(|(line, _)| line.starts_with("GET /arca/v1/objects/manifest/")),
+        after
+            .iter()
+            .any(|(line, status)| line.starts_with("GET /arca/v1/objects/manifest/") && *status == 200),
         "the phrase check did not read a manifest with GET: {after:?}"
     );
     assert!(
         !after.iter().any(|(line, _)| line.starts_with("POST /arca/v1/manifests/batch")),
         "the phrase check used the batch route: {after:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_phrase_check_reaching_heads_still_uses_get_not_the_batch() {
+    let hub = Hub::start().await;
+    let (_first, _phrase, _) = first_device_backs_up(&hub).await;
+    let elsewhere = Hub::start().await;
+    let (_, wrong_phrase) = new_key(&elsewhere, &setup("data").await).await;
+    let second = setup("data").await;
+    let keyring: Keyring = Arc::new(Fake::default());
+    let before = hub.requests().len();
+
+    let typed = type_phrase(&hub, &second, &keyring, wrong_phrase).await;
+
+    assert_eq!(typed, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
+    let after: Vec<_> = hub.requests().into_iter().skip(before).collect();
+    assert!(
+        after
+            .iter()
+            .any(|(line, status)| line.starts_with("GET /arca/v1/objects/manifest/") && *status == 200),
+        "the wrong phrase did not read the manifest with GET: {after:?}"
+    );
+    assert!(
+        !after.iter().any(|(line, _)| line.starts_with("POST /arca/v1/manifests/batch")),
+        "the wrong phrase check used the batch route: {after:?}"
     );
 }
 
