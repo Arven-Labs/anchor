@@ -213,7 +213,7 @@ impl Operations {
             id: operation.id,
             kind: operation.kind,
             transferred: operation.transferred.load(Ordering::SeqCst),
-            checked: operation.checked.load(Ordering::SeqCst),
+            checked: 0,
             cancelling: operation.is_cancelled(),
         })
     }
