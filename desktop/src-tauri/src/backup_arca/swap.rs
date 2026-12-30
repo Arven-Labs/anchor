@@ -171,7 +171,14 @@ impl SwapStaging {
         // O `Drop` só é desarmado depois de a pasta sair: se o futuro for descartado durante uma
         // pausa (o runtime encerrando), o `Drop` ainda tenta uma vez; se o orçamento acabar, ele
         // repete a tentativa uma vez (em geral falha de novo; se o handle já soltou, apaga).
-        if remove_dir_with_retry(&dir, STAGING_RETRY_ATTEMPTS, STAGING_RETRY_PAUSE, |path| fs::remove_dir_all(path)).await {
+        let removed = remove_dir_with_retry(
+            &dir,
+            REMOVE_DIR_RETRY_ATTEMPTS,
+            REMOVE_DIR_RETRY_PAUSE,
+            |path| fs::remove_dir_all(path),
+        )
+        .await;
+        if removed {
             self.0 = None;
         }
     }
@@ -185,8 +192,8 @@ thread_local! {
     pub(super) static DISCARDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-const STAGING_RETRY_ATTEMPTS: u32 = 20;
-const STAGING_RETRY_PAUSE: Duration = Duration::from_millis(50);
+pub(super) const REMOVE_DIR_RETRY_ATTEMPTS: u32 = 20;
+pub(super) const REMOVE_DIR_RETRY_PAUSE: Duration = Duration::from_millis(50);
 
 /// Tenta `remove(dir)` até `attempts` vezes, dormindo `pause` ENTRE as tentativas (sem bloquear a
 /// thread do runtime). Para no 1º sucesso e trata `NotFound` como sucesso (a pasta já não existe).

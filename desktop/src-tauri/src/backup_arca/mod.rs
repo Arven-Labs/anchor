@@ -31,7 +31,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
 
 use arca_core::disk::DiskStore;
 use arca_core::engine::{Engine, EngineError, Roots, Snapshot};
@@ -366,36 +365,59 @@ impl Drop for BusyGuard {
 
 /// A pasta de preparo com o banco em claro. O `Drop` a apaga em qualquer saída (sucesso, erro ou
 /// pânico). Uma queda do processo a deixa: o `backup` seguinte a apaga antes de começar.
-struct CopyDir(PathBuf);
+struct CopyDir(Option<PathBuf>);
 
 #[cfg(test)]
 thread_local! {
     /// Costura de teste: quantas vezes o `discard_with_retry` da cópia rodou NESTA thread.
     pub(super) static COPY_DISCARDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Quando Some, troca o `fs::remove_dir_all` da limpeza da cópia (só teste).
+    pub(super) static COPY_REMOVER: std::cell::RefCell<Option<fn(&Path) -> io::Result<()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-const COPY_RETRY_ATTEMPTS: u32 = 20;
-const COPY_RETRY_PAUSE: Duration = Duration::from_millis(50);
-
 impl CopyDir {
+    fn new(dir: PathBuf) -> Self {
+        CopyDir(Some(dir))
+    }
+
     /// Apaga a cópia com tentativas antes do `Drop` (P46, limite (d)): no Windows um handle ou um
-    /// antivírus pode segurar o arquivo recém-escrito, como no preparo do restore, e o
-    /// `remove_dir_all` imediato falha com o erro 32. O `Drop` continua tentando uma vez; se o
-    /// orçamento acabar, a pasta fica como antes (o próximo `backup` a apaga em
-    /// `remove_leftover_copy`).
-    async fn discard_with_retry(&self) {
+    /// antivírus pode segurar o arquivo recém-escrito e o `remove_dir_all` imediato falha com o
+    /// erro 32 (medido no preparo do restore, Sessão 505; no backup é hipótese). O `Drop` só é
+    /// desarmado quando a pasta sai; se o orçamento acabar, ele tenta uma vez (em geral falha de
+    /// novo; se o handle já soltou, apaga). Se ainda ficar, o próximo `backup` a apaga em
+    /// `remove_leftover_copy` (uma tentativa só, que devolve erro em vez de ignorar).
+    async fn discard_with_retry(mut self) {
         #[cfg(test)]
         COPY_DISCARDS.with(|count| count.set(count.get() + 1));
-        let _ = swap::remove_dir_with_retry(&self.0, COPY_RETRY_ATTEMPTS, COPY_RETRY_PAUSE, |path| {
+        let Some(dir) = self.0.clone() else {
+            return;
+        };
+        let remove = |path: &Path| {
+            #[cfg(test)]
+            if let Some(remover) = COPY_REMOVER.with(|slot| *slot.borrow()) {
+                return remover(path);
+            }
             fs::remove_dir_all(path)
-        })
+        };
+        let removed = swap::remove_dir_with_retry(
+            &dir,
+            swap::REMOVE_DIR_RETRY_ATTEMPTS,
+            swap::REMOVE_DIR_RETRY_PAUSE,
+            remove,
+        )
         .await;
+        if removed {
+            self.0 = None;
+        }
     }
 }
 
 impl Drop for CopyDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if let Some(dir) = self.0.take() {
+            let _ = fs::remove_dir_all(dir);
+        }
     }
 }
 
@@ -508,7 +530,7 @@ async fn strip_regenerable_rows(copy: &Path) -> Result<(), BackupError> {
 async fn make_database_copy(db: &DatabaseConnection, data_dir: &Path) -> Result<(CopyDir, PathBuf), BackupError> {
     let dir = data_dir.join(COPY_DIR);
     make_private_dir(&dir).map_err(|_| BackupError::DatabaseCopy)?;
-    let guard = CopyDir(dir.clone());
+    let guard = CopyDir::new(dir.clone());
     let copy = dir.join("anchor.db");
     let prepared: Result<(), BackupError> = async {
         let target = copy.to_str().ok_or(BackupError::DatabaseCopy)?.to_owned();

@@ -546,6 +546,30 @@ async fn a_cascading_reference_to_a_market_row_aborts_the_backup() {
 }
 
 #[tokio::test]
+async fn the_plain_copy_cleanup_retries_until_the_removal_succeeds() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn fail_twice_then_remove(path: &Path) -> std::io::Result<()> {
+        if CALLS.fetch_add(1, Ordering::SeqCst) < 2 {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "held"));
+        }
+        fs::remove_dir_all(path)
+    }
+    let root = std::env::temp_dir().join(format!("anchor_arca_copy_retry_{:08x}", OsRng.next_u32()));
+    let dir = root.join(COPY_DIR);
+    fs::create_dir_all(&dir).expect("create copy dir");
+    fs::write(dir.join("anchor.db"), b"plain").expect("write copy");
+    CALLS.store(0, Ordering::SeqCst);
+    super::COPY_REMOVER.with(|slot| *slot.borrow_mut() = Some(fail_twice_then_remove));
+    super::CopyDir::new(dir.clone()).discard_with_retry().await;
+    super::COPY_REMOVER.with(|slot| *slot.borrow_mut() = None);
+
+    assert_eq!(CALLS.load(Ordering::SeqCst), 3, "the cleanup retried twice before removing the folder");
+    assert!(!dir.exists(), "the folder is gone once the remover succeeds");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
 async fn a_successful_backup_cleans_the_plain_copy_with_retries() {
     let s = setup("data").await;
     COPY_DISCARDS.with(|count| count.set(0));
