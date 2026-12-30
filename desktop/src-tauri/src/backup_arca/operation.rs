@@ -244,9 +244,6 @@ impl<S> TrackedStore<S> {
     /// Conta um manifest lido na conferência da frase, uma vez por id (uma versão de backup por
     /// manifest); nas demais operações não conta.
     fn count_manifest(&self, id: ObjectId) {
-        if self.operation.kind != OperationKind::PhraseCheck {
-            return;
-        }
         let mut seen =
             self.operation.checked_manifests.lock().unwrap_or_else(PoisonError::into_inner);
         if seen.insert(id) {
