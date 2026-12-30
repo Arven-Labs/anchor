@@ -31,6 +31,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use arca_core::disk::DiskStore;
 use arca_core::engine::{Engine, EngineError, Roots, Snapshot};
@@ -373,6 +374,25 @@ thread_local! {
     pub(super) static COPY_DISCARDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+const COPY_RETRY_ATTEMPTS: u32 = 20;
+const COPY_RETRY_PAUSE: Duration = Duration::from_millis(50);
+
+impl CopyDir {
+    /// Apaga a cópia com tentativas antes do `Drop` (P46, limite (d)): no Windows um handle ou um
+    /// antivírus pode segurar o arquivo recém-escrito, como no preparo do restore, e o
+    /// `remove_dir_all` imediato falha com o erro 32. O `Drop` continua tentando uma vez; se o
+    /// orçamento acabar, a pasta fica como antes (o próximo `backup` a apaga em
+    /// `remove_leftover_copy`).
+    async fn discard_with_retry(&self) {
+        #[cfg(test)]
+        COPY_DISCARDS.with(|count| count.set(count.get() + 1));
+        let _ = swap::remove_dir_with_retry(&self.0, COPY_RETRY_ATTEMPTS, COPY_RETRY_PAUSE, |path| {
+            fs::remove_dir_all(path)
+        })
+        .await;
+    }
+}
+
 impl Drop for CopyDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -490,11 +510,19 @@ async fn make_database_copy(db: &DatabaseConnection, data_dir: &Path) -> Result<
     make_private_dir(&dir).map_err(|_| BackupError::DatabaseCopy)?;
     let guard = CopyDir(dir.clone());
     let copy = dir.join("anchor.db");
-    let target = copy.to_str().ok_or(BackupError::DatabaseCopy)?.to_owned();
-    db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, "VACUUM INTO ?", [Value::from(target)]))
-        .await
-        .map_err(|_| BackupError::DatabaseCopy)?;
-    strip_regenerable_rows(&copy).await?;
+    let prepared: Result<(), BackupError> = async {
+        let target = copy.to_str().ok_or(BackupError::DatabaseCopy)?.to_owned();
+        db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, "VACUUM INTO ?", [Value::from(target)]))
+            .await
+            .map_err(|_| BackupError::DatabaseCopy)?;
+        strip_regenerable_rows(&copy).await?;
+        Ok(())
+    }
+    .await;
+    if let Err(error) = prepared {
+        guard.discard_with_retry().await;
+        return Err(error);
+    }
     Ok((guard, copy))
 }
 
@@ -661,47 +689,52 @@ where
     // 1ª checagem: barata, recusa antes de gastar a cópia de um banco grande
     check_store_is_ours(&engine, &state_path, adopt, destination).await?;
 
-    let (_plain_copy, copy) = make_database_copy(db, data_dir).await?;
-    let copy_len = fs::metadata(&copy).map_err(|_| BackupError::DatabaseCopy)?.len();
-    check_db_copy_len(copy_len)?;
-    let copy_sha = sha256_of(copy).await?;
+    let (plain_copy, copy) = make_database_copy(db, data_dir).await?;
+    let result: Result<BackupReport, BackupError> = async {
+        let copy_len = fs::metadata(&copy).map_err(|_| BackupError::DatabaseCopy)?.len();
+        check_db_copy_len(copy_len)?;
+        let copy_sha = sha256_of(copy).await?;
 
-    // 2ª checagem, colada no snapshot: a cópia leva segundos num banco grande, e outra instalação
-    // pode ter gravado na loja nesse intervalo. A janela que sobra (entre esta leitura e a trava
-    // do estado dentro do snapshot) só o arca fecha, com uma API de "pai esperado".
-    check_store_is_ours(&engine, &state_path, adopt, destination).await?;
+        // 2ª checagem, colada no snapshot: a cópia leva segundos num banco grande, e outra instalação
+        // pode ter gravado na loja nesse intervalo. A janela que sobra (entre esta leitura e a trava
+        // do estado dentro do snapshot) só o arca fecha, com uma API de "pai esperado".
+        check_store_is_ours(&engine, &state_path, adopt, destination).await?;
 
-    let roots = Roots { vault: Some(data_dir.to_path_buf()), ..Roots::default() };
-    let snapshot = engine
-        .snapshot(&roots, now_ms)
-        .await
-        .map_err(|error| engine_error_for(destination, error, snapshot_error))?;
-    let (new_blobs, unchanged, skipped, tip_id) = match snapshot {
-        Snapshot::Created { id, manifest, new_blobs, skipped } => {
-            check_database_entry(&manifest, copy_sha)?;
-            (new_blobs, false, skipped, id)
+        let roots = Roots { vault: Some(data_dir.to_path_buf()), ..Roots::default() };
+        let snapshot = engine
+            .snapshot(&roots, now_ms)
+            .await
+            .map_err(|error| engine_error_for(destination, error, snapshot_error))?;
+        let (new_blobs, unchanged, skipped, tip_id) = match snapshot {
+            Snapshot::Created { id, manifest, new_blobs, skipped } => {
+                check_database_entry(&manifest, copy_sha)?;
+                (new_blobs, false, skipped, id)
+            }
+            Snapshot::Unchanged { head, skipped } => {
+                let heads = engine
+                    .heads()
+                    .await
+                    .map_err(|error| engine_error_for(destination, error, |_| BackupError::Store))?;
+                let tip = heads.tips.iter().find(|tip| tip.id == head).ok_or(BackupError::Store)?;
+                check_database_entry(&tip.manifest, copy_sha)?;
+                (0, true, skipped, head)
+            }
+        };
+        if adopt {
+            DeviceState { key_epoch: 0, last_accepted: Hash32(tip_id.hash) }
+                .save(&state_path)
+                .map_err(|_| BackupError::Store)?;
         }
-        Snapshot::Unchanged { head, skipped } => {
-            let heads = engine
-                .heads()
-                .await
-                .map_err(|error| engine_error_for(destination, error, |_| BackupError::Store))?;
-            let tip = heads.tips.iter().find(|tip| tip.id == head).ok_or(BackupError::Store)?;
-            check_database_entry(&tip.manifest, copy_sha)?;
-            (0, true, skipped, head)
-        }
-    };
-    if adopt {
-        DeviceState { key_epoch: 0, last_accepted: Hash32(tip_id.hash) }
-            .save(&state_path)
-            .map_err(|_| BackupError::Store)?;
+
+        let warnings = attachment_warnings(&skipped);
+        let mut reasons: Vec<&'static str> = warnings.iter().map(|item| item.reason).collect();
+        reasons.sort_unstable();
+        reasons.dedup();
+        Ok(BackupReport { new_blobs, unchanged, skipped_attachments: warnings.len(), skipped_reasons: reasons })
     }
-
-    let warnings = attachment_warnings(&skipped);
-    let mut reasons: Vec<&'static str> = warnings.iter().map(|item| item.reason).collect();
-    reasons.sort_unstable();
-    reasons.dedup();
-    Ok(BackupReport { new_blobs, unchanged, skipped_attachments: warnings.len(), skipped_reasons: reasons })
+    .await;
+    plain_copy.discard_with_retry().await;
+    result
 }
 
 /// Uma versão do backup que a pessoa pode escolher. Sem `Manifest` nem caminho de arquivo: o
