@@ -225,19 +225,22 @@ async fn ignoring_on_one_destination_does_not_ignore_on_another() {
     assert_eq!(list(&s).await, Err(BackupError::StoreFromOtherKeyOrVersion));
 }
 
-// O arca guarda 256 reconhecimentos: a resposta não pode dizer que ignorou os que sobraram.
+// Acima do antigo teto de 256, ignorar a lista inteira destrava lista, backup e restauração.
 #[tokio::test]
-async fn the_answer_counts_only_what_stopped_blocking() {
-    let (s, _) = blocked().await;
-    for epoch in 2..=257 {
+async fn ignoring_three_hundred_foreign_manifests_unblocks_list_backup_and_restore() {
+    let (s, version) = blocked().await;
+    for epoch in 2..=300 {
         plant_foreign(&s.store, epoch).await;
     }
     let shown = pending(&s).await;
-    assert_eq!(shown.len(), 257, "premise");
+    assert_eq!(shown.len(), 300, "premise");
 
-    assert_eq!(ignore(&s, &shown).await, Ok(256));
+    let _ = ignore(&s, &shown).await.expect("ignore");
 
-    assert_eq!(pending(&s).await.len(), 1);
+    assert!(pending(&s).await.is_empty());
+    assert_eq!(list(&s).await, Ok(1));
+    run(&s, false).await.expect("backup");
+    restore_first(&s, version).await.expect("restore");
 }
 
 #[tokio::test]
@@ -297,6 +300,21 @@ async fn an_oversized_file_beside_a_foreign_manifest_does_not_block_the_right_ph
     let (s, _) = blocked().await;
     let oversized = fs::File::create(s.store.join("manifest").join("ab".repeat(32))).expect("file");
     oversized.set_len(MAX_MANIFEST_OBJECT_BYTES + 1).expect("sparse file");
+
+    assert_eq!(phrase_opens_store(&s.store, &key()).await, Ok(true));
+    assert_eq!(phrase_opens_store(&s.store, &derived(9)).await, Err(KeyError::StoreUnreadable));
+}
+
+// Acima do antigo teto de 256, a frase certa ainda abre com um arquivo grande demais ao lado.
+#[tokio::test]
+async fn many_foreign_manifests_and_an_oversized_file_do_not_block_the_right_phrase() {
+    let (s, _) = blocked().await;
+    for epoch in 2..=300 {
+        plant_foreign(&s.store, epoch).await;
+    }
+    let oversized = fs::File::create(s.store.join("manifest").join("ab".repeat(32))).expect("file");
+    oversized.set_len(MAX_MANIFEST_OBJECT_BYTES + 1).expect("sparse file");
+    assert_eq!(pending(&s).await.len(), 300, "premise");
 
     assert_eq!(phrase_opens_store(&s.store, &key()).await, Ok(true));
     assert_eq!(phrase_opens_store(&s.store, &derived(9)).await, Err(KeyError::StoreUnreadable));
