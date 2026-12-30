@@ -1789,11 +1789,7 @@ function BackupKeySection() {
                 type="button"
                 className="w-fit"
                 data-testid="backup-key-restore-submit"
-                disabled={
-                  restoreMutation.isPending ||
-                  remoteOperation !== null ||
-                  phraseInput.trim() === ""
-                }
+                disabled={restoreMutation.isPending || phraseInput.trim() === ""}
                 onClick={() => void handleRestore()}
               >
                 {restoreMutation.isPending ? "Checking..." : "Use recovery phrase"}
