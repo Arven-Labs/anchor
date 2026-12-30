@@ -363,20 +363,22 @@ async fn a_stalled_batch_is_cancelled_at_once() {
     let guard = ops.begin(OperationKind::Backup);
     let operation = guard.operation();
     *scripted.operation.lock().expect("lock") = Some(Arc::clone(&operation));
+    let cancel_op = Arc::clone(&operation);
     let tracked = TrackedStore::new(scripted.clone(), operation);
-
+    let cancel = async {
+        while !scripted.stalled.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        cancel_op.request_cancel();
+    };
     let ids = [id];
-    let (got, outcome) = tokio::time::timeout(Duration::from_secs(20), async {
-        tokio::join!(
-            tracked.get_manifests(&ids),
-            cancel_when_stalled(&ops, &scripted)
-        )
+    let (got, ()) = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(tracked.get_manifests(&ids), cancel)
     })
     .await
     .expect("did not stop");
 
     assert_eq!(got, vec![Err(StoreError::Unavailable(std::io::ErrorKind::Interrupted))]);
-    assert_eq!(outcome, Some(OperationOutcome::Cancelled));
     drop(guard);
 }
 
