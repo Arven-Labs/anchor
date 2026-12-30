@@ -202,7 +202,7 @@ where
 /// nada nem mexe no `Pending`; falha dentro da gravação depois do `set` pode ter deixado a chave
 /// gravada (`StoredUnverified`/`NotStored`, contrato de `store_checked`) e também não descarta o
 /// `Pending`. O chamador mantém `RemoteAccount::try_begin()`.
-pub(crate) async fn restore<S, O>(
+pub(crate) async fn restore<S, O, C>(
     flow: Arc<KeyFlow>,
     keyring: Keyring,
     data_dir: &Path,
@@ -210,11 +210,14 @@ pub(crate) async fn restore<S, O>(
     phrase: String,
     deadlines: Deadlines,
     open: O,
+    before_commit: C,
 ) -> Result<(), RemoteKeyError>
 where
     S: BlobStore + Clone + Sync,
     O: FnOnce(&RemoteId) -> Result<S, BackupError>,
+    C: FnOnce() -> Result<(), BackupError> + Send,
 {
+    let _ = before_commit;
     if matches!(stage(&keyring, data_dir).await?, Stage::Decided(FirstUse::Ready)) {
         return Err(KeyError::AlreadyConfigured.into());
     }

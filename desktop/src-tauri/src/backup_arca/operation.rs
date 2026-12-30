@@ -25,6 +25,7 @@ use crate::error::AppError;
 pub(crate) enum OperationKind {
     Backup,
     Restore,
+    PhraseCheck,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -33,6 +34,9 @@ pub(crate) struct OperationProgress {
     pub kind: OperationKind,
     /// Arquivos enviados ou baixados nesta operação (sem total). O manifest não conta.
     pub transferred: usize,
+    /// Manifests lidos nesta operação (sem total): uma versão de backup verificada na
+    /// conferência da frase.
+    pub checked: usize,
     pub cancelling: bool,
 }
 
@@ -202,6 +206,7 @@ impl Operations {
             id: operation.id,
             kind: operation.kind,
             transferred: operation.transferred.load(Ordering::SeqCst),
+            checked: 0,
             cancelling: operation.is_cancelled(),
         })
     }

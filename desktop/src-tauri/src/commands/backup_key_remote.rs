@@ -108,7 +108,7 @@ pub async fn restore_backup_key_remote(
     let destination = key_remote::configured_destination(&data)?;
     let open = |id: &RemoteId| account.hub(id);
     let flow = current_flow(&app);
-    key_remote::restore(flow, keyring(), &data, &destination, phrase, Deadlines::DEFAULT, open)
+    key_remote::restore(flow, keyring(), &data, &destination, phrase, Deadlines::DEFAULT, open, || Ok(()))
         .await
         .map_err(AppError::from)
 }
@@ -212,33 +212,57 @@ mod tests {
         let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
         let code = without_line_comments(production);
         let cases = [
-            ("backup_key_status_remote", "key_remote::status("),
-            ("begin_backup_key_remote", "key_remote::begin("),
-            ("confirm_backup_key_remote", "key_remote::confirm("),
-            ("restore_backup_key_remote", "key_remote::restore("),
+            ("backup_key_status_remote", "key_remote::status(", false),
+            ("begin_backup_key_remote", "key_remote::begin(", false),
+            ("confirm_backup_key_remote", "key_remote::confirm(", false),
+            ("restore_backup_key_remote", "key_remote::restore(", true),
         ];
         let mut wrong = Vec::new();
-        for (name, call) in cases {
+        for (name, call, tracked) in cases {
             let at = code.find(&format!("pub async fn {name}")).unwrap_or_else(|| panic!("missing {name}"));
             let tail = &code[at..];
             let end = tail.find("\n}").unwrap_or(tail.len());
             let body = &tail[..end];
+            let gate = if tracked { "let ticket = account.try_begin()?;" } else { "let _ticket = account.try_begin()?;" };
             let positions = (
                 body.find("let account = app.state::<RemoteAccount>();"),
-                body.find("let _ticket = account.try_begin()?;"),
+                body.find(gate),
                 body.find("key_remote::configured_destination(&data)?;"),
                 body.find(call),
             );
             match positions {
-                (Some(account), Some(gate), Some(destination), Some(call_at))
-                    if account < gate && gate < destination && destination < call_at => {}
+                (Some(account), Some(gate_at), Some(destination), Some(call_at))
+                    if account < gate_at && gate_at < destination && destination < call_at => {}
                 other => wrong.push(format!("{name}: {other:?}")),
             }
             if !body.contains("Deadlines::DEFAULT") {
                 wrong.push(format!("{name}: no default deadlines"));
             }
-            if !body.contains("let open = |id: &RemoteId| account.hub(id);") {
-                wrong.push(format!("{name}: hub not opened from the account state"));
+            if tracked {
+                // a operação nasce depois do portão (uma chamada recusada não toca na que roda),
+                // a loja é acompanhada, o ponto sem volta é a gravação da chave e o portão sai
+                // antes de o resultado ser publicado
+                let steps = [
+                    body.find("let ticket = account.try_begin()?;"),
+                    body.find("let operation = account.operations().begin(OperationKind::PhraseCheck);"),
+                    body.find("let tracked = operation.operation();"),
+                    body.find("let commit = operation.operation();"),
+                    body.find("key_remote::configured_destination(&data)?;"),
+                    body.find("account.hub(id).map(|hub| TrackedStore::new(hub, tracked.clone()))"),
+                    body.find("move || commit.commit()"),
+                    body.find("drop(ticket);"),
+                    body.find("operation.finish(result)"),
+                ];
+                if steps.iter().any(Option::is_none) || !steps.windows(2).all(|pair| pair[0] < pair[1]) {
+                    wrong.push(format!("{name}: the operation is not tracked: {steps:?}"));
+                }
+            } else {
+                if !body.contains("let open = |id: &RemoteId| account.hub(id);") {
+                    wrong.push(format!("{name}: hub not opened from the account state"));
+                }
+                if body.contains("operations().begin") || body.contains("TrackedStore") {
+                    wrong.push(format!("{name}: this command must not open a tracked operation"));
+                }
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
