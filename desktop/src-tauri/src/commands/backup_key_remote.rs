@@ -109,7 +109,7 @@ pub async fn restore_backup_key_remote(
     let ticket = account.try_begin()?;
     let operation = account.operations().begin(OperationKind::PhraseCheck);
     let tracked = operation.operation();
-    let commit = operation.operation();
+    let commit = { operation.operation() };
     let result = async {
         let data = data_dir(&app)?;
         let destination = key_remote::configured_destination(&data)?;
