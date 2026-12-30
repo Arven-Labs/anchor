@@ -185,6 +185,7 @@ async fn type_phrase(token: &str, device: &Setup, keyring: &Keyring, phrase: Str
         phrase,
         Deadlines::DEFAULT,
         open(token),
+        || Ok(()),
     )
     .await
 }

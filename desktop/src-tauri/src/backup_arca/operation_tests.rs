@@ -426,6 +426,58 @@ async fn the_counter_counts_the_files_downloaded() {
 }
 
 #[tokio::test]
+async fn the_phrase_check_progress_counts_manifests_checked_and_serializes_its_kind() {
+    let store = FakeStore::new();
+    let manifest = ObjectId::of(ObjectKind::Manifest, b"manifest");
+    store.put(&manifest, b"manifest").await.expect("put manifest");
+    let blob = ObjectId::of(ObjectKind::Blob, b"blob");
+    store.put(&blob, b"blob").await.expect("put blob");
+    let ops = Operations::default();
+    let guard = ops.begin(OperationKind::PhraseCheck);
+    let operation = guard.operation();
+    let tracked = TrackedStore::new(store.clone(), operation.clone());
+
+    tracked.list(ObjectKind::Manifest).await.expect("list");
+    assert_eq!(ops.progress().expect("running").checked, 0, "listing is not a backup checked");
+
+    tracked.get(&manifest).await.expect("get manifest");
+    assert_eq!(ops.progress().expect("running").checked, 1, "a manifest read is a backup checked");
+    tracked.get(&manifest).await.expect("get the same manifest again");
+    assert_eq!(
+        ops.progress().expect("running").checked,
+        1,
+        "reading the same manifest again does not count a second backup"
+    );
+
+    tracked.get(&blob).await.expect("get blob");
+    let progress = ops.progress().expect("running");
+    assert_eq!(progress.checked, 1, "a blob read is not a backup checked");
+    assert_eq!(progress.transferred, 1, "blobs still count as transferred");
+
+    let missing = ObjectId::of(ObjectKind::Manifest, b"missing");
+    assert_eq!(tracked.get(&missing).await, Ok(None));
+    assert_eq!(ops.progress().expect("running").checked, 1, "a manifest that is not there is not checked");
+
+    let json = serde_json::to_value(ops.progress().expect("running")).expect("serializable");
+    assert_eq!(json["kind"], "phrase_check");
+    assert_eq!(json["checked"], 1);
+
+    drop(tracked);
+    let _ = guard.finish(Ok::<(), AppError>(()));
+    assert_eq!(ops.progress(), None, "the progress is gone after finishing");
+
+    // outras operações não contam `checked` (o contrato do campo é da conferência da frase)
+    let restore = ops.begin(OperationKind::Restore);
+    let restore_operation = restore.operation();
+    let tracked = TrackedStore::new(store.clone(), restore_operation);
+    tracked.get(&manifest).await.expect("get manifest in a restore");
+    let progress = ops.progress().expect("running restore");
+    assert_eq!((progress.kind, progress.checked), (OperationKind::Restore, 0), "only the phrase check counts checked");
+    drop(tracked);
+    let _ = restore.finish(Ok::<(), AppError>(()));
+}
+
+#[tokio::test]
 async fn the_progress_is_gone_when_the_operation_ends_in_any_way() {
     let ops = Operations::default();
     for result in [Ok(()), Err(AppError::from(BackupError::Store))] {

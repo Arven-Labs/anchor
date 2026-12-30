@@ -244,6 +244,7 @@ async fn type_phrase(hub: &Hub, device: &Setup, keyring: &Keyring, phrase: Strin
         phrase,
         Deadlines::DEFAULT,
         hub.open(TOKEN),
+        || Ok(()),
     )
     .await
 }

@@ -25,13 +25,17 @@ use super::key_flow::{BegunKey, KeyFlow, KeyStatus};
 use super::key_remote::RemoteKeyError;
 use super::key_remote::{self, Deadlines};
 use super::key_tests::{state_folder, Dirs, Fake};
+use super::operation::{OperationKind, OperationOutcome, Operations, TrackedStore};
 use super::BackupError;
+use crate::error::AppError;
 
 const ACCOUNT: &str = "0190b7a2-0000-7000-8000-000000000001";
 /// `service_destination(ACCOUNT)`, calculado fora do Rust (`portal_login_tests.rs`).
 const ACCOUNT_DESTINATION: &str = "2cf7890543b29c7d3038b926bd7d41b12cbfd5281fcdb98267b8b424eaac7c54";
 const SHORT: Deadlines =
     Deadlines { probe: Duration::from_millis(50), phrase_op: Duration::from_millis(50) };
+/// Prazo longo o bastante para o teste provar que foi o cancelamento, não o prazo, que parou.
+const PATIENT: Deadlines = Deadlines { probe: Duration::from_secs(60), phrase_op: Duration::from_secs(60) };
 
 fn destination() -> RemoteId {
     remote_destination_id("https://hub.example.com", "account-a").expect("valid destination")
@@ -695,10 +699,19 @@ async fn restore_refuses_an_already_configured_key_without_asking_the_store() {
     let opened = Arc::new(AtomicUsize::new(0));
     let opens = Arc::clone(&opened);
     let flow = Arc::new(KeyFlow::default());
-    let got = key_remote::restore(flow, keyring, &dirs.data, &destination(), "abandon".into(), SHORT, |_| {
-        opens.fetch_add(1, Ordering::SeqCst);
-        Ok(store.clone())
-    })
+    let got = key_remote::restore(
+        flow,
+        keyring,
+        &dirs.data,
+        &destination(),
+        "abandon".into(),
+        SHORT,
+        |_| {
+            opens.fetch_add(1, Ordering::SeqCst);
+            Ok(store.clone())
+        },
+        || Ok(()),
+    )
     .await;
     assert_eq!(got, Err(RemoteKeyError::Key(KeyError::AlreadyConfigured)));
     assert_eq!(opened.load(Ordering::SeqCst), 0, "a stored key refuses before opening the store");
@@ -728,6 +741,7 @@ async fn restore_without_a_backup_to_check_writes_nothing() {
             phrase,
             SHORT,
             |_| Ok(store.clone()),
+            || Ok(()),
         )
         .await;
         let label = format!("state={state}");
@@ -756,6 +770,7 @@ async fn restore_stores_the_key_only_after_the_phrase_opens_the_remote_store() {
         other_phrase,
         SHORT,
         |_| Ok(store.clone()),
+        || Ok(()),
     )
     .await;
     assert_eq!(refused, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
@@ -770,6 +785,7 @@ async fn restore_stores_the_key_only_after_the_phrase_opens_the_remote_store() {
         "abandon".into(),
         SHORT,
         |_| Ok(store.clone()),
+        || Ok(()),
     )
     .await;
     assert!(matches!(invalid, Err(RemoteKeyError::Key(KeyError::Phrase(_)))), "{invalid:?}");
@@ -798,6 +814,7 @@ async fn restore_stores_the_key_only_after_the_phrase_opens_the_remote_store() {
         phrase.clone(),
         SHORT,
         |_| Ok(store.clone()),
+        || Ok(()),
     )
     .await;
     assert_eq!(accepted, Ok(()));
@@ -833,6 +850,7 @@ async fn restore_reports_a_listed_but_missing_backup_separately_and_never_writes
             input,
             SHORT,
             |_| Ok(store.clone()),
+            || Ok(()),
         )
         .await;
         if got != Err(RemoteKeyError::Key(KeyError::RemoteBackupMissing)) || !fake_keyring.writes().is_empty() {
@@ -845,7 +863,17 @@ async fn restore_reports_a_listed_but_missing_backup_separately_and_never_writes
     let dirs = Dirs::new();
     let (keyring, fake_keyring) = shared(Fake::default());
     let flow = Arc::new(KeyFlow::default());
-    let failed = key_remote::restore(flow, keyring, &dirs.data, &destination(), phrase, SHORT, |_| Ok(sealed.clone())).await;
+    let failed = key_remote::restore(
+        flow,
+        keyring,
+        &dirs.data,
+        &destination(),
+        phrase,
+        SHORT,
+        |_| Ok(sealed.clone()),
+        || Ok(()),
+    )
+    .await;
     if failed != Err(RemoteKeyError::Key(KeyError::RemoteUnreadable)) || !fake_keyring.writes().is_empty() {
         wrong.push(format!("get failure: got {failed:?}, writes {}", fake_keyring.writes().len()));
     }
@@ -861,7 +889,17 @@ async fn restore_probe_errors_are_remote_errors_and_write_nothing() {
     fake.set_list_error(Some(StoreError::Unavailable(io::ErrorKind::TimedOut)));
     let (phrase, _) = new_phrase();
     let flow = Arc::new(KeyFlow::default());
-    let got = key_remote::restore(flow, keyring, &dirs.data, &destination(), phrase, SHORT, |_| Ok(fake.clone())).await;
+    let got = key_remote::restore(
+        flow,
+        keyring,
+        &dirs.data,
+        &destination(),
+        phrase,
+        SHORT,
+        |_| Ok(fake.clone()),
+        || Ok(()),
+    )
+    .await;
     assert_eq!(got, Err(RemoteKeyError::Key(KeyError::RemoteUnreadable)));
     assert!(fake_keyring.writes().is_empty());
 }
@@ -890,7 +928,16 @@ async fn a_hanging_store_ends_the_probe_and_the_phrase_check_at_the_given_deadli
     let started = Instant::now();
     let check = tokio::time::timeout(
         Duration::from_secs(10),
-        key_remote::restore(flow, keyring, &dirs.data, &destination(), phrase, SHORT, |_| Ok(HalfHanging(manifest))),
+        key_remote::restore(
+            flow,
+            keyring,
+            &dirs.data,
+            &destination(),
+            phrase,
+            SHORT,
+            |_| Ok(HalfHanging(manifest)),
+            || Ok(()),
+        ),
     )
     .await;
     match check {
@@ -932,6 +979,7 @@ async fn a_failed_restore_keeps_the_pending_key_and_writes_nothing() {
         other_phrase.clone(),
         SHORT,
         |_| Ok(sealed.clone()),
+        || Ok(()),
     )
     .await;
     assert_eq!(refused, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
@@ -948,6 +996,7 @@ async fn a_failed_restore_keeps_the_pending_key_and_writes_nothing() {
         other_phrase.clone(),
         SHORT,
         |_| Ok(broken.clone()),
+        || Ok(()),
     )
     .await;
     assert_eq!(failed, Err(RemoteKeyError::Key(KeyError::RemoteUnreadable)));
@@ -964,6 +1013,7 @@ async fn a_failed_restore_keeps_the_pending_key_and_writes_nothing() {
         other_phrase,
         SHORT,
         |_| Ok(ghost.clone()),
+        || Ok(()),
     )
     .await;
     assert_eq!(missing, Err(RemoteKeyError::Key(KeyError::RemoteBackupMissing)));
@@ -978,6 +1028,7 @@ async fn a_failed_restore_keeps_the_pending_key_and_writes_nothing() {
         "abandon".into(),
         SHORT,
         |_| Ok(sealed.clone()),
+        || Ok(()),
     )
     .await;
     assert!(matches!(invalid, Err(RemoteKeyError::Key(KeyError::Phrase(_)))), "{invalid:?}");
@@ -1035,6 +1086,7 @@ async fn a_key_that_appears_before_the_save_is_not_overwritten_and_keeps_the_pen
         phrase,
         SHORT,
         |_| Ok(store.clone()),
+        || Ok(()),
     )
     .await;
     assert_eq!(got, Err(RemoteKeyError::Key(KeyError::AlreadyConfigured)));
@@ -1126,6 +1178,7 @@ async fn every_store_open_receives_the_configured_destination() {
             opened_restore.push(dest.clone());
             Ok(sealed.clone())
         },
+        || Ok(()),
     )
     .await;
     assert_eq!(restored, Ok(()));
@@ -1164,7 +1217,7 @@ fn the_remote_key_futures_can_cross_threads() {
         SHORT,
         |_dest: &RemoteId| Ok(fake.clone()),
     ));
-    assert_send(&key_remote::restore::<FakeStore, _>(
+    assert_send(&key_remote::restore::<FakeStore, _, _>(
         flow,
         keyring,
         &dirs.data,
@@ -1172,6 +1225,7 @@ fn the_remote_key_futures_can_cross_threads() {
         new_phrase().0,
         SHORT,
         |_dest: &RemoteId| Ok(fake.clone()),
+        || Ok(()),
     ));
 }
 
@@ -1201,6 +1255,7 @@ async fn a_wrong_phrase_on_a_slow_store_is_refused_as_wrong_phrase_not_a_remote_
         other_phrase,
         deadlines,
         |_| Ok(slow.clone()),
+        || Ok(()),
     )
     .await;
     assert_eq!(refused, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
@@ -1210,4 +1265,247 @@ async fn a_wrong_phrase_on_a_slow_store_is_refused_as_wrong_phrase_not_a_remote_
         started.elapsed() >= Duration::from_millis(200),
         "premise: twelve 20 ms reads outlast the old 200 ms total"
     );
+}
+
+fn error_code<T: std::fmt::Debug>(result: &Result<T, AppError>) -> String {
+    let error = result.as_ref().expect_err("an error");
+    serde_json::to_value(error).expect("serializable")["code"].as_str().expect("code").to_string()
+}
+
+/// Loja que avisa que o pedido chegou e nunca responde: `stall_get` escolhe o `get` de manifest;
+/// senão é o `list` (a sonda).
+#[derive(Clone)]
+struct Stalled {
+    inner: FakeStore,
+    started: Arc<AtomicBool>,
+    stall_get: bool,
+}
+
+impl Stalled {
+    fn new(inner: FakeStore, stall_get: bool) -> (Stalled, Arc<AtomicBool>) {
+        let started = Arc::new(AtomicBool::new(false));
+        (Stalled { inner, started: Arc::clone(&started), stall_get }, started)
+    }
+}
+
+impl BlobStore for Stalled {
+    fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.put(id, bytes)
+    }
+
+    fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        let stall = self.stall_get;
+        let started = Arc::clone(&self.started);
+        let real = self.inner.get(id);
+        async move {
+            if stall {
+                started.store(true, Ordering::SeqCst);
+                pending::<Result<Option<Vec<u8>>, StoreError>>().await
+            } else {
+                real.await
+            }
+        }
+    }
+
+    fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        self.inner.has(id)
+    }
+
+    fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        let stall = !self.stall_get;
+        let started = Arc::clone(&self.started);
+        let real = self.inner.list(kind);
+        async move {
+            if stall {
+                started.store(true, Ordering::SeqCst);
+                pending::<Result<Vec<ObjectId>, StoreError>>().await
+            } else {
+                real.await
+            }
+        }
+    }
+
+    fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.delete(id)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+}
+
+/// Um restore de chave com a operação de conferência acompanhada, como o comando o faz.
+async fn restore_guarded<S>(
+    ops: &Operations,
+    keyring: Keyring,
+    dirs: &Dirs,
+    phrase: String,
+    store: S,
+) -> Result<(), AppError>
+where
+    S: BlobStore + Clone + Sync,
+{
+    let guard = ops.begin(OperationKind::PhraseCheck);
+    let operation = guard.operation();
+    let commit = Arc::clone(&operation);
+    let result = key_remote::restore(
+        Arc::new(KeyFlow::default()),
+        keyring,
+        &dirs.data,
+        &destination(),
+        phrase,
+        PATIENT,
+        move |_| Ok(TrackedStore::new(store.clone(), operation.clone())),
+        move || commit.commit(),
+    )
+    .await
+    .map_err(AppError::from);
+    guard.finish(result)
+}
+
+async fn cancel_when_started(ops: &Operations, started: &AtomicBool) -> Option<OperationOutcome> {
+    for _ in 0..2_000 {
+        if started.load(Ordering::SeqCst) {
+            let id = ops.progress()?.id;
+            return tokio::time::timeout(Duration::from_secs(2), ops.cancel(id))
+                .await
+                .expect("cancel did not stop the restore");
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    panic!("the store was never called");
+}
+
+// 22 (P44, progresso/Cancelar da conferência da frase): cancelar na sonda pendurada
+#[tokio::test]
+async fn a_key_restore_cancelled_while_the_probe_hangs_returns_cancelled_and_saves_nothing() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let (phrase, _) = new_phrase();
+    let (store, started) = Stalled::new(FakeStore::new(), false);
+    let ops = Operations::default();
+    let both = async {
+        tokio::join!(restore_guarded(&ops, keyring, &dirs, phrase, store), cancel_when_started(&ops, &started))
+    };
+    let (restored, outcome) = tokio::time::timeout(Duration::from_secs(10), both)
+        .await
+        .expect("the cancel did not stop the probe");
+    assert_eq!(error_code(&restored), "BACKUP_CANCELLED");
+    assert_eq!(outcome, Some(OperationOutcome::Cancelled));
+    assert!(fake_keyring.writes().is_empty(), "a cancelled probe writes no key");
+    assert_eq!(ops.progress(), None, "the progress is gone after the cancel");
+}
+
+// 23: cancelar durante a leitura de um manifest da conferência da frase
+#[tokio::test]
+async fn a_key_restore_cancelled_while_reading_a_manifest_returns_cancelled_and_saves_nothing() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let (phrase, key) = new_phrase();
+    let (sealed, _source) = store_sealed_with(&key).await;
+    let (store, started) = Stalled::new(sealed, true);
+    let ops = Operations::default();
+    let both = async {
+        tokio::join!(restore_guarded(&ops, keyring, &dirs, phrase, store), cancel_when_started(&ops, &started))
+    };
+    let (restored, outcome) = tokio::time::timeout(Duration::from_secs(10), both)
+        .await
+        .expect("the cancel did not stop the phrase check");
+    assert_eq!(error_code(&restored), "BACKUP_CANCELLED");
+    assert_eq!(outcome, Some(OperationOutcome::Cancelled));
+    assert!(fake_keyring.writes().is_empty(), "a cancelled phrase check writes no key");
+    assert_eq!(ops.progress(), None, "the progress is gone after the cancel");
+}
+
+// 24: cancelar depois de a frase conferir e antes de gravar a chave
+#[tokio::test]
+async fn a_key_restore_cancelled_before_saving_stops_the_key_from_being_saved() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let (phrase, key) = new_phrase();
+    let (sealed, _source) = store_sealed_with(&key).await;
+    let ops = Operations::default();
+    let guard = ops.begin(OperationKind::PhraseCheck);
+    let operation = guard.operation();
+    let commit = Arc::clone(&operation);
+    let result = key_remote::restore(
+        Arc::new(KeyFlow::default()),
+        keyring,
+        &dirs.data,
+        &destination(),
+        phrase,
+        PATIENT,
+        move |_| Ok(TrackedStore::new(sealed.clone(), operation.clone())),
+        move || {
+            commit.request_cancel();
+            commit.commit()
+        },
+    )
+    .await
+    .map_err(AppError::from);
+    let done = guard.finish(result);
+    assert_eq!(error_code(&done), "BACKUP_CANCELLED");
+    assert!(fake_keyring.writes().is_empty(), "a cancel before the save writes no key");
+    assert_eq!(ops.progress(), None);
+}
+
+/// `FakeStore` que registra `checked` do progresso antes de cada `get`.
+#[derive(Clone)]
+struct Watching<'a> {
+    inner: FakeStore,
+    ops: &'a Operations,
+    seen: Arc<Mutex<Vec<usize>>>,
+}
+
+impl BlobStore for Watching<'_> {
+    fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.put(id, bytes)
+    }
+
+    fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        let real = self.inner.get(id);
+        let checked = self.ops.progress().map_or(usize::MAX, |progress| progress.checked);
+        self.seen.lock().expect("lock seen").push(checked);
+        real
+    }
+
+    fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        self.inner.has(id)
+    }
+
+    fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        self.inner.list(kind)
+    }
+
+    fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.delete(id)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+}
+
+// 25: o progresso da conferência da frase conta os manifests lidos, um por `get`
+#[tokio::test]
+async fn the_key_restore_progress_counts_the_manifests_checked() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let (_, key) = new_phrase();
+    let (sealed, _source) = store_sealed_with(&key).await;
+    for round in 0..2 {
+        let bytes = format!("opaque manifest {round}").into_bytes();
+        let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+        sealed.put(&id, &bytes).await.expect("put opaque manifest");
+    }
+    assert_eq!(sealed.manifest_ids().len(), 3, "premise: three manifests in the store");
+    let (other_phrase, _) = new_phrase();
+    let ops = Operations::default();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let watching = Watching { inner: sealed, ops: &ops, seen: Arc::clone(&seen) };
+    let restored = restore_guarded(&ops, keyring, &dirs, other_phrase, watching).await;
+    assert_eq!(error_code(&restored), "BACKUP_KEY_WRONG_PHRASE");
+    assert_eq!(*seen.lock().expect("lock seen"), vec![0, 1, 2], "checked grows after each manifest read");
+    assert!(fake_keyring.writes().is_empty());
+    assert_eq!(ops.progress(), None);
 }

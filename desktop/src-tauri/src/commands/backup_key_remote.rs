@@ -2,7 +2,9 @@
 // comandos da conta remota). Camada fina sobre `backup_arca::key_remote`: resolve `data_dir`, o
 // `KeyFlow`, o `RemoteAccount` (o `HubStore` único por destino) e o keyring do sistema. A tela
 // (`BackupKeySection.tsx`) chama os quatro no destino remoto. `cancel` reusa o `cancel_backup_key` local (o
-// `Pending` é o mesmo e não depende de destino). Guardados pelo módulo `backup` (ADR 0009):
+// `Pending` é o mesmo e não depende de destino); a conferência da frase do `restore` é uma operação
+// remota acompanhada (`OperationKind::PhraseCheck`), com progresso e cancelamento por
+// `remote_backup_progress`/`cancel_remote_backup`. Guardados pelo módulo `backup` (ADR 0009):
 // desligado, nenhum deles faz nada; `require_backup` é a PRIMEIRA instrução de cada um (o vigia de
 // `boundary_tests.rs` confere). O keyring roda atrás de `key_remote` em `spawn_blocking`; a rede,
 // na sonda e na conferência da frase, com o `HubStore` único por destino de `RemoteAccount`. Cada
@@ -20,6 +22,7 @@ use crate::backup_arca::destination::RemoteId;
 use crate::backup_arca::key::{KeyError, Keyring, KeyringStore};
 use crate::backup_arca::key_flow::{BegunKey, KeyFlow, KeyStatus};
 use crate::backup_arca::key_remote::{self, Deadlines, RemoteKeyError};
+use crate::backup_arca::operation::{OperationKind, TrackedStore};
 use crate::error::AppError;
 
 /// ADR 0009: com o módulo Backup desligado nenhum dos comandos faz nada; é a PRIMEIRA instrução.
@@ -103,14 +106,33 @@ pub async fn restore_backup_key_remote(
 ) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
     let account = app.state::<RemoteAccount>();
-    let _ticket = account.try_begin()?;
-    let data = data_dir(&app)?;
-    let destination = key_remote::configured_destination(&data)?;
-    let open = |id: &RemoteId| account.hub(id);
-    let flow = current_flow(&app);
-    key_remote::restore(flow, keyring(), &data, &destination, phrase, Deadlines::DEFAULT, open)
-        .await
-        .map_err(AppError::from)
+    let ticket = account.try_begin()?;
+    let operation = account.operations().begin(OperationKind::PhraseCheck);
+    let tracked = operation.operation();
+    let commit = operation.operation();
+    let result = async {
+        let data = data_dir(&app)?;
+        let destination = key_remote::configured_destination(&data)?;
+        let open = |id: &RemoteId| account.hub(id).map(|hub| TrackedStore::new(hub, tracked.clone()));
+        let flow = current_flow(&app);
+        key_remote::restore(
+            flow,
+            keyring(),
+            &data,
+            &destination,
+            phrase,
+            Deadlines::DEFAULT,
+            open,
+            move || commit.commit(),
+        )
+        .await?;
+        Ok::<(), RemoteKeyError>(())
+    }
+    .await
+    .map_err(AppError::from);
+    // o portão sai antes de o resultado ser publicado: quem cancelou já pode reler o estado
+    drop(ticket);
+    operation.finish(result)
 }
 
 #[cfg(test)]
@@ -212,33 +234,57 @@ mod tests {
         let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
         let code = without_line_comments(production);
         let cases = [
-            ("backup_key_status_remote", "key_remote::status("),
-            ("begin_backup_key_remote", "key_remote::begin("),
-            ("confirm_backup_key_remote", "key_remote::confirm("),
-            ("restore_backup_key_remote", "key_remote::restore("),
+            ("backup_key_status_remote", "key_remote::status(", false),
+            ("begin_backup_key_remote", "key_remote::begin(", false),
+            ("confirm_backup_key_remote", "key_remote::confirm(", false),
+            ("restore_backup_key_remote", "key_remote::restore(", true),
         ];
         let mut wrong = Vec::new();
-        for (name, call) in cases {
+        for (name, call, tracked) in cases {
             let at = code.find(&format!("pub async fn {name}")).unwrap_or_else(|| panic!("missing {name}"));
             let tail = &code[at..];
             let end = tail.find("\n}").unwrap_or(tail.len());
             let body = &tail[..end];
+            let gate = if tracked { "let ticket = account.try_begin()?;" } else { "let _ticket = account.try_begin()?;" };
             let positions = (
                 body.find("let account = app.state::<RemoteAccount>();"),
-                body.find("let _ticket = account.try_begin()?;"),
+                body.find(gate),
                 body.find("key_remote::configured_destination(&data)?;"),
                 body.find(call),
             );
             match positions {
-                (Some(account), Some(gate), Some(destination), Some(call_at))
-                    if account < gate && gate < destination && destination < call_at => {}
+                (Some(account), Some(gate_at), Some(destination), Some(call_at))
+                    if account < gate_at && gate_at < destination && destination < call_at => {}
                 other => wrong.push(format!("{name}: {other:?}")),
             }
             if !body.contains("Deadlines::DEFAULT") {
                 wrong.push(format!("{name}: no default deadlines"));
             }
-            if !body.contains("let open = |id: &RemoteId| account.hub(id);") {
-                wrong.push(format!("{name}: hub not opened from the account state"));
+            if tracked {
+                // a operação nasce depois do portão (uma chamada recusada não toca na que roda),
+                // a loja é acompanhada, o ponto sem volta é a gravação da chave e o portão sai
+                // antes de o resultado ser publicado
+                let steps = [
+                    body.find("let ticket = account.try_begin()?;"),
+                    body.find("let operation = account.operations().begin(OperationKind::PhraseCheck);"),
+                    body.find("let tracked = operation.operation();"),
+                    body.find("let commit = operation.operation();"),
+                    body.find("key_remote::configured_destination(&data)?;"),
+                    body.find("account.hub(id).map(|hub| TrackedStore::new(hub, tracked.clone()))"),
+                    body.find("move || commit.commit()"),
+                    body.find("drop(ticket);"),
+                    body.find("operation.finish(result)"),
+                ];
+                if steps.iter().any(Option::is_none) || !steps.windows(2).all(|pair| pair[0] < pair[1]) {
+                    wrong.push(format!("{name}: the operation is not tracked: {steps:?}"));
+                }
+            } else {
+                if !body.contains("let open = |id: &RemoteId| account.hub(id);") {
+                    wrong.push(format!("{name}: hub not opened from the account state"));
+                }
+                if body.contains("operations().begin") || body.contains("TrackedStore") {
+                    wrong.push(format!("{name}: this command must not open a tracked operation"));
+                }
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");

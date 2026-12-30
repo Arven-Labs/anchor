@@ -1,13 +1,16 @@
-//! Acompanhamento e cancelamento do envio e da restauração remotos (P44 bu3).
+//! Acompanhamento e cancelamento do envio, da restauração e da conferência da frase remotos
+//! (P44 bu3 e progresso/Cancelar da conferência da frase).
 //!
 //! Cancelar não derruba a tarefa: a loja passa a responder erro, o motor aborta como numa queda de
-//! rede e a limpeza é a mesma. O ponto sem volta é o `put` do manifest (envio) e o marcador de troca
-//! (restauração): os dois passam a operação para `COMMITTING`, que disputa o mesmo estado atômico
-//! com o cancelamento, e depois disso não se cancela.
+//! rede e a limpeza é a mesma. Os três passam a operação para `COMMITTING` no ponto sem volta — o
+//! `put` do manifest (envio), o marcador de troca (restauração) e o `commit` que antecede a gravação
+//! da chave no keyring (conferência da frase) —; `COMMITTING` disputa o mesmo estado atômico com o
+//! cancelamento, e depois disso não se cancela.
 //!
-//! A parada é imediata só na espera da loja: cópia do banco, hash, prompt do keyring e o `put` do
-//! manifest terminam antes.
+//! A parada é imediata só na espera da loja: cópia do banco, hash, prompt do keyring, o `put` do
+//! manifest e a fase em memória da conferência (`heads()` sobre o `Remembered`) terminam antes.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -25,6 +28,7 @@ use crate::error::AppError;
 pub(crate) enum OperationKind {
     Backup,
     Restore,
+    PhraseCheck,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -33,6 +37,9 @@ pub(crate) struct OperationProgress {
     pub kind: OperationKind,
     /// Arquivos enviados ou baixados nesta operação (sem total). O manifest não conta.
     pub transferred: usize,
+    /// Backups verificados na conferência da frase (`PhraseCheck`), sem total: manifests distintos
+    /// lidos; releituras do mesmo manifest não somam. Zero nas demais operações.
+    pub checked: usize,
     pub cancelling: bool,
 }
 
@@ -53,6 +60,8 @@ pub(crate) struct RemoteOperation {
     id: u64,
     kind: OperationKind,
     transferred: AtomicUsize,
+    checked: AtomicUsize,
+    checked_manifests: Mutex<HashSet<ObjectId>>,
     state: AtomicU8,
     /// A operação foi de fato interrompida pelo cancelamento: só então o erro é `Cancelled`.
     aborted: AtomicBool,
@@ -66,6 +75,8 @@ impl RemoteOperation {
             id,
             kind,
             transferred: AtomicUsize::new(0),
+            checked: AtomicUsize::new(0),
+            checked_manifests: Mutex::new(HashSet::new()),
             state: AtomicU8::new(RUNNING),
             aborted: AtomicBool::new(false),
             cancel: watch::Sender::new(false),
@@ -202,6 +213,7 @@ impl Operations {
             id: operation.id,
             kind: operation.kind,
             transferred: operation.transferred.load(Ordering::SeqCst),
+            checked: operation.checked.load(Ordering::SeqCst),
             cancelling: operation.is_cancelled(),
         })
     }
@@ -229,9 +241,16 @@ impl<S> TrackedStore<S> {
         TrackedStore { inner, operation }
     }
 
-    fn transferred(&self, kind: ObjectKind) {
-        if kind == ObjectKind::Blob {
-            self.operation.transferred.fetch_add(1, Ordering::SeqCst);
+    /// Conta um manifest lido na conferência da frase, uma vez por id (uma versão de backup por
+    /// manifest); nas demais operações não conta.
+    fn count_manifest(&self, id: ObjectId) {
+        if self.operation.kind != OperationKind::PhraseCheck {
+            return;
+        }
+        let mut seen =
+            self.operation.checked_manifests.lock().unwrap_or_else(PoisonError::into_inner);
+        if seen.insert(id) {
+            self.operation.checked.fetch_add(1, Ordering::SeqCst);
         }
     }
 }
@@ -244,14 +263,21 @@ impl<S: BlobStore + Sync> BlobStore for TrackedStore<S> {
             return self.inner.put(id, bytes).await;
         }
         self.operation.interruptible(self.inner.put(id, bytes)).await?;
-        self.transferred(id.kind);
+        if id.kind == ObjectKind::Blob {
+            self.operation.transferred.fetch_add(1, Ordering::SeqCst);
+        }
         Ok(())
     }
 
     async fn get(&self, id: &ObjectId) -> Result<Option<Vec<u8>>, StoreError> {
         let got = self.operation.interruptible(self.inner.get(id)).await?;
         if got.is_some() {
-            self.transferred(id.kind);
+            match id.kind {
+                ObjectKind::Blob => {
+                    self.operation.transferred.fetch_add(1, Ordering::SeqCst);
+                }
+                ObjectKind::Manifest => self.count_manifest(*id),
+            }
         }
         Ok(got)
     }
