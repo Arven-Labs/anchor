@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { AppError } from "../types";
@@ -15,6 +15,7 @@ type Props = {
   listFailedAt: number;
   waiting: boolean;
   onIgnore: (files: ForeignBackupFile[]) => Promise<void>;
+  onPendingCount: (count: number | null) => void;
   describeError: (error: AppError) => string;
 };
 
@@ -35,6 +36,7 @@ function ForeignBackupsPanel({
   listFailedAt,
   waiting,
   onIgnore,
+  onPendingCount,
   describeError,
 }: Props) {
   const [shown, setShown] = useState<ForeignBackupFile[] | null>(null);
@@ -52,6 +54,11 @@ function ForeignBackupsPanel({
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
+
+  useEffect(() => {
+    onPendingCount(query.isSuccess ? query.data.length : null);
+  }, [query.isSuccess, query.data, query.dataUpdatedAt, onPendingCount]);
+  useEffect(() => () => onPendingCount(null), [onPendingCount]);
 
   if (query.isError) {
     return (

@@ -361,7 +361,7 @@ dependencies = [
 [[package]]
 name = "arca-core"
 version = "0.0.0"
-source = "git+https://github.com/Arven-Labs/arca?rev=0cc5e2f79faeed01dd5ac48a27c75d56c2a35bce#0cc5e2f79faeed01dd5ac48a27c75d56c2a35bce"
+source = "git+https://github.com/Arven-Labs/arca?rev=95870954673acae92375cee1c07d6f9f6ea17f4f#95870954673acae92375cee1c07d6f9f6ea17f4f"
 dependencies = [
  "bip39",
  "chacha20poly1305",

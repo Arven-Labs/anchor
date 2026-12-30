@@ -108,7 +108,7 @@ pub(crate) async fn ignore_foreign<'a, S, O>(
     key: &VaultKey,
     chosen: &[ForeignEpoch],
     open: O,
-) -> Result<usize, BackupError>
+) -> Result<super::IgnoreOutcome, BackupError>
 where
     S: BlobStore + Clone + Send + Sync,
     O: FnOnce(&RemoteId) -> Result<S, BackupError> + Send,

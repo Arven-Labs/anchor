@@ -1033,7 +1033,7 @@ async function ipcCalls() {
     await stubIpc(
       blockedRemote({
         list_foreign_encrypted_backups_remote: { value: [FOREIGN_LATE_FILE] },
-        ignore_foreign_encrypted_backups_remote: { value: 2 },
+        ignore_foreign_encrypted_backups_remote: { value: { ignored: 2, blocking: 1 } },
       }),
       true,
     );
@@ -1047,7 +1047,7 @@ async function ipcCalls() {
     await stubIpc(
       blockedRemote({
         list_encrypted_backups_remote: { value: ONE_VERSION },
-        ignore_foreign_encrypted_backups_remote: { value: 1 },
+        ignore_foreign_encrypted_backups_remote: { value: { ignored: 1, blocking: 0 } },
       }),
       true,
     );
@@ -1069,6 +1069,106 @@ async function ipcCalls() {
     expect(await byId("backup-foreign").isExisting()).toBe(false);
     await byId("backup-now").waitForEnabled({ timeout: 10_000 });
     expect(await byId("backup-key-error").isExisting()).toBe(false);
+  });
+
+  it("remoto: ignorar e ainda sobrar arquivo mostra quantos foram ignorados e quantos bloqueiam", async () => {
+    await openRemoteBackup(blockedRemote());
+    await openIgnoreConfirmation();
+    await stubIpc(
+      blockedRemote({
+        list_foreign_encrypted_backups_remote: { value: [FOREIGN_LATE_FILE] },
+        ignore_foreign_encrypted_backups_remote: { value: { ignored: 2, blocking: 1 } },
+      }),
+      true,
+    );
+    await clickCentered(byId("backup-foreign-confirm-submit"));
+    await waitForText(
+      byId("backup-foreign-notice"),
+      (text) => text === "Ignored 2 file(s). 1 file(s) still block backup and restore.",
+      "o aviso deveria dizer quantos foram ignorados e quantos ainda bloqueiam",
+    );
+    await waitForText(
+      byId("backup-foreign-warning"),
+      (text) => text.startsWith("Anchor found 1 file(s)"),
+      "o painel deveria ser relido com o arquivo que restou",
+    );
+    expect(await byId("backup-now").isEnabled()).toBe(false);
+  });
+
+  it("remoto: a contagem de bloqueio do aviso acompanha a releitura do painel", async () => {
+    await openRemoteBackup(blockedRemote());
+    await openIgnoreConfirmation();
+    await stubIpc(
+      blockedRemote({
+        list_foreign_encrypted_backups_remote: {
+          value: [FOREIGN_LATE_FILE, ...FOREIGN_FILES],
+        },
+        ignore_foreign_encrypted_backups_remote: { value: { ignored: 2, blocking: 1 } },
+      }),
+      true,
+    );
+    await clickCentered(byId("backup-foreign-confirm-submit"));
+    await waitForText(
+      byId("backup-foreign-warning"),
+      (text) => text.startsWith("Anchor found 3 file(s)"),
+      "o painel deveria mostrar os 3 arquivos da releitura",
+    );
+    await waitForText(
+      byId("backup-foreign-notice"),
+      (text) => text === "Ignored 2 file(s). 3 file(s) still block backup and restore.",
+      "o aviso deveria acompanhar a contagem atual do painel",
+    );
+  });
+
+  it("remoto: ignorar todos mostra o aviso de ignorados e o painel some", async () => {
+    await openRemoteBackup(blockedRemote());
+    await openIgnoreConfirmation();
+    await stubIpc(
+      blockedRemote({
+        list_encrypted_backups_remote: { value: ONE_VERSION },
+        ignore_foreign_encrypted_backups_remote: { value: { ignored: 2, blocking: 0 } },
+      }),
+      true,
+    );
+    await clickCentered(byId("backup-foreign-confirm-submit"));
+    await waitForText(
+      byId("backup-foreign-notice"),
+      (text) => text === "Ignored 2 file(s).",
+      "o aviso deveria dizer quantos foram ignorados",
+    );
+    await waitForGone("backup-foreign");
+  });
+
+  it("remoto: desconectar a conta limpa o aviso de ignorados", async () => {
+    const accountConfig = (account) => ({
+      value: { type: "remote", account_id: account },
+    });
+    const stubs = (config, extra = {}) => ({
+      ...blockedRemote(extra),
+      get_backup_config: config,
+      disconnect_backup_account: { value: { revoked: true } },
+    });
+    await openRemoteBackup(stubs(accountConfig(REMOTE_ACCOUNT)));
+    await openIgnoreConfirmation();
+    await stubIpc(
+      stubs(accountConfig(REMOTE_ACCOUNT), {
+        list_foreign_encrypted_backups_remote: { value: [FOREIGN_LATE_FILE] },
+        ignore_foreign_encrypted_backups_remote: { value: { ignored: 2, blocking: 1 } },
+      }),
+      true,
+    );
+    await clickCentered(byId("backup-foreign-confirm-submit"));
+    await waitForText(
+      byId("backup-foreign-notice"),
+      (text) => text === "Ignored 2 file(s). 1 file(s) still block backup and restore.",
+      "o aviso deveria aparecer antes de desconectar",
+    );
+    await stubIpc(stubs({ value: null }), true);
+    await clickCentered(byId("backup-remote-disconnect"));
+    await byId("backup-remote-disconnect-submit").waitForDisplayed({ timeout: 15_000 });
+    await clickCentered(byId("backup-remote-disconnect-submit"));
+    await byId("backup-remote-connect-button").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-foreign-notice").isExisting()).toBe(false);
   });
 
   it("remoto: erro ao ignorar aparece na tela e a lista é relida", async () => {
@@ -1350,7 +1450,11 @@ async function ipcCalls() {
   it("remoto: voltar à janela durante o ignorar não derruba a seção", async () => {
     await openRemoteBackup(
       blockedRemote({
-        ignore_foreign_encrypted_backups_remote: { gate: true, delayMs: 3000, value: 2 },
+        ignore_foreign_encrypted_backups_remote: {
+          gate: true,
+          delayMs: 3000,
+          value: { ignored: 2, blocking: 0 },
+        },
       }),
     );
     await openIgnoreConfirmation();
@@ -1663,10 +1767,19 @@ async function ipcCalls() {
       backup_key_status: { value: "ready" },
       list_encrypted_backups: { sequence: [{ error: FOREIGN_LIST_FAILURE }, { pending: true }] },
       list_foreign_encrypted_backups: { value: FOREIGN_FILES },
+      ignore_foreign_encrypted_backups: { value: { ignored: 2, blocking: 0 } },
     });
     await byId("backup-foreign-warning").waitForDisplayed({ timeout: 20_000 });
+    await openIgnoreConfirmation();
+    await clickCentered(byId("backup-foreign-confirm-submit"));
+    await waitForText(
+      byId("backup-foreign-notice"),
+      (text) => text === "Ignored 2 file(s).",
+      "o aviso de ignorados deveria aparecer na pasta",
+    );
     await useFolder(tempFolder());
     await waitForGone("backup-foreign-warning");
+    await waitForGone("backup-foreign-notice");
     await byId("backup-now").waitForEnabled({ timeout: 10_000 });
   });
 
@@ -1695,6 +1808,11 @@ async function ipcCalls() {
     await openIgnoreConfirmation();
     await clickCentered(byId("backup-foreign-confirm-submit"));
     await byId("backup-foreign-ignore").waitForDisplayed({ timeout: 20_000 });
+    await waitForText(
+      byId("backup-foreign-notice"),
+      (text) => text === "Ignored 0 file(s). 1 file(s) still block backup and restore.",
+      "o retorno real do comando deveria chegar à tela com os nomes dos campos",
+    );
     const ignored = (await ipcCalls()).filter((call) => call.command === "ignore_foreign_encrypted_backups");
     expect(ignored).toHaveLength(1);
     expect(ignored[0].body).toEqual({ storeDir: folder, files: [FOREIGN_FILES[0]] });
