@@ -188,39 +188,54 @@ impl BlobStore for HalfHanging {
     }
 }
 
-/// Loja que demora `Slow.1` em cada `get` (uma loja lenta que responde antes do prazo de cada
-/// operação; o total passa do prazo-base).
+/// Loja que demora `Slow.delay` em cada `get` e conta as leituras (uma loja lenta que responde
+/// antes do prazo de cada operação; o total passa do prazo-base de 200 ms).
 #[derive(Clone)]
-struct Slow(FakeStore, Duration);
+struct Slow {
+    inner: FakeStore,
+    delay: Duration,
+    gets: Arc<AtomicUsize>,
+}
+
+impl Slow {
+    fn new(inner: FakeStore, delay: Duration) -> Slow {
+        Slow { inner, delay, gets: Arc::default() }
+    }
+
+    fn gets(&self) -> usize {
+        self.gets.load(Ordering::SeqCst)
+    }
+}
 
 impl BlobStore for Slow {
     fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
-        self.0.put(id, bytes)
+        self.inner.put(id, bytes)
     }
 
     fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
         let id = *id;
-        let delay = self.1;
+        let delay = self.delay;
+        self.gets.fetch_add(1, Ordering::SeqCst);
         async move {
             tokio::time::sleep(delay).await;
-            self.0.get(&id).await
+            self.inner.get(&id).await
         }
     }
 
     fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
-        self.0.has(id)
+        self.inner.has(id)
     }
 
     fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
-        self.0.list(kind)
+        self.inner.list(kind)
     }
 
     fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
-        self.0.delete(id)
+        self.inner.delete(id)
     }
 
     fn capabilities(&self) -> Capabilities {
-        self.0.capabilities()
+        self.inner.capabilities()
     }
 }
 
@@ -1173,7 +1188,7 @@ async fn a_wrong_phrase_on_a_slow_store_is_refused_as_wrong_phrase_not_a_remote_
         store.put(&id, &bytes).await.expect("put opaque manifest");
     }
     assert_eq!(store.manifest_ids().len(), 12, "premise: twelve manifests in the store");
-    let slow = Slow(store, Duration::from_millis(20));
+    let slow = Slow::new(store, Duration::from_millis(20));
     let deadlines = Deadlines { probe: Duration::from_millis(200), phrase_op: Duration::from_millis(200) };
     let (other_phrase, _) = new_phrase();
     let started = Instant::now();
@@ -1190,8 +1205,9 @@ async fn a_wrong_phrase_on_a_slow_store_is_refused_as_wrong_phrase_not_a_remote_
     .await;
     assert_eq!(refused, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
     assert!(fake_keyring.writes().is_empty(), "nothing is written on a wrong phrase");
+    assert_eq!(slow.gets(), 12, "the wrong phrase reads all twelve manifests");
     assert!(
         started.elapsed() >= Duration::from_millis(200),
-        "premise: twelve 20 ms reads outlast the 200 ms total"
+        "premise: twelve 20 ms reads outlast the old 200 ms total"
     );
 }

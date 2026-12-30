@@ -21,8 +21,8 @@ use super::destination::{remote_destination_id, Destination, RemoteId};
 use super::foreign_tests::plant_manifest;
 use super::generic_tests::FakeStore;
 use super::key::{
-    backup_key, first_use_remote, first_use_stage, load, phrase_opens_store_in, probed, remote_has_manifests,
-    save_generated_decided, FirstUse, KeyError, Remembered, RootKey, Stage,
+    backup_key, first_use_remote, first_use_stage, load, phrase_opens_store_in, phrase_total_budget, probed,
+    remote_has_manifests, save_generated_decided, FirstUse, KeyError, Remembered, RootKey, Stage, Timed,
 };
 use super::key_flow::{status_remote, BegunKey, KeyFlow, KeyStatus};
 use super::key_tests::{derived, root, state_folder, Dirs, Fake};
@@ -789,21 +789,27 @@ async fn a_wrong_phrase_gets_a_verdict_when_the_whole_check_outlasts_the_deadlin
         started.elapsed() >= Duration::from_millis(250),
         "premise: the whole check (30 x 10 ms) outlasts the 200 ms deadline"
     );
-    assert!(started.elapsed() < Duration::from_secs(3), "the check must not wait on a hung read");
+    assert!(started.elapsed() < Duration::from_secs(3), "the check must end within the test budget");
 }
 
-// 33 (o prazo por operação continua cortando uma leitura que não volta a tempo)
+// 33 (o prazo por operação corta a 2ª leitura antes do teto total de 2 manifests = 4 prazos)
 #[tokio::test]
 async fn a_read_slower_than_the_per_operation_deadline_ends_as_unreadable() {
     let (store, _setup) = store_with_a_backup().await;
+    let bytes = b"opaque manifest".to_vec();
+    let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+    store.put(&id, &bytes).await.expect("put opaque manifest");
     let mut metered = Metered::new(store);
-    metered.per_get_delay = Duration::from_secs(1);
+    metered.slow_after = Some(1);
+    let deadline = Duration::from_millis(500);
+    assert_eq!(phrase_total_budget(deadline, 2), Duration::from_secs(2), "the total is not the op limit");
     let started = Instant::now();
-    let got = phrase_opens_store_in(metered.clone(), &derived(9), Duration::from_millis(100)).await;
+    let got = phrase_opens_store_in(metered.clone(), &derived(9), deadline).await;
     assert_eq!(got, Err(KeyError::RemoteUnreadable));
+    assert_eq!(metered.gets(), 2, "the 2nd read started and was cut by the per-operation deadline");
     assert!(
         started.elapsed() < Duration::from_millis(900),
-        "the read was cut at the 100 ms per-operation deadline, not after the 1 s sleep"
+        "the 2nd read was cut at the 500 ms per-operation deadline, not at the 2 s total cap"
     );
 }
 
@@ -811,19 +817,89 @@ async fn a_read_slower_than_the_per_operation_deadline_ends_as_unreadable() {
 #[tokio::test]
 async fn the_total_cap_ends_a_wrong_phrase_on_a_very_slow_store_as_unreadable() {
     let store = FakeStore::new();
-    for round in 0..50 {
+    for round in 0..100 {
         let bytes = format!("opaque manifest {round}").into_bytes();
         let id = ObjectId::of(ObjectKind::Manifest, &bytes);
         store.put(&id, &bytes).await.expect("put opaque manifest");
     }
     let mut metered = Metered::new(store);
-    metered.per_get_delay = Duration::from_millis(20);
+    metered.per_get_delay = Duration::from_millis(10);
     let started = Instant::now();
     let got = phrase_opens_store_in(metered.clone(), &derived(9), Duration::from_millis(100)).await;
     assert_eq!(got, Err(KeyError::RemoteUnreadable));
     assert!(
         started.elapsed() >= Duration::from_millis(750),
-        "premise: the 8 x 100 ms cap cut the check, not the 100 ms deadline"
+        "premise: the 8 x 100 ms cap cut the check, not the 100 ms op deadline"
     );
     assert!(started.elapsed() < Duration::from_secs(3), "the cap must stop the check");
+}
+
+/// `has` que demora `SlowHas.0` e responde `Ok(false)` (sem o timeout, o teste recebe `Ok`).
+#[derive(Clone)]
+struct SlowHas(Duration);
+
+impl BlobStore for SlowHas {
+    fn put(&self, _: &ObjectId, _: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        ready(Err(StoreError::Unavailable(io::ErrorKind::Other)))
+    }
+
+    fn get(&self, _: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        ready(Ok(None))
+    }
+
+    fn has(&self, _: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        let delay = self.0;
+        async move {
+            tokio::time::sleep(delay).await;
+            Ok(false)
+        }
+    }
+
+    fn list(&self, _: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        ready(Ok(Vec::new()))
+    }
+
+    fn delete(&self, _: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        ready(Ok(()))
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::new(true)
+    }
+}
+
+// 35 (o prazo de `Timed::has` corta na hora; sem ele o `has` voltaria `Ok(false)` depois do sleep)
+#[tokio::test]
+async fn timed_has_cuts_a_slow_has_at_the_per_operation_deadline() {
+    let timed = Timed::new(SlowHas(Duration::from_millis(200)), Duration::from_millis(50));
+    let id = ObjectId::of(ObjectKind::Manifest, b"x");
+    let started = Instant::now();
+    let got = timed.has(&id).await;
+    assert_eq!(got, Err(StoreError::Unavailable(io::ErrorKind::TimedOut)));
+    assert!(started.elapsed() < Duration::from_millis(150), "the has was not cut at 50 ms");
+}
+
+// 36 (fronteiras do teto: 2 passos por manifest, mínimo 1, máximo 8)
+#[test]
+fn the_total_budget_doubles_per_manifest_and_caps_at_eight_steps() {
+    let unit = Duration::from_secs(10);
+    let cases = [
+        (0usize, 1u32),
+        (1, 2),
+        (2, 4),
+        (3, 6),
+        (4, 8),
+        (5, 8),
+        (100, 8),
+        (usize::MAX, 8),
+    ];
+    let mut wrong = Vec::new();
+    for (manifests, steps) in cases {
+        let got = phrase_total_budget(unit, manifests);
+        let want = unit * steps;
+        if got != want {
+            wrong.push(format!("{manifests} manifests: got {got:?}, want {want:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

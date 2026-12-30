@@ -363,20 +363,21 @@ pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Dura
     }
 }
 
-/// A loja com prazo POR OPERAÇÃO (`list`, `get` e `has`), não total: a conferência da frase faz
-/// uma listagem e, quando nenhum manifest abre, uma leitura por manifest. Um gateway que respeita
-/// o limite de pedidos (120/min) leva tempo proporcional ao histórico; um prazo total de 120 s
-/// cortava a frase errada numa loja grande como `RemoteUnreadable` (P44, bu1). Operação que não
-/// volta no prazo vira `Unavailable(TimedOut)`, que quem chama traduz em `RemoteUnreadable`.
-/// `put` e `delete` não são usados pela conferência e seguem sem prazo.
+/// A loja com prazo POR OPERAÇÃO em `get` e `has`, não total: a conferência da frase faz uma
+/// listagem (com o próprio `timeout` em `phrase_opens_store_in`) e, quando nenhum manifest abre,
+/// uma leitura por manifest. Um gateway que respeita o limite de pedidos (120/min) leva tempo
+/// proporcional ao histórico; um prazo total de 120 s cortava a frase errada numa loja grande como
+/// `RemoteUnreadable` (P44, bu1). Operação que não volta no prazo vira
+/// `Unavailable(TimedOut)`, que quem chama traduz em `RemoteUnreadable`. `put`, `list` e `delete`
+/// delegam direto (a listagem única do caminho da conferência fica em `Remembered`).
 #[derive(Clone)]
-struct Timed<S> {
+pub(super) struct Timed<S> {
     inner: S,
     limit: Duration,
 }
 
 impl<S> Timed<S> {
-    fn new(inner: S, limit: Duration) -> Timed<S> {
+    pub(super) fn new(inner: S, limit: Duration) -> Timed<S> {
         Timed { inner, limit }
     }
 }
@@ -407,12 +408,7 @@ impl<S: BlobStore + Sync> BlobStore for Timed<S> {
     }
 
     fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
-        async move {
-            match tokio::time::timeout(self.limit, self.inner.list(kind)).await {
-                Ok(result) => result,
-                Err(_) => Err(StoreError::Unavailable(io::ErrorKind::TimedOut)),
-            }
-        }
+        self.inner.list(kind)
     }
 
     fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
@@ -424,24 +420,31 @@ impl<S: BlobStore + Sync> BlobStore for Timed<S> {
     }
 }
 
-/// Passos-base do teto da conferência dos manifests: um por manifest lido, no mínimo 1 e no máximo
+/// Passos-base do teto da conferência dos manifests: dois por manifest (a leitura em
+/// `any_manifest_opens` e a possível releitura em `heads()` quando o objeto não cabe no
+/// `Remembered` de 64 MiB ou o `get` falha, que não é cacheado), no mínimo 1 e no máximo
 /// `PHRASE_MAX_STEPS` (8; com `PHRASE_OP_TIMEOUT` de 120 s, até 16 min além da listagem de até
-/// 120 s, logo 18 min no pior caso). Sem esse teto, uma listagem hostil de até 1.000.000 ids
-/// (`HubStore::MAX_LIST_IDS`) com cada `get` perto de 120 s prenderia o portão da conta por dias;
-/// acima do teto a conferência volta a terminar em `RemoteUnreadable`. Com 120 pedidos/min, 8
-/// passos-base comportam cerca de 1.800 manifests (hipótese).
+/// 120 s e da sonda de até 60 s, logo cerca de 19 min no pior caso do `restore`). Sem esse teto,
+/// uma listagem hostil de até 1.000.000 ids (`HubStore::MAX_LIST_IDS`) com cada `get` perto de
+/// 120 s prenderia o portão da conta por dias; acima do teto a conferência volta a terminar em
+/// `RemoteUnreadable`. O caminho de época forânea (`heads_past_a_newer_epoch`) pode reler mais de
+/// duas vezes e estourar o teto antes; limite conhecido. Com 120 pedidos/min, 8 passos-base
+/// comportam cerca de 1.900 manifests (hipótese, não medido).
 const PHRASE_MAX_STEPS: u32 = 8;
 
-fn phrase_total_budget(deadline: Duration, manifests: usize) -> Duration {
-    let steps = u32::try_from(manifests).unwrap_or(u32::MAX).clamp(1, PHRASE_MAX_STEPS);
-    deadline.saturating_mul(steps)
+pub(super) fn phrase_total_budget(op_timeout: Duration, manifests: usize) -> Duration {
+    let steps = u32::try_from(manifests)
+        .unwrap_or(u32::MAX)
+        .saturating_mul(2)
+        .clamp(1, PHRASE_MAX_STEPS);
+    op_timeout.saturating_mul(steps)
 }
 
-/// Como `phrase_opens_store`, sobre qualquer `BlobStore`, com prazo POR OPERAÇÃO (listagem,
-/// leitura e `has`; ver `Timed`) e um teto de `PHRASE_MAX_STEPS` passos-base para os manifests
-/// (ver `phrase_total_budget`). Um manifest da época 0 que abra basta (diferente do local, onde uma
-/// época maior da própria chave ao lado recusa). Quando nenhum abre, a decisão é a de
-/// `phrase_verdict_of`: `Missing` (manifest listado que o `get` não devolveu) vira
+/// Como `phrase_opens_store`, sobre qualquer `BlobStore`, com prazo por operação (`op_timeout`
+/// em cada `get`/`has`; ver `Timed`) e um teto de `PHRASE_MAX_STEPS` passos-base para os
+/// manifests (ver `phrase_total_budget`). Um manifest da época 0 que abra basta (diferente do
+/// local, onde uma época maior da própria chave ao lado recusa). Quando nenhum abre, a decisão é
+/// a de `phrase_verdict_of`: `Missing` (manifest listado que o `get` não devolveu) vira
 /// `RemoteBackupMissing` e o resto que não seja `Object` vira `RemoteUnreadable`. Nunca
 /// `StoreUnreadable` (o código e o texto da pasta local ficam só para o disco). Limite: um
 /// gateway hostil que lista objetos seus, de hash válido e bytes lixo, cai em `Object`; e uma loja
@@ -452,23 +455,23 @@ fn phrase_total_budget(deadline: Duration, manifests: usize) -> Duration {
 ///
 /// O primeiro manifest que abre já prova a frase (`any_manifest_opens`). Só quando nenhum abre
 /// vale o `heads()`, que lê da memória o que já foi lido e coube no teto. O tempo total cresce com
-/// o número de manifests (um `get` por manifest; ver P44, bu1): o limite de 120 s vale para cada
+/// o número de manifests (um `get` por manifest; ver P44, bu1): `op_timeout` vale para cada
 /// operação da loja, e a conferência dos manifests tem no máximo
-/// `deadline × PHRASE_MAX_STEPS` (mais a listagem, com o próprio `deadline`). A listagem paginada
-/// inteira também tem o teto de 120 s.
+/// `op_timeout × PHRASE_MAX_STEPS` (mais a listagem, com o próprio `op_timeout`). A listagem
+/// paginada inteira também tem o teto de `op_timeout`.
 pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone + Sync>(
     store: S,
     key: &VaultKey,
-    deadline: Duration,
+    op_timeout: Duration,
 ) -> Result<bool, KeyError> {
-    let store = Remembered::new(Timed::new(store, deadline));
+    let store = Remembered::new(Timed::new(store, op_timeout));
     let engine = Engine::new(store.clone(), EpochKeys::derive(key, 0), DEVICE)
         .map_err(|_| KeyError::RemoteUnreadable)?;
-    let manifests = match tokio::time::timeout(deadline, store.list(ObjectKind::Manifest)).await {
+    let manifests = match tokio::time::timeout(op_timeout, store.list(ObjectKind::Manifest)).await {
         Ok(Ok(ids)) => ids.len(),
         Ok(Err(_)) | Err(_) => return Err(KeyError::RemoteUnreadable),
     };
-    let total = phrase_total_budget(deadline, manifests);
+    let total = phrase_total_budget(op_timeout, manifests);
     let check = async {
         if any_manifest_opens(&store, key).await? {
             return Ok(true);
@@ -747,11 +750,11 @@ pub(super) struct VerifiedRoot(RootKey);
 pub(super) async fn verify_phrase_on_store_in<S: BlobStore + Clone + Sync>(
     store: S,
     phrase: &str,
-    deadline: Duration,
+    op_timeout: Duration,
 ) -> Result<VerifiedRoot, KeyError> {
     let root = RootKey::from_phrase(phrase)?;
     let key = backup_key(&root);
-    if !phrase_opens_store_in(store, &key, deadline).await? {
+    if !phrase_opens_store_in(store, &key, op_timeout).await? {
         return Err(KeyError::WrongPhrase);
     }
     Ok(VerifiedRoot(root))

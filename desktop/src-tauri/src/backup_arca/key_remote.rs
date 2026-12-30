@@ -24,7 +24,8 @@
 //! vivo solta o portão antes de a thread terminar (mesmo limite de `AccountTicket`). Duas instâncias
 //! do app não são cobertas; os prazos são hipótese; na conferência da frase `phrase_op` é o prazo
 //! por operação e o total é limitado a `PHRASE_MAX_STEPS` passos-base (a frase errada lê todos os
-//! manifests até esse teto); o `HubStore` real roda contra o servidor
+//! manifests até esse teto, sem progresso nem Cancelar e com o portão preso; ~19 min no pior caso
+//! com os padrões); o `HubStore` real roda contra o servidor
 //! local de `hub_roundtrip_tests.rs` e o gateway de `gateway_tests.rs`, e o portal/keyring reais não são exercidos por teste
 //! (a fiação fica em `RemoteAccount::hub`); `WrongPhrase`/`NoBackupsToCheck`
 //! reutilizam os códigos/mensagens locais ("folder") — a tela escolhe o texto remoto pelo destino,
@@ -47,11 +48,12 @@ use super::BackupError;
 
 /// Prazo total da sonda da loja (`list` de manifests). **Hipótese**.
 pub(crate) const PROBE_DEADLINE: Duration = Duration::from_secs(60);
-/// Prazo POR OPERAÇÃO (`list`, `get` e `has`) da conferência da frase contra a loja. **Hipótese**.
-/// Não é o prazo total: com a frase certa costuma bastar um manifest; com a errada, lê até o teto
-/// de `PHRASE_MAX_STEPS` desses prazos (16 min no padrão; ver `key.rs`), porque o gateway limita
-/// a 120 pedidos/min (P44, bu1). O prazo total fixo de 120 s fazia uma loja grande responder
-/// `RemoteUnreadable` em vez de `WrongPhrase`.
+/// Prazo POR OPERAÇÃO (`get` e `has`; a listagem tem o próprio `timeout`) da conferência da frase
+/// contra a loja. **Hipótese**. Não é o prazo total: com a frase certa costuma bastar um manifest;
+/// com a errada, lê até o teto de `PHRASE_MAX_STEPS` passos-base (2 por manifest; 16 min além da
+/// listagem e da sonda no padrão; ver `key.rs`), porque o gateway limita a 120 pedidos/min (P44,
+/// bu1). O prazo total fixo de 120 s fazia uma loja grande responder `RemoteUnreadable` em vez de
+/// `WrongPhrase`.
 pub(crate) const PHRASE_OP_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Prazos dos dois acessos à rede do fluxo da chave (testes passam valores curtos).
