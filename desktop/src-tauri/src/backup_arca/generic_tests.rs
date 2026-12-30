@@ -36,6 +36,8 @@ struct FakeInner {
     ghosts: Vec<ObjectId>,
     /// Pedidos de `get` de manifest desde o último `reset_manifest_gets`.
     manifest_gets: usize,
+    /// Para `get(asked)`, devolve os bytes guardados em `served` (loja que troca o conteúdo).
+    served_for: Option<(ObjectId, ObjectId)>,
 }
 
 impl FakeStore {
@@ -123,6 +125,11 @@ impl FakeStore {
     fn hide_from_list(&self, id: ObjectId) {
         self.inner.lock().expect("lock fake").hidden.push(id);
     }
+
+    /// O `get(asked)` devolve os bytes guardados em `served` (ou `None` para desfazer).
+    fn answer_with(&self, asked: ObjectId, served: Option<ObjectId>) {
+        self.inner.lock().expect("lock fake").served_for = served.map(|served| (asked, served));
+    }
 }
 
 impl BlobStore for FakeStore {
@@ -148,12 +155,16 @@ impl BlobStore for FakeStore {
             inner.manifest_gets += 1;
         }
         let blob_error = if id.kind == ObjectKind::Blob { inner.blob_get_error.as_ref() } else { None };
+        let served = match &inner.served_for {
+            Some((asked, served)) if asked == id => inner.objects.get(served).cloned(),
+            _ => inner.objects.get(id).cloned(),
+        };
         let result = match blob_error {
             Some(error) => Err(error.clone()),
             None => match &inner.get_error {
                 Some((Some(failing), error)) if failing == id => Err(error.clone()),
                 Some((None, error)) => Err(error.clone()),
-                _ => Ok(inner.objects.get(id).cloned()),
+                _ => Ok(served),
             },
         };
         ready(result)
@@ -306,6 +317,19 @@ async fn a_failing_remote_list_or_ancestor_read_is_an_error_not_an_empty_or_trun
     let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &s.data).await;
     assert!(listed.is_ok(), "a corrupt ancestor must not fail the list: {listed:?}");
     assert_eq!(listed.unwrap().versions.len(), 1, "only the visible tip is listed");
+
+    // Bytes válidos de OUTRO manifest sob o id do ancestral: o hash não bate, tem de ser pulado
+    // (sem a conferência manual de `read_versions`, o id antigo viraria uma 2ª versão com o
+    // conteúdo da ponta).
+    let second_manifest = store
+        .manifest_ids()
+        .into_iter()
+        .find(|id| *id != first_manifest)
+        .expect("the second manifest");
+    store.answer_with(first_manifest, Some(second_manifest));
+    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &s.data).await;
+    assert!(listed.is_ok(), "wrong bytes under an ancestor id must not fail the list: {listed:?}");
+    assert_eq!(listed.unwrap().versions.len(), 1, "the wrong-hash ancestor is skipped");
 }
 
 #[tokio::test]

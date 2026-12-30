@@ -418,6 +418,13 @@ async fn an_unreadable_device_state_turns_the_cache_off() {
 struct BatchStore {
     inner: FakeStore,
     batches: Arc<Mutex<Vec<Vec<ObjectId>>>>,
+    short: bool,
+}
+
+impl BatchStore {
+    fn new(inner: FakeStore) -> BatchStore {
+        BatchStore { inner, batches: Arc::default(), short: false }
+    }
 }
 
 impl BlobStore for BatchStore {
@@ -442,6 +449,9 @@ impl BlobStore for BatchStore {
         for id in ids {
             out.push(self.inner.get(id).await);
         }
+        if self.short && !out.is_empty() {
+            out.pop();
+        }
         out
     }
 
@@ -465,12 +475,13 @@ impl BlobStore for BatchStore {
 #[tokio::test]
 async fn a_batch_read_serves_the_disk_hits_and_batches_only_the_rest() {
     let inner = FakeStore::new();
-    let store = BatchStore { inner: inner.clone(), batches: Arc::default() };
+    let store = BatchStore::new(inner.clone());
     let (_s, folder) = folder().await;
     let a = manifest(&inner, b"a");
     let b = manifest(&inner, b"b");
     let missing = ObjectId::of(ObjectKind::Manifest, b"missing");
     let cache = ManifestCache::new(store.clone(), Some(folder.clone()), None);
+    assert_eq!(cache.manifest_batch_limit(), 32);
     cache.list(ObjectKind::Manifest).await.expect("list");
     assert_eq!(cache.get(&a).await, Ok(Some(b"a".to_vec())));
     assert!(folder.join(a.to_string()).is_file(), "premise: a is on disk");
@@ -486,7 +497,7 @@ async fn a_batch_read_serves_the_disk_hits_and_batches_only_the_rest() {
 #[tokio::test]
 async fn a_batch_read_asks_the_store_for_the_accepted_manifest() {
     let inner = FakeStore::new();
-    let store = BatchStore { inner: inner.clone(), batches: Arc::default() };
+    let store = BatchStore::new(inner.clone());
     let (_s, folder) = folder().await;
     let a = manifest(&inner, b"a");
     let b = manifest(&inner, b"b");
@@ -501,4 +512,45 @@ async fn a_batch_read_asks_the_store_for_the_accepted_manifest() {
 
     assert_eq!(got, vec![Ok(Some(b"a".to_vec())), Ok(Some(b"b".to_vec()))]);
     assert_eq!(*store.batches.lock().unwrap(), vec![vec![a]]);
+}
+
+#[tokio::test]
+async fn a_batch_read_does_not_keep_a_manifest_with_a_wrong_hash_or_a_blob() {
+    let inner = FakeStore::new();
+    let store = BatchStore::new(inner.clone());
+    let (_s, folder) = folder().await;
+    let wrong = manifest(&inner, b"a");
+    inner.insert(wrong, b"forged");
+    let blob = ObjectId::of(ObjectKind::Blob, b"blob");
+    inner.insert(blob, b"blob");
+    let cache = ManifestCache::new(store.clone(), Some(folder.clone()), None);
+    cache.list(ObjectKind::Manifest).await.expect("list");
+
+    let got = cache.get_manifests(&[wrong, blob]).await;
+
+    assert_eq!(got, vec![Ok(Some(b"forged".to_vec())), Ok(Some(b"blob".to_vec()))]);
+    assert!(!folder.join(wrong.to_string()).exists(), "a wrong hash is not kept");
+    assert!(!folder.join(blob.to_string()).exists(), "a blob is not kept");
+}
+
+#[tokio::test]
+async fn a_batch_read_with_a_short_store_answer_is_an_other_error() {
+    let inner = FakeStore::new();
+    let mut store = BatchStore::new(inner.clone());
+    store.short = true;
+    let (_s, folder) = folder().await;
+    let a = manifest(&inner, b"a");
+    let b = manifest(&inner, b"b");
+    let cache = ManifestCache::new(store.clone(), Some(folder.clone()), None);
+    cache.list(ObjectKind::Manifest).await.expect("list");
+
+    let got = cache.get_manifests(&[a, b]).await;
+
+    assert_eq!(
+        got,
+        vec![
+            Err(StoreError::Unavailable(io::ErrorKind::Other)),
+            Err(StoreError::Unavailable(io::ErrorKind::Other)),
+        ]
+    );
 }
