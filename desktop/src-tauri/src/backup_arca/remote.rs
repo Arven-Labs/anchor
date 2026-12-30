@@ -55,7 +55,7 @@ impl BlobStore for SharedHub {
     }
 
     fn manifest_batch_limit(&self) -> usize {
-        self.0.manifest_batch_limit()
+        1
     }
 
     fn get_manifests(
