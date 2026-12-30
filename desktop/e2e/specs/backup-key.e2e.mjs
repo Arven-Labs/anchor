@@ -1779,10 +1779,10 @@ async function ipcCalls() {
 
   // P44 (progresso/Cancelar da conferência da frase remota): mesmo bloco do bu3, com
   // `kind: "phrase_check"` e o contador de backups verificados.
-  it("remoto: a conferência da frase mostra o contador e Cancel check, e cancelar mostra o texto", async () => {
+  it("remoto: a conferência da frase mostra o contador pela consulta periódica e Cancel check", async () => {
     await openRemoteBackup({
       backup_key_status_remote: { value: "must_type_phrase" },
-      restore_backup_key_remote: { error: { code: "BACKUP_CANCELLED", message: "x" }, delayMs: 6000 },
+      restore_backup_key_remote: { pending: true },
       remote_backup_progress: { sequence: [{ value: null }, phraseProgress(2)] },
       cancel_remote_backup: cancelledLater,
     });
@@ -1795,19 +1795,32 @@ async function ipcCalls() {
     await clickCentered(byId("backup-key-restore-submit"));
 
     // a 1ª leitura foi `null` (antes de a operação existir); a contagem aparece pela consulta
-    // periódica enquanto a mutação está em voo.
+    // periódica enquanto a mutação está em voo (a mutação fica pendente de propósito).
     await byId("backup-remote-progress").waitForDisplayed({ timeout: 20_000 });
     expect(await textOf(byId("backup-remote-progress"))).toBe("2 backups checked so far.");
     expect(await textOf(byId("backup-remote-cancel"))).toBe("Cancel check");
     await cancelAndExpectNotice(PHRASE_CHECK_CANCELLED_TEXT);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+  });
+
+  it("remoto: cancelar a conferência da frase mantém a frase e mostra o aviso sem erro", async () => {
+    await openRemoteBackup({
+      backup_key_status_remote: { value: "must_type_phrase" },
+      restore_backup_key_remote: { error: { code: "BACKUP_CANCELLED", message: "x" }, delayMs: 500 },
+      remote_backup_progress: { value: null, gate: false, delayMs: 0 },
+    });
+    await byId("backup-key-restore-phrase").waitForDisplayed({ timeout: 20_000 });
+    await byId("backup-key-restore-phrase").setValue("abandon");
+    await clickCentered(byId("backup-key-restore-submit"));
+    await byId("backup-remote-notice").waitForDisplayed({ timeout: 20_000 });
+    expect(await textOf(byId("backup-remote-notice"))).toBe(PHRASE_CHECK_CANCELLED_TEXT);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+    expect(await byId("backup-key-restore-phrase").getValue()).toBe("abandon");
     await waitForText(
       byId("backup-key-restore-submit"),
       (got) => got === "Use recovery phrase",
       "a conferência deveria ter respondido",
     );
-    expect(await textOf(byId("backup-remote-notice"))).toBe(PHRASE_CHECK_CANCELLED_TEXT);
-    expect(await byId("backup-key-error").isExisting()).toBe(false);
-    expect(await byId("backup-key-restore-phrase").getValue()).toBe("abandon");
   });
 
   it("remoto: quem pediu para cancelar a conferência da frase e voltou à tela ainda recebe o texto", async () => {
