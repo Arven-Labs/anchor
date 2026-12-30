@@ -21,8 +21,8 @@ use super::destination::{remote_destination_id, Destination, RemoteId};
 use super::foreign_tests::plant_manifest;
 use super::generic_tests::FakeStore;
 use super::key::{
-    backup_key, first_use_remote, first_use_stage, load, phrase_opens_store_in, probed, remote_has_manifests,
-    save_generated_decided, FirstUse, KeyError, Remembered, RootKey, Stage,
+    backup_key, first_use_remote, first_use_stage, load, phrase_opens_store_in, phrase_total_budget, probed,
+    remote_has_manifests, save_generated_decided, FirstUse, KeyError, Remembered, RootKey, Stage, Timed,
 };
 use super::key_flow::{status_remote, BegunKey, KeyFlow, KeyStatus};
 use super::key_tests::{derived, root, state_folder, Dirs, Fake};
@@ -545,19 +545,28 @@ type Planted = Result<Option<Vec<u8>>, StoreError>;
 /// O `FakeStore` visto por um serviço que conta as leituras. `ahead` são ids postos na FRENTE da
 /// listagem, com o que o `get` devolve para cada um (`Ok(None)`: listado e ausente; bytes de outro
 /// hash: corrompido; erro: o do serviço). Depois de `slow_after` leituras o `get` não volta a tempo
-/// (o limite de pedidos do gateway, com o `Retry-After`).
+/// (o limite de pedidos do gateway, com o `Retry-After`). `per_get_delay` põe uma espera curta em
+/// todo `get` (uma loja lenta que responde antes do prazo de cada operação).
 #[derive(Clone)]
 struct Metered {
     inner: FakeStore,
     gets: Arc<AtomicUsize>,
     ahead: Vec<(ObjectId, Planted)>,
     slow_after: Option<usize>,
+    per_get_delay: Duration,
     fail_gets: Option<StoreError>,
 }
 
 impl Metered {
     fn new(inner: FakeStore) -> Metered {
-        Metered { inner, gets: Arc::default(), ahead: Vec::new(), slow_after: None, fail_gets: None }
+        Metered {
+            inner,
+            gets: Arc::default(),
+            ahead: Vec::new(),
+            slow_after: None,
+            per_get_delay: Duration::ZERO,
+            fail_gets: None,
+        }
     }
 
     fn gets(&self) -> usize {
@@ -574,10 +583,14 @@ impl BlobStore for Metered {
         let slow = self.slow_after.is_some_and(|limit| call > limit);
         let planted = self.ahead.iter().find(|(planted, _)| planted == id).map(|(_, answer)| answer.clone());
         let failure = self.fail_gets.clone();
+        let delay = self.per_get_delay;
         let real = self.inner.get(id);
         async move {
             if slow {
                 tokio::time::sleep(LONG).await;
+            }
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
             }
             match (failure, planted) {
                 (Some(error), _) => Err(error),
@@ -741,9 +754,9 @@ async fn the_budget_in_use_does_not_keep_two_objects_of_forty_mib() {
     assert_eq!(metered.gets(), 3);
 }
 
-// 31: o acerto na memória cede a vez, senão o prazo não interrompe uma passada feita só dela
+// 31: o acerto na memória cede a vez ao executor (senão uma passada só de memória o prende)
 #[tokio::test]
-async fn an_object_answered_from_memory_still_yields_to_the_deadline() {
+async fn an_object_answered_from_memory_yields_to_the_runtime() {
     let store = FakeStore::new();
     let id = ObjectId::of(ObjectKind::Manifest, b"kept");
     store.put(&id, b"kept").await.expect("put");
@@ -754,5 +767,198 @@ async fn an_object_answered_from_memory_still_yields_to_the_deadline() {
         _ = remembered.get(&id) => false,
         _ = async {} => true,
     };
-    assert!(pending_first, "a cached answer must not be ready at the first poll");
+    assert!(pending_first, "a cached answer must yield to the runtime at the first poll");
+}
+
+// 32 (reproduz o bu1 restante: a frase errada não pode virar prazo estourado numa loja lenta)
+#[tokio::test]
+async fn a_wrong_phrase_gets_a_verdict_when_the_whole_check_outlasts_the_deadline() {
+    let (store, _setup) = store_with_a_backup().await;
+    for round in 0..29 {
+        let bytes = format!("opaque manifest {round}").into_bytes();
+        let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+        store.put(&id, &bytes).await.expect("put opaque manifest");
+    }
+    let mut metered = Metered::new(store);
+    metered.per_get_delay = Duration::from_millis(10);
+    let started = Instant::now();
+    let got = phrase_opens_store_in(metered.clone(), &derived(9), Duration::from_millis(200)).await;
+    assert_eq!(got, Ok(false));
+    assert_eq!(metered.gets(), 30, "the wrong phrase reads every manifest");
+    assert!(
+        started.elapsed() >= Duration::from_millis(250),
+        "premise: the whole check (30 x 10 ms) outlasts the 200 ms deadline"
+    );
+    assert!(started.elapsed() < Duration::from_secs(3), "the check must end within the test budget");
+}
+
+// 33 (o prazo por operação corta a 2ª leitura antes do teto total de 2 manifests = 4 prazos)
+#[tokio::test]
+async fn a_read_slower_than_the_per_operation_deadline_ends_as_unreadable() {
+    let (store, _setup) = store_with_a_backup().await;
+    let bytes = b"opaque manifest".to_vec();
+    let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+    store.put(&id, &bytes).await.expect("put opaque manifest");
+    let mut metered = Metered::new(store);
+    metered.slow_after = Some(1);
+    let deadline = Duration::from_millis(500);
+    assert_eq!(phrase_total_budget(deadline, 2), Duration::from_secs(2), "the total is not the op limit");
+    let started = Instant::now();
+    let got = phrase_opens_store_in(metered.clone(), &derived(9), deadline).await;
+    assert_eq!(got, Err(KeyError::RemoteUnreadable));
+    assert_eq!(metered.gets(), 2, "the 2nd read started and was cut by the per-operation deadline");
+    assert!(
+        started.elapsed() < Duration::from_millis(900),
+        "the 2nd read was cut at the 500 ms per-operation deadline, not at the 2 s total cap"
+    );
+}
+
+// 34 (o teto total de 8 passos-base corta uma loja que responde sempre antes do prazo por operação)
+#[tokio::test]
+async fn the_total_cap_ends_a_wrong_phrase_on_a_very_slow_store_as_unreadable() {
+    let store = FakeStore::new();
+    for round in 0..100 {
+        let bytes = format!("opaque manifest {round}").into_bytes();
+        let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+        store.put(&id, &bytes).await.expect("put opaque manifest");
+    }
+    let mut metered = Metered::new(store);
+    metered.per_get_delay = Duration::from_millis(10);
+    let started = Instant::now();
+    let got = phrase_opens_store_in(metered.clone(), &derived(9), Duration::from_millis(100)).await;
+    assert_eq!(got, Err(KeyError::RemoteUnreadable));
+    assert!(
+        started.elapsed() >= Duration::from_millis(750),
+        "premise: the 8 x 100 ms cap cut the check, not the 100 ms op deadline"
+    );
+    assert!(started.elapsed() < Duration::from_secs(3), "the cap must stop the check");
+}
+
+/// `has` que demora `SlowHas.0` e responde `Ok(false)` (sem o timeout, o teste recebe `Ok`).
+#[derive(Clone)]
+struct SlowHas(Duration);
+
+impl BlobStore for SlowHas {
+    fn put(&self, _: &ObjectId, _: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        ready(Err(StoreError::Unavailable(io::ErrorKind::Other)))
+    }
+
+    fn get(&self, _: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        ready(Ok(None))
+    }
+
+    fn has(&self, _: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        let delay = self.0;
+        async move {
+            tokio::time::sleep(delay).await;
+            Ok(false)
+        }
+    }
+
+    fn list(&self, _: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        ready(Ok(Vec::new()))
+    }
+
+    fn delete(&self, _: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        ready(Ok(()))
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::new(true)
+    }
+}
+
+// 35 (o prazo de `Timed::has` corta na hora; sem ele o `has` voltaria `Ok(false)` depois do sleep)
+#[tokio::test]
+async fn timed_has_cuts_a_slow_has_at_the_per_operation_deadline() {
+    let timed = Timed::new(SlowHas(Duration::from_millis(200)), Duration::from_millis(50));
+    let id = ObjectId::of(ObjectKind::Manifest, b"x");
+    let started = Instant::now();
+    let got = timed.has(&id).await;
+    assert_eq!(got, Err(StoreError::Unavailable(io::ErrorKind::TimedOut)));
+    assert!(started.elapsed() < Duration::from_millis(150), "the has was not cut at 50 ms");
+}
+
+/// 1º `get` devolve `InvalidData` depressa (não cacheia); os seguintes demoram `delay`.
+#[derive(Clone)]
+struct InvalidThenSlow {
+    id: ObjectId,
+    calls: Arc<AtomicUsize>,
+    delay: Duration,
+}
+
+impl BlobStore for InvalidThenSlow {
+    fn put(&self, _: &ObjectId, _: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        ready(Err(StoreError::Unavailable(io::ErrorKind::Other)))
+    }
+
+    fn get(&self, _: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        let delay = self.delay;
+        async move {
+            if call == 1 {
+                return Err(StoreError::Unavailable(io::ErrorKind::InvalidData));
+            }
+            tokio::time::sleep(delay).await;
+            Ok(None)
+        }
+    }
+
+    fn has(&self, _: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        ready(Ok(false))
+    }
+
+    fn list(&self, _: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        ready(Ok(vec![self.id]))
+    }
+
+    fn delete(&self, _: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        ready(Ok(()))
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::new(true)
+    }
+}
+
+// 36 (o corte por operação na 2ª passada de heads() vira RemoteUnreadable, não WrongPhrase/Missing)
+#[tokio::test]
+async fn a_timeout_on_the_heads_pass_is_unreadable_not_wrong_phrase_or_missing() {
+    let id = ObjectId::of(ObjectKind::Manifest, b"opaque");
+    let store = InvalidThenSlow { id, calls: Arc::default(), delay: Duration::from_secs(1) };
+    let op_timeout = Duration::from_millis(300);
+    assert_eq!(phrase_total_budget(op_timeout, 1), Duration::from_millis(600));
+    let started = Instant::now();
+    let got = phrase_opens_store_in(store.clone(), &derived(9), op_timeout).await;
+    assert_eq!(got, Err(KeyError::RemoteUnreadable));
+    assert_eq!(store.calls.load(Ordering::SeqCst), 2, "the 2nd read is the heads() pass");
+    assert!(
+        started.elapsed() < Duration::from_millis(550),
+        "the heads read was cut at the 300 ms op timeout, not at the 600 ms cap"
+    );
+}
+
+// 37 (fronteiras do teto: 2 passos por manifest, mínimo 1, máximo 8)
+#[test]
+fn the_total_budget_doubles_per_manifest_and_caps_at_eight_steps() {
+    let unit = Duration::from_secs(10);
+    let cases = [
+        (0usize, 1u32),
+        (1, 2),
+        (2, 4),
+        (3, 6),
+        (4, 8),
+        (5, 8),
+        (100, 8),
+        (usize::MAX, 8),
+    ];
+    let mut wrong = Vec::new();
+    for (manifests, steps) in cases {
+        let got = phrase_total_budget(unit, manifests);
+        let want = unit * steps;
+        if got != want {
+            wrong.push(format!("{manifests} manifests: got {got:?}, want {want:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

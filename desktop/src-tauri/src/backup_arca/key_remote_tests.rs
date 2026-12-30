@@ -30,7 +30,8 @@ use super::BackupError;
 const ACCOUNT: &str = "0190b7a2-0000-7000-8000-000000000001";
 /// `service_destination(ACCOUNT)`, calculado fora do Rust (`portal_login_tests.rs`).
 const ACCOUNT_DESTINATION: &str = "2cf7890543b29c7d3038b926bd7d41b12cbfd5281fcdb98267b8b424eaac7c54";
-const SHORT: Deadlines = Deadlines { probe: Duration::from_millis(50), phrase: Duration::from_millis(50) };
+const SHORT: Deadlines =
+    Deadlines { probe: Duration::from_millis(50), phrase_op: Duration::from_millis(50) };
 
 fn destination() -> RemoteId {
     remote_destination_id("https://hub.example.com", "account-a").expect("valid destination")
@@ -184,6 +185,57 @@ impl BlobStore for HalfHanging {
 
     fn capabilities(&self) -> Capabilities {
         Capabilities::new(true)
+    }
+}
+
+/// Loja que demora `Slow.delay` em cada `get` e conta as leituras (uma loja lenta que responde
+/// antes do prazo de cada operação; o total passa do prazo-base de 200 ms).
+#[derive(Clone)]
+struct Slow {
+    inner: FakeStore,
+    delay: Duration,
+    gets: Arc<AtomicUsize>,
+}
+
+impl Slow {
+    fn new(inner: FakeStore, delay: Duration) -> Slow {
+        Slow { inner, delay, gets: Arc::default() }
+    }
+
+    fn gets(&self) -> usize {
+        self.gets.load(Ordering::SeqCst)
+    }
+}
+
+impl BlobStore for Slow {
+    fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.put(id, bytes)
+    }
+
+    fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        let id = *id;
+        let delay = self.delay;
+        self.gets.fetch_add(1, Ordering::SeqCst);
+        async move {
+            tokio::time::sleep(delay).await;
+            self.inner.get(&id).await
+        }
+    }
+
+    fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        self.inner.has(id)
+    }
+
+    fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        self.inner.list(kind)
+    }
+
+    fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.delete(id)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
     }
 }
 
@@ -1121,4 +1173,41 @@ fn the_remote_key_futures_can_cross_threads() {
         SHORT,
         |_dest: &RemoteId| Ok(fake.clone()),
     ));
+}
+
+// 21 (P44, bu1: frase errada numa loja lenta vira WrongPhrase, não estouro de prazo total)
+#[tokio::test]
+async fn a_wrong_phrase_on_a_slow_store_is_refused_as_wrong_phrase_not_a_remote_timeout() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let (_, sealing_key) = new_phrase();
+    let (store, _source) = store_sealed_with(&sealing_key).await;
+    for round in 0..11 {
+        let bytes = format!("opaque manifest {round}").into_bytes();
+        let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+        store.put(&id, &bytes).await.expect("put opaque manifest");
+    }
+    assert_eq!(store.manifest_ids().len(), 12, "premise: twelve manifests in the store");
+    let slow = Slow::new(store, Duration::from_millis(20));
+    let deadlines = Deadlines { probe: Duration::from_millis(200), phrase_op: Duration::from_millis(200) };
+    let (other_phrase, _) = new_phrase();
+    let started = Instant::now();
+    let flow = Arc::new(KeyFlow::default());
+    let refused = key_remote::restore(
+        flow,
+        keyring,
+        &dirs.data,
+        &destination(),
+        other_phrase,
+        deadlines,
+        |_| Ok(slow.clone()),
+    )
+    .await;
+    assert_eq!(refused, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
+    assert!(fake_keyring.writes().is_empty(), "nothing is written on a wrong phrase");
+    assert_eq!(slow.gets(), 12, "the wrong phrase reads all twelve manifests");
+    assert!(
+        started.elapsed() >= Duration::from_millis(200),
+        "premise: twelve 20 ms reads outlast the old 200 ms total"
+    );
 }
