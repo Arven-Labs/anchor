@@ -181,7 +181,7 @@ impl<S: BlobStore + Sync> BlobStore for ManifestCache<S> {
         let mut fetch: Vec<(usize, ObjectId)> = Vec::new();
         for (index, id) in ids.iter().enumerate() {
             let disk = self.disk_for(id);
-            if let Some(disk) = disk.filter(|_| self.accepted != Some(id.hash)) {
+            if let Some(disk) = disk {
                 if let Some(bytes) = disk.read(id).await {
                     results[index] = Some(Ok(Some(bytes)));
                     continue;
