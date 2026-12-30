@@ -1018,11 +1018,6 @@ function BackupKeySection() {
       if (!aliveRef.current) return;
       const keyError = asAppError(error);
       refusedBusy = keyError.code === "BACKUP_ACCOUNT_BUSY";
-      if (!local && keyError.code === "BACKUP_CANCELLED") {
-        // Cancelou a conferência: mantém a frase digitada para a pessoa tentar de novo sem redigitar.
-        setCancelNotice(PHRASE_CHECK_CANCELLED_TEXT);
-        return;
-      }
       setActionError(errorText("restore", keyError, target.destination));
       // Erros de digitação da frase mantêm o campo (o cancelamento da conferência, acima, também);
       // os demais limpam o texto digitado.
