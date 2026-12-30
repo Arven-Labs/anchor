@@ -131,8 +131,9 @@ pub async fn restore_backup_key_remote(
     .await
     .map_err(AppError::from);
     // o portão sai antes de o resultado ser publicado: quem cancelou já pode reler o estado
+    let finished = operation.finish(result);
     drop(ticket);
-    operation.finish(result)
+    finished
 }
 
 #[cfg(test)]
