@@ -123,7 +123,10 @@ pub async fn restore_backup_key_remote(
             phrase,
             Deadlines::DEFAULT,
             open,
-            move || commit.commit(),
+            move || {
+                let _ = commit.commit();
+                Ok(())
+            },
         )
         .await?;
         Ok::<(), RemoteKeyError>(())
