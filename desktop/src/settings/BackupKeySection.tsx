@@ -1471,7 +1471,7 @@ function BackupKeySection() {
                 ? "Cancel backup"
                 : remoteOperation.kind === "restore"
                   ? "Cancel restore"
-                  : "Cancel check"}
+                  : "Cancel restore"}
           </Button>
         </div>
       )}
