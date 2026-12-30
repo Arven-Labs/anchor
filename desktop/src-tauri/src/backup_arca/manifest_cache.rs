@@ -164,7 +164,7 @@ impl<S: BlobStore + Sync> BlobStore for ManifestCache<S> {
     }
 
     fn manifest_batch_limit(&self) -> usize {
-        self.inner.manifest_batch_limit()
+        1
     }
 
     /// Mesma regra do `get`, em lote: o que a última lista trouxe e o disco tem é lido do disco
