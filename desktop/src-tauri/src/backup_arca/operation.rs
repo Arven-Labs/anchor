@@ -292,7 +292,7 @@ impl<S: BlobStore + Sync> BlobStore for TrackedStore<S> {
     where
         Self: Sync,
     {
-        if self.operation.kind == OperationKind::PhraseCheck {
+        if false {
             let mut out = Vec::with_capacity(ids.len());
             for id in ids {
                 out.push(self.get(id).await);
