@@ -879,7 +879,66 @@ async fn timed_has_cuts_a_slow_has_at_the_per_operation_deadline() {
     assert!(started.elapsed() < Duration::from_millis(150), "the has was not cut at 50 ms");
 }
 
-// 36 (fronteiras do teto: 2 passos por manifest, mínimo 1, máximo 8)
+/// 1º `get` devolve `InvalidData` depressa (não cacheia); os seguintes demoram `delay`.
+#[derive(Clone)]
+struct InvalidThenSlow {
+    id: ObjectId,
+    calls: Arc<AtomicUsize>,
+    delay: Duration,
+}
+
+impl BlobStore for InvalidThenSlow {
+    fn put(&self, _: &ObjectId, _: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        ready(Err(StoreError::Unavailable(io::ErrorKind::Other)))
+    }
+
+    fn get(&self, _: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        let delay = self.delay;
+        async move {
+            if call == 1 {
+                return Err(StoreError::Unavailable(io::ErrorKind::InvalidData));
+            }
+            tokio::time::sleep(delay).await;
+            Ok(None)
+        }
+    }
+
+    fn has(&self, _: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        ready(Ok(false))
+    }
+
+    fn list(&self, _: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        ready(Ok(vec![self.id]))
+    }
+
+    fn delete(&self, _: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        ready(Ok(()))
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::new(true)
+    }
+}
+
+// 36 (o corte por operação na 2ª passada de heads() vira RemoteUnreadable, não WrongPhrase/Missing)
+#[tokio::test]
+async fn a_timeout_on_the_heads_pass_is_unreadable_not_wrong_phrase_or_missing() {
+    let id = ObjectId::of(ObjectKind::Manifest, b"opaque");
+    let store = InvalidThenSlow { id, calls: Arc::default(), delay: Duration::from_secs(1) };
+    let op_timeout = Duration::from_millis(300);
+    assert_eq!(phrase_total_budget(op_timeout, 1), Duration::from_millis(600));
+    let started = Instant::now();
+    let got = phrase_opens_store_in(store.clone(), &derived(9), op_timeout).await;
+    assert_eq!(got, Err(KeyError::RemoteUnreadable));
+    assert_eq!(store.calls.load(Ordering::SeqCst), 2, "the 2nd read is the heads() pass");
+    assert!(
+        started.elapsed() < Duration::from_millis(550),
+        "the heads read was cut at the 300 ms op timeout, not at the 600 ms cap"
+    );
+}
+
+// 37 (fronteiras do teto: 2 passos por manifest, mínimo 1, máximo 8)
 #[test]
 fn the_total_budget_doubles_per_manifest_and_caps_at_eight_steps() {
     let unit = Duration::from_secs(10);

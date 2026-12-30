@@ -369,7 +369,9 @@ pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Dura
 /// proporcional ao histórico; um prazo total de 120 s cortava a frase errada numa loja grande como
 /// `RemoteUnreadable` (P44, bu1). Operação que não volta no prazo vira
 /// `Unavailable(TimedOut)`, que quem chama traduz em `RemoteUnreadable`. `put`, `list` e `delete`
-/// delegam direto (a listagem única do caminho da conferência fica em `Remembered`).
+/// delegam direto (a única listagem de rede é a de `phrase_opens_store_in`, já dentro do `timeout`
+/// externo; as demais vêm do `Remembered`). `has` tem o mesmo prazo por precaução, embora a
+/// conferência no rev fixado do arca só chame `list` e `get`.
 #[derive(Clone)]
 pub(super) struct Timed<S> {
     inner: S,
@@ -428,8 +430,10 @@ impl<S: BlobStore + Sync> BlobStore for Timed<S> {
 /// uma listagem hostil de até 1.000.000 ids (`HubStore::MAX_LIST_IDS`) com cada `get` perto de
 /// 120 s prenderia o portão da conta por dias; acima do teto a conferência volta a terminar em
 /// `RemoteUnreadable`. O caminho de época forânea (`heads_past_a_newer_epoch`) pode reler mais de
-/// duas vezes e estourar o teto antes; limite conhecido. Com 120 pedidos/min, 8 passos-base
-/// comportam cerca de 1.900 manifests (hipótese, não medido).
+/// duas vezes e estourar o teto antes; e com 5 a 8 manifests o teto de 8 já corta a tolerância a
+/// duas releituras por manifest (N=8, objetos fora do cache: 16 leituras possíveis contra 8
+/// passos). Limites conhecidos, fail-closed. Com 120 pedidos/min, 8 passos-base comportam cerca
+/// de 1.900 manifests (hipótese, não medido).
 const PHRASE_MAX_STEPS: u32 = 8;
 
 pub(super) fn phrase_total_budget(op_timeout: Duration, manifests: usize) -> Duration {
@@ -441,7 +445,8 @@ pub(super) fn phrase_total_budget(op_timeout: Duration, manifests: usize) -> Dur
 }
 
 /// Como `phrase_opens_store`, sobre qualquer `BlobStore`, com prazo por operação (`op_timeout`
-/// em cada `get`/`has`; ver `Timed`) e um teto de `PHRASE_MAX_STEPS` passos-base para os
+/// em cada `get`; `has` também fica em `Timed`, se vier a ser chamado) e um teto de
+/// `PHRASE_MAX_STEPS` passos-base para os
 /// manifests (ver `phrase_total_budget`). Um manifest da época 0 que abra basta (diferente do
 /// local, onde uma época maior da própria chave ao lado recusa). Quando nenhum abre, a decisão é
 /// a de `phrase_verdict_of`: `Missing` (manifest listado que o `get` não devolveu) vira
