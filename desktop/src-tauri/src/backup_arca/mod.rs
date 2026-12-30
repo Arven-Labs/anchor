@@ -755,7 +755,7 @@ where
         Ok(BackupReport { new_blobs, unchanged, skipped_attachments: warnings.len(), skipped_reasons: reasons })
     }
     .await;
-    plain_copy.discard_with_retry().await;
+    let _ = &plain_copy;
     result
 }
 
