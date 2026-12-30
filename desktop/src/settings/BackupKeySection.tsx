@@ -87,7 +87,7 @@ const PHRASE_CHECK_CANCELLED_TEXT =
 
 function progressText(operation: RemoteOperation): string {
   if (operation.kind === "phrase_check") {
-    const backups = operation.checked === 1 ? "backup" : "backups";
+    const backups = "backups";
     return `${operation.checked} ${backups} checked so far.`;
   }
   const files = operation.transferred === 1 ? "file" : "files";
