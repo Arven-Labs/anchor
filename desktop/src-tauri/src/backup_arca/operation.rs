@@ -283,7 +283,7 @@ impl<S: BlobStore + Sync> BlobStore for TrackedStore<S> {
     }
 
     fn manifest_batch_limit(&self) -> usize {
-        if self.operation.kind == OperationKind::PhraseCheck { 1 } else { self.inner.manifest_batch_limit() }
+        self.inner.manifest_batch_limit()
     }
 
     /// A conferência da frase continua um `get` por id (contagem e cancelamento iguais aos de
