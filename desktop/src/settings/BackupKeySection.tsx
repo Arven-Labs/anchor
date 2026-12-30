@@ -1411,7 +1411,7 @@ function BackupKeySection() {
 
       {ignoreOutcome && (
         <p className="text-sm text-muted-foreground" data-testid="backup-foreign-notice">
-          {ignoreNoticeText(ignoreOutcome, listBlocked ? (foreignPending ?? ignoreOutcome.blocking) : 0)}
+          {ignoreNoticeText(ignoreOutcome, listBlocked ? (foreignPending === null ? ignoreOutcome.blocking : ignoreOutcome.blocking) : 0)}
         </p>
       )}
 
