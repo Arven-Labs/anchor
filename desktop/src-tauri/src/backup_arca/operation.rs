@@ -275,6 +275,7 @@ impl<S: BlobStore + Sync> BlobStore for TrackedStore<S> {
             match id.kind {
                 ObjectKind::Blob => {
                     self.operation.transferred.fetch_add(1, Ordering::SeqCst);
+                    self.count_manifest(*id);
                 }
                 ObjectKind::Manifest => self.count_manifest(*id),
             }
