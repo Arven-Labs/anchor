@@ -104,7 +104,7 @@ function cancelledNotice(kind: RemoteOperation["kind"]): string {
 function cancelCommand(kind: RemoteOperation["kind"]): KeyCommand {
   if (kind === "backup") return "backup";
   if (kind === "restore") return "restore_backup";
-  return "restore";
+  return "backup";
 }
 
 // Textos decididos pelo dono em 2026-12-24 (opção A nas 3 redações).
