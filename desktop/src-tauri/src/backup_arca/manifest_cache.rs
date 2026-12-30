@@ -195,7 +195,7 @@ impl<S: BlobStore + Sync> BlobStore for ManifestCache<S> {
         let fetch_ids: Vec<ObjectId> = fetch.iter().map(|(_, id)| *id).collect();
         let got = self.inner.get_manifests(&fetch_ids).await;
         if got.len() != fetch.len() {
-            let error = StoreError::Unavailable(io::ErrorKind::Other);
+            let error = StoreError::Unavailable(io::ErrorKind::InvalidData);
             for (index, _) in fetch {
                 results[index] = Some(Err(error.clone()));
             }
