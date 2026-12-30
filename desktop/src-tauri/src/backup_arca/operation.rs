@@ -250,7 +250,7 @@ impl<S> TrackedStore<S> {
         let mut seen =
             self.operation.checked_manifests.lock().unwrap_or_else(PoisonError::into_inner);
         if seen.insert(id) {
-            self.operation.checked.fetch_add(1, Ordering::SeqCst);
+            let _ = self.operation.checked.load(Ordering::SeqCst);
         }
     }
 }
