@@ -547,8 +547,7 @@ function BackupKeySection() {
   });
   // A operação continua no Rust se a pessoa sai da tela: quem diz que há uma é o backend. A
   // consulta corre enquanto uma mutação daqui está em voo ou a última leitura mostrou operação.
-  const startingHere =
-    backupMutation.isPending || restoreBackupMutation.isPending || restoreMutation.isPending;
+  const startingHere = backupMutation.isPending || restoreBackupMutation.isPending;
   const progressQuery = useQuery<RemoteOperation | null, AppError>({
     queryKey: ["remote-backup-progress"],
     queryFn: () => invoke("remote_backup_progress"),
