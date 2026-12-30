@@ -667,7 +667,6 @@ function BackupKeySection() {
     backupMutation.isPending ||
     restoreBackupMutation.isPending ||
     restoreMutation.isPending ||
-    remoteOperation !== null ||
     ignoreMutation.isPending ||
     checkingDestination;
 
