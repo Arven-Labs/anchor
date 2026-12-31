@@ -602,6 +602,126 @@ async fn the_phrase_check_progress_counts_manifests_checked_and_serializes_its_k
 }
 
 #[tokio::test]
+async fn the_service_check_progress_serializes_its_kind_with_zero_counters() {
+    let store = FakeStore::new();
+    let manifest = ObjectId::of(ObjectKind::Manifest, b"probe manifest");
+    store.insert(manifest, b"probe manifest");
+    let ops = Operations::default();
+    let guard = ops.begin(OperationKind::ServiceCheck);
+    let progress = ops.progress().expect("running");
+    assert_eq!(
+        (progress.kind, progress.transferred, progress.checked, progress.cancelling),
+        (OperationKind::ServiceCheck, 0, 0, false)
+    );
+    let json = serde_json::to_value(&progress).expect("serializable");
+    assert_eq!(json["kind"], "service_check");
+    assert_eq!(json["transferred"], 0);
+    assert_eq!(json["checked"], 0);
+
+    let probe = TrackedStore::probe(store, guard.operation());
+    let listed = probe.list(ObjectKind::Manifest).await.expect("list");
+    assert_eq!(listed, vec![manifest], "premise: the probe lists the store");
+    let progress = ops.progress().expect("still running");
+    assert_eq!(
+        (progress.transferred, progress.checked),
+        (0, 0),
+        "a service check probe counts neither transferred nor checked"
+    );
+    let _ = guard.finish(Ok::<(), AppError>(()));
+    assert_eq!(ops.progress(), None, "the progress is gone after finishing");
+}
+
+#[tokio::test]
+async fn a_probe_tracked_store_commits_when_the_list_answers_and_refuses_a_late_cancel() {
+    let store = FakeStore::new();
+    let ops = Operations::default();
+    let guard = ops.begin(OperationKind::ServiceCheck);
+    let probe = TrackedStore::probe(store, guard.operation());
+    probe.list(ObjectKind::Manifest).await.expect("list");
+    let id = ops.progress().expect("running").id;
+    let finishing = async {
+        tokio::task::yield_now().await;
+        assert!(!ops.progress().expect("running").cancelling, "too late to cancel the answered probe");
+        guard.finish(Ok::<(), AppError>(()))
+    };
+    let (outcome, _) = tokio::join!(ops.cancel(id), finishing);
+    assert_eq!(outcome, Some(OperationOutcome::Completed), "the answered probe is past the point of no return");
+}
+
+#[tokio::test]
+async fn a_probe_tracked_store_cancelled_before_the_list_answers_does_not_commit() {
+    let ops = Operations::default();
+    let guard = ops.begin(OperationKind::ServiceCheck);
+    let operation = guard.operation();
+    operation.request_cancel();
+    let probe = TrackedStore::probe(FakeStore::new(), Arc::clone(&operation));
+    let got = probe.list(ObjectKind::Manifest).await;
+    assert!(
+        matches!(got, Err(StoreError::Unavailable(kind)) if kind == std::io::ErrorKind::Interrupted),
+        "a cancelled probe does not reach the list: {got:?}"
+    );
+    assert_eq!(operation.commit(), Err(BackupError::Cancelled), "a cancelled probe has no point of no return");
+    let done = guard.finish::<()>(Err(AppError::from(BackupError::Store)));
+    assert_eq!(code(&done), "BACKUP_CANCELLED");
+    assert_eq!(ops.progress(), None);
+}
+
+/// Loja cujo `list` pede cancelamento antes de devolver as ids: o `commit()` do `probe` perde o
+/// CAS para o cancelamento que chegou durante a resposta.
+struct CancellingList {
+    inner: FakeStore,
+    operation: Arc<RemoteOperation>,
+}
+
+impl BlobStore for CancellingList {
+    async fn put(&self, id: &ObjectId, bytes: &[u8]) -> Result<(), StoreError> {
+        self.inner.put(id, bytes).await
+    }
+
+    async fn get(&self, id: &ObjectId) -> Result<Option<Vec<u8>>, StoreError> {
+        self.inner.get(id).await
+    }
+
+    async fn has(&self, id: &ObjectId) -> Result<bool, StoreError> {
+        self.inner.has(id).await
+    }
+
+    async fn list(&self, kind: ObjectKind) -> Result<Vec<ObjectId>, StoreError> {
+        let ids = self.inner.list(kind).await?;
+        self.operation.request_cancel();
+        Ok(ids)
+    }
+
+    async fn delete(&self, id: &ObjectId) -> Result<(), StoreError> {
+        self.inner.delete(id).await
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+}
+
+#[tokio::test]
+async fn a_probe_tracked_store_that_loses_the_commit_race_to_a_cancel_stops_before_committing() {
+    let ops = Operations::default();
+    let guard = ops.begin(OperationKind::ServiceCheck);
+    let operation = guard.operation();
+    let probe = TrackedStore::probe(
+        CancellingList { inner: FakeStore::new(), operation: Arc::clone(&operation) },
+        Arc::clone(&operation),
+    );
+    let got = probe.list(ObjectKind::Manifest).await;
+    assert!(
+        matches!(got, Err(StoreError::Unavailable(kind)) if kind == std::io::ErrorKind::Interrupted),
+        "the cancel that won the race stops the probe after the list: {got:?}"
+    );
+    assert_eq!(operation.commit(), Err(BackupError::Cancelled), "a cancelled probe never reaches commit");
+    let done = guard.finish::<()>(Err(AppError::from(BackupError::Store)));
+    assert_eq!(code(&done), "BACKUP_CANCELLED");
+    assert_eq!(ops.progress(), None);
+}
+
+#[tokio::test]
 async fn the_progress_is_gone_when_the_operation_ends_in_any_way() {
     let ops = Operations::default();
     for result in [Ok(()), Err(AppError::from(BackupError::Store))] {

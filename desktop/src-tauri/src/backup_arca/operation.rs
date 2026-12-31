@@ -1,11 +1,13 @@
-//! Acompanhamento e cancelamento do envio, da restauração e da conferência da frase remotos
-//! (P44 bu3 e progresso/Cancelar da conferência da frase).
+//! Acompanhamento e cancelamento do envio, da restauração, da conferência da frase e da sonda de
+//! `status`/`begin`/`confirm` remotos (P44 bu3, progresso/Cancelar da conferência da frase e
+//! progresso/Cancelar da sonda).
 //!
 //! Cancelar não derruba a tarefa: a loja passa a responder erro, o motor aborta como numa queda de
-//! rede e a limpeza é a mesma. Os três passam a operação para `COMMITTING` no ponto sem volta — o
-//! `put` do manifest (envio), o marcador de troca (restauração) e o `commit` que antecede a gravação
-//! da chave no keyring (conferência da frase) —; `COMMITTING` disputa o mesmo estado atômico com o
-//! cancelamento, e depois disso não se cancela.
+//! rede e a limpeza é a mesma. Todos passam a operação para `COMMITTING` no ponto sem volta — o
+//! `put` do manifest (envio), o marcador de troca (restauração), o `commit` que antecede a gravação
+//! da chave no keyring (conferência da frase) e o `list` da sonda que responde (`ServiceCheck`: a
+//! decisão local que vem depois não é interrompida) —; `COMMITTING` disputa o mesmo estado atômico
+//! com o cancelamento, e depois disso não se cancela.
 //!
 //! A parada é imediata só na espera da loja: cópia do banco, hash, prompt do keyring, o `put` do
 //! manifest e a fase em memória da conferência (`heads()` sobre o `Remembered`) terminam antes.
@@ -29,6 +31,8 @@ pub(crate) enum OperationKind {
     Backup,
     Restore,
     PhraseCheck,
+    /// Sonda da loja remota em `status`/`begin`/`confirm` da chave (só o `list` é acompanhado).
+    ServiceCheck,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -229,16 +233,24 @@ impl Operations {
     }
 }
 
-/// A loja de uma operação acompanhada: conta os arquivos transferidos e para quando pedem.
+/// A loja de uma operação acompanhada: conta os arquivos transferidos, para quando pedem e, na
+/// sonda (`probe`), marca o ponto sem volta quando o `list` responde.
 #[derive(Clone)]
 pub(crate) struct TrackedStore<S> {
     inner: S,
     operation: Arc<RemoteOperation>,
+    commit_when_listed: bool,
 }
 
 impl<S> TrackedStore<S> {
     pub(crate) fn new(inner: S, operation: Arc<RemoteOperation>) -> Self {
-        TrackedStore { inner, operation }
+        TrackedStore { inner, operation, commit_when_listed: false }
+    }
+
+    /// Sonda de `status`/`begin`/`confirm` (`ServiceCheck`): o `list` é a única operação
+    /// acompanhada; quando ele responde, o ponto sem volta passou (`commit()`).
+    pub(crate) fn probe(inner: S, operation: Arc<RemoteOperation>) -> Self {
+        TrackedStore { inner, operation, commit_when_listed: true }
     }
 
     /// Conta um manifest lido na conferência da frase, uma vez por id (uma versão de backup por
@@ -318,7 +330,13 @@ impl<S: BlobStore + Sync> BlobStore for TrackedStore<S> {
     }
 
     async fn list(&self, kind: ObjectKind) -> Result<Vec<ObjectId>, StoreError> {
-        self.operation.interruptible(self.inner.list(kind)).await
+        let listed = self.operation.interruptible(self.inner.list(kind)).await?;
+        if self.commit_when_listed {
+            // a sonda respondeu: a decisão local (gerar Pending/gravar a chave) que vem depois
+            // não é interrompida; um cancelamento atrasado é recusado e o comando termina.
+            self.operation.commit().map_err(|_| self.operation.interrupt())?;
+        }
+        Ok(listed)
     }
 
     async fn delete(&self, id: &ObjectId) -> Result<(), StoreError> {

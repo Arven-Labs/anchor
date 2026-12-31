@@ -1493,6 +1493,7 @@ async function ipcCalls() {
   });
   const idle = { value: null, gate: false, delayMs: 0 };
   const cancelledLater = { value: { outcome: "cancelled" }, gate: false, delayMs: 1500 };
+  const cancelledQuickly = { value: { outcome: "cancelled" }, gate: false, delayMs: 1200 };
   const version = {
     id: REMOTE_VERSION_ID,
     created_at: 1766000000000,
@@ -1510,8 +1511,15 @@ async function ipcCalls() {
   const RESTORE_CANCELLED_TEXT = "Restore cancelled. Nothing on this computer was changed.";
   const PHRASE_CHECK_CANCELLED_TEXT =
     "Recovery phrase check cancelled. The key was not saved.";
+  const SERVICE_CHECK_CANCELLED_TEXT =
+    "Backup service check cancelled. Nothing was changed.";
   const phraseProgress = (checked, cancelling = false) => ({
     value: { id: 7, kind: "phrase_check", transferred: 0, checked, cancelling },
+    gate: false,
+    delayMs: 0,
+  });
+  const serviceCheckProgress = (cancelling = false) => ({
+    value: { id: 7, kind: "service_check", transferred: 0, checked: 0, cancelling },
     gate: false,
     delayMs: 0,
   });
@@ -1928,6 +1936,311 @@ async function ipcCalls() {
     expect(await byId("backup-key-restore-submit").isEnabled()).toBe(false);
     expect(await byId("backup-remote-disconnect").isEnabled()).toBe(false);
     expect(await byId("backup-destination-remote").isEnabled()).toBe(false);
+  });
+
+  // P44 (progresso/Cancelar na sonda de status/begin/confirm): `kind: "service_check"`.
+  it("remoto: a sonda de status mostra o progresso e Cancel check, e cancelar não refaz a sonda", async () => {
+    await openRemoteBackup({
+      backup_key_status_remote: { error: { code: "BACKUP_CANCELLED", message: "x" }, delayMs: 5000 },
+      remote_backup_progress: serviceCheckProgress(),
+      cancel_remote_backup: cancelledQuickly,
+    });
+    await seeProgress("Checking the Anchor backup service...", "Cancel check");
+    await cancelAndExpectNotice(SERVICE_CHECK_CANCELLED_TEXT);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+
+    // A sonda terminou cancelada: o progresso some, o aviso fica e nada relê o status sozinho.
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "must_type_phrase" },
+        remote_backup_progress: idle,
+      },
+      true,
+    );
+    await waitForGone("backup-remote-progress");
+    await browser.waitUntil(async () => (await countCalls("backup_key_status_remote")) === 1, {
+      timeout: 5_000,
+      timeoutMsg: "a sonda cancelada não deveria disparar outra leitura do status",
+    });
+    expect(await textOf(byId("backup-remote-notice"))).toBe(SERVICE_CHECK_CANCELLED_TEXT);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+    await byId("backup-key-refresh").waitForEnabled({ timeout: 20_000 });
+    expect(await textOf(byId("backup-key-refresh"))).toBe("Check service again");
+
+    await clickCentered(byId("backup-key-refresh"));
+    await byId("backup-key-restore-phrase").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-remote-notice").isExisting()).toBe(false);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+    expect(await countCalls("backup_key_status_remote")).toBe(2);
+  });
+
+  it("remoto: a sonda do begin mostra o progresso e cancelar mantém Create backup key sem erro", async () => {
+    await openRemoteBackup({
+      backup_key_status_remote: { value: "may_generate" },
+      remote_backup_progress: idle,
+    });
+    await byId("backup-key-create").waitForDisplayed({ timeout: 20_000 });
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "may_generate" },
+        remote_backup_progress: serviceCheckProgress(),
+        begin_backup_key_remote: { error: { code: "BACKUP_CANCELLED", message: "x" }, delayMs: 5000 },
+        cancel_remote_backup: cancelledQuickly,
+      },
+      true,
+    );
+    await clickCentered(byId("backup-key-create"));
+    await seeProgress("Checking the Anchor backup service...", "Cancel check");
+    await cancelAndExpectNotice(SERVICE_CHECK_CANCELLED_TEXT);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "may_generate" },
+        remote_backup_progress: idle,
+      },
+      true,
+    );
+    await waitForGone("backup-remote-progress");
+    await waitForText(byId("backup-key-create"), (got) => got === "Create backup key", "o botão deveria voltar");
+    expect(await byId("backup-key-create").isEnabled()).toBe(true);
+    expect(await byId("backup-key-phrase-step").isExisting()).toBe(false);
+    expect(await textOf(byId("backup-remote-notice"))).toBe(SERVICE_CHECK_CANCELLED_TEXT);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+
+    const phrase = Array.from({ length: 24 }, (_, index) => `word${index + 1}`).join(" ");
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "may_generate" },
+        list_encrypted_backups_remote: { value: { versions: [], unreadable: 0 } },
+        remote_backup_progress: idle,
+        begin_backup_key_remote: { value: { phrase, positions: [1, 2, 3] } },
+      },
+      true,
+    );
+    await clickCentered(byId("backup-key-create"));
+    await byId("backup-key-phrase").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-remote-notice").isExisting()).toBe(false);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+  });
+
+  it("remoto: a sonda do confirm mostra o progresso e cancelar mantém a etapa e as palavras", async () => {
+    const phrase = Array.from({ length: 24 }, (_, index) => `word${index + 1}`).join(" ");
+    await openRemoteBackup({
+      backup_key_status_remote: { value: "may_generate" },
+      list_encrypted_backups_remote: { value: { versions: [], unreadable: 0 } },
+      remote_backup_progress: idle,
+      begin_backup_key_remote: { value: { phrase, positions: [1, 2, 3] } },
+    });
+    await byId("backup-key-create").waitForDisplayed({ timeout: 20_000 });
+    await clickCentered(byId("backup-key-create"));
+    await byId("backup-key-wrote-phrase").waitForDisplayed({ timeout: 20_000 });
+    await clickCentered(byId("backup-key-wrote-phrase"));
+    await byId("backup-key-answer-1").waitForDisplayed({ timeout: 15_000 });
+    await byId("backup-key-answer-1").setValue("word1");
+    await byId("backup-key-answer-2").setValue("word2");
+    await byId("backup-key-answer-3").setValue("word3");
+    const statusCalls = await countCalls("backup_key_status_remote");
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "may_generate" },
+        remote_backup_progress: serviceCheckProgress(),
+        confirm_backup_key_remote: { error: { code: "BACKUP_CANCELLED", message: "x" }, delayMs: 5000 },
+        cancel_remote_backup: cancelledQuickly,
+      },
+      true,
+    );
+    await clickCentered(byId("backup-key-confirm-submit"));
+    await seeProgress("Checking the Anchor backup service...", "Cancel check");
+    await cancelAndExpectNotice(SERVICE_CHECK_CANCELLED_TEXT);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "may_generate" },
+        remote_backup_progress: idle,
+      },
+      true,
+    );
+    await waitForGone("backup-remote-progress");
+    await waitForText(byId("backup-key-confirm-submit"), (got) => got === "Confirm", "o botão deveria voltar");
+    // O cancelamento da sonda do confirm não invalida nem relê o status sozinho.
+    expect(await countCalls("backup_key_status_remote")).toBe(statusCalls);
+    expect(await byId("backup-key-answer-1").getValue()).toBe("word1");
+    expect(await byId("backup-key-answer-2").getValue()).toBe("word2");
+    expect(await byId("backup-key-answer-3").getValue()).toBe("word3");
+    expect(await textOf(byId("backup-remote-notice"))).toBe(SERVICE_CHECK_CANCELLED_TEXT);
+
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "ready" },
+        list_encrypted_backups_remote: { value: { versions: [], unreadable: 0 } },
+        remote_backup_progress: idle,
+        confirm_backup_key_remote: { value: null },
+      },
+      true,
+    );
+    await clickCentered(byId("backup-key-confirm-submit"));
+    await byId("backup-key-ready").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-remote-notice").isExisting()).toBe(false);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+  });
+
+  it("remoto: quem volta no meio da sonda vê o progresso e cancelar sem reler o status", async () => {
+    await openRemoteBackup({
+      backup_key_status_remote: { value: "may_generate" },
+      remote_backup_progress: idle,
+    });
+    await byId("backup-key-create").waitForDisplayed({ timeout: 20_000 });
+    await stubIpc(
+      {
+        backup_key_status_remote: { error: { code: "BACKUP_ACCOUNT_BUSY", message: "busy" } },
+        remote_backup_progress: serviceCheckProgress(),
+        cancel_remote_backup: { value: { outcome: "cancelled" }, gate: false, delayMs: 3000 },
+      },
+      true,
+    );
+    await remountBackupSection();
+    await byId("backup-remote-progress").waitForDisplayed({ timeout: 20_000 });
+    await waitForText(
+      byId("backup-remote-progress"),
+      (got) => got === "Checking the Anchor backup service...",
+      "o progresso da sonda deveria aparecer",
+    );
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+    const statusCalls = await countCalls("backup_key_status_remote");
+    await clickCentered(byId("backup-remote-cancel"));
+    await waitForText(byId("backup-remote-cancel"), (got) => got === "Cancelling...", "o botão deveria mudar");
+    // O progresso vira idle antes de o cancelamento responder (o guard não pode reler o status).
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "must_type_phrase" },
+        remote_backup_progress: idle,
+        cancel_remote_backup: { value: { outcome: "cancelled" }, gate: false, delayMs: 3000 },
+      },
+      true,
+    );
+    await waitForGone("backup-remote-progress");
+    await byId("backup-remote-notice").waitForDisplayed({ timeout: 20_000 });
+    expect(await textOf(byId("backup-remote-notice"))).toBe(SERVICE_CHECK_CANCELLED_TEXT);
+    expect(await countCalls("backup_key_status_remote")).toBe(statusCalls);
+    expect(await byId("backup-key-restore-phrase").isExisting()).toBe(false);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+    // O erro em cache aqui é BACKUP_ACCOUNT_BUSY (escondido pelo aviso): o foco também não relê.
+    await browser.execute(() => window.dispatchEvent(new Event("visibilitychange")));
+    await browser.pause(1000);
+    expect(await countCalls("backup_key_status_remote")).toBe(statusCalls);
+    expect(await byId("backup-key-restore-phrase").isExisting()).toBe(false);
+    expect(await byId("backup-remote-notice").isExisting()).toBe(true);
+    await byId("backup-key-refresh").waitForEnabled({ timeout: 20_000 });
+    await clickCentered(byId("backup-key-refresh"));
+    await byId("backup-key-restore-phrase").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-remote-notice").isExisting()).toBe(false);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+    expect(await countCalls("backup_key_status_remote")).toBe(statusCalls + 1);
+  });
+
+  it("remoto: sonda de status cancelada não relê ao voltar o foco", async () => {
+    await openRemoteBackup({
+      backup_key_status_remote: { error: { code: "BACKUP_CANCELLED", message: "x" }, delayMs: 5000 },
+      remote_backup_progress: serviceCheckProgress(),
+      cancel_remote_backup: cancelledQuickly,
+    });
+    await seeProgress("Checking the Anchor backup service...", "Cancel check");
+    await cancelAndExpectNotice(SERVICE_CHECK_CANCELLED_TEXT);
+    const statusCalls = await countCalls("backup_key_status_remote");
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "must_type_phrase" },
+        remote_backup_progress: idle,
+      },
+      true,
+    );
+    await waitForGone("backup-remote-progress");
+    await byId("backup-key-refresh").waitForEnabled({ timeout: 20_000 });
+
+    await browser.execute(() => window.dispatchEvent(new Event("visibilitychange")));
+    await browser.pause(1000);
+    expect(await countCalls("backup_key_status_remote")).toBe(statusCalls);
+    expect(await byId("backup-key-restore-phrase").isExisting()).toBe(false);
+    expect(await textOf(byId("backup-remote-notice"))).toBe(SERVICE_CHECK_CANCELLED_TEXT);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+
+    await clickCentered(byId("backup-key-refresh"));
+    await byId("backup-key-restore-phrase").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-remote-notice").isExisting()).toBe(false);
+    expect(await countCalls("backup_key_status_remote")).toBe(statusCalls + 1);
+  });
+
+  it("remoto: cancelar uma sonda cujo cancelamento falha mostra o erro real, não o aviso de cancelado", async () => {
+    await openRemoteBackup({
+      backup_key_status_remote: { value: "may_generate" },
+      remote_backup_progress: idle,
+    });
+    await byId("backup-key-create").waitForDisplayed({ timeout: 20_000 });
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "may_generate" },
+        remote_backup_progress: serviceCheckProgress(),
+        cancel_remote_backup: {
+          value: {
+            outcome: "failed",
+            error: { code: "BACKUP_STORE_SERVICE_UNAVAILABLE", message: "x" },
+          },
+          gate: false,
+          delayMs: 0,
+        },
+      },
+      true,
+    );
+    await remountBackupSection();
+    await byId("backup-remote-progress").waitForDisplayed({ timeout: 20_000 });
+    await clickCentered(byId("backup-remote-cancel"));
+    await byId("backup-key-error").waitForDisplayed({ timeout: 20_000 });
+    expect(await textOf(byId("backup-key-error"))).toBe(
+      "The Anchor backup service is not available right now. Try again later.",
+    );
+    expect(await byId("backup-remote-notice").isExisting()).toBe(false);
+  });
+
+  it("remoto: cancelar uma sonda que já terminou mostra o resultado dela sem aviso de cancelado", async () => {
+    await openRemoteBackup({
+      backup_key_status_remote: { value: "must_type_phrase", delayMs: 3000 },
+      remote_backup_progress: serviceCheckProgress(),
+      cancel_remote_backup: { value: { outcome: "completed" }, gate: false, delayMs: 0 },
+    });
+    await byId("backup-remote-progress").waitForDisplayed({ timeout: 20_000 });
+    await clickCentered(byId("backup-remote-cancel"));
+    await stubIpc(
+      {
+        backup_key_status_remote: { value: "must_type_phrase" },
+        remote_backup_progress: idle,
+      },
+      true,
+    );
+    await waitForGone("backup-remote-progress");
+    await byId("backup-key-restore-phrase").waitForDisplayed({ timeout: 20_000 });
+    expect(await byId("backup-remote-notice").isExisting()).toBe(false);
+    expect(await byId("backup-key-error").isExisting()).toBe(false);
+  });
+
+  it("remoto: a sonda de status aparece no progresso quando a primeira leitura do progresso veio vazia", async () => {
+    await openRemoteBackup({
+      backup_key_status_remote: { value: "must_type_phrase", delayMs: 5000 },
+      remote_backup_progress: { sequence: [{ value: null, gate: false, delayMs: 0 }, serviceCheckProgress()] },
+    });
+    await byId("backup-remote-progress").waitForDisplayed({ timeout: 20_000 });
+    await waitForText(
+      byId("backup-remote-progress"),
+      (got) => got === "Checking the Anchor backup service...",
+      "o progresso da sonda deveria aparecer",
+    );
+    expect(await textOf(byId("backup-remote-cancel"))).toBe("Cancel check");
+    const matches = await browser.execute(() => {
+      const texts = Array.from(document.querySelectorAll("p"))
+        .map((el) => (el.textContent ?? "").trim())
+        .filter((text) => text === "Checking the Anchor backup service...");
+      return texts.length;
+    });
+    expect(matches).toBe(1);
   });
 
   it("local: trocar de pasta tira o aviso da pasta anterior", async () => {

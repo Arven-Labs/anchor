@@ -1363,13 +1363,91 @@ where
     guard.finish(result)
 }
 
+/// Um `status` com a operação de sonda acompanhada, como o comando o faz.
+async fn status_guarded<S>(
+    ops: &Operations,
+    keyring: Keyring,
+    dirs: &Dirs,
+    store: S,
+) -> Result<KeyStatus, AppError>
+where
+    S: BlobStore + Clone + Sync,
+{
+    let guard = ops.begin(OperationKind::ServiceCheck);
+    let operation = guard.operation();
+    let result = key_remote::status(
+        keyring,
+        &dirs.data,
+        &destination(),
+        PATIENT,
+        move |_| Ok(TrackedStore::probe(store.clone(), operation.clone())),
+    )
+    .await
+    .map_err(AppError::from);
+    guard.finish(result)
+}
+
+/// Um `begin` com a operação de sonda acompanhada, como o comando o faz.
+async fn begin_guarded<S>(
+    ops: &Operations,
+    flow: Arc<KeyFlow>,
+    keyring: Keyring,
+    dirs: &Dirs,
+    store: S,
+) -> Result<BegunKey, AppError>
+where
+    S: BlobStore + Clone + Sync,
+{
+    let guard = ops.begin(OperationKind::ServiceCheck);
+    let operation = guard.operation();
+    let result = key_remote::begin(
+        flow,
+        keyring,
+        &dirs.data,
+        &destination(),
+        PATIENT,
+        move |_| Ok(TrackedStore::probe(store.clone(), operation.clone())),
+    )
+    .await
+    .map_err(AppError::from);
+    guard.finish(result)
+}
+
+/// Um `confirm` com a operação de sonda acompanhada, como o comando o faz.
+async fn confirm_guarded<S>(
+    ops: &Operations,
+    flow: Arc<KeyFlow>,
+    keyring: Keyring,
+    dirs: &Dirs,
+    answers: Vec<String>,
+    store: S,
+) -> Result<(), AppError>
+where
+    S: BlobStore + Clone + Sync,
+{
+    let guard = ops.begin(OperationKind::ServiceCheck);
+    let operation = guard.operation();
+    let result = key_remote::confirm(
+        flow,
+        keyring,
+        &dirs.data,
+        &destination(),
+        answers,
+        PATIENT,
+        move |_| Ok(TrackedStore::probe(store.clone(), operation.clone())),
+    )
+    .await
+    .map_err(AppError::from);
+    guard.finish(result)
+}
+
 async fn cancel_when_started(ops: &Operations, started: &AtomicBool) -> Option<OperationOutcome> {
     for _ in 0..2_000 {
         if started.load(Ordering::SeqCst) {
             let id = ops.progress()?.id;
             return tokio::time::timeout(Duration::from_secs(2), ops.cancel(id))
                 .await
-                .expect("cancel did not stop the restore");
+                .expect("cancel did not stop the operation");
         }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
@@ -1508,4 +1586,100 @@ async fn the_key_restore_progress_counts_the_manifests_checked() {
     assert_eq!(*seen.lock().expect("lock seen"), vec![0, 1, 2], "checked grows after each manifest read");
     assert!(fake_keyring.writes().is_empty());
     assert_eq!(ops.progress(), None);
+}
+
+// 26 (P44, progresso/Cancelar na sonda de status/begin/confirm): status cancelado na sonda pendurada
+#[tokio::test]
+async fn a_key_status_cancelled_while_the_probe_hangs_returns_cancelled_and_writes_nothing() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let (store, started) = Stalled::new(FakeStore::new(), false);
+    let ops = Operations::default();
+    let both = async {
+        tokio::join!(
+            status_guarded(&ops, keyring, &dirs, store),
+            cancel_when_started(&ops, &started)
+        )
+    };
+    let (status, outcome) = tokio::time::timeout(Duration::from_secs(10), both)
+        .await
+        .expect("the cancel did not stop the status probe");
+    assert_eq!(error_code(&status), "BACKUP_CANCELLED");
+    assert_eq!(outcome, Some(OperationOutcome::Cancelled));
+    assert!(fake_keyring.writes().is_empty(), "a cancelled status probe writes no key");
+    assert_eq!(ops.progress(), None, "the progress is gone after the cancel");
+}
+
+// 27: begin cancelado na sonda pendurada não cria Pending
+#[tokio::test]
+async fn a_key_begin_cancelled_while_the_probe_hangs_returns_cancelled_and_creates_no_pending() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let (store, started) = Stalled::new(FakeStore::new(), false);
+    let flow = Arc::new(KeyFlow::default());
+    let ops = Operations::default();
+    let both = async {
+        tokio::join!(
+            begin_guarded(&ops, Arc::clone(&flow), keyring, &dirs, store),
+            cancel_when_started(&ops, &started)
+        )
+    };
+    let (begun, outcome) = tokio::time::timeout(Duration::from_secs(10), both)
+        .await
+        .expect("the cancel did not stop the begin probe");
+    assert_eq!(error_code(&begun), "BACKUP_CANCELLED");
+    assert_eq!(outcome, Some(OperationOutcome::Cancelled));
+    assert!(fake_keyring.writes().is_empty(), "a cancelled begin probe writes no key");
+    assert_eq!(
+        flow.confirm_remote_check(&destination(), &[]),
+        Err(KeyError::NoPendingKey),
+        "a cancelled begin probe creates no pending key"
+    );
+    assert_eq!(ops.progress(), None, "the progress is gone after the cancel");
+}
+
+// 28: confirm cancelado na sonda pendurada mantém o Pending para uma nova tentativa
+#[tokio::test]
+async fn a_key_confirm_cancelled_while_the_probe_hangs_keeps_the_pending_for_a_retry() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let flow = Arc::new(KeyFlow::default());
+    let begun = key_remote::begin(
+        Arc::clone(&flow),
+        keyring.clone(),
+        &dirs.data,
+        &destination(),
+        PATIENT,
+        |_| Ok(FakeStore::new()),
+    )
+    .await
+    .expect("begin");
+    let (store, started) = Stalled::new(FakeStore::new(), false);
+    let ops = Operations::default();
+    let both = async {
+        tokio::join!(
+            confirm_guarded(&ops, Arc::clone(&flow), keyring.clone(), &dirs, right_answers(&begun), store),
+            cancel_when_started(&ops, &started)
+        )
+    };
+    let (confirmed, outcome) = tokio::time::timeout(Duration::from_secs(10), both)
+        .await
+        .expect("the cancel did not stop the confirm probe");
+    assert_eq!(error_code(&confirmed), "BACKUP_CANCELLED");
+    assert_eq!(outcome, Some(OperationOutcome::Cancelled));
+    assert!(fake_keyring.writes().is_empty(), "a cancelled confirm probe writes no key");
+    assert_eq!(ops.progress(), None, "the progress is gone after the cancel");
+
+    let retried = key_remote::confirm(
+        flow,
+        keyring,
+        &dirs.data,
+        &destination(),
+        right_answers(&begun),
+        PATIENT,
+        |_| Ok(FakeStore::new()),
+    )
+    .await;
+    assert_eq!(retried, Ok(()), "the pending survived the cancelled probe");
+    assert_eq!(fake_keyring.writes().len(), 1);
 }
