@@ -994,10 +994,6 @@ function BackupKeySection() {
     } catch (error) {
       if (!aliveRef.current) return;
       const keyError = asAppError(error);
-      if (target.destination === "remote" && keyError.code === "BACKUP_CANCELLED") {
-        setCancelNotice(SERVICE_CHECK_CANCELLED_TEXT);
-        return;
-      }
       setActionError(errorText("begin", keyError, target.destination));
       if (
         keyError.code === "BACKUP_KEY_ALREADY_CONFIGURED" ||
