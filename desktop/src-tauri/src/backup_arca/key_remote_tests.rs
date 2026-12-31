@@ -1334,6 +1334,55 @@ impl BlobStore for Stalled {
     }
 }
 
+/// Loja cujo `get` de manifest responde, mas o `get_manifests` (o lote da conferência) estaciona.
+/// O primeiro manifest ainda vai de `GET` único e o lote seguinte fica preso para o cancelamento.
+#[derive(Clone)]
+struct StalledBatch {
+    inner: FakeStore,
+    started: Arc<AtomicBool>,
+}
+
+impl BlobStore for StalledBatch {
+    fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.put(id, bytes)
+    }
+
+    fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        self.inner.get(id)
+    }
+
+    fn manifest_batch_limit(&self) -> usize {
+        32
+    }
+
+    fn get_manifests(
+        &self,
+        _ids: &[ObjectId],
+    ) -> impl Future<Output = Vec<Result<Option<Vec<u8>>, StoreError>>> + Send
+    where
+        Self: Sync,
+    {
+        self.started.store(true, Ordering::SeqCst);
+        pending::<Vec<Result<Option<Vec<u8>>, StoreError>>>()
+    }
+
+    fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        self.inner.has(id)
+    }
+
+    fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
+        self.inner.list(kind)
+    }
+
+    fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.inner.delete(id)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+}
+
 /// Um restore de chave com a operação de conferência acompanhada, como o comando o faz.
 async fn restore_guarded<S>(
     ops: &Operations,
@@ -1492,6 +1541,35 @@ async fn a_key_restore_cancelled_while_reading_a_manifest_returns_cancelled_and_
     assert_eq!(error_code(&restored), "BACKUP_CANCELLED");
     assert_eq!(outcome, Some(OperationOutcome::Cancelled));
     assert!(fake_keyring.writes().is_empty(), "a cancelled phrase check writes no key");
+    assert_eq!(ops.progress(), None, "the progress is gone after the cancel");
+}
+
+// 23b: cancelar durante o lote da conferência da frase (com mais de um manifest)
+#[tokio::test]
+async fn a_key_restore_cancelled_while_reading_a_batch_returns_cancelled_and_saves_nothing() {
+    let dirs = Dirs::new();
+    let (keyring, fake_keyring) = shared(Fake::default());
+    let (_phrase, key) = new_phrase();
+    let (sealed, _source) = store_sealed_with(&key).await;
+    for round in 0..2 {
+        let bytes = format!("opaque manifest {round}").into_bytes();
+        let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+        sealed.put(&id, &bytes).await.expect("put opaque manifest");
+    }
+    assert_eq!(sealed.manifest_ids().len(), 3, "premise: three manifests in the store");
+    let (wrong_phrase, _) = new_phrase();
+    let started = Arc::new(AtomicBool::new(false));
+    let store = StalledBatch { inner: sealed, started: Arc::clone(&started) };
+    let ops = Operations::default();
+    let both = async {
+        tokio::join!(restore_guarded(&ops, keyring, &dirs, wrong_phrase, store), cancel_when_started(&ops, &started))
+    };
+    let (restored, outcome) = tokio::time::timeout(Duration::from_secs(10), both)
+        .await
+        .expect("the cancel did not stop the batch");
+    assert_eq!(error_code(&restored), "BACKUP_CANCELLED");
+    assert_eq!(outcome, Some(OperationOutcome::Cancelled));
+    assert!(fake_keyring.writes().is_empty(), "a cancelled batch check writes no key");
     assert_eq!(ops.progress(), None, "the progress is gone after the cancel");
 }
 

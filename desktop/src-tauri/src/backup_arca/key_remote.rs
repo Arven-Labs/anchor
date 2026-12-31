@@ -7,7 +7,8 @@
 //! `commit`, com a sonda FRESCA feita entre `confirm_remote_check` e `confirm_remote_commit` (a do
 //! `begin` é descartada); o `Pending` remoto guarda o `RemoteId` que o gerou e a confirmação exige
 //! esse mesmo destino; a sonda usa um prazo total e a conferência da frase um prazo por operação
-//! da loja (constantes abaixo, hipótese), porque uma loja grande lê um manifest por pedido;
+//! da loja (constantes abaixo, hipótese), porque uma loja grande lê o primeiro manifest com um
+//! `GET` único e o resto em lotes de até 32 ids;
 //! qualquer erro de leitura da loja sai como erro, nunca "vazio"; `restore` só grava a
 //! chave depois de a frase abrir um manifest da loja remota (`VerifiedRoot`).
 //!
@@ -23,10 +24,11 @@
 //! serviço preso prende o portão indefinidamente). Abandono do comando no Tauri com `spawn_blocking`
 //! vivo solta o portão antes de a thread terminar (mesmo limite de `AccountTicket`). Duas instâncias
 //! do app não são cobertas; os prazos são hipótese; na conferência da frase `phrase_op` é o prazo
-//! por operação e o total é limitado a `PHRASE_MAX_STEPS` passos-base (a frase errada lê todos os
-//! manifests até esse teto, com progresso e Cancelar pelo comando que envolve a loja num
+//! por operação (`get`, lote de `get_manifests` ou `has`) e o total é limitado a `PHRASE_MAX_STEPS`
+//! passos-base (a frase errada lê todos os manifests até esse teto: o primeiro com `GET` único e o
+//! resto em lotes de até 32 ids, com progresso e Cancelar pelo comando que envolve a loja num
 //! `TrackedStore`; o Cancelar não interrompe o keyring em `spawn_blocking` nem a fase em memória de
-//! `heads()`; ~19 min no pior caso com os padrões); `status`/`begin`/`confirm` têm a sonda como
+//! `heads()`; ~19 min no pior caso com os padrões, e menor com o lote); `status`/`begin`/`confirm` têm a sonda como
 //! operação acompanhada (`OperationKind::ServiceCheck`, `TrackedStore::probe`): progresso e
 //! Cancelar na tela interrompem o `list` em voo, e quando ele responde o ponto sem volta passou
 //! (o Cancelar não interrompe a geração/gravação local que vem depois); o `HubStore` real roda contra o servidor
@@ -52,12 +54,15 @@ use super::BackupError;
 
 /// Prazo total da sonda da loja (`list` de manifests). **Hipótese**.
 pub(crate) const PROBE_DEADLINE: Duration = Duration::from_secs(60);
-/// Prazo POR OPERAÇÃO (`get` e `has`; a listagem tem o próprio `timeout`) da conferência da frase
-/// contra a loja. **Hipótese**. Não é o prazo total: com a frase certa costuma bastar um manifest;
-/// com a errada, lê até o teto de `PHRASE_MAX_STEPS` passos-base (2 por manifest; 16 min além da
-/// listagem e da sonda no padrão; ver `key.rs`), porque o gateway limita a 120 pedidos/min (P44,
-/// bu1). O prazo total fixo de 120 s fazia uma loja grande responder `RemoteUnreadable` em vez de
-/// `WrongPhrase`.
+/// Prazo POR OPERAÇÃO (`get`, lote de `get_manifests` e `has`; a listagem tem o próprio `timeout`)
+/// da conferência da frase contra a loja. **Hipótese**. Não é o prazo total: com a frase certa
+/// costuma bastar um manifest (o primeiro sai num `GET` único); com a errada, lê o resto em lotes
+/// de até 32 ids até o teto de `PHRASE_MAX_STEPS` passos-base (2 por manifest no pior caso sem
+/// lote; 16 min além da listagem e da sonda no padrão; ver `key.rs`), porque o gateway limita a
+/// 120 pedidos/min (P44, bu1). O prazo total fixo de 120 s fazia uma loja grande responder
+/// `RemoteUnreadable` em vez de `WrongPhrase`. Um lote que cai no `GET` individual (rota antiga,
+/// 404 ou forma inválida) faz até 32 pedidos dentro dessa única operação e todos dividem o mesmo
+/// `op_timeout` (limite registrado no PENDING P44).
 pub(crate) const PHRASE_OP_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Prazos dos dois acessos à rede do fluxo da chave (testes passam valores curtos).

@@ -221,8 +221,9 @@ async fn new_key(hub: &Hub, device: &Setup) -> (Keyring, String) {
     (keyring, begun.phrase.clone())
 }
 
-/// Aparelho um: banco com um workspace só dele, um anexo de 2 MiB, frase nova e um backup enviado.
-async fn first_device_backs_up(hub: &Hub) -> (Setup, String, Vec<u8>) {
+/// Aparelho um com `count` backups enviados (um manifest cada): banco com um workspace por versão
+/// (a partir da segunda), um anexo de 2 MiB e frase nova.
+async fn first_device_with_backups(hub: &Hub, count: usize) -> (Setup, String, Vec<u8>) {
     let device = setup("data").await;
     crate::test_support::workspace(&device.db, SECRET_WORKSPACE).await;
     let attachment = b"ANCHOR-ANEXO-EM-CLARO;".repeat(100_000);
@@ -230,10 +231,22 @@ async fn first_device_backs_up(hub: &Hub) -> (Setup, String, Vec<u8>) {
     let (keyring, phrase) = new_key(hub, &device).await;
     let key = load_required(&*keyring).expect("a key is stored");
     let db_path = device.data.join("anchor.db");
-    data_remote::run(&device.db, &device.data, &db_path, &destination(), &key, 1_000, hub.open(TOKEN))
-        .await
-        .expect("remote backup");
+    for round in 0..count {
+        if round > 0 {
+            crate::test_support::workspace(&device.db, &format!("{SECRET_WORKSPACE} {round}")).await;
+        }
+        let now = 1_000 + round as u64;
+        data_remote::run(&device.db, &device.data, &db_path, &destination(), &key, now, hub.open(TOKEN))
+            .await
+            .expect("remote backup");
+    }
+    assert_eq!(hub.store.manifest_ids().len(), count, "premise: one manifest per backup");
     (device, phrase, attachment)
+}
+
+/// Aparelho um: banco com um workspace só dele, um anexo de 2 MiB, frase nova e um backup enviado.
+async fn first_device_backs_up(hub: &Hub) -> (Setup, String, Vec<u8>) {
+    first_device_with_backups(hub, 1).await
 }
 
 async fn type_phrase(hub: &Hub, device: &Setup, keyring: &Keyring, phrase: String) -> Result<(), RemoteKeyError> {
@@ -551,7 +564,7 @@ async fn a_list_falls_back_to_get_when_the_batch_route_is_missing() {
 }
 
 #[tokio::test]
-async fn the_phrase_check_reads_the_manifest_with_get_not_the_batch() {
+async fn the_right_phrase_reads_one_manifest_with_get_not_the_batch() {
     let hub = Hub::start().await;
     let (_first, phrase, _) = first_device_backs_up(&hub).await;
     let second = setup("data").await;
@@ -563,12 +576,11 @@ async fn the_phrase_check_reads_the_manifest_with_get_not_the_batch() {
         .expect("the phrase opens the remote backup");
 
     let after: Vec<_> = hub.requests().into_iter().skip(before).collect();
-    assert!(
-        after
-            .iter()
-            .any(|(line, status)| line.starts_with("GET /arca/v1/objects/manifest/") && *status == 200),
-        "the phrase check did not read a manifest with GET: {after:?}"
-    );
+    let gets = after
+        .iter()
+        .filter(|(line, status)| line.starts_with("GET /arca/v1/objects/manifest/") && *status == 200)
+        .count();
+    assert_eq!(gets, 1, "the right phrase must read one manifest with a single GET: {after:?}");
     assert!(
         !after.iter().any(|(line, _)| line.starts_with("POST /arca/v1/manifests/batch")),
         "the phrase check used the batch route: {after:?}"
@@ -576,7 +588,31 @@ async fn the_phrase_check_reads_the_manifest_with_get_not_the_batch() {
 }
 
 #[tokio::test]
-async fn a_wrong_phrase_check_reaching_heads_still_uses_get_not_the_batch() {
+async fn the_right_phrase_on_several_backups_still_reads_one_manifest_with_a_single_get() {
+    let hub = Hub::start().await;
+    let (_first, phrase, _) = first_device_with_backups(&hub, 3).await;
+    let second = setup("data").await;
+    let keyring: Keyring = Arc::new(Fake::default());
+    let before = hub.requests().len();
+
+    type_phrase(&hub, &second, &keyring, phrase)
+        .await
+        .expect("the phrase opens the remote backup");
+
+    let after: Vec<_> = hub.requests().into_iter().skip(before).collect();
+    let gets = after
+        .iter()
+        .filter(|(line, status)| line.starts_with("GET /arca/v1/objects/manifest/") && *status == 200)
+        .count();
+    assert_eq!(gets, 1, "the right phrase must read one manifest with a single GET: {after:?}");
+    assert!(
+        !after.iter().any(|(line, _)| line.starts_with("POST /arca/v1/manifests/batch")),
+        "the right phrase must not use the batch route: {after:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_phrase_on_a_single_manifest_reads_it_with_get_not_the_batch() {
     let hub = Hub::start().await;
     let (_first, _phrase, _) = first_device_backs_up(&hub).await;
     let elsewhere = Hub::start().await;
@@ -589,15 +625,92 @@ async fn a_wrong_phrase_check_reaching_heads_still_uses_get_not_the_batch() {
 
     assert_eq!(typed, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
     let after: Vec<_> = hub.requests().into_iter().skip(before).collect();
+    let gets = after
+        .iter()
+        .filter(|(line, status)| line.starts_with("GET /arca/v1/objects/manifest/") && *status == 200)
+        .count();
+    assert_eq!(gets, 1, "the only manifest was read with GET: {after:?}");
+    assert!(
+        !after.iter().any(|(line, _)| line.starts_with("POST /arca/v1/manifests/batch")),
+        "there was no second manifest to batch: {after:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_phrase_on_several_backups_reads_one_get_and_the_rest_in_one_batch() {
+    let hub = Hub::start().await;
+    let (_first, _phrase, _) = first_device_with_backups(&hub, 3).await;
+    let elsewhere = Hub::start().await;
+    let (_, wrong_phrase) = new_key(&elsewhere, &setup("data").await).await;
+    let second = setup("data").await;
+    let keyring: Keyring = Arc::new(Fake::default());
+    let before = hub.requests().len();
+
+    let typed = type_phrase(&hub, &second, &keyring, wrong_phrase).await;
+
+    assert_eq!(typed, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
+    let after: Vec<_> = hub.requests().into_iter().skip(before).collect();
+    let gets = after
+        .iter()
+        .filter(|(line, status)| line.starts_with("GET /arca/v1/objects/manifest/") && *status == 200)
+        .count();
+    let batches: Vec<_> = after
+        .iter()
+        .filter(|(line, _)| line.starts_with("POST /arca/v1/manifests/batch"))
+        .collect();
+    assert_eq!(gets, 1, "only the first manifest is read with GET: {after:?}");
+    assert_eq!(batches.len(), 1, "the other two manifests go in one batch: {after:?}");
+    assert_eq!(batches[0].1, 200, "the batch succeeded: {after:?}");
+}
+
+#[tokio::test]
+async fn a_wrong_phrase_falls_back_to_get_when_the_batch_route_is_missing() {
+    let hub = Hub::start().await;
+    let (_first, _phrase, _) = first_device_with_backups(&hub, 3).await;
+    let elsewhere = Hub::start().await;
+    let (_, wrong_phrase) = new_key(&elsewhere, &setup("data").await).await;
+    let second = setup("data").await;
+    let keyring: Keyring = Arc::new(Fake::default());
+    hub.refuse("POST /arca/v1/manifests/batch", 404, None, usize::MAX);
+    let before = hub.requests().len();
+
+    let typed = type_phrase(&hub, &second, &keyring, wrong_phrase).await;
+
+    assert_eq!(typed, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
+    let after: Vec<_> = hub.requests().into_iter().skip(before).collect();
     assert!(
         after
             .iter()
-            .any(|(line, status)| line.starts_with("GET /arca/v1/objects/manifest/") && *status == 200),
-        "the wrong phrase did not read the manifest with GET: {after:?}"
+            .any(|(line, status)| line.starts_with("POST /arca/v1/manifests/batch") && *status == 404),
+        "premise: the batch route was refused: {after:?}"
     );
+    let gets = after
+        .iter()
+        .filter(|(line, status)| line.starts_with("GET /arca/v1/objects/manifest/") && *status == 200)
+        .count();
+    assert_eq!(gets, 3, "the first GET plus the two fallback GETs: {after:?}");
+}
+
+#[tokio::test]
+async fn a_refused_batch_makes_a_wrong_phrase_check_unreadable_instead_of_guessing() {
+    let hub = Hub::start().await;
+    let (_first, _phrase, _) = first_device_with_backups(&hub, 3).await;
+    let elsewhere = Hub::start().await;
+    let (_, wrong_phrase) = new_key(&elsewhere, &setup("data").await).await;
+    let second = setup("data").await;
+    let keyring: Keyring = Arc::new(Fake::default());
+    hub.refuse("POST /arca/v1/manifests/batch", 429, None, usize::MAX);
+    let before = hub.requests().len();
+
+    let typed = type_phrase(&hub, &second, &keyring, wrong_phrase).await;
+
+    assert_eq!(typed, Err(RemoteKeyError::Key(KeyError::RemoteUnreadable)));
+    let after: Vec<_> = hub.requests().into_iter().skip(before).collect();
     assert!(
-        !after.iter().any(|(line, _)| line.starts_with("POST /arca/v1/manifests/batch")),
-        "the wrong phrase check used the batch route: {after:?}"
+        after
+            .iter()
+            .any(|(line, status)| line.starts_with("POST /arca/v1/manifests/batch") && *status == 429),
+        "premise: the batch was refused: {after:?}"
     );
 }
 

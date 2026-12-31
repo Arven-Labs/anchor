@@ -41,7 +41,8 @@ use arca_core::engine::{Engine, EngineError, Heads};
 use arca_core::manifest::Manifest;
 use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::recovery::{PhraseError, RecoveryPhrase};
-use arca_core::store::{verified_get, BlobStore, Capabilities, StoreError};
+use arca_core::server::MAX_BATCH_IDS;
+use arca_core::store::{BlobStore, Capabilities, StoreError};
 use arca_core::{EpochKeys, VaultKey};
 use hkdf::Hkdf;
 use sha2::Sha256;
@@ -363,15 +364,17 @@ pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Dura
     }
 }
 
-/// A loja com prazo POR OPERAÇÃO em `get` e `has`, não total: a conferência da frase faz uma
-/// listagem (com o próprio `timeout` em `phrase_opens_store_in`) e, quando nenhum manifest abre,
-/// uma leitura por manifest. Um gateway que respeita o limite de pedidos (120/min) leva tempo
-/// proporcional ao histórico; um prazo total de 120 s cortava a frase errada numa loja grande como
-/// `RemoteUnreadable` (P44, bu1). Operação que não volta no prazo vira
-/// `Unavailable(TimedOut)`, que quem chama traduz em `RemoteUnreadable`. `put`, `list` e `delete`
-/// delegam direto (a única listagem de rede é a de `phrase_opens_store_in`, já dentro do `timeout`
-/// externo; as demais vêm do `Remembered`). `has` tem o mesmo prazo por precaução, embora a
-/// conferência no rev fixado do arca só chame `list` e `get`.
+/// A loja com prazo POR OPERAÇÃO em `get`, `get_manifests` e `has`, não total: a conferência da
+/// frase faz uma listagem (com o próprio `timeout` em `phrase_opens_store_in`), lê o primeiro
+/// manifest com um `get` único (a frase certa para ali) e, quando ele não abre, lê o resto em
+/// lotes de `get_manifests` (cada lote é uma operação; o limite do lote vem do `inner`). Um
+/// gateway que respeita o limite de pedidos (120/min) leva tempo proporcional ao histórico; um
+/// prazo total de 120 s cortava a frase errada numa loja grande como `RemoteUnreadable` (P44, bu1).
+/// Operação que não volta no prazo vira `Unavailable(TimedOut)`, que quem chama traduz em
+/// `RemoteUnreadable`. `put`, `list` e `delete` delegam direto (a única listagem de rede é a de
+/// `phrase_opens_store_in`, já dentro do `timeout` externo; as demais vêm do `Remembered`). `has`
+/// tem o mesmo prazo por precaução, embora a conferência no rev fixado do arca só chame `list`,
+/// `get` e `get_manifests`.
 #[derive(Clone)]
 pub(super) struct Timed<S> {
     inner: S,
@@ -399,6 +402,27 @@ impl<S: BlobStore + Sync> BlobStore for Timed<S> {
         }
     }
 
+    fn manifest_batch_limit(&self) -> usize {
+        self.inner.manifest_batch_limit()
+    }
+
+    fn get_manifests(
+        &self,
+        ids: &[ObjectId],
+    ) -> impl Future<Output = Vec<Result<Option<Vec<u8>>, StoreError>>> + Send
+    where
+        Self: Sync,
+    {
+        let ids = ids.to_vec();
+        async move {
+            let count = ids.len();
+            match tokio::time::timeout(self.limit, self.inner.get_manifests(&ids)).await {
+                Ok(results) => results,
+                Err(_) => vec![Err(StoreError::Unavailable(io::ErrorKind::TimedOut)); count],
+            }
+        }
+    }
+
     fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
         let id = *id;
         async move {
@@ -422,18 +446,21 @@ impl<S: BlobStore + Sync> BlobStore for Timed<S> {
     }
 }
 
-/// Passos-base do teto da conferência dos manifests: dois por manifest (a leitura em
-/// `any_manifest_opens` e a possível releitura em `heads()` quando o objeto não cabe no
-/// `Remembered` de 64 MiB ou o `get` falha, que não é cacheado), no mínimo 1 e no máximo
-/// `PHRASE_MAX_STEPS` (8; com `PHRASE_OP_TIMEOUT` de 120 s, até 16 min além da listagem de até
-/// 120 s e da sonda de até 60 s, logo cerca de 19 min no pior caso do `restore`). Sem esse teto,
-/// uma listagem hostil de até 1.000.000 ids (`HubStore::MAX_LIST_IDS`) com cada `get` perto de
-/// 120 s prenderia o portão da conta por dias; acima do teto a conferência volta a terminar em
-/// `RemoteUnreadable`. O caminho de época forânea (`heads_past_a_newer_epoch`) pode reler mais de
-/// duas vezes e estourar o teto antes; e com 5 a 8 manifests o teto de 8 já corta a tolerância a
-/// duas releituras por manifest (N=8, objetos fora do cache: 16 leituras possíveis contra 8
-/// passos). Limites conhecidos, fail-closed. Com 120 pedidos/min, 8 passos-base comportam cerca
-/// de 1.900 manifests (hipótese, não medido).
+/// Passos-base do teto da conferência dos manifests: no pior caso **sem lote**
+/// (`manifest_batch_limit` 1) são dois por manifest (a leitura em `any_manifest_opens` e a
+/// possível releitura em `heads()` quando o objeto não cabe no `Remembered` de 64 MiB ou a leitura
+/// falha, que não é cacheada), no mínimo 1 e no máximo `PHRASE_MAX_STEPS` (8; com
+/// `PHRASE_OP_TIMEOUT` de 120 s, até 16 min além da listagem de até 120 s e da sonda de até
+/// 60 s, logo cerca de 19 min no pior caso sem lote do `restore`). Com o lote do `HubStore`, cada
+/// lote de até 32 ids é uma operação: o histórico lê 1 `GET` + `ceil((N-1)/32)` lotes, menos
+/// operações que esse pior caso. Sem esse teto, uma listagem hostil de até 1.000.000 ids
+/// (`HubStore::MAX_LIST_IDS`) com cada `get` perto de 120 s prenderia o portão da conta por dias;
+/// acima do teto a conferência volta a terminar em `RemoteUnreadable`. O caminho de época forânea
+/// (`heads_past_a_newer_epoch`) pode reler mais de duas vezes e estourar o teto antes; e com 5 a
+/// 8 manifests sem lote o teto de 8 já corta a tolerância a duas releituras por manifest (N=8,
+/// objetos fora do cache: 16 leituras possíveis contra 8 passos). Limites conhecidos, fail-closed.
+/// Com 120 pedidos/min, 8 passos-base comportam cerca de 1.900 manifests sem lote (hipótese, não
+/// medido); com lote o limite é maior (não medido).
 const PHRASE_MAX_STEPS: u32 = 8;
 
 pub(super) fn phrase_total_budget(op_timeout: Duration, manifests: usize) -> Duration {
@@ -445,8 +472,8 @@ pub(super) fn phrase_total_budget(op_timeout: Duration, manifests: usize) -> Dur
 }
 
 /// Como `phrase_opens_store`, sobre qualquer `BlobStore`, com prazo por operação (`op_timeout`
-/// em cada `get`; `has` também fica em `Timed`, se vier a ser chamado) e um teto de
-/// `PHRASE_MAX_STEPS` passos-base para os
+/// em cada `get`, lote de `get_manifests` ou `has`; `has` também fica em `Timed`, se vier a ser
+/// chamado) e um teto de `PHRASE_MAX_STEPS` passos-base para os
 /// manifests (ver `phrase_total_budget`). Um manifest da época 0 que abra basta (diferente do
 /// local, onde uma época maior da própria chave ao lado recusa). Quando nenhum abre, a decisão é
 /// a de `phrase_verdict_of`: `Missing` (manifest listado que o `get` não devolveu) vira
@@ -458,12 +485,19 @@ pub(super) fn phrase_total_budget(op_timeout: Duration, manifests: usize) -> Dur
 /// um `ListPage` válido (`check_status` devolve `false` e o booleano é ignorado), e vira
 /// `InvalidData` (`RemoteUnreadable`) quando o corpo não é.
 ///
-/// O primeiro manifest que abre já prova a frase (`any_manifest_opens`). Só quando nenhum abre
-/// vale o `heads()`, que lê da memória o que já foi lido e coube no teto. O tempo total cresce com
-/// o número de manifests (um `get` por manifest; ver P44, bu1): `op_timeout` vale para cada
-/// operação da loja, e a conferência dos manifests tem no máximo
-/// `op_timeout × PHRASE_MAX_STEPS` (mais a listagem, com o próprio `op_timeout`). A listagem
-/// paginada inteira também tem o teto de `op_timeout`.
+/// O primeiro manifest que abre já prova a frase (`any_manifest_opens`): ele vai num `GET` único
+/// (a frase certa, o caso comum, para em 1 pedido e não usa o lote); só quando ele não abre o
+/// resto vai em lotes de `manifest_batch_limit().clamp(1, MAX_BATCH_IDS)` ids
+/// (`POST /arca/v1/manifests/batch` no `HubStore`, quando ele suporta o lote). Só quando nenhum
+/// abre vale o `heads()`, que lê da memória o que já foi lido e coube no teto. O teto é de tempo
+/// (`op_timeout` vale para cada operação da loja; sem lote é um `get` por manifest, ver P44, bu1;
+/// com o lote de 32 são `1 + ceil((N-1)/32)` operações, mais o que o `heads()` reler fora da
+/// memória), e a conferência dos manifests tem no máximo `op_timeout × PHRASE_MAX_STEPS` (mais a
+/// listagem, com o próprio `op_timeout`). A listagem paginada inteira também tem o teto de
+/// `op_timeout`. Limite do lote: um `get_manifests` do `HubStore` que cai no `GET` individual
+/// (rota antiga/404/forma inválida) faz até 32 `GET`s dentro de uma única operação, então todos
+/// dividem um só `op_timeout` (e o `HubStore` acumula os resultados em memória antes de o
+/// `Remembered` aplicar o orçamento; ver PENDING P44).
 pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone + Sync>(
     store: S,
     key: &VaultKey,
@@ -499,33 +533,70 @@ pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone + Sync>(
 }
 
 /// Há um manifest da época 0 que abre com a chave? Para no primeiro (abrir é a prova: cifra
-/// autenticada, e um manifest de outra época não abre com as chaves da 0). O serviço fora do ar
-/// ou sem cota é erro na hora; o objeto ausente, corrompido ou grande demais é pulado, e quem o
-/// classifica é o `heads()`.
-async fn any_manifest_opens<S: BlobStore>(store: &S, key: &VaultKey) -> Result<bool, KeyError> {
+/// autenticada, e um manifest de outra época não abre com as chaves da 0). O primeiro id sai num
+/// `GET` único (a frase certa para nele sem usar o lote); se ele não abre, os restantes vão em
+/// lotes de `manifest_batch_limit().clamp(1, MAX_BATCH_IDS)` ids e o hash de cada um é conferido
+/// antes de abrir (o `get_manifests` do arca não verifica, como o `get`). O serviço fora do ar ou sem cota é erro na
+/// hora; o objeto ausente, corrompido ou grande demais é pulado, e quem o classifica é o `heads()`.
+async fn any_manifest_opens<S: BlobStore + Sync>(store: &S, key: &VaultKey) -> Result<bool, KeyError> {
     let keys = EpochKeys::derive(key, 0);
     let ids = store.list(ObjectKind::Manifest).await.map_err(|_| KeyError::RemoteUnreadable)?;
-    for id in ids {
-        match verified_get(store, &id).await {
-            Ok(Some(bytes)) if Manifest::open(&keys, &bytes).is_ok() => return Ok(true),
-            Err(StoreError::Unavailable(kind)) if kind != io::ErrorKind::InvalidData => {
-                return Err(KeyError::RemoteUnreadable)
+    let Some((first, rest)) = ids.split_first() else { return Ok(false) };
+    if manifest_answer_opens(store.get(first).await, *first, &keys)? {
+        return Ok(true);
+    }
+    let limit = store.manifest_batch_limit().clamp(1, MAX_BATCH_IDS);
+    for chunk in rest.chunks(limit) {
+        let results = store.get_manifests(chunk).await;
+        if results.len() != chunk.len() {
+            return Err(KeyError::RemoteUnreadable);
+        }
+        for (id, result) in chunk.iter().zip(results) {
+            if manifest_answer_opens(result, *id, &keys)? {
+                return Ok(true);
             }
-            Err(StoreError::QuotaExceeded) => return Err(KeyError::RemoteUnreadable),
-            Ok(_) | Err(_) => {}
         }
     }
     Ok(false)
 }
 
-/// Teto dos bytes de objetos lidos que uma conferência de frase guarda em memória. O serviço não é
-/// confiável e cada manifest pode ter dezenas de MiB: sem teto, lixo listado poderia derrubar o app.
+/// Se `answer` traz um manifest que abre com `keys`; confere o hash antes (como o `verified_get`
+/// do `get` único). Erro sistêmico/de contrato (`Unavailable`, `QuotaExceeded`, `IdMismatch`,
+/// `AccountGone`) vira `RemoteUnreadable` na hora; ausente, `Corrupt`, de hash errado ou grande
+/// demais (`InvalidData`) é pulado e quem o classifica é o `heads()`.
+fn manifest_answer_opens(
+    answer: Result<Option<Vec<u8>>, StoreError>,
+    id: ObjectId,
+    keys: &EpochKeys,
+) -> Result<bool, KeyError> {
+    match answer {
+        Ok(Some(bytes)) => {
+            if ObjectId::of(id.kind, &bytes) != id {
+                return Ok(false);
+            }
+            Ok(Manifest::open(keys, &bytes).is_ok())
+        }
+        Ok(None) | Err(StoreError::Corrupt) => Ok(false),
+        Err(StoreError::Unavailable(kind)) if kind == io::ErrorKind::InvalidData => Ok(false),
+        Err(StoreError::Unavailable(_))
+        | Err(StoreError::QuotaExceeded)
+        | Err(StoreError::IdMismatch)
+        | Err(StoreError::AccountGone) => Err(KeyError::RemoteUnreadable),
+    }
+}
+
+/// Teto dos bytes de objetos lidos que uma conferência de frase **guarda** em memória (o cache).
+/// O serviço não é confiável e cada manifest pode ter dezenas de MiB: sem teto, lixo listado
+/// poderia derrubar o app. Limite conhecido: o vetor devolvido por `get_manifests` chega inteiro
+/// antes do orçamento (no `HubStore` do rev fixado, um lote pode cair em até 32 `GET`s individuais
+/// de até 64 MiB cada, ~2 GiB, antes de o `Remembered` cortar; ver PENDING P44).
 pub(super) const REMEMBER_BUDGET: usize = 64 * 1024 * 1024;
 
 /// A loja com a listagem e os objetos já lidos guardados em memória, para uma conferência de
-/// frase: a segunda passada não gasta outro pedido. O que passar do teto não é guardado, e é pedido
-/// de novo; erros também (um objeto grande demais para o `get` é pedido a cada passada). Só vale
-/// dentro de uma operação (não vê o que mudar na loja depois).
+/// frase: a segunda passada não gasta outro pedido. Vale para `get` e para `get_manifests` (o
+/// lote só busca do `inner` os ids que não estão em memória). O que passar do teto não é guardado,
+/// e é pedido de novo; erros também (um objeto grande demais para a leitura é pedido a cada
+/// passada). Só vale dentro de uma operação (não vê o que mudar na loja depois).
 #[derive(Clone)]
 pub(super) struct Remembered<S> {
     inner: S,
@@ -579,6 +650,59 @@ impl<S: BlobStore + Sync> BlobStore for Remembered<S> {
             drop(seen);
             Ok(object)
         }
+    }
+
+    fn manifest_batch_limit(&self) -> usize {
+        self.inner.manifest_batch_limit()
+    }
+
+    /// `get_manifests` com a mesma memória do `get`: o que já foi lido sai da memória (cedendo a
+    /// vez ao executor); o resto vai numa chamada ao `inner` e o que couber no orçamento é
+    /// guardado para a próxima passada. Resultados na ordem de `ids`.
+    async fn get_manifests(&self, ids: &[ObjectId]) -> Vec<Result<Option<Vec<u8>>, StoreError>>
+    where
+        Self: Sync,
+    {
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let mut results: Vec<Option<Result<Option<Vec<u8>>, StoreError>>> = vec![None; ids.len()];
+        let mut fetch: Vec<(usize, ObjectId)> = Vec::new();
+        for (index, id) in ids.iter().enumerate() {
+            let known = self.seen().objects.get(id).cloned();
+            if let Some(object) = known {
+                // sem ceder a vez, uma passada feita só de memória prenderia o executor
+                tokio::task::yield_now().await;
+                results[index] = Some(Ok(object));
+            } else {
+                fetch.push((index, *id));
+            }
+        }
+        if fetch.is_empty() {
+            return results.into_iter().map(|result| result.expect("cached answer")).collect();
+        }
+        let fetch_ids: Vec<ObjectId> = fetch.iter().map(|(_, id)| *id).collect();
+        let got = self.inner.get_manifests(&fetch_ids).await;
+        if got.len() != fetch.len() {
+            let error = StoreError::Unavailable(io::ErrorKind::Other);
+            for (index, _) in fetch {
+                results[index] = Some(Err(error.clone()));
+            }
+            return results.into_iter().map(|result| result.expect("answer")).collect();
+        }
+        for ((index, id), result) in fetch.into_iter().zip(got) {
+            if let Ok(object) = &result {
+                let size = object.as_ref().map_or(0, Vec::len);
+                let mut seen = self.seen();
+                if size <= self.budget.saturating_sub(seen.bytes) {
+                    seen.bytes += size;
+                    seen.objects.insert(id, object.clone());
+                }
+                drop(seen);
+            }
+            results[index] = Some(result);
+        }
+        results.into_iter().map(|result| result.expect("answer")).collect()
     }
 
     fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
