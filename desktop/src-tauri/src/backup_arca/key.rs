@@ -694,7 +694,7 @@ impl<S: BlobStore + Sync> BlobStore for Remembered<S> {
             if let Ok(object) = &result {
                 let size = object.as_ref().map_or(0, Vec::len);
                 let mut seen = self.seen();
-                if size <= self.budget.saturating_sub(seen.bytes) {
+                if size > self.budget {
                     seen.bytes += size;
                     seen.objects.insert(id, object.clone());
                 }
