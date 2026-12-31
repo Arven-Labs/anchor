@@ -985,7 +985,7 @@ async fn read_versions<S: BlobStore + Sync>(
         }
         for (id, result) in ids.into_iter().zip(results) {
             let result = match result {
-                Err(StoreError::Unavailable(io::ErrorKind::OutOfMemory)) => store.get(&id).await,
+                Err(StoreError::Unavailable(io::ErrorKind::Other)) => store.get(&id).await,
                 other => other,
             };
             let bytes = match result {
