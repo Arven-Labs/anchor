@@ -415,10 +415,9 @@ impl<S: BlobStore + Sync> BlobStore for Timed<S> {
     {
         let ids = ids.to_vec();
         async move {
-            let count = ids.len();
             match tokio::time::timeout(self.limit, self.inner.get_manifests(&ids)).await {
                 Ok(results) => results,
-                Err(_) => vec![Err(StoreError::Unavailable(io::ErrorKind::TimedOut)); count],
+                Err(_) => Vec::new(),
             }
         }
     }
