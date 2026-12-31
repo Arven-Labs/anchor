@@ -38,8 +38,9 @@ use arca_core::manifest::{Class, FileEntry, Hash32, Manifest};
 use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::scan::{Skipped, MAX_FILE_BYTES};
 use arca_core::engine::ForeignEpoch;
+use arca_core::server::MAX_BATCH_IDS;
 use arca_core::state::DeviceState;
-use arca_core::store::{verified_get, BlobStore, StoreError};
+use arca_core::store::{BlobStore, StoreError};
 use arca_core::{EpochKeys, VaultKey};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, Value};
 use serde::Serialize;
@@ -565,7 +566,7 @@ async fn sha256_of(path: PathBuf) -> Result<[u8; 32], BackupError> {
 /// A loja tem backups? Então só segue se esta instalação os aceitou: o estado deste destino
 /// existe e a ponta é a que ele guarda. Sem estado, ou com outra ponta, outra instalação gravou
 /// ali (ou a pessoa reinstalou), e um snapshot de banco novo cobriria o histórico bom. `adopt` libera.
-async fn check_store_is_ours<S: BlobStore>(
+async fn check_store_is_ours<S: BlobStore + Sync>(
     engine: &Engine<S>,
     state_path: &Path,
     adopt: bool,
@@ -928,7 +929,7 @@ fn resolve_path(path: &Path) -> PathBuf {
 
 /// `state_path` liga o engine ao estado do destino, ao lado do qual o arca guarda o que a pessoa
 /// ignorou (ADR 0018 do arca). `heads` e `restore` não passam pela guarda de rollback.
-fn open_engine<S: BlobStore>(
+fn open_engine<S: BlobStore + Sync>(
     store: S,
     key: &VaultKey,
     state_path: Option<&Path>,
@@ -946,7 +947,7 @@ fn open_engine<S: BlobStore>(
 /// API pública do arca. Ancestral ausente, corrompido ou que não decifra só encerra aquele ramo;
 /// erro de armazenamento (`Unavailable`, `QuotaExceeded`, ...) é erro (no remoto, falha de rede
 /// não pode truncar a lista nem a ancestralidade em silêncio).
-async fn read_versions<S: BlobStore>(
+async fn read_versions<S: BlobStore + Sync>(
     engine: &Engine<S>,
     store: &S,
     key: &VaultKey,
@@ -962,21 +963,41 @@ async fn read_versions<S: BlobStore>(
     let keys = EpochKeys::derive(key, 0);
     let mut seen: HashSet<[u8; 32]> = versions.iter().map(|version| version.id.hash).collect();
     let mut pending: Vec<[u8; 32]> = versions.iter().flat_map(|version| parents_of(&version.manifest)).collect();
-    while let Some(hash) = pending.pop() {
-        if !seen.insert(hash) {
+    let limit = store.manifest_batch_limit().clamp(1, MAX_BATCH_IDS);
+    while !pending.is_empty() {
+        let mut ids = Vec::new();
+        while ids.len() < limit {
+            let Some(hash) = pending.pop() else { break };
+            if !seen.insert(hash) {
+                continue;
+            }
+            ids.push(ObjectId { kind: ObjectKind::Manifest, hash });
+        }
+        if ids.is_empty() {
             continue;
         }
-        let id = ObjectId { kind: ObjectKind::Manifest, hash };
-        let bytes = match verified_get(store, &id).await {
-            Ok(Some(bytes)) => bytes,
-            Ok(None) | Err(StoreError::Corrupt) => continue,
-            Err(error) => return Err(engine_error_for(destination, EngineError::Store(error), store_error)),
-        };
-        let Ok(manifest) = Manifest::open(&keys, &bytes) else {
-            continue;
-        };
-        pending.extend(parents_of(&manifest));
-        versions.push(Version { id, manifest, is_tip: false });
+        let results = store.get_manifests(&ids).await;
+        if results.len() != ids.len() {
+            let error = EngineError::Store(StoreError::Unavailable(io::ErrorKind::Other));
+            return Err(engine_error_for(destination, error, store_error));
+        }
+        for (id, result) in ids.into_iter().zip(results) {
+            let bytes = match result {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) | Err(StoreError::Corrupt) => continue,
+                Err(error) => {
+                    return Err(engine_error_for(destination, EngineError::Store(error), store_error))
+                }
+            };
+            if ObjectId::of(id.kind, &bytes) != id {
+                continue;
+            }
+            let Ok(manifest) = Manifest::open(&keys, &bytes) else {
+                continue;
+            };
+            pending.extend(parents_of(&manifest));
+            versions.push(Version { id, manifest, is_tip: false });
+        }
     }
     Ok(Loaded { versions, rejected })
 }

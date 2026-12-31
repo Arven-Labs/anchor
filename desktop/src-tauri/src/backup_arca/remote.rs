@@ -11,7 +11,7 @@
 //! `InvalidData` e o `Corrupt` de um manifest, e esses erros nunca chegam a esta tabela; o prazo
 //! do provedor é por chamada, não por operação (o `HubStore` o chama de novo a cada `401`); um
 //! `429` ou `507`/`503` com `Retry-After` de até 60 s é repetido uma vez só por pedido, dentro do
-//! `HubStore` (rev `9587095`).
+//! `HubStore` (rev `b7ad7a84`).
 
 use std::future::Future;
 use std::io;
@@ -29,7 +29,7 @@ use super::BackupError;
 
 /// O `HubStore` único do destino em memória (`Arc`) exposto como `BlobStore` para o fluxo da
 /// chave: todos os comandos recebem o mesmo `Arc` que `RemoteAccount::hub` guarda (o `HubStore`
-/// também compartilha token e single-flight pelo seu `Clone`: `auth: Arc<Auth>` no rev `9587095`).
+/// também compartilha token e single-flight pelo seu `Clone`: `auth: Arc<Auth>` no rev `b7ad7a84`).
 /// A identidade que o cache guarda é a que o fluxo usa, não só a de um teste.
 #[derive(Clone)]
 pub(crate) struct SharedHub(Arc<HubStore>);
@@ -54,6 +54,20 @@ impl BlobStore for SharedHub {
         self.0.get(id)
     }
 
+    fn manifest_batch_limit(&self) -> usize {
+        self.0.manifest_batch_limit()
+    }
+
+    fn get_manifests(
+        &self,
+        ids: &[ObjectId],
+    ) -> impl Future<Output = Vec<Result<Option<Vec<u8>>, StoreError>>> + Send
+    where
+        Self: Sync,
+    {
+        self.0.get_manifests(ids)
+    }
+
     fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
         self.0.has(id)
     }
@@ -72,7 +86,7 @@ impl BlobStore for SharedHub {
 }
 
 /// Teto do token que o provedor pode devolver, em bytes. Copiado de `MAX_TOKEN_BYTES` do
-/// `arca-gateway` (`token.rs:22` no rev `9587095`): o anchor não depende desse crate.
+/// `arca-gateway` (`token.rs:22` no rev `b7ad7a84`): o anchor não depende desse crate.
 pub(crate) const MAX_TOKEN_BYTES: usize = 4096;
 
 /// Maior prazo aceito por chamada do provedor. **Hipótese**: o valor é de partida (o provedor do
@@ -81,7 +95,7 @@ pub(crate) const MAX_TOKEN_BYTES: usize = 4096;
 pub(crate) const MAX_PROVIDER_DEADLINE: Duration = Duration::from_secs(60);
 
 /// Token que cabe num cabeçalho: não vazio, só ASCII visível (0x21 a 0x7e). **Cópia** de
-/// `valid_token` (`hub.rs:344-346` no rev `9587095`): o `HubStore` transforma um token fora disso
+/// `valid_token` (`hub.rs:513` no rev `b7ad7a84`): o `HubStore` transforma um token fora disso
 /// em `Unavailable(InvalidData)`, e o `heads()` do arca põe esse erro de um manifest em `rejected`
 /// ("ilegível") em vez de abortar. Recusar antes (`PermissionDenied`) mantém o aborto. Um bump do
 /// rev não acusa se o `HubStore` mudar a regra.
@@ -98,7 +112,7 @@ pub(crate) type TokenFuture = Pin<Box<dyn Future<Output = Result<String, StoreEr
 /// balde por acaso. `AccountGone` (conta excluída) não sai do `HubStore`, que já entrega o `410`
 /// como `PermissionDenied`; o braço completa o `match`. Ele não garante que uma loja que a
 /// produzisse chegasse até aqui: na leitura de um manifest o arca poria o erro em `rejected`
-/// (`engine.rs`, `scan_manifests`, `rev` `9587095`).
+/// (`engine.rs`, `scan_manifests`, `rev` `b7ad7a84`).
 pub(crate) fn remote_store_error(error: &StoreError) -> BackupError {
     match error {
         StoreError::QuotaExceeded => BackupError::StoreQuotaExceeded,

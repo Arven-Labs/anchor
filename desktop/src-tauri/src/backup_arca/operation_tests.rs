@@ -354,6 +354,34 @@ async fn a_stalled_download_is_cancelled_at_once() {
     assert_eq!(outcome, Some(OperationOutcome::Cancelled));
 }
 
+#[tokio::test]
+async fn a_stalled_batch_is_cancelled_at_once() {
+    let inner = FakeStore::new();
+    let id = ObjectId::of(ObjectKind::Manifest, b"x");
+    let scripted = Scripted::new(&inner, Script::Stall);
+    let ops = Operations::default();
+    let guard = ops.begin(OperationKind::Backup);
+    let operation = guard.operation();
+    *scripted.operation.lock().expect("lock") = Some(Arc::clone(&operation));
+    let cancel_op = Arc::clone(&operation);
+    let tracked = TrackedStore::new(scripted.clone(), operation);
+    let cancel = async {
+        while !scripted.stalled.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        cancel_op.request_cancel();
+    };
+    let ids = [id];
+    let (got, ()) = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(tracked.get_manifests(&ids), cancel)
+    })
+    .await
+    .expect("did not stop");
+
+    assert_eq!(got, vec![Err(StoreError::Unavailable(std::io::ErrorKind::Interrupted))]);
+    drop(guard);
+}
+
 /// Cancelar e gravar disputam o mesmo estado: só um pode ganhar.
 #[test]
 fn cancelling_and_committing_at_the_same_time_let_only_one_win() {
@@ -423,6 +451,102 @@ async fn the_counter_counts_the_files_downloaded() {
     .expect("restore");
 
     assert_eq!(ops.progress().expect("running").transferred, 3);
+}
+
+#[derive(Clone)]
+struct BatchStore {
+    inner: FakeStore,
+    batches: Arc<Mutex<Vec<Vec<ObjectId>>>>,
+}
+
+impl BlobStore for BatchStore {
+    async fn put(&self, id: &ObjectId, bytes: &[u8]) -> Result<(), StoreError> {
+        self.inner.put(id, bytes).await
+    }
+
+    async fn get(&self, id: &ObjectId) -> Result<Option<Vec<u8>>, StoreError> {
+        self.inner.get(id).await
+    }
+
+    fn manifest_batch_limit(&self) -> usize {
+        32
+    }
+
+    async fn get_manifests(&self, ids: &[ObjectId]) -> Vec<Result<Option<Vec<u8>>, StoreError>>
+    where
+        Self: Sync,
+    {
+        self.batches.lock().unwrap().push(ids.to_vec());
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            out.push(self.inner.get(id).await);
+        }
+        out
+    }
+
+    async fn has(&self, id: &ObjectId) -> Result<bool, StoreError> {
+        self.inner.has(id).await
+    }
+
+    async fn list(&self, kind: ObjectKind) -> Result<Vec<ObjectId>, StoreError> {
+        self.inner.list(kind).await
+    }
+
+    async fn delete(&self, id: &ObjectId) -> Result<(), StoreError> {
+        self.inner.delete(id).await
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+}
+
+#[tokio::test]
+async fn a_tracked_store_uses_the_batch_outside_phrase_check_and_keeps_get_in_phrase_check() {
+    let inner = FakeStore::new();
+    let a = ObjectId::of(ObjectKind::Manifest, b"a");
+    let b = ObjectId::of(ObjectKind::Manifest, b"b");
+    inner.insert(a, b"a");
+    inner.insert(b, b"b");
+    let batch = BatchStore { inner, batches: Arc::default() };
+    for kind in [OperationKind::Backup, OperationKind::Restore] {
+        let ops = Operations::default();
+        let guard = ops.begin(kind);
+        let tracked = TrackedStore::new(batch.clone(), guard.operation());
+        assert_eq!(tracked.manifest_batch_limit(), 32, "{kind:?}");
+        let got = tracked.get_manifests(&[a, b]).await;
+        assert_eq!(got, vec![Ok(Some(b"a".to_vec())), Ok(Some(b"b".to_vec()))]);
+        assert_eq!(*batch.batches.lock().unwrap(), vec![vec![a, b]], "{kind:?}");
+        drop(guard);
+        batch.batches.lock().unwrap().clear();
+    }
+    let ops = Operations::default();
+    let guard = ops.begin(OperationKind::PhraseCheck);
+    let tracked = TrackedStore::new(batch.clone(), guard.operation());
+    assert_eq!(tracked.manifest_batch_limit(), 1);
+    let got = tracked.get_manifests(&[a, b]).await;
+    assert_eq!(got, vec![Ok(Some(b"a".to_vec())), Ok(Some(b"b".to_vec()))]);
+    assert!(batch.batches.lock().unwrap().is_empty());
+    assert_eq!(ops.progress().unwrap().checked, 2);
+    drop(guard);
+}
+
+#[tokio::test]
+async fn a_phrase_check_tracked_store_keeps_one_get_per_manifest_and_counts_it() {
+    let store = FakeStore::new();
+    let id = ObjectId::of(ObjectKind::Manifest, b"m");
+    store.insert(id, b"m");
+    let ops = Operations::default();
+    let guard = ops.begin(OperationKind::PhraseCheck);
+    let operation = guard.operation();
+    let tracked = TrackedStore::new(store.clone(), Arc::clone(&operation));
+
+    assert_eq!(tracked.manifest_batch_limit(), 1);
+    let got = tracked.get_manifests(&[id]).await;
+
+    assert_eq!(got, vec![Ok(Some(b"m".to_vec()))]);
+    assert_eq!(ops.progress().unwrap().checked, 1);
+    drop(guard);
 }
 
 #[tokio::test]

@@ -454,7 +454,7 @@ pub(super) fn phrase_total_budget(op_timeout: Duration, manifests: usize) -> Dur
 /// `StoreUnreadable` (o código e o texto da pasta local ficam só para o disco). Limite: um
 /// gateway hostil que lista objetos seus, de hash válido e bytes lixo, cai em `Object`; e uma loja
 /// que lista nada (página vazia ou só resíduo) dá `false` para qualquer frase. No `HubStore` do
-/// rev fixado (`9587095`) um `404` na listagem também termina como página vazia quando o corpo é
+/// rev fixado (`b7ad7a84`) um `404` na listagem também termina como página vazia quando o corpo é
 /// um `ListPage` válido (`check_status` devolve `false` e o booleano é ignorado), e vira
 /// `InvalidData` (`RemoteUnreadable`) quando o corpo não é.
 ///
@@ -611,7 +611,7 @@ impl<S: BlobStore + Sync> BlobStore for Remembered<S> {
 /// abre; se é maior, `None`. Se nada abre ou a descoberta aborta (um arquivo grande demais basta),
 /// quem decide é a regra de sempre: os forjados são reconhecidos só na memória deste `engine`, que
 /// não tem estado e não grava nada, e o `heads()` é lido de novo. `None` se ele ainda não lê.
-async fn heads_past_a_newer_epoch<S: BlobStore>(
+async fn heads_past_a_newer_epoch<S: BlobStore + Sync>(
     engine: &Engine<S>,
     store: &S,
     key: &VaultKey,

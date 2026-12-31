@@ -163,6 +163,53 @@ impl<S: BlobStore + Sync> BlobStore for ManifestCache<S> {
         Ok(got)
     }
 
+    fn manifest_batch_limit(&self) -> usize {
+        self.inner.manifest_batch_limit()
+    }
+
+    /// Mesma regra do `get`, em lote: o que a última lista trouxe e o disco tem é lido do disco
+    /// (menos o último aceito); o resto vai de uma vez ao `inner.get_manifests` e o que voltar é
+    /// guardado no disco como no `get`. Cada resultado fica na ordem de `ids`.
+    async fn get_manifests(&self, ids: &[ObjectId]) -> Vec<Result<Option<Vec<u8>>, StoreError>>
+    where
+        Self: Sync,
+    {
+        if self.disk.is_none() {
+            return self.inner.get_manifests(ids).await;
+        }
+        let mut results: Vec<Option<Result<Option<Vec<u8>>, StoreError>>> = vec![None; ids.len()];
+        let mut fetch: Vec<(usize, ObjectId)> = Vec::new();
+        for (index, id) in ids.iter().enumerate() {
+            let disk = self.disk_for(id);
+            if let Some(disk) = disk.filter(|_| self.accepted != Some(id.hash)) {
+                if let Some(bytes) = disk.read(id).await {
+                    results[index] = Some(Ok(Some(bytes)));
+                    continue;
+                }
+            }
+            fetch.push((index, *id));
+        }
+        if fetch.is_empty() {
+            return results.into_iter().map(|result| result.unwrap()).collect();
+        }
+        let fetch_ids: Vec<ObjectId> = fetch.iter().map(|(_, id)| *id).collect();
+        let got = self.inner.get_manifests(&fetch_ids).await;
+        if got.len() != fetch.len() {
+            let error = StoreError::Unavailable(io::ErrorKind::Other);
+            for (index, _) in fetch {
+                results[index] = Some(Err(error.clone()));
+            }
+            return results.into_iter().map(|result| result.unwrap()).collect();
+        }
+        for ((index, id), result) in fetch.into_iter().zip(got) {
+            if let (Some(disk), Ok(Some(bytes))) = (self.disk_for(&id), &result) {
+                disk.keep(&id, bytes).await;
+            }
+            results[index] = Some(result);
+        }
+        results.into_iter().map(|result| result.unwrap()).collect()
+    }
+
     fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
         self.inner.has(id)
     }

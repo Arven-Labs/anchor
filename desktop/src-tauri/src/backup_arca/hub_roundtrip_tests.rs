@@ -23,6 +23,7 @@ use super::key::{load_required, KeyError, Keyring};
 use super::key_flow::{BegunKey, KeyFlow};
 use super::key_remote::{self, Deadlines, RemoteKeyError};
 use super::key_tests::Fake;
+use super::operation::{OperationKind, Operations, TrackedStore};
 use super::remote::{open_hub, SharedHub};
 use super::tests::{put, setup, Setup};
 use super::{apply_pending_swap, BackupError};
@@ -394,14 +395,210 @@ async fn a_429_while_reading_a_manifest_fails_the_list_instead_of_shortening_it(
     let list = || data_remote::list(&dest, &second.data, &key, hub.open(TOKEN));
     let whole = list().await.expect("premise: the list works before the refusal");
     assert_eq!((whole.versions.len(), whole.unreadable), (1, 0));
-    hub.refuse("GET /arca/v1/objects/manifest/", 429, None, usize::MAX);
+    hub.refuse("POST /arca/v1/manifests/batch", 429, None, usize::MAX);
     let before = hub.requests().len();
 
     let listed = list().await;
 
     let after = hub.requests().split_off(before);
-    assert!(after.iter().any(|(_, status)| *status == 429), "premise: a manifest read was refused: {after:?}");
+    assert!(
+        after.iter().any(|(line, status)| line.starts_with("POST /arca/v1/manifests/batch") && *status == 429),
+        "premise: a manifest batch read was refused: {after:?}"
+    );
     assert_eq!(listed.map(|l| (l.versions.len(), l.unreadable)), Err(BackupError::StoreServiceUnavailable));
+}
+
+#[tokio::test]
+async fn a_list_without_cache_batches_heads_and_reads_each_ancestor_in_one_post() {
+    let hub = Hub::start().await;
+    let device = setup("data").await;
+    put(&device.data, ATTACHMENT, b"A");
+    let (keyring, _phrase) = new_key(&hub, &device).await;
+    let key = load_required(&*keyring).expect("a key is stored");
+    let db_path = device.data.join("anchor.db");
+    data_remote::run(&device.db, &device.data, &db_path, &destination(), &key, 1_000, hub.open(TOKEN))
+        .await
+        .expect("first backup");
+    for i in 1..3u64 {
+        crate::test_support::workspace(&device.db, &format!("v{i}")).await;
+        data_remote::run(&device.db, &device.data, &db_path, &destination(), &key, 1_000 + i, hub.open(TOKEN))
+            .await
+            .expect("next backup");
+    }
+    let before = hub.requests().len();
+
+    let listed = data_remote::list(&destination(), &device.data, &key, hub.open(TOKEN))
+        .await
+        .expect("remote list");
+
+    assert_eq!(listed.versions.len(), 3);
+    let after: Vec<_> = hub.requests().into_iter().skip(before).collect();
+    let posts = after
+        .iter()
+        .filter(|(line, _)| line.starts_with("POST /arca/v1/manifests/batch"))
+        .count();
+    // Sem cache: `heads` lê os 3 num lote e `read_versions` descobre e lê cada ancestral em
+    // separado (cadeia linear: 1 POST por nível).
+    assert_eq!(posts, 3, "one batch for heads and one POST per ancestor level: {after:?}");
+    assert!(
+        !after.iter().any(|(line, _)| line.starts_with("GET /arca/v1/objects/manifest/")),
+        "an ancestor was read one by one: {after:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_list_reads_the_manifests_in_one_batch_post() {
+    let hub = Hub::start().await;
+    let (_first, phrase, _) = first_device_backs_up(&hub).await;
+    let second = setup("data").await;
+    let keyring: Keyring = Arc::new(Fake::default());
+    type_phrase(&hub, &second, &keyring, phrase).await.expect("the phrase opens the remote backup");
+    let key = load_required(&*keyring).expect("the typed key is stored");
+    let before = hub.requests().len();
+
+    let listed = data_remote::list(&destination(), &second.data, &key, hub.open(TOKEN))
+        .await
+        .expect("remote list");
+
+    assert_eq!(listed.versions.len(), 1);
+    let after: Vec<_> = hub.requests().into_iter().skip(before).collect();
+    let posts = after
+        .iter()
+        .filter(|(line, _)| line.starts_with("POST /arca/v1/manifests/batch"))
+        .count();
+    assert_eq!(posts, 1, "the list did not use one batch route: {after:?}");
+    assert!(
+        !after.iter().any(|(line, _)| line.starts_with("GET /arca/v1/objects/manifest/")),
+        "a manifest was read one by one: {after:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_list_through_the_production_tracked_store_with_cache_uses_one_batch() {
+    let hub = Hub::start().await;
+    let device = setup("data").await;
+    put(&device.data, ATTACHMENT, b"A");
+    let (keyring, _phrase) = new_key(&hub, &device).await;
+    let key = load_required(&*keyring).expect("a key is stored");
+    let db_path = device.data.join("anchor.db");
+    for i in 0..3u64 {
+        if i > 0 {
+            crate::test_support::workspace(&device.db, &format!("v{i}")).await;
+        }
+        data_remote::run(&device.db, &device.data, &db_path, &destination(), &key, 1_000 + i, hub.open(TOKEN))
+            .await
+            .expect("remote backup");
+    }
+    let operations = Operations::default();
+    let guard = operations.begin(OperationKind::Restore);
+    let operation = guard.operation();
+    let open_shared = hub.open(TOKEN);
+    let cache = device.data.join("cache-lote");
+    let folders = super::manifest_cache::Folders::cached(&device.data, Some(&cache));
+    let before = hub.requests().len();
+
+    let listed = data_remote::list(&destination(), folders, &key, move |id: &RemoteId| {
+        Ok::<_, BackupError>(TrackedStore::new(open_shared(id)?, Arc::clone(&operation)))
+    })
+    .await
+    .expect("remote list");
+
+    assert_eq!(listed.versions.len(), 3);
+    let after: Vec<_> = hub.requests().into_iter().skip(before).collect();
+    let posts = after
+        .iter()
+        .filter(|(line, _)| line.starts_with("POST /arca/v1/manifests/batch"))
+        .count();
+    // Com o cache em disco dos comandos: `heads` baixa os 3 num lote e os ancestrais saem do
+    // disco (o aceito é a ponta, não está no caminho dos ancestrais).
+    assert_eq!(posts, 1, "one batch for heads; ancestors come from disk: {after:?}");
+    assert!(
+        !after.iter().any(|(line, _)| line.starts_with("GET /arca/v1/objects/manifest/")),
+        "a manifest was read one by one: {after:?}"
+    );
+    drop(guard);
+}
+
+#[tokio::test]
+async fn a_list_falls_back_to_get_when_the_batch_route_is_missing() {
+    let hub = Hub::start().await;
+    let (_first, phrase, _) = first_device_backs_up(&hub).await;
+    let second = setup("data").await;
+    let keyring: Keyring = Arc::new(Fake::default());
+    type_phrase(&hub, &second, &keyring, phrase).await.expect("the phrase opens the remote backup");
+    let key = load_required(&*keyring).expect("the typed key is stored");
+    hub.refuse("POST /arca/v1/manifests/batch", 404, None, usize::MAX);
+    let before = hub.requests().len();
+
+    let listed = data_remote::list(&destination(), &second.data, &key, hub.open(TOKEN))
+        .await
+        .expect("remote list");
+
+    assert_eq!(listed.versions.len(), 1);
+    let after: Vec<_> = hub.requests().into_iter().skip(before).collect();
+    assert!(
+        after
+            .iter()
+            .any(|(line, status)| line.starts_with("POST /arca/v1/manifests/batch") && *status == 404),
+        "premise: the batch route was refused: {after:?}"
+    );
+    assert!(
+        after
+            .iter()
+            .any(|(line, status)| line.starts_with("GET /arca/v1/objects/manifest/") && *status == 200),
+        "the fallback did not read the manifest with GET: {after:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_phrase_check_reads_the_manifest_with_get_not_the_batch() {
+    let hub = Hub::start().await;
+    let (_first, phrase, _) = first_device_backs_up(&hub).await;
+    let second = setup("data").await;
+    let keyring: Keyring = Arc::new(Fake::default());
+    let before = hub.requests().len();
+
+    type_phrase(&hub, &second, &keyring, phrase)
+        .await
+        .expect("the phrase opens the remote backup");
+
+    let after: Vec<_> = hub.requests().into_iter().skip(before).collect();
+    assert!(
+        after
+            .iter()
+            .any(|(line, status)| line.starts_with("GET /arca/v1/objects/manifest/") && *status == 200),
+        "the phrase check did not read a manifest with GET: {after:?}"
+    );
+    assert!(
+        !after.iter().any(|(line, _)| line.starts_with("POST /arca/v1/manifests/batch")),
+        "the phrase check used the batch route: {after:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_phrase_check_reaching_heads_still_uses_get_not_the_batch() {
+    let hub = Hub::start().await;
+    let (_first, _phrase, _) = first_device_backs_up(&hub).await;
+    let elsewhere = Hub::start().await;
+    let (_, wrong_phrase) = new_key(&elsewhere, &setup("data").await).await;
+    let second = setup("data").await;
+    let keyring: Keyring = Arc::new(Fake::default());
+    let before = hub.requests().len();
+
+    let typed = type_phrase(&hub, &second, &keyring, wrong_phrase).await;
+
+    assert_eq!(typed, Err(RemoteKeyError::Key(KeyError::WrongPhrase)));
+    let after: Vec<_> = hub.requests().into_iter().skip(before).collect();
+    assert!(
+        after
+            .iter()
+            .any(|(line, status)| line.starts_with("GET /arca/v1/objects/manifest/") && *status == 200),
+        "the wrong phrase did not read the manifest with GET: {after:?}"
+    );
+    assert!(
+        !after.iter().any(|(line, _)| line.starts_with("POST /arca/v1/manifests/batch")),
+        "the wrong phrase check used the batch route: {after:?}"
+    );
 }
 
 #[tokio::test]
