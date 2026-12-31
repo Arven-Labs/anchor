@@ -660,8 +660,6 @@ function BackupKeySection() {
 
   async function handleCancelRemote(operation: RemoteOperation) {
     cancelledIdRef.current = operation.id;
-    // Marca o pedido já no clique: o progresso pode virar `null` antes de o cancelamento responder.
-    if (operation.kind === "service_check") cancelledProbeRef.current = operation.id;
     setActionError(null);
     try {
       const result = await cancelRunMutation.mutateAsync(operation.id);
