@@ -662,12 +662,12 @@ impl Batched {
         self
     }
 
-    fn failing(mut self, error: StoreError) -> Batched {
+    fn failing(self, error: StoreError) -> Batched {
         *self.fail_batches.lock().expect("lock fail") = Some(error);
         self
     }
 
-    fn short(mut self) -> Batched {
+    fn short(self) -> Batched {
         self.short_batches.store(1, Ordering::SeqCst);
         self
     }
@@ -1276,6 +1276,11 @@ async fn a_batch_contract_error_is_unreadable_even_when_a_later_batch_would_open
     let mut wrong = Vec::new();
     for error in [StoreError::AccountGone, StoreError::IdMismatch] {
         let (store, _setup) = store_with_a_backup().await;
+        assert_eq!(
+            phrase_opens_store_in(store.clone(), &key(), LONG).await,
+            Ok(true),
+            "premise: a later batch would deliver the real manifest that opens with the key"
+        );
         let real_id = store.manifest_ids()[0];
         let bad_bytes = b"opaque first".to_vec();
         let bad_id = ObjectId::of(ObjectKind::Manifest, &bad_bytes);

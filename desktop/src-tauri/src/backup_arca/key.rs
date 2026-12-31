@@ -535,8 +535,8 @@ pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone + Sync>(
 /// Há um manifest da época 0 que abre com a chave? Para no primeiro (abrir é a prova: cifra
 /// autenticada, e um manifest de outra época não abre com as chaves da 0). O primeiro id sai num
 /// `GET` único (a frase certa para nele sem usar o lote); se ele não abre, os restantes vão em
-/// lotes de `manifest_batch_limit` e o hash de cada um é conferido antes de abrir (o
-/// `get_manifests` do arca não verifica, como o `get`). O serviço fora do ar ou sem cota é erro na
+/// lotes de `manifest_batch_limit().clamp(1, MAX_BATCH_IDS)` ids e o hash de cada um é conferido
+/// antes de abrir (o `get_manifests` do arca não verifica, como o `get`). O serviço fora do ar ou sem cota é erro na
 /// hora; o objeto ausente, corrompido ou grande demais é pulado, e quem o classifica é o `heads()`.
 async fn any_manifest_opens<S: BlobStore + Sync>(store: &S, key: &VaultKey) -> Result<bool, KeyError> {
     let keys = EpochKeys::derive(key, 0);
@@ -588,8 +588,8 @@ fn manifest_answer_opens(
 /// Teto dos bytes de objetos lidos que uma conferência de frase **guarda** em memória (o cache).
 /// O serviço não é confiável e cada manifest pode ter dezenas de MiB: sem teto, lixo listado
 /// poderia derrubar o app. Limite conhecido: o vetor devolvido por `get_manifests` chega inteiro
-/// antes do orçamento (no `HubStore` do rev fixado, um lote pode materializar até 32 manifests de
-/// até 64 MiB, ~2 GiB, antes de o `Remembered` cortar; ver PENDING P44).
+/// antes do orçamento (no `HubStore` do rev fixado, um lote pode cair em até 32 `GET`s individuais
+/// de até 64 MiB cada, ~2 GiB, antes de o `Remembered` cortar; ver PENDING P44).
 pub(super) const REMEMBER_BUDGET: usize = 64 * 1024 * 1024;
 
 /// A loja com a listagem e os objetos já lidos guardados em memória, para uma conferência de
