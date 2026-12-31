@@ -1447,7 +1447,7 @@ async fn cancel_when_started(ops: &Operations, started: &AtomicBool) -> Option<O
             let id = ops.progress()?.id;
             return tokio::time::timeout(Duration::from_secs(2), ops.cancel(id))
                 .await
-                .expect("cancel did not stop the restore");
+                .expect("cancel did not stop the operation");
         }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }

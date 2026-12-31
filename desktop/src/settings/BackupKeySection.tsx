@@ -466,8 +466,16 @@ function BackupKeySection() {
         : invoke("backup_key_status_remote"),
     enabled: hasTarget,
     // No remoto, reler com outro comando da conta em voo responde "ocupado" e derruba a seção.
-    refetchOnWindowFocus: () => activeDestination === "local" || accountIdle(),
-    refetchOnReconnect: () => activeDestination === "local" || accountIdle(),
+    // Uma sonda de status cancelada não é relida sozinha (foco, reconexão ou remontagem): só o
+    // botão "Check service again" começa outra sonda.
+    refetchOnWindowFocus: (query) =>
+      activeDestination === "local" ||
+      (accountIdle() && asAppError(query.state.error).code !== "BACKUP_CANCELLED"),
+    refetchOnReconnect: (query) =>
+      activeDestination === "local" ||
+      (accountIdle() && asAppError(query.state.error).code !== "BACKUP_CANCELLED"),
+    refetchOnMount: (query) =>
+      activeDestination === "local" || asAppError(query.state.error).code !== "BACKUP_CANCELLED",
     retry: false,
   });
 
@@ -552,12 +560,18 @@ function BackupKeySection() {
         : invoke("restore_encrypted_backup_remote", { id: target.id }),
     gcTime: 0,
   });
+  const cancelRunMutation = useMutation<CancelOutcome | null, AppError, number>({
+    mutationFn: (id) => invoke("cancel_remote_backup", { id }),
+    gcTime: 0,
+  });
   // A operação continua no Rust se a pessoa sai da tela: quem diz que há uma é o backend. A
-  // consulta corre enquanto uma mutação daqui está em voo ou a última leitura mostrou operação.
+  // consulta corre enquanto uma mutação/cancelamento daqui está em voo ou a última leitura
+  // mostrou operação.
   const startingHere =
     statusQuery.isFetching ||
     beginMutation.isPending ||
     confirmMutation.isPending ||
+    cancelRunMutation.isPending ||
     backupMutation.isPending ||
     restoreBackupMutation.isPending ||
     restoreMutation.isPending;
@@ -571,10 +585,6 @@ function BackupKeySection() {
   });
   const remoteOperation =
     activeDestination === "remote" ? (progressQuery.data ?? null) : null;
-  const cancelRunMutation = useMutation<CancelOutcome | null, AppError, number>({
-    mutationFn: (id) => invoke("cancel_remote_backup", { id }),
-    gcTime: 0,
-  });
   const [cancelNotice, setCancelNotice] = useState<string | null>(null);
   // A única releitura do fim de uma operação remota. Uma de cada vez, porque status e lista disputam
   // o portão da conta, e sem abandonar uma leitura em voo (o comando abandonado segue no portão). O
@@ -645,19 +655,34 @@ function BackupKeySection() {
 
   async function handleCancelRemote(operation: RemoteOperation) {
     cancelledIdRef.current = operation.id;
+    // Marca o pedido já no clique: o progresso pode virar `null` antes de o cancelamento responder.
+    if (operation.kind === "service_check") cancelledProbeRef.current = operation.id;
     setActionError(null);
     try {
       const result = await cancelRunMutation.mutateAsync(operation.id);
       if (!aliveRef.current) return;
       if (result?.outcome === "cancelled") {
-        if (operation.kind === "service_check") cancelledProbeRef.current = operation.id;
         setCancelNotice(cancelledNotice(operation.kind));
-      } else if (result?.outcome === "failed") {
-        setActionError(errorText(cancelCommand(operation.kind), asAppError(result.error), "remote"));
+      } else {
+        // A sonda já passou do ponto sem volta (ou o cancelamento falhou): o comando trata o
+        // próprio resultado e o efeito de fim pode reler o status se ele ficou em "ocupado".
+        if (operation.kind === "service_check" && cancelledProbeRef.current === operation.id) {
+          cancelledProbeRef.current = null;
+        }
+        if (result?.outcome === "failed") {
+          setActionError(
+            (previous) => previous ?? errorText(cancelCommand(operation.kind), asAppError(result.error), "remote"),
+          );
+        }
       }
     } catch (error) {
       if (!aliveRef.current) return;
-      setActionError(errorText(cancelCommand(operation.kind), asAppError(error), "remote"));
+      if (operation.kind === "service_check" && cancelledProbeRef.current === operation.id) {
+        cancelledProbeRef.current = null;
+      }
+      setActionError(
+        (previous) => previous ?? errorText(cancelCommand(operation.kind), asAppError(error), "remote"),
+      );
     } finally {
       cancelRunMutation.reset();
       void progressQuery.refetch();
@@ -1245,6 +1270,14 @@ function BackupKeySection() {
   const busyByOperation = (error: unknown) =>
     (remoteOperation !== null || statusQuery.isFetching || listQuery.isFetching) &&
     asAppError(error).code === "BACKUP_ACCOUNT_BUSY";
+  const statusCancelled =
+    activeDestination === "remote" &&
+    statusQuery.isError &&
+    asAppError(statusQuery.error).code === "BACKUP_CANCELLED";
+  const probeCancelledNotice =
+    cancelNotice === SERVICE_CHECK_CANCELLED_TEXT || statusCancelled;
+  const shownCancelNotice =
+    cancelNotice ?? (statusCancelled ? SERVICE_CHECK_CANCELLED_TEXT : null);
   const statusErrorHidden = (error: unknown) => {
     if (busyByOperation(error)) return true;
     if (activeDestination !== "remote") return false;
@@ -1252,7 +1285,7 @@ function BackupKeySection() {
     if (code === "BACKUP_CANCELLED") return true;
     // "Conta ocupada" observada enquanto a sonda de outra montagem rodava: depois do cancelamento
     // fica o aviso dele; o botão "Check service again" relê o status.
-    return code === "BACKUP_ACCOUNT_BUSY" && cancelNotice === SERVICE_CHECK_CANCELLED_TEXT;
+    return code === "BACKUP_ACCOUNT_BUSY" && probeCancelledNotice;
   };
   const shownError =
     actionError ??
@@ -1531,9 +1564,9 @@ function BackupKeySection() {
           </Button>
         </div>
       )}
-      {cancelNotice && (
+      {shownCancelNotice && (
         <p className="text-sm text-amber-600" data-testid="backup-remote-notice">
-          {cancelNotice}
+          {shownCancelNotice}
         </p>
       )}
 
