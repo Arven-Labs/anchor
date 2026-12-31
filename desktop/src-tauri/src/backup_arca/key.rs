@@ -577,7 +577,7 @@ fn manifest_answer_opens(
             Ok(Manifest::open(keys, &bytes).is_ok())
         }
         Ok(None) | Err(StoreError::Corrupt) => Ok(false),
-        Err(StoreError::Unavailable(kind)) if kind == io::ErrorKind::InvalidData => Ok(false),
+        Err(StoreError::Unavailable(kind)) if kind != io::ErrorKind::InvalidData => Ok(false),
         Err(StoreError::Unavailable(_))
         | Err(StoreError::QuotaExceeded)
         | Err(StoreError::IdMismatch)
