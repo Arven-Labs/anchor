@@ -502,50 +502,47 @@ impl BlobStore for BatchStore {
 }
 
 #[tokio::test]
-async fn a_tracked_store_uses_the_batch_outside_phrase_check_and_keeps_get_in_phrase_check() {
+async fn a_tracked_store_uses_the_batch_for_every_operation_kind() {
     let inner = FakeStore::new();
     let a = ObjectId::of(ObjectKind::Manifest, b"a");
     let b = ObjectId::of(ObjectKind::Manifest, b"b");
     inner.insert(a, b"a");
     inner.insert(b, b"b");
     let batch = BatchStore { inner, batches: Arc::default() };
-    for kind in [OperationKind::Backup, OperationKind::Restore] {
+    for kind in [OperationKind::Backup, OperationKind::Restore, OperationKind::PhraseCheck] {
         let ops = Operations::default();
         let guard = ops.begin(kind);
         let tracked = TrackedStore::new(batch.clone(), guard.operation());
         assert_eq!(tracked.manifest_batch_limit(), 32, "{kind:?}");
         let got = tracked.get_manifests(&[a, b]).await;
-        assert_eq!(got, vec![Ok(Some(b"a".to_vec())), Ok(Some(b"b".to_vec()))]);
+        assert_eq!(got, vec![Ok(Some(b"a".to_vec())), Ok(Some(b"b".to_vec()))], "{kind:?}");
         assert_eq!(*batch.batches.lock().unwrap(), vec![vec![a, b]], "{kind:?}");
+        let expected_checked = usize::from(kind == OperationKind::PhraseCheck) * 2;
+        assert_eq!(ops.progress().unwrap().checked, expected_checked, "{kind:?}");
         drop(guard);
         batch.batches.lock().unwrap().clear();
     }
-    let ops = Operations::default();
-    let guard = ops.begin(OperationKind::PhraseCheck);
-    let tracked = TrackedStore::new(batch.clone(), guard.operation());
-    assert_eq!(tracked.manifest_batch_limit(), 1);
-    let got = tracked.get_manifests(&[a, b]).await;
-    assert_eq!(got, vec![Ok(Some(b"a".to_vec())), Ok(Some(b"b".to_vec()))]);
-    assert!(batch.batches.lock().unwrap().is_empty());
-    assert_eq!(ops.progress().unwrap().checked, 2);
-    drop(guard);
 }
 
 #[tokio::test]
-async fn a_phrase_check_tracked_store_keeps_one_get_per_manifest_and_counts_it() {
-    let store = FakeStore::new();
-    let id = ObjectId::of(ObjectKind::Manifest, b"m");
-    store.insert(id, b"m");
+async fn a_phrase_check_tracked_store_counts_each_manifest_in_a_batch_once() {
+    let inner = FakeStore::new();
+    let a = ObjectId::of(ObjectKind::Manifest, b"a");
+    let b = ObjectId::of(ObjectKind::Manifest, b"b");
+    let missing = ObjectId::of(ObjectKind::Manifest, b"missing");
+    inner.insert(a, b"a");
+    inner.insert(b, b"b");
+    let batch = BatchStore { inner, batches: Arc::default() };
     let ops = Operations::default();
     let guard = ops.begin(OperationKind::PhraseCheck);
-    let operation = guard.operation();
-    let tracked = TrackedStore::new(store.clone(), Arc::clone(&operation));
+    let tracked = TrackedStore::new(batch.clone(), guard.operation());
 
-    assert_eq!(tracked.manifest_batch_limit(), 1);
-    let got = tracked.get_manifests(&[id]).await;
-
-    assert_eq!(got, vec![Ok(Some(b"m".to_vec()))]);
-    assert_eq!(ops.progress().unwrap().checked, 1);
+    let got = tracked.get_manifests(&[a, b, missing]).await;
+    assert_eq!(got, vec![Ok(Some(b"a".to_vec())), Ok(Some(b"b".to_vec())), Ok(None)]);
+    assert_eq!(*batch.batches.lock().unwrap(), vec![vec![a, b, missing]]);
+    assert_eq!(ops.progress().unwrap().checked, 2, "the manifest that is not there is not checked");
+    let _ = tracked.get_manifests(&[a, missing]).await;
+    assert_eq!(ops.progress().unwrap().checked, 2, "the same manifest read again is not counted twice");
     drop(guard);
 }
 
