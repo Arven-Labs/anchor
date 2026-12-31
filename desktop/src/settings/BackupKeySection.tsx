@@ -1052,7 +1052,7 @@ function BackupKeySection() {
       }
     } finally {
       confirmMutation.reset();
-      if (!probeCancelled) void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["backup-key-status"] });
     }
   }
 
