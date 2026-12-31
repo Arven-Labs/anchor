@@ -69,7 +69,7 @@ pub async fn backup_key_status_remote(
     let result = async {
         let data = data_dir(&app)?;
         let destination = key_remote::configured_destination(&data)?;
-        let open = |id: &RemoteId| account.hub(id).map(|hub| TrackedStore::probe(hub, tracked.clone()));
+        let open = |id: &RemoteId| account.hub(id).map(|hub| TrackedStore::new(hub, tracked.clone()));
         key_remote::status(keyring(), &data, &destination, Deadlines::DEFAULT, open).await
     }
     .await
