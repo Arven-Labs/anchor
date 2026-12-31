@@ -476,7 +476,7 @@ function BackupKeySection() {
       activeDestination === "local" ||
       (accountIdle() &&
         !probeCancelledNotice &&
-        asAppError(query.state.error).code !== "BACKUP_CANCELLED"),
+        asAppError(query.state.error).code !== "BACKUP_ACCOUNT_BUSY"),
     refetchOnReconnect: (query) =>
       activeDestination === "local" ||
       (accountIdle() &&
