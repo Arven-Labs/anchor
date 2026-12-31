@@ -561,7 +561,7 @@ async fn any_manifest_opens<S: BlobStore + Sync>(store: &S, key: &VaultKey) -> R
         }
         for (id, result) in chunk.iter().zip(results) {
             let result = match result {
-                Err(StoreError::Unavailable(io::ErrorKind::OutOfMemory)) => store.get(id).await,
+                Err(StoreError::Unavailable(io::ErrorKind::AddrInUse)) => store.get(id).await,
                 other => other,
             };
             if manifest_answer_opens(result, *id, &keys)? {
