@@ -38,8 +38,9 @@ struct FakeInner {
     manifest_gets: usize,
     /// Para `get(asked)`, devolve os bytes guardados em `served` (loja que troca o conteúdo).
     served_for: Option<(ObjectId, ObjectId)>,
-    /// `get_manifests` devolve isto para todos os ids (o `get` individual segue funcionando).
-    get_manifests_error: Option<StoreError>,
+    /// `get_manifests` devolve isto (para todos os ids se `None`, ou só para o id dado); o `get`
+    /// individual segue funcionando.
+    get_manifests_error: Option<(Option<ObjectId>, StoreError)>,
 }
 
 impl FakeStore {
@@ -124,9 +125,16 @@ impl FakeStore {
         self.inner.lock().expect("lock fake").get_error = None;
     }
 
-    /// `get_manifests` passa a falhar com `error`; o `get` individual continua lendo os objetos.
+    /// `get_manifests` passa a falhar com `error` para todos os ids; o `get` individual continua
+    /// lendo os objetos.
     pub(super) fn fail_batch_gets(&self, error: Option<StoreError>) {
-        self.inner.lock().expect("lock fake").get_manifests_error = error;
+        self.inner.lock().expect("lock fake").get_manifests_error =
+            error.map(|error| (None, error));
+    }
+
+    /// `get_manifests` passa a falhar com `error` só para `id`; os outros ids saem por `get`.
+    fn fail_batch_get_for(&self, id: ObjectId, error: StoreError) {
+        self.inner.lock().expect("lock fake").get_manifests_error = Some((Some(id), error));
     }
 
     fn hide_from_list(&self, id: ObjectId) {
@@ -202,11 +210,14 @@ impl BlobStore for FakeStore {
         let ids = ids.to_vec();
         let store = self.clone();
         async move {
-            if let Some(error) = error {
-                return vec![Err(error); ids.len()];
-            }
             let mut out = Vec::with_capacity(ids.len());
             for id in &ids {
+                if let Some((only, error)) = &error {
+                    if only.is_none_or(|one| one == *id) {
+                        out.push(Err(error.clone()));
+                        continue;
+                    }
+                }
                 out.push(store.get(id).await);
             }
             out
@@ -375,14 +386,41 @@ async fn listing_falls_back_to_single_get_when_the_batch_reports_out_of_memory()
     put(&s.data, "asset_attachments/1/b.pdf", b"B");
     let second = backup(&s.db, &s.data, &db_path, &dest, || Ok::<_, BackupError>(store.clone()), &key(), 2_000, false).await;
     assert!(second.is_ok(), "{second:?}");
-    assert_eq!(store.manifest_ids().len(), 2, "premise: a tip and an ancestor");
+    let expected = store.manifest_ids();
+    assert_eq!(expected.len(), 2, "premise: a tip and an ancestor");
     store.fail_batch_gets(Some(StoreError::Unavailable(io::ErrorKind::OutOfMemory)));
 
     let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &s.data).await;
 
     let listed = listed.expect("the list falls back to single get");
-    assert_eq!(listed.versions.len(), 2, "{listed:?}");
     assert_eq!(listed.unreadable, 0);
+    let mut got: Vec<_> = listed.versions.iter().map(|version| version.id).collect();
+    got.sort_by_key(|id| id.hash);
+    assert_eq!(got, expected);
+}
+
+#[tokio::test]
+async fn listing_does_not_fall_back_on_another_batch_error() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let store = FakeStore::new();
+    let dest = remote("account-oom-other");
+    let db_path = s.data.join("anchor.db");
+    let first = backup(&s.db, &s.data, &db_path, &dest, || Ok::<_, BackupError>(store.clone()), &key(), 1_000, false).await;
+    assert!(first.is_ok(), "{first:?}");
+    let first_manifest = store.manifest_ids()[0];
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+    let second = backup(&s.db, &s.data, &db_path, &dest, || Ok::<_, BackupError>(store.clone()), &key(), 2_000, false).await;
+    assert!(second.is_ok(), "{second:?}");
+    store.hide_from_list(first_manifest);
+    store.fail_batch_get_for(
+        first_manifest,
+        StoreError::Unavailable(io::ErrorKind::TimedOut),
+    );
+
+    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &s.data).await;
+
+    assert_eq!(listed, Err(BackupError::StoreServiceUnavailable));
 }
 
 #[tokio::test]
