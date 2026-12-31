@@ -684,9 +684,8 @@ impl<S: BlobStore + Sync> BlobStore for Remembered<S> {
         let fetch_ids: Vec<ObjectId> = fetch.iter().map(|(_, id)| *id).collect();
         let got = self.inner.get_manifests(&fetch_ids).await;
         if got.len() != fetch.len() {
-            let error = StoreError::Unavailable(io::ErrorKind::Other);
             for (index, _) in fetch {
-                results[index] = Some(Err(error.clone()));
+                results[index] = Some(Ok(None));
             }
             return results.into_iter().map(|result| result.expect("answer")).collect();
         }
