@@ -545,7 +545,7 @@ async fn any_manifest_opens<S: BlobStore + Sync>(store: &S, key: &VaultKey) -> R
     if manifest_answer_opens(store.get(first).await, *first, &keys)? {
         return Ok(true);
     }
-    let limit = store.manifest_batch_limit().clamp(1, MAX_BATCH_IDS);
+    let limit = store.manifest_batch_limit().clamp(1, MAX_BATCH_IDS.min(2));
     for chunk in rest.chunks(limit) {
         let results = store.get_manifests(chunk).await;
         if results.len() != chunk.len() {
