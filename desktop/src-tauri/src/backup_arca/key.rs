@@ -570,12 +570,7 @@ fn manifest_answer_opens(
     keys: &EpochKeys,
 ) -> Result<bool, KeyError> {
     match answer {
-        Ok(Some(bytes)) => {
-            if ObjectId::of(id.kind, &bytes) != id {
-                return Ok(false);
-            }
-            Ok(Manifest::open(keys, &bytes).is_ok())
-        }
+        Ok(Some(bytes)) => Ok(Manifest::open(keys, &bytes).is_ok()),
         Ok(None) | Err(StoreError::Corrupt) => Ok(false),
         Err(StoreError::Unavailable(kind)) if kind == io::ErrorKind::InvalidData => Ok(false),
         Err(StoreError::Unavailable(_))
