@@ -1254,9 +1254,10 @@ async fn remembered_get_manifests_uses_the_batch_and_respects_the_budget() {
     assert_eq!(again, vec![Ok(Some(first)), Ok(Some(second))]);
     assert_eq!(batched.batches(), vec![vec![id1, id2], vec![id2]], "only what did not fit was asked again");
 
+    let cached_ids = [id1, id2];
     let pending_first = tokio::select! {
         biased;
-        _ = remembered.get_manifests(&[id1, id2]) => false,
+        _ = remembered.get_manifests(&cached_ids) => false,
         _ = async {} => true,
     };
     assert!(pending_first, "a batch answered from memory must yield to the runtime at the first poll");
