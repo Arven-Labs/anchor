@@ -280,6 +280,22 @@ async fn a_store_failure_while_checking_the_phrase_is_an_error_not_a_wrong_phras
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+// 9c
+#[tokio::test]
+async fn a_wrong_phrase_falls_back_to_single_get_when_the_batch_reports_out_of_memory() {
+    let (store, s) = store_with_a_backup().await;
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+    let db_path = s.data.join("anchor.db");
+    let made = backup(&s.db, &s.data, &db_path, &remote(), || Ok::<_, BackupError>(store.clone()), &key(), 2_000, false)
+        .await;
+    assert!(made.is_ok(), "premise: second backup: {made:?}");
+    assert!(store.manifest_ids().len() >= 2, "premise: two manifests");
+    store.fail_batch_gets(Some(StoreError::Unavailable(io::ErrorKind::OutOfMemory)));
+    let other: VaultKey = derived(9);
+
+    assert_eq!(phrase_opens_store_in(store, &other, LONG).await, Ok(false));
+}
+
 // 9b
 #[tokio::test]
 async fn a_manifest_that_is_listed_but_gone_is_an_error_not_a_wrong_phrase_unless_a_tip_opens() {

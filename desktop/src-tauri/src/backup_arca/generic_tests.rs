@@ -38,6 +38,8 @@ struct FakeInner {
     manifest_gets: usize,
     /// Para `get(asked)`, devolve os bytes guardados em `served` (loja que troca o conteúdo).
     served_for: Option<(ObjectId, ObjectId)>,
+    /// `get_manifests` devolve isto para todos os ids (o `get` individual segue funcionando).
+    get_manifests_error: Option<StoreError>,
 }
 
 impl FakeStore {
@@ -122,6 +124,11 @@ impl FakeStore {
         self.inner.lock().expect("lock fake").get_error = None;
     }
 
+    /// `get_manifests` passa a falhar com `error`; o `get` individual continua lendo os objetos.
+    pub(super) fn fail_batch_gets(&self, error: Option<StoreError>) {
+        self.inner.lock().expect("lock fake").get_manifests_error = error;
+    }
+
     fn hide_from_list(&self, id: ObjectId) {
         self.inner.lock().expect("lock fake").hidden.push(id);
     }
@@ -182,6 +189,28 @@ impl BlobStore for FakeStore {
             },
         };
         ready(result)
+    }
+
+    fn get_manifests(
+        &self,
+        ids: &[ObjectId],
+    ) -> impl std::future::Future<Output = Vec<Result<Option<Vec<u8>>, StoreError>>> + Send
+    where
+        Self: Sync,
+    {
+        let error = self.inner.lock().expect("lock fake").get_manifests_error.clone();
+        let ids = ids.to_vec();
+        let store = self.clone();
+        async move {
+            if let Some(error) = error {
+                return vec![Err(error); ids.len()];
+            }
+            let mut out = Vec::with_capacity(ids.len());
+            for id in &ids {
+                out.push(store.get(id).await);
+            }
+            out
+        }
     }
 
     fn list(&self, kind: ObjectKind) -> impl std::future::Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
@@ -332,6 +361,28 @@ async fn a_failing_remote_list_or_ancestor_read_is_an_error_not_an_empty_or_trun
     let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &s.data).await;
     assert!(listed.is_ok(), "wrong bytes under an ancestor id must not fail the list: {listed:?}");
     assert_eq!(listed.unwrap().versions.len(), 1, "the wrong-hash ancestor is skipped");
+}
+
+#[tokio::test]
+async fn listing_falls_back_to_single_get_when_the_batch_reports_out_of_memory() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let store = FakeStore::new();
+    let dest = remote("account-oom");
+    let db_path = s.data.join("anchor.db");
+    let first = backup(&s.db, &s.data, &db_path, &dest, || Ok::<_, BackupError>(store.clone()), &key(), 1_000, false).await;
+    assert!(first.is_ok(), "{first:?}");
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+    let second = backup(&s.db, &s.data, &db_path, &dest, || Ok::<_, BackupError>(store.clone()), &key(), 2_000, false).await;
+    assert!(second.is_ok(), "{second:?}");
+    assert_eq!(store.manifest_ids().len(), 2, "premise: a tip and an ancestor");
+    store.fail_batch_gets(Some(StoreError::Unavailable(io::ErrorKind::OutOfMemory)));
+
+    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &s.data).await;
+
+    let listed = listed.expect("the list falls back to single get");
+    assert_eq!(listed.versions.len(), 2, "{listed:?}");
+    assert_eq!(listed.unreadable, 0);
 }
 
 #[tokio::test]
