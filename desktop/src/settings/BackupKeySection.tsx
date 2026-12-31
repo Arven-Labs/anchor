@@ -1660,11 +1660,9 @@ function BackupKeySection() {
           </p>
         ) : null
       ) : statusQuery.isPending ? (
-        remoteOperation?.kind === "service_check" ? null : (
-          <p className="text-sm text-muted-foreground">
-            {activeDestination === "local" ? "Checking the folder..." : "Checking the Anchor backup service..."}
-          </p>
-        )
+        <p className="text-sm text-muted-foreground">
+          {activeDestination === "local" ? "Checking the folder..." : "Checking the Anchor backup service..."}
+        </p>
       ) : statusQuery.isSuccess ? (
         <div className="flex flex-col gap-3">
           {statusQuery.data === "ready" && (
