@@ -1279,7 +1279,6 @@ function BackupKeySection() {
     if (busyByOperation(error)) return true;
     if (activeDestination !== "remote") return false;
     const code = asAppError(error).code;
-    if (code === "BACKUP_CANCELLED") return true;
     // "Conta ocupada" observada enquanto a sonda de outra montagem rodava: depois do cancelamento
     // fica o aviso dele; o botão "Check service again" relê o status.
     return code === "BACKUP_ACCOUNT_BUSY" && probeCancelledNotice;
