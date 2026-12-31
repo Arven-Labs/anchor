@@ -136,11 +136,13 @@ impl BlobStore for OrderedBatchOutOfMemory {
     }
 
     fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
-        if kind == ObjectKind::Manifest {
-            let order = self.order.lock().expect("lock order").clone();
-            ready(Ok(order))
-        } else {
-            self.inner.list(kind)
+        let ordered = (kind == ObjectKind::Manifest).then(|| self.order.lock().expect("lock order").clone());
+        let inner = ordered.is_none().then(|| self.inner.list(kind));
+        async move {
+            match inner {
+                Some(listing) => listing.await,
+                None => Ok(ordered.unwrap_or_default()),
+            }
         }
     }
 
