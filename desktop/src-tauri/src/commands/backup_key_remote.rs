@@ -234,57 +234,66 @@ mod tests {
         let production = THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE);
         let code = without_line_comments(production);
         let cases = [
-            ("backup_key_status_remote", "key_remote::status(", false),
-            ("begin_backup_key_remote", "key_remote::begin(", false),
-            ("confirm_backup_key_remote", "key_remote::confirm(", false),
-            ("restore_backup_key_remote", "key_remote::restore(", true),
+            (
+                "backup_key_status_remote",
+                "key_remote::status(",
+                "OperationKind::ServiceCheck",
+                "let open = |id: &RemoteId| account.hub(id).map(|hub| TrackedStore::probe(hub, tracked.clone()));",
+            ),
+            (
+                "begin_backup_key_remote",
+                "key_remote::begin(",
+                "OperationKind::ServiceCheck",
+                "let open = |id: &RemoteId| account.hub(id).map(|hub| TrackedStore::probe(hub, tracked.clone()));",
+            ),
+            (
+                "confirm_backup_key_remote",
+                "key_remote::confirm(",
+                "OperationKind::ServiceCheck",
+                "let open = |id: &RemoteId| account.hub(id).map(|hub| TrackedStore::probe(hub, tracked.clone()));",
+            ),
+            (
+                "restore_backup_key_remote",
+                "key_remote::restore(",
+                "OperationKind::PhraseCheck",
+                "let open = |id: &RemoteId| account.hub(id).map(|hub| TrackedStore::new(hub, tracked.clone()));",
+            ),
         ];
         let mut wrong = Vec::new();
-        for (name, call, tracked) in cases {
+        for (name, call, kind, open) in cases {
             let at = code.find(&format!("pub async fn {name}")).unwrap_or_else(|| panic!("missing {name}"));
             let tail = &code[at..];
             let end = tail.find("\n}").unwrap_or(tail.len());
             let body = &tail[..end];
-            let gate = if tracked { "let ticket = account.try_begin()?;" } else { "let _ticket = account.try_begin()?;" };
-            let positions = (
+            let positions = [
                 body.find("let account = app.state::<RemoteAccount>();"),
-                body.find(gate),
+                body.find("let ticket = account.try_begin()?;"),
+                body.find(&format!("let operation = account.operations().begin({kind});")),
+                body.find("let tracked = operation.operation();"),
                 body.find("key_remote::configured_destination(&data)?;"),
+                body.find(open),
                 body.find(call),
-            );
+                body.find("drop(ticket);"),
+                body.find("operation.finish(result)"),
+            ];
             match positions {
-                (Some(account), Some(gate_at), Some(destination), Some(call_at))
-                    if account < gate_at && gate_at < destination && destination < call_at => {}
+                [Some(_), ..] if positions.windows(2).all(|pair| pair[0] < pair[1]) => {}
                 other => wrong.push(format!("{name}: {other:?}")),
             }
             if !body.contains("Deadlines::DEFAULT") {
                 wrong.push(format!("{name}: no default deadlines"));
             }
-            if tracked {
-                // a operação nasce depois do portão (uma chamada recusada não toca na que roda),
-                // a loja é acompanhada, o ponto sem volta é a gravação da chave e o portão sai
-                // antes de o resultado ser publicado
-                let steps = [
-                    body.find("let ticket = account.try_begin()?;"),
-                    body.find("let operation = account.operations().begin(OperationKind::PhraseCheck);"),
-                    body.find("let tracked = operation.operation();"),
-                    body.find("let commit = operation.operation();"),
-                    body.find("key_remote::configured_destination(&data)?;"),
-                    body.find("account.hub(id).map(|hub| TrackedStore::new(hub, tracked.clone()))"),
-                    body.find("move || commit.commit()"),
-                    body.find("drop(ticket);"),
-                    body.find("operation.finish(result)"),
-                ];
-                if steps.iter().any(Option::is_none) || !steps.windows(2).all(|pair| pair[0] < pair[1]) {
-                    wrong.push(format!("{name}: the operation is not tracked: {steps:?}"));
+            if name == "restore_backup_key_remote" {
+                if !body.contains("let commit = operation.operation();")
+                    || !body.contains("move || commit.commit()")
+                {
+                    wrong.push(format!("{name}: the restore commit is not wired"));
                 }
-            } else {
-                if !body.contains("let open = |id: &RemoteId| account.hub(id);") {
-                    wrong.push(format!("{name}: hub not opened from the account state"));
-                }
-                if body.contains("operations().begin") || body.contains("TrackedStore") {
-                    wrong.push(format!("{name}: this command must not open a tracked operation"));
-                }
+            } else if body.contains("commit.commit()") {
+                wrong.push(format!("{name}: only restore uses before_commit"));
+            }
+            if body.contains("let _ticket") {
+                wrong.push(format!("{name}: the ticket is dropped before finish"));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");

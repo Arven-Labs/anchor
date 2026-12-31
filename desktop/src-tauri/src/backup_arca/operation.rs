@@ -29,6 +29,7 @@ pub(crate) enum OperationKind {
     Backup,
     Restore,
     PhraseCheck,
+    ServiceCheck,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -234,11 +235,18 @@ impl Operations {
 pub(crate) struct TrackedStore<S> {
     inner: S,
     operation: Arc<RemoteOperation>,
+    commit_when_listed: bool,
 }
 
 impl<S> TrackedStore<S> {
     pub(crate) fn new(inner: S, operation: Arc<RemoteOperation>) -> Self {
-        TrackedStore { inner, operation }
+        TrackedStore { inner, operation, commit_when_listed: false }
+    }
+
+    /// Sonda de `status`/`begin`/`confirm` (`ServiceCheck`): o `list` é a única operação
+    /// acompanhada; quando ele responde, o ponto sem volta passou (`commit()`).
+    pub(crate) fn probe(inner: S, operation: Arc<RemoteOperation>) -> Self {
+        TrackedStore { inner, operation, commit_when_listed: true }
     }
 
     /// Conta um manifest lido na conferência da frase, uma vez por id (uma versão de backup por
