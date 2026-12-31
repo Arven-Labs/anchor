@@ -8,7 +8,8 @@
 //! `begin` é descartada); o `Pending` remoto guarda o `RemoteId` que o gerou e a confirmação exige
 //! esse mesmo destino; a sonda usa um prazo total e a conferência da frase um prazo por operação
 //! da loja (constantes abaixo, hipótese), porque uma loja grande lê o primeiro manifest com um
-//! `GET` único e o resto em lotes de até 32 ids;
+//! `GET` único e o resto em lotes de até 32 ids (ids em `OutOfMemory` voltam a `get` individual,
+//! cada um com o seu prazo, sob o teto total);
 //! qualquer erro de leitura da loja sai como erro, nunca "vazio"; `restore` só grava a
 //! chave depois de a frase abrir um manifest da loja remota (`VerifiedRoot`).
 //!
@@ -28,7 +29,7 @@
 //! passos-base (a frase errada lê todos os manifests até esse teto: o primeiro com `GET` único e o
 //! resto em lotes de até 32 ids, com progresso e Cancelar pelo comando que envolve a loja num
 //! `TrackedStore`; o Cancelar não interrompe o keyring em `spawn_blocking` nem a fase em memória de
-//! `heads()`; ~19 min no pior caso com os padrões, e menor com o lote); `status`/`begin`/`confirm` têm a sonda como
+//! `heads()`; ~19 min no pior caso com os padrões, e em geral menor com o lote); `status`/`begin`/`confirm` têm a sonda como
 //! operação acompanhada (`OperationKind::ServiceCheck`, `TrackedStore::probe`): progresso e
 //! Cancelar na tela interrompem o `list` em voo, e quando ele responde o ponto sem volta passou
 //! (o Cancelar não interrompe a geração/gravação local que vem depois); o `HubStore` real roda contra o servidor
@@ -62,7 +63,8 @@ pub(crate) const PROBE_DEADLINE: Duration = Duration::from_secs(60);
 /// 120 pedidos/min (P44, bu1). O prazo total fixo de 120 s fazia uma loja grande responder
 /// `RemoteUnreadable` em vez de `WrongPhrase`. Um lote que cai no `GET` individual (rota antiga,
 /// 404 ou forma inválida) faz até 32 pedidos dentro dessa única operação e todos dividem o mesmo
-/// `op_timeout` (limite registrado no PENDING P44).
+/// `op_timeout` (limite registrado no PENDING P44). Ids em `OutOfMemory` são relidos com `get`
+/// um a um, cada um com o seu `op_timeout`, e o total continua limitado por `PHRASE_MAX_STEPS`.
 pub(crate) const PHRASE_OP_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Prazos dos dois acessos à rede do fluxo da chave (testes passam valores curtos).

@@ -367,14 +367,15 @@ pub(crate) async fn remote_has_manifests<S: BlobStore>(store: &S, deadline: Dura
 /// A loja com prazo POR OPERAÇÃO em `get`, `get_manifests` e `has`, não total: a conferência da
 /// frase faz uma listagem (com o próprio `timeout` em `phrase_opens_store_in`), lê o primeiro
 /// manifest com um `get` único (a frase certa para ali) e, quando ele não abre, lê o resto em
-/// lotes de `get_manifests` (cada lote é uma operação; o limite do lote vem do `inner`). Um
-/// gateway que respeita o limite de pedidos (120/min) leva tempo proporcional ao histórico; um
-/// prazo total de 120 s cortava a frase errada numa loja grande como `RemoteUnreadable` (P44, bu1).
-/// Operação que não volta no prazo vira `Unavailable(TimedOut)`, que quem chama traduz em
-/// `RemoteUnreadable`. `put`, `list` e `delete` delegam direto (a única listagem de rede é a de
-/// `phrase_opens_store_in`, já dentro do `timeout` externo; as demais vêm do `Remembered`). `has`
-/// tem o mesmo prazo por precaução, embora a conferência no rev fixado do arca só chame `list`,
-/// `get` e `get_manifests`.
+/// lotes de `get_manifests` (cada lote é uma operação; o limite do lote vem do `inner`). Um lote
+/// em `OutOfMemory` é relido com `get` por id, cada um com o seu próprio prazo de operação; o
+/// total continua limitado por `phrase_total_budget`. Um gateway que respeita o limite de pedidos
+/// (120/min) leva tempo proporcional ao histórico; um prazo total de 120 s cortava a frase errada
+/// numa loja grande como `RemoteUnreadable` (P44, bu1). Operação que não volta no prazo vira
+/// `Unavailable(TimedOut)`, que quem chama traduz em `RemoteUnreadable`. `put`, `list` e `delete`
+/// delegam direto (a única listagem de rede é a de `phrase_opens_store_in`, já dentro do
+/// `timeout` externo; as demais vêm do `Remembered`). `has` tem o mesmo prazo por precaução,
+/// embora a conferência no rev fixado do arca só chame `list`, `get` e `get_manifests`.
 #[derive(Clone)]
 pub(super) struct Timed<S> {
     inner: S,
@@ -452,8 +453,11 @@ impl<S: BlobStore + Sync> BlobStore for Timed<S> {
 /// falha, que não é cacheada), no mínimo 1 e no máximo `PHRASE_MAX_STEPS` (8; com
 /// `PHRASE_OP_TIMEOUT` de 120 s, até 16 min além da listagem de até 120 s e da sonda de até
 /// 60 s, logo cerca de 19 min no pior caso sem lote do `restore`). Com o lote do `HubStore`, cada
-/// lote de até 32 ids é uma operação: o histórico lê 1 `GET` + `ceil((N-1)/32)` lotes, menos
-/// operações que esse pior caso. Sem esse teto, uma listagem hostil de até 1.000.000 ids
+/// lote de até 32 ids é uma operação (o histórico lê 1 `GET` + `ceil((N-1)/32)` lotes); mas um
+/// lote que devolve `OutOfMemory` (acima de `MAX_GET_MANIFESTS_BYTES`) custa um `get` por id em
+/// `OutOfMemory`, cada um como operação própria com o seu `op_timeout` — até N-1 operações a mais,
+/// voltando perto do pior caso sem lote; o `timeout` total continua limitando a conferência.
+/// Sem esse teto, uma listagem hostil de até 1.000.000 ids
 /// (`HubStore::MAX_LIST_IDS`) com cada `get` perto de 120 s prenderia o portão da conta por dias;
 /// acima do teto a conferência volta a terminar em `RemoteUnreadable`. O caminho de época forânea
 /// (`heads_past_a_newer_epoch`) pode reler mais de duas vezes e estourar o teto antes; e com 5 a
@@ -481,7 +485,7 @@ pub(super) fn phrase_total_budget(op_timeout: Duration, manifests: usize) -> Dur
 /// `StoreUnreadable` (o código e o texto da pasta local ficam só para o disco). Limite: um
 /// gateway hostil que lista objetos seus, de hash válido e bytes lixo, cai em `Object`; e uma loja
 /// que lista nada (página vazia ou só resíduo) dá `false` para qualquer frase. No `HubStore` do
-/// rev fixado (`b7ad7a84`) um `404` na listagem também termina como página vazia quando o corpo é
+/// rev fixado (`969f86a2`) um `404` na listagem também termina como página vazia quando o corpo é
 /// um `ListPage` válido (`check_status` devolve `false` e o booleano é ignorado), e vira
 /// `InvalidData` (`RemoteUnreadable`) quando o corpo não é.
 ///
@@ -492,12 +496,14 @@ pub(super) fn phrase_total_budget(op_timeout: Duration, manifests: usize) -> Dur
 /// abre vale o `heads()`, que lê da memória o que já foi lido e coube no teto. O teto é de tempo
 /// (`op_timeout` vale para cada operação da loja; sem lote é um `get` por manifest, ver P44, bu1;
 /// com o lote de 32 são `1 + ceil((N-1)/32)` operações, mais o que o `heads()` reler fora da
-/// memória), e a conferência dos manifests tem no máximo `op_timeout × PHRASE_MAX_STEPS` (mais a
-/// listagem, com o próprio `op_timeout`). A listagem paginada inteira também tem o teto de
-/// `op_timeout`. Limite do lote: um `get_manifests` do `HubStore` que cai no `GET` individual
+/// memória, mais um `get` por id em `OutOfMemory` — cada um com o seu `op_timeout`, ver PENDING
+/// P44/ADR 0013), e a conferência dos manifests tem no máximo `op_timeout × PHRASE_MAX_STEPS`
+/// (mais a listagem, com o próprio `op_timeout`). A listagem paginada inteira também tem o teto
+/// de `op_timeout`. Limite do lote: um `get_manifests` do `HubStore` que cai no `GET` individual
 /// (rota antiga/404/forma inválida) faz até 32 `GET`s dentro de uma única operação, então todos
-/// dividem um só `op_timeout` (e o `HubStore` acumula os resultados em memória antes de o
-/// `Remembered` aplicar o orçamento; ver PENDING P44).
+/// dividem um só `op_timeout`; o `HubStore` limita os bytes devolvidos por chamada
+/// (`MAX_GET_MANIFESTS_BYTES`) e os ids em `OutOfMemory` são relidos com `get`, cada um com seu
+/// prazo (o total continua no `timeout` de `phrase_total_budget`).
 pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone + Sync>(
     store: S,
     key: &VaultKey,
@@ -536,8 +542,10 @@ pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone + Sync>(
 /// autenticada, e um manifest de outra época não abre com as chaves da 0). O primeiro id sai num
 /// `GET` único (a frase certa para nele sem usar o lote); se ele não abre, os restantes vão em
 /// lotes de `manifest_batch_limit().clamp(1, MAX_BATCH_IDS)` ids e o hash de cada um é conferido
-/// antes de abrir (o `get_manifests` do arca não verifica, como o `get`). O serviço fora do ar ou sem cota é erro na
-/// hora; o objeto ausente, corrompido ou grande demais é pulado, e quem o classifica é o `heads()`.
+/// antes de abrir (o `get_manifests` do arca não verifica, como o `get`). Um lote em
+/// `OutOfMemory` (o `HubStore` limita os bytes por `get_manifests`) relê aquele id com `get`
+/// individual, em vez de desistir. O serviço fora do ar ou sem cota é erro na hora; o objeto
+/// ausente, corrompido ou grande demais é pulado, e quem o classifica é o `heads()`.
 async fn any_manifest_opens<S: BlobStore + Sync>(store: &S, key: &VaultKey) -> Result<bool, KeyError> {
     let keys = EpochKeys::derive(key, 0);
     let ids = store.list(ObjectKind::Manifest).await.map_err(|_| KeyError::RemoteUnreadable)?;
@@ -552,6 +560,10 @@ async fn any_manifest_opens<S: BlobStore + Sync>(store: &S, key: &VaultKey) -> R
             return Err(KeyError::RemoteUnreadable);
         }
         for (id, result) in chunk.iter().zip(results) {
+            let result = match result {
+                Err(StoreError::Unavailable(io::ErrorKind::OutOfMemory)) => store.get(id).await,
+                other => other,
+            };
             if manifest_answer_opens(result, *id, &keys)? {
                 return Ok(true);
             }
@@ -587,9 +599,13 @@ fn manifest_answer_opens(
 
 /// Teto dos bytes de objetos lidos que uma conferência de frase **guarda** em memória (o cache).
 /// O serviço não é confiável e cada manifest pode ter dezenas de MiB: sem teto, lixo listado
-/// poderia derrubar o app. Limite conhecido: o vetor devolvido por `get_manifests` chega inteiro
-/// antes do orçamento (no `HubStore` do rev fixado, um lote pode cair em até 32 `GET`s individuais
-/// de até 64 MiB cada, ~2 GiB, antes de o `Remembered` cortar; ver PENDING P44).
+/// poderia derrubar o app. O `HubStore` limita os bytes devolvidos por `get_manifests`
+/// (`MAX_GET_MANIFESTS_BYTES`) e os ids em `OutOfMemory` são relidos com `get` um a um
+/// (`Engine` e `any_manifest_opens`); o vetor de uma chamada de `get_manifests` ainda chega
+/// inteiro antes de o `Remembered` cortar. O teto da chamada limita o que vem do `HubStore`, não
+/// os clones do que já estava em memória e vai no mesmo vetor. O pico pode chegar a cerca de 3×
+/// este teto (cache + clones do cache no vetor + bytes novos do lote ou de um `get`), fora a cópia
+/// decifrada e o trânsito do `reqwest`/`serde_json`; conta por leitura, não medido.
 pub(super) const REMEMBER_BUDGET: usize = 64 * 1024 * 1024;
 
 /// A loja com a listagem e os objetos já lidos guardados em memória, para uma conferência de

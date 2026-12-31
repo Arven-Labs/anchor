@@ -280,6 +280,49 @@ async fn a_store_failure_while_checking_the_phrase_is_an_error_not_a_wrong_phras
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+// 9c
+#[tokio::test]
+async fn a_wrong_phrase_falls_back_to_single_get_when_the_batch_reports_out_of_memory() {
+    let (store, s) = store_with_a_backup().await;
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+    let db_path = s.data.join("anchor.db");
+    let made = backup(&s.db, &s.data, &db_path, &remote(), || Ok::<_, BackupError>(store.clone()), &key(), 2_000, false)
+        .await;
+    assert!(made.is_ok(), "premise: second backup: {made:?}");
+    assert!(store.manifest_ids().len() >= 2, "premise: two manifests");
+    store.fail_batch_gets(Some(StoreError::Unavailable(io::ErrorKind::OutOfMemory)));
+    let other: VaultKey = derived(9);
+
+    assert_eq!(phrase_opens_store_in(store, &other, LONG).await, Ok(false));
+}
+
+// 9d
+#[tokio::test]
+async fn a_phrase_opens_through_the_get_fallback_when_the_batch_reports_out_of_memory() {
+    let (store, _setup) = store_with_a_backup().await;
+    let good = store.manifest_ids();
+    assert_eq!(good.len(), 1, "premise: one real manifest");
+    let mut bad = Vec::new();
+    for bytes in [b"opaque manifest one".to_vec(), b"opaque manifest two".to_vec()] {
+        let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+        store.put(&id, &bytes).await.expect("put opaque manifest");
+        bad.push(id);
+    }
+    let batched = Batched::new(store, 32)
+        .with_order(vec![bad[0], bad[1], good[0]])
+        .failing(StoreError::Unavailable(io::ErrorKind::OutOfMemory));
+
+    let got = phrase_opens_store_in(batched.clone(), &key(), LONG).await;
+
+    assert_eq!(got, Ok(true), "the fallback get opens the third manifest");
+    assert_eq!(batched.gets(), 3, "the first id and then one get per id of the refused batch");
+    assert_eq!(
+        batched.batches(),
+        vec![vec![bad[1], good[0]]],
+        "heads() must not run another batch after the fallback opens the phrase"
+    );
+}
+
 // 9b
 #[tokio::test]
 async fn a_manifest_that_is_listed_but_gone_is_an_error_not_a_wrong_phrase_unless_a_tip_opens() {

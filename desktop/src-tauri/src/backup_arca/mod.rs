@@ -946,7 +946,9 @@ fn open_engine<S: BlobStore + Sync>(
 /// As pontas da loja e os ancestrais delas (por `base_version` e `merged_from`), abertos pela
 /// API pública do arca. Ancestral ausente, corrompido ou que não decifra só encerra aquele ramo;
 /// erro de armazenamento (`Unavailable`, `QuotaExceeded`, ...) é erro (no remoto, falha de rede
-/// não pode truncar a lista nem a ancestralidade em silêncio).
+/// não pode truncar a lista nem a ancestralidade em silêncio). Um lote em `OutOfMemory` (o
+/// `HubStore` limita os bytes por `get_manifests`) relê o id com `get` individual, como o
+/// `Engine::scan_manifests`.
 async fn read_versions<S: BlobStore + Sync>(
     engine: &Engine<S>,
     store: &S,
@@ -982,6 +984,10 @@ async fn read_versions<S: BlobStore + Sync>(
             return Err(engine_error_for(destination, error, store_error));
         }
         for (id, result) in ids.into_iter().zip(results) {
+            let result = match result {
+                Err(StoreError::Unavailable(io::ErrorKind::OutOfMemory)) => store.get(&id).await,
+                other => other,
+            };
             let bytes = match result {
                 Ok(Some(bytes)) => bytes,
                 Ok(None) | Err(StoreError::Corrupt) => continue,
