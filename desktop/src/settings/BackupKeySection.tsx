@@ -1026,12 +1026,6 @@ function BackupKeySection() {
       setAnswers(["", "", ""]);
     } catch (error) {
       const keyError = asAppError(error);
-      if (target.destination === "remote" && keyError.code === "BACKUP_CANCELLED") {
-        // A sonda foi cancelada: o `Pending` continua no Rust e a etapa fica para tentar de novo.
-        probeCancelled = true;
-        setCancelNotice(SERVICE_CHECK_CANCELLED_TEXT);
-        return;
-      }
       setActionError(errorText("confirm", keyError, target.destination));
       // Só `WrongWords` mantém o `Pending` no Rust. Uma falha pode vir antes de `KeyFlow::confirm`
       // (módulo desligado, pasta de dados, pânico no worker): nesse caso o `Pending` ainda vive, então
