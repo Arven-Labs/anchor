@@ -330,7 +330,11 @@ impl<S: BlobStore + Sync> BlobStore for TrackedStore<S> {
     }
 
     async fn list(&self, kind: ObjectKind) -> Result<Vec<ObjectId>, StoreError> {
-        let listed = self.operation.interruptible(self.inner.list(kind)).await?;
+        let listed = if self.commit_when_listed {
+            self.inner.list(kind).await?
+        } else {
+            self.operation.interruptible(self.inner.list(kind)).await?
+        };
         if self.commit_when_listed {
             // a sonda respondeu: a decisão local (gerar Pending/gravar a chave) que vem depois
             // não é interrompida; um cancelamento atrasado é recusado e o comando termina.
