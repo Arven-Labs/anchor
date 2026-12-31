@@ -295,34 +295,33 @@ impl<S: BlobStore + Sync> BlobStore for TrackedStore<S> {
     }
 
     fn manifest_batch_limit(&self) -> usize {
-        if self.operation.kind == OperationKind::PhraseCheck { 1 } else { self.inner.manifest_batch_limit() }
+        self.inner.manifest_batch_limit()
     }
 
-    /// A conferência da frase continua um `get` por id (contagem e cancelamento iguais aos de
-    /// antes); as outras operações usam o lote do `inner`, interrompido pelo mesmo `select`.
+    /// Todas as operações usam o lote do `inner`, interrompido pelo mesmo `select`; na conferência
+    /// da frase, cada manifest devolvido (`Ok(Some)`) conta uma vez em `checked`.
     async fn get_manifests(&self, ids: &[ObjectId]) -> Vec<Result<Option<Vec<u8>>, StoreError>>
     where
         Self: Sync,
     {
-        if self.operation.kind == OperationKind::PhraseCheck {
-            let mut out = Vec::with_capacity(ids.len());
-            for id in ids {
-                out.push(self.get(id).await);
-            }
-            return out;
-        }
         if self.operation.is_cancelled() {
             let error = self.operation.interrupt();
             return vec![Err(error); ids.len()];
         }
-        tokio::select! {
+        let results = tokio::select! {
             biased;
             () = self.operation.cancelled() => {
                 let error = self.operation.interrupt();
                 vec![Err(error); ids.len()]
             }
             results = self.inner.get_manifests(ids) => results,
+        };
+        for (id, result) in ids.iter().zip(results.iter()) {
+            if id.kind == ObjectKind::Manifest && matches!(result, Ok(Some(_))) {
+                self.count_manifest(*id);
+            }
         }
+        results
     }
 
     async fn has(&self, id: &ObjectId) -> Result<bool, StoreError> {
