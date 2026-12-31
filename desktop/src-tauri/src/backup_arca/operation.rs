@@ -317,11 +317,6 @@ impl<S: BlobStore + Sync> BlobStore for TrackedStore<S> {
             }
             results = self.inner.get_manifests(ids) => results,
         };
-        for (id, result) in ids.iter().zip(results.iter()) {
-            if id.kind == ObjectKind::Manifest && matches!(result, Ok(Some(_))) {
-                self.count_manifest(*id);
-            }
-        }
         results
     }
 
