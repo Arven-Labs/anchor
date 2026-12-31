@@ -42,7 +42,8 @@ pub(crate) struct OperationProgress {
     /// Arquivos enviados ou baixados nesta operação (sem total). O manifest não conta.
     pub transferred: usize,
     /// Backups verificados na conferência da frase (`PhraseCheck`), sem total: manifests distintos
-    /// lidos; releituras do mesmo manifest não somam. Zero nas demais operações.
+    /// lidos; releituras do mesmo manifest não somam. Um lote soma os seus manifests juntos, quando
+    /// ele volta. Zero nas demais operações.
     pub checked: usize,
     pub cancelling: bool,
 }

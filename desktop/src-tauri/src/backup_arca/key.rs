@@ -446,20 +446,21 @@ impl<S: BlobStore + Sync> BlobStore for Timed<S> {
     }
 }
 
-/// Passos-base do teto da conferência dos manifests: o pior caso sem lote tem dois por manifest
-/// (a leitura em `any_manifest_opens` e a possível releitura em `heads()` quando o objeto não cabe
-/// no `Remembered` de 64 MiB ou a leitura falha, que não é cacheada), no mínimo 1 e no máximo
-/// `PHRASE_MAX_STEPS` (8; com `PHRASE_OP_TIMEOUT` de 120 s, até 16 min além da listagem de até
-/// 120 s e da sonda de até 60 s, logo cerca de 19 min no pior caso do `restore`). Com lote, cada
-/// lote de até 32 ids é uma operação, então o número de operações é menor que o do pior caso; o
-/// teto continua sendo o do pior caso (`manifest_batch_limit` 1). Sem esse teto, uma listagem
-/// hostil de até 1.000.000 ids (`HubStore::MAX_LIST_IDS`) com cada `get` perto de 120 s prenderia
-/// o portão da conta por dias; acima do teto a conferência volta a terminar em `RemoteUnreadable`.
-/// O caminho de época forânea (`heads_past_a_newer_epoch`) pode reler mais de duas vezes e estourar
-/// o teto antes; e com 5 a 8 manifests o teto de 8 já corta a tolerância a duas releituras por
-/// manifest (N=8, objetos fora do cache: 16 leituras possíveis contra 8 passos). Limites
-/// conhecidos, fail-closed. Com 120 pedidos/min, 8 passos-base comportam cerca de 1.900 manifests
-/// (hipótese, não medido).
+/// Passos-base do teto da conferência dos manifests: no pior caso **sem lote**
+/// (`manifest_batch_limit` 1) são dois por manifest (a leitura em `any_manifest_opens` e a
+/// possível releitura em `heads()` quando o objeto não cabe no `Remembered` de 64 MiB ou a leitura
+/// falha, que não é cacheada), no mínimo 1 e no máximo `PHRASE_MAX_STEPS` (8; com
+/// `PHRASE_OP_TIMEOUT` de 120 s, até 16 min além da listagem de até 120 s e da sonda de até
+/// 60 s, logo cerca de 19 min no pior caso sem lote do `restore`). Com o lote do `HubStore`, cada
+/// lote de até 32 ids é uma operação: o histórico lê 1 `GET` + `ceil((N-1)/32)` lotes, menos
+/// operações que esse pior caso. Sem esse teto, uma listagem hostil de até 1.000.000 ids
+/// (`HubStore::MAX_LIST_IDS`) com cada `get` perto de 120 s prenderia o portão da conta por dias;
+/// acima do teto a conferência volta a terminar em `RemoteUnreadable`. O caminho de época forânea
+/// (`heads_past_a_newer_epoch`) pode reler mais de duas vezes e estourar o teto antes; e com 5 a
+/// 8 manifests sem lote o teto de 8 já corta a tolerância a duas releituras por manifest (N=8,
+/// objetos fora do cache: 16 leituras possíveis contra 8 passos). Limites conhecidos, fail-closed.
+/// Com 120 pedidos/min, 8 passos-base comportam cerca de 1.900 manifests sem lote (hipótese, não
+/// medido); com lote o limite é maior (não medido).
 const PHRASE_MAX_STEPS: u32 = 8;
 
 pub(super) fn phrase_total_budget(op_timeout: Duration, manifests: usize) -> Duration {
@@ -486,13 +487,17 @@ pub(super) fn phrase_total_budget(op_timeout: Duration, manifests: usize) -> Dur
 ///
 /// O primeiro manifest que abre já prova a frase (`any_manifest_opens`): ele vai num `GET` único
 /// (a frase certa, o caso comum, para em 1 pedido e não usa o lote); só quando ele não abre o
-/// resto vai em lotes de `manifest_batch_limit` ids (`POST /arca/v1/manifests/batch` no
-/// `HubStore`). Só quando nenhum abre vale o `heads()`, que lê da memória o que já foi lido e
-/// coube no teto. O tempo total cresce com o número de manifests (`op_timeout` vale para cada
-/// operação da loja; sem lote é um `get` por manifest, ver P44, bu1; com lote são
-/// `ceil((N-1)/32)` lotes), e a conferência dos manifests tem no máximo
-/// `op_timeout × PHRASE_MAX_STEPS` (mais a listagem, com o próprio `op_timeout`). A listagem
-/// paginada inteira também tem o teto de `op_timeout`.
+/// resto vai em lotes de `manifest_batch_limit().clamp(1, MAX_BATCH_IDS)` ids
+/// (`POST /arca/v1/manifests/batch` no `HubStore`, quando ele suporta o lote). Só quando nenhum
+/// abre vale o `heads()`, que lê da memória o que já foi lido e coube no teto. O teto é de tempo
+/// (`op_timeout` vale para cada operação da loja; sem lote é um `get` por manifest, ver P44, bu1;
+/// com o lote de 32 são `1 + ceil((N-1)/32)` operações, mais o que o `heads()` reler fora da
+/// memória), e a conferência dos manifests tem no máximo `op_timeout × PHRASE_MAX_STEPS` (mais a
+/// listagem, com o próprio `op_timeout`). A listagem paginada inteira também tem o teto de
+/// `op_timeout`. Limite do lote: um `get_manifests` do `HubStore` que cai no `GET` individual
+/// (rota antiga/404/forma inválida) faz até 32 `GET`s dentro de uma única operação, então todos
+/// dividem um só `op_timeout` (e o `HubStore` acumula os resultados em memória antes de o
+/// `Remembered` aplicar o orçamento; ver PENDING P44).
 pub(crate) async fn phrase_opens_store_in<S: BlobStore + Clone + Sync>(
     store: S,
     key: &VaultKey,
@@ -556,8 +561,9 @@ async fn any_manifest_opens<S: BlobStore + Sync>(store: &S, key: &VaultKey) -> R
 }
 
 /// Se `answer` traz um manifest que abre com `keys`; confere o hash antes (como o `verified_get`
-/// do `get` único). Erro sistêmico da loja vira `RemoteUnreadable` na hora; ausente, corrompido,
-/// de hash errado ou grande demais é pulado e quem o classifica é o `heads()`.
+/// do `get` único). Erro sistêmico/de contrato (`Unavailable`, `QuotaExceeded`, `IdMismatch`,
+/// `AccountGone`) vira `RemoteUnreadable` na hora; ausente, `Corrupt`, de hash errado ou grande
+/// demais (`InvalidData`) é pulado e quem o classifica é o `heads()`.
 fn manifest_answer_opens(
     answer: Result<Option<Vec<u8>>, StoreError>,
     id: ObjectId,
@@ -570,14 +576,20 @@ fn manifest_answer_opens(
             }
             Ok(Manifest::open(keys, &bytes).is_ok())
         }
-        Err(StoreError::Unavailable(kind)) if kind != io::ErrorKind::InvalidData => Err(KeyError::RemoteUnreadable),
-        Err(StoreError::QuotaExceeded) => Err(KeyError::RemoteUnreadable),
-        Ok(None) | Err(_) => Ok(false),
+        Ok(None) | Err(StoreError::Corrupt) => Ok(false),
+        Err(StoreError::Unavailable(kind)) if kind == io::ErrorKind::InvalidData => Ok(false),
+        Err(StoreError::Unavailable(_))
+        | Err(StoreError::QuotaExceeded)
+        | Err(StoreError::IdMismatch)
+        | Err(StoreError::AccountGone) => Err(KeyError::RemoteUnreadable),
     }
 }
 
-/// Teto dos bytes de objetos lidos que uma conferência de frase guarda em memória. O serviço não é
-/// confiável e cada manifest pode ter dezenas de MiB: sem teto, lixo listado poderia derrubar o app.
+/// Teto dos bytes de objetos lidos que uma conferência de frase **guarda** em memória (o cache).
+/// O serviço não é confiável e cada manifest pode ter dezenas de MiB: sem teto, lixo listado
+/// poderia derrubar o app. Limite conhecido: o vetor devolvido por `get_manifests` chega inteiro
+/// antes do orçamento (no `HubStore` do rev fixado, um lote pode materializar até 32 manifests de
+/// até 64 MiB, ~2 GiB, antes de o `Remembered` cortar; ver PENDING P44).
 pub(super) const REMEMBER_BUDGET: usize = 64 * 1024 * 1024;
 
 /// A loja com a listagem e os objetos já lidos guardados em memória, para uma conferência de

@@ -631,8 +631,11 @@ struct Batched {
     batches: Arc<Mutex<Vec<Vec<ObjectId>>>>,
     order: Option<Vec<ObjectId>>,
     delay: Duration,
-    fail_batches: Option<StoreError>,
-    short_batches: bool,
+    /// Erro sistêmico do primeiro `get_manifests`; consumido, para o teste provar que o primeiro
+    /// erro já decide (não cai no `heads()` seguinte).
+    fail_batches: Arc<Mutex<Option<StoreError>>>,
+    /// Quantos `get_manifests` seguintes devolvem uma lista vazia (curta).
+    short_batches: Arc<AtomicUsize>,
 }
 
 impl Batched {
@@ -644,8 +647,8 @@ impl Batched {
             batches: Arc::default(),
             order: None,
             delay: Duration::ZERO,
-            fail_batches: None,
-            short_batches: false,
+            fail_batches: Arc::default(),
+            short_batches: Arc::default(),
         }
     }
 
@@ -660,12 +663,12 @@ impl Batched {
     }
 
     fn failing(mut self, error: StoreError) -> Batched {
-        self.fail_batches = Some(error);
+        *self.fail_batches.lock().expect("lock fail") = Some(error);
         self
     }
 
     fn short(mut self) -> Batched {
-        self.short_batches = true;
+        self.short_batches.store(1, Ordering::SeqCst);
         self
     }
 
@@ -703,8 +706,11 @@ impl BlobStore for Batched {
     {
         self.batches.lock().expect("lock batches").push(ids.to_vec());
         let delay = self.delay;
-        let fail = self.fail_batches.clone();
-        let short = self.short_batches;
+        let fail = self.fail_batches.lock().expect("lock fail").take();
+        let short = self
+            .short_batches
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+            .is_ok();
         let inner = self.inner.clone();
         let ids = ids.to_vec();
         async move {
@@ -1199,9 +1205,10 @@ async fn a_short_batch_is_unreadable_not_wrong_phrase() {
     put_opaque_manifests(&store, 2).await;
     let batched = Batched::new(store, 32).short();
 
-    let got = phrase_opens_store_in(batched, &derived(9), LONG).await;
+    let got = phrase_opens_store_in(batched.clone(), &derived(9), LONG).await;
 
     assert_eq!(got, Err(KeyError::RemoteUnreadable));
+    assert_eq!(batched.batches().len(), 1, "the short batch is not retried by the heads() pass");
 }
 
 // 44: os invólucros da conferência delegam o limite do lote
@@ -1260,5 +1267,74 @@ async fn remembered_get_manifests_uses_the_batch_and_respects_the_budget() {
         _ = remembered.get_manifests(&cached_ids) => false,
         _ = async {} => true,
     };
-    assert!(pending_first, "a batch answered from memory must yield to the runtime at the first poll");
+    assert!(pending_first, "a batch with a cached item must yield to the runtime at the first poll");
+}
+
+// 47: erro de contrato/sistêmico no lote não é pulado (o primeiro erro já decide, sem cair no heads)
+#[tokio::test]
+async fn a_batch_contract_error_is_unreadable_even_when_a_later_batch_would_open() {
+    let mut wrong = Vec::new();
+    for error in [StoreError::AccountGone, StoreError::IdMismatch] {
+        let (store, _setup) = store_with_a_backup().await;
+        let real_id = store.manifest_ids()[0];
+        let bad_bytes = b"opaque first".to_vec();
+        let bad_id = ObjectId::of(ObjectKind::Manifest, &bad_bytes);
+        store.put(&bad_id, &bad_bytes).await.expect("put opaque first");
+        let batched = Batched::new(store, 32).with_order(vec![bad_id, real_id]).failing(error.clone());
+        let got = phrase_opens_store_in(batched, &key(), LONG).await;
+        if got != Err(KeyError::RemoteUnreadable) {
+            wrong.push(format!("{error:?}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+// 48: o limite do lote é clampado às duas pontas do contrato (1 e MAX_BATCH_IDS = 32)
+#[tokio::test]
+async fn the_phrase_check_clamps_the_batch_limit_to_the_request_contract() {
+    let store = FakeStore::new();
+    let ids = put_opaque_manifests(&store, 40).await;
+    let oversized = Batched::new(store, 100);
+
+    assert_eq!(phrase_opens_store_in(oversized.clone(), &derived(9), LONG).await, Ok(false));
+    assert_eq!(
+        oversized.batches(),
+        vec![ids[1..33].to_vec(), ids[33..].to_vec()],
+        "a store limit above 32 is clamped to 32"
+    );
+
+    let store = FakeStore::new();
+    let ids = put_opaque_manifests(&store, 3).await;
+    let zero = Batched::new(store, 0);
+
+    assert_eq!(phrase_opens_store_in(zero.clone(), &derived(9), LONG).await, Ok(false));
+    assert_eq!(zero.batches(), vec![vec![ids[1]], vec![ids[2]]], "a store limit of 0 is clamped to 1");
+}
+
+// 49: lote todo em memória (fetch vazio) cede a vez e não consulta o inner
+#[tokio::test]
+async fn remembered_answers_a_fully_cached_batch_from_memory_and_yields() {
+    let store = FakeStore::new();
+    let first = vec![1u8; 100];
+    let second = vec![2u8; 100];
+    let id1 = ObjectId::of(ObjectKind::Manifest, &first);
+    let id2 = ObjectId::of(ObjectKind::Manifest, &second);
+    store.put(&id1, &first).await.expect("put 1");
+    store.put(&id2, &second).await.expect("put 2");
+    let batched = Batched::new(store, 32);
+    let remembered = Remembered::with_budget(batched.clone(), 200);
+
+    assert_eq!(remembered.get_manifests(&[id1, id2]).await, vec![Ok(Some(first.clone())), Ok(Some(second.clone()))]);
+    assert_eq!(batched.batches(), vec![vec![id1, id2]]);
+
+    let ids = [id1, id2];
+    let pending_first = tokio::select! {
+        biased;
+        _ = remembered.get_manifests(&ids) => false,
+        _ = async {} => true,
+    };
+    assert!(pending_first, "a fully cached batch must yield to the runtime at the first poll");
+
+    assert_eq!(remembered.get_manifests(&ids).await, vec![Ok(Some(first)), Ok(Some(second))]);
+    assert_eq!(batched.batches(), vec![vec![id1, id2]], "the fully cached batch must not call the inner store");
 }

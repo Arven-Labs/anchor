@@ -60,7 +60,9 @@ pub(crate) const PROBE_DEADLINE: Duration = Duration::from_secs(60);
 /// de até 32 ids até o teto de `PHRASE_MAX_STEPS` passos-base (2 por manifest no pior caso sem
 /// lote; 16 min além da listagem e da sonda no padrão; ver `key.rs`), porque o gateway limita a
 /// 120 pedidos/min (P44, bu1). O prazo total fixo de 120 s fazia uma loja grande responder
-/// `RemoteUnreadable` em vez de `WrongPhrase`.
+/// `RemoteUnreadable` em vez de `WrongPhrase`. Um lote que cai no `GET` individual (rota antiga,
+/// 404 ou forma inválida) faz até 32 pedidos dentro dessa única operação e todos dividem o mesmo
+/// `op_timeout` (limite registrado no PENDING P44).
 pub(crate) const PHRASE_OP_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Prazos dos dois acessos à rede do fluxo da chave (testes passam valores curtos).
