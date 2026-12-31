@@ -250,7 +250,7 @@ impl<S> TrackedStore<S> {
     /// Sonda de `status`/`begin`/`confirm` (`ServiceCheck`): o `list` é a única operação
     /// acompanhada; quando ele responde, o ponto sem volta passou (`commit()`).
     pub(crate) fn probe(inner: S, operation: Arc<RemoteOperation>) -> Self {
-        TrackedStore { inner, operation, commit_when_listed: true }
+        TrackedStore { inner, operation, commit_when_listed: false }
     }
 
     /// Conta um manifest lido na conferência da frase, uma vez por id (uma versão de backup por
