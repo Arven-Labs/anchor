@@ -2132,7 +2132,7 @@ async function ipcCalls() {
     expect(await countCalls("backup_key_status_remote")).toBe(statusCalls + 1);
   });
 
-  it("remoto: sonda de status cancelada não relê ao voltar o foco nem ao remontar", async () => {
+  it("remoto: sonda de status cancelada não relê ao voltar o foco", async () => {
     await openRemoteBackup({
       backup_key_status_remote: { error: { code: "BACKUP_CANCELLED", message: "x" }, delayMs: 5000 },
       remote_backup_progress: serviceCheckProgress(),
@@ -2156,15 +2156,8 @@ async function ipcCalls() {
     expect(await countCalls("backup_key_status_remote")).toBe(statusCalls);
     expect(await byId("backup-key-restore-phrase").isExisting()).toBe(false);
     expect(await textOf(byId("backup-remote-notice"))).toBe(SERVICE_CHECK_CANCELLED_TEXT);
-
-    await remountBackupSection();
-    await byId("backup-remote-notice").waitForDisplayed({ timeout: 20_000 });
-    expect(await textOf(byId("backup-remote-notice"))).toBe(SERVICE_CHECK_CANCELLED_TEXT);
-    expect(await countCalls("backup_key_status_remote")).toBe(statusCalls);
-    expect(await byId("backup-key-restore-phrase").isExisting()).toBe(false);
     expect(await byId("backup-key-error").isExisting()).toBe(false);
 
-    await byId("backup-key-refresh").waitForEnabled({ timeout: 20_000 });
     await clickCentered(byId("backup-key-refresh"));
     await byId("backup-key-restore-phrase").waitForDisplayed({ timeout: 20_000 });
     expect(await byId("backup-remote-notice").isExisting()).toBe(false);

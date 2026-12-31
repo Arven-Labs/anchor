@@ -466,16 +466,14 @@ function BackupKeySection() {
         : invoke("backup_key_status_remote"),
     enabled: hasTarget,
     // No remoto, reler com outro comando da conta em voo responde "ocupado" e derruba a seção.
-    // Uma sonda de status cancelada não é relida sozinha (foco, reconexão ou remontagem): só o
-    // botão "Check service again" começa outra sonda.
+    // Uma sonda de status cancelada não é relida sozinha pelo foco/reconexão: só o botão
+    // "Check service again" (ou abrir a seção de Backup de novo) começa outra sonda.
     refetchOnWindowFocus: (query) =>
       activeDestination === "local" ||
       (accountIdle() && asAppError(query.state.error).code !== "BACKUP_CANCELLED"),
     refetchOnReconnect: (query) =>
       activeDestination === "local" ||
       (accountIdle() && asAppError(query.state.error).code !== "BACKUP_CANCELLED"),
-    refetchOnMount: (query) =>
-      activeDestination === "local" || asAppError(query.state.error).code !== "BACKUP_CANCELLED",
     retry: false,
   });
 
@@ -1270,14 +1268,7 @@ function BackupKeySection() {
   const busyByOperation = (error: unknown) =>
     (remoteOperation !== null || statusQuery.isFetching || listQuery.isFetching) &&
     asAppError(error).code === "BACKUP_ACCOUNT_BUSY";
-  const statusCancelled =
-    activeDestination === "remote" &&
-    statusQuery.isError &&
-    asAppError(statusQuery.error).code === "BACKUP_CANCELLED";
-  const probeCancelledNotice =
-    cancelNotice === SERVICE_CHECK_CANCELLED_TEXT || statusCancelled;
-  const shownCancelNotice =
-    cancelNotice ?? (statusCancelled ? SERVICE_CHECK_CANCELLED_TEXT : null);
+  const probeCancelledNotice = cancelNotice === SERVICE_CHECK_CANCELLED_TEXT;
   const statusErrorHidden = (error: unknown) => {
     if (busyByOperation(error)) return true;
     if (activeDestination !== "remote") return false;
@@ -1564,9 +1555,9 @@ function BackupKeySection() {
           </Button>
         </div>
       )}
-      {shownCancelNotice && (
+      {cancelNotice && (
         <p className="text-sm text-amber-600" data-testid="backup-remote-notice">
-          {shownCancelNotice}
+          {cancelNotice}
         </p>
       )}
 
