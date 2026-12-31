@@ -653,7 +653,7 @@ impl<S: BlobStore + Sync> BlobStore for Remembered<S> {
     }
 
     fn manifest_batch_limit(&self) -> usize {
-        self.inner.manifest_batch_limit()
+        1
     }
 
     /// `get_manifests` com a mesma memória do `get`: o que já foi lido sai da memória (cedendo a
