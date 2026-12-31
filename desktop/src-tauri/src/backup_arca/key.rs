@@ -579,9 +579,8 @@ fn manifest_answer_opens(
         Ok(None) | Err(StoreError::Corrupt) => Ok(false),
         Err(StoreError::Unavailable(kind)) if kind == io::ErrorKind::InvalidData => Ok(false),
         Err(StoreError::Unavailable(_))
-        | Err(StoreError::QuotaExceeded)
-        | Err(StoreError::IdMismatch)
-        | Err(StoreError::AccountGone) => Err(KeyError::RemoteUnreadable),
+        | Err(StoreError::QuotaExceeded) => Err(KeyError::RemoteUnreadable),
+        Err(StoreError::IdMismatch) | Err(StoreError::AccountGone) => Ok(false),
     }
 }
 
