@@ -26,8 +26,10 @@
 //! por operação e o total é limitado a `PHRASE_MAX_STEPS` passos-base (a frase errada lê todos os
 //! manifests até esse teto, com progresso e Cancelar pelo comando que envolve a loja num
 //! `TrackedStore`; o Cancelar não interrompe o keyring em `spawn_blocking` nem a fase em memória de
-//! `heads()`, e `status`/`begin`/`confirm` mantêm a sonda de até 60 s sem progresso/Cancelar;
-//! ~19 min no pior caso com os padrões); o `HubStore` real roda contra o servidor
+//! `heads()`; ~19 min no pior caso com os padrões); `status`/`begin`/`confirm` têm a sonda como
+//! operação acompanhada (`OperationKind::ServiceCheck`, `TrackedStore::probe`): progresso e
+//! Cancelar na tela interrompem o `list` em voo, e quando ele responde o ponto sem volta passou
+//! (o Cancelar não interrompe a geração/gravação local que vem depois); o `HubStore` real roda contra o servidor
 //! local de `hub_roundtrip_tests.rs` e o gateway de `gateway_tests.rs`, e o portal/keyring reais não são exercidos por teste
 //! (a fiação fica em `RemoteAccount::hub`); `WrongPhrase`/`NoBackupsToCheck`
 //! reutilizam os códigos/mensagens locais ("folder") — a tela escolhe o texto remoto pelo destino,

@@ -2,9 +2,10 @@
 // comandos da conta remota). Camada fina sobre `backup_arca::key_remote`: resolve `data_dir`, o
 // `KeyFlow`, o `RemoteAccount` (o `HubStore` único por destino) e o keyring do sistema. A tela
 // (`BackupKeySection.tsx`) chama os quatro no destino remoto. `cancel` reusa o `cancel_backup_key` local (o
-// `Pending` é o mesmo e não depende de destino); a conferência da frase do `restore` é uma operação
-// remota acompanhada (`OperationKind::PhraseCheck`), com progresso e cancelamento por
-// `remote_backup_progress`/`cancel_remote_backup`. Guardados pelo módulo `backup` (ADR 0009):
+// `Pending` é o mesmo e não depende de destino). As sondas de `status`/`begin`/`confirm` são
+// operações remotas acompanhadas (`OperationKind::ServiceCheck`, `TrackedStore::probe`) e a
+// conferência da frase do `restore` é `OperationKind::PhraseCheck`, todas com progresso e
+// cancelamento por `remote_backup_progress`/`cancel_remote_backup`. Guardados pelo módulo `backup` (ADR 0009):
 // desligado, nenhum deles faz nada; `require_backup` é a PRIMEIRA instrução de cada um (o vigia de
 // `boundary_tests.rs` confere). O keyring roda atrás de `key_remote` em `spawn_blocking`; a rede,
 // na sonda e na conferência da frase, com o `HubStore` único por destino de `RemoteAccount`. Cada
@@ -58,11 +59,20 @@ pub async fn backup_key_status_remote(
 ) -> Result<KeyStatus, AppError> {
     require_backup(db.inner()).await?;
     let account = app.state::<RemoteAccount>();
-    let _ticket = account.try_begin()?;
-    let data = data_dir(&app)?;
-    let destination = key_remote::configured_destination(&data)?;
-    let open = |id: &RemoteId| account.hub(id);
-    key_remote::status(keyring(), &data, &destination, Deadlines::DEFAULT, open).await.map_err(AppError::from)
+    let ticket = account.try_begin()?;
+    let operation = account.operations().begin(OperationKind::ServiceCheck);
+    let tracked = operation.operation();
+    let result = async {
+        let data = data_dir(&app)?;
+        let destination = key_remote::configured_destination(&data)?;
+        let open = |id: &RemoteId| account.hub(id).map(|hub| TrackedStore::probe(hub, tracked.clone()));
+        key_remote::status(keyring(), &data, &destination, Deadlines::DEFAULT, open).await
+    }
+    .await
+    .map_err(AppError::from);
+    // o portão sai antes de o resultado ser publicado: quem cancelou já pode reler o estado
+    drop(ticket);
+    operation.finish(result)
 }
 
 #[tauri::command]
@@ -72,12 +82,20 @@ pub async fn begin_backup_key_remote(
 ) -> Result<BegunKey, AppError> {
     require_backup(db.inner()).await?;
     let account = app.state::<RemoteAccount>();
-    let _ticket = account.try_begin()?;
-    let data = data_dir(&app)?;
-    let destination = key_remote::configured_destination(&data)?;
-    let open = |id: &RemoteId| account.hub(id);
-    let flow = current_flow(&app);
-    key_remote::begin(flow, keyring(), &data, &destination, Deadlines::DEFAULT, open).await.map_err(AppError::from)
+    let ticket = account.try_begin()?;
+    let operation = account.operations().begin(OperationKind::ServiceCheck);
+    let tracked = operation.operation();
+    let result = async {
+        let data = data_dir(&app)?;
+        let destination = key_remote::configured_destination(&data)?;
+        let open = |id: &RemoteId| account.hub(id).map(|hub| TrackedStore::probe(hub, tracked.clone()));
+        let flow = current_flow(&app);
+        key_remote::begin(flow, keyring(), &data, &destination, Deadlines::DEFAULT, open).await
+    }
+    .await
+    .map_err(AppError::from);
+    drop(ticket);
+    operation.finish(result)
 }
 
 #[tauri::command]
@@ -88,14 +106,20 @@ pub async fn confirm_backup_key_remote(
 ) -> Result<(), AppError> {
     require_backup(db.inner()).await?;
     let account = app.state::<RemoteAccount>();
-    let _ticket = account.try_begin()?;
-    let data = data_dir(&app)?;
-    let destination = key_remote::configured_destination(&data)?;
-    let open = |id: &RemoteId| account.hub(id);
-    let flow = current_flow(&app);
-    key_remote::confirm(flow, keyring(), &data, &destination, answers, Deadlines::DEFAULT, open)
-        .await
-        .map_err(AppError::from)
+    let ticket = account.try_begin()?;
+    let operation = account.operations().begin(OperationKind::ServiceCheck);
+    let tracked = operation.operation();
+    let result = async {
+        let data = data_dir(&app)?;
+        let destination = key_remote::configured_destination(&data)?;
+        let open = |id: &RemoteId| account.hub(id).map(|hub| TrackedStore::probe(hub, tracked.clone()));
+        let flow = current_flow(&app);
+        key_remote::confirm(flow, keyring(), &data, &destination, answers, Deadlines::DEFAULT, open).await
+    }
+    .await
+    .map_err(AppError::from);
+    drop(ticket);
+    operation.finish(result)
 }
 
 #[tauri::command]
