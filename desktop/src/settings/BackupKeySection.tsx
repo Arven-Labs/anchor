@@ -474,9 +474,7 @@ function BackupKeySection() {
     // outra montagem cancelada, escondido pelo aviso dela).
     refetchOnWindowFocus: (query) =>
       activeDestination === "local" ||
-      (accountIdle() &&
-        !probeCancelledNotice &&
-        asAppError(query.state.error).code !== "BACKUP_CANCELLED"),
+      (accountIdle() && !probeCancelledNotice),
     refetchOnReconnect: (query) =>
       activeDestination === "local" ||
       (accountIdle() &&
