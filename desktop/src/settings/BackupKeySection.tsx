@@ -574,7 +574,6 @@ function BackupKeySection() {
   // consulta corre enquanto uma mutação/cancelamento daqui está em voo ou a última leitura
   // mostrou operação.
   const startingHere =
-    statusQuery.isFetching ||
     beginMutation.isPending ||
     confirmMutation.isPending ||
     cancelRunMutation.isPending ||
