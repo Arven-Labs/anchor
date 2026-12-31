@@ -103,7 +103,6 @@ function progressText(operation: RemoteOperation): string {
 function cancelledNotice(kind: RemoteOperation["kind"]): string {
   if (kind === "backup") return BACKUP_CANCELLED_TEXT;
   if (kind === "restore") return RESTORE_CANCELLED_TEXT;
-  if (kind === "service_check") return SERVICE_CHECK_CANCELLED_TEXT;
   return PHRASE_CHECK_CANCELLED_TEXT;
 }
 
