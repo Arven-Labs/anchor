@@ -671,8 +671,6 @@ impl<S: BlobStore + Sync> BlobStore for Remembered<S> {
         for (index, id) in ids.iter().enumerate() {
             let known = self.seen().objects.get(id).cloned();
             if let Some(object) = known {
-                // sem ceder a vez, uma passada feita só de memória prenderia o executor
-                tokio::task::yield_now().await;
                 results[index] = Some(Ok(object));
             } else {
                 fetch.push((index, *id));
