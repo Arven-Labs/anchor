@@ -29,7 +29,7 @@
 //! passos-base (a frase errada lê todos os manifests até esse teto: o primeiro com `GET` único e o
 //! resto em lotes de até 32 ids, com progresso e Cancelar pelo comando que envolve a loja num
 //! `TrackedStore`; o Cancelar não interrompe o keyring em `spawn_blocking` nem a fase em memória de
-//! `heads()`; ~19 min no pior caso com os padrões, e menor com o lote); `status`/`begin`/`confirm` têm a sonda como
+//! `heads()`; ~19 min no pior caso com os padrões, e em geral menor com o lote); `status`/`begin`/`confirm` têm a sonda como
 //! operação acompanhada (`OperationKind::ServiceCheck`, `TrackedStore::probe`): progresso e
 //! Cancelar na tela interrompem o `list` em voo, e quando ele responde o ponto sem volta passou
 //! (o Cancelar não interrompe a geração/gravação local que vem depois); o `HubStore` real roda contra o servidor

@@ -87,74 +87,6 @@ async fn store_with_a_backup() -> (FakeStore, super::tests::Setup) {
     (store, s)
 }
 
-/// Loja que devolve `list` na ordem dada e `OutOfMemory` em todo `get_manifests` (o `get`
-/// individual delega ao `FakeStore`); conta as chamadas ao lote.
-#[derive(Clone)]
-struct OrderedBatchOutOfMemory {
-    inner: FakeStore,
-    order: Arc<Mutex<Vec<ObjectId>>>,
-    batch_calls: Arc<AtomicUsize>,
-}
-
-impl OrderedBatchOutOfMemory {
-    fn new(inner: FakeStore, order: Vec<ObjectId>) -> OrderedBatchOutOfMemory {
-        OrderedBatchOutOfMemory {
-            inner,
-            order: Arc::new(Mutex::new(order)),
-            batch_calls: Arc::new(AtomicUsize::new(0)),
-        }
-    }
-}
-
-impl BlobStore for OrderedBatchOutOfMemory {
-    fn put(&self, id: &ObjectId, bytes: &[u8]) -> impl Future<Output = Result<(), StoreError>> + Send {
-        self.inner.put(id, bytes)
-    }
-
-    fn get(&self, id: &ObjectId) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
-        self.inner.get(id)
-    }
-
-    fn manifest_batch_limit(&self) -> usize {
-        32
-    }
-
-    fn get_manifests(
-        &self,
-        ids: &[ObjectId],
-    ) -> impl Future<Output = Vec<Result<Option<Vec<u8>>, StoreError>>> + Send
-    where
-        Self: Sync,
-    {
-        self.batch_calls.fetch_add(1, Ordering::SeqCst);
-        let count = ids.len();
-        async move { vec![Err(StoreError::Unavailable(io::ErrorKind::OutOfMemory)); count] }
-    }
-
-    fn has(&self, id: &ObjectId) -> impl Future<Output = Result<bool, StoreError>> + Send {
-        self.inner.has(id)
-    }
-
-    fn list(&self, kind: ObjectKind) -> impl Future<Output = Result<Vec<ObjectId>, StoreError>> + Send {
-        let ordered = (kind == ObjectKind::Manifest).then(|| self.order.lock().expect("lock order").clone());
-        let inner = ordered.is_none().then(|| self.inner.list(kind));
-        async move {
-            match inner {
-                Some(listing) => listing.await,
-                None => Ok(ordered.unwrap_or_default()),
-            }
-        }
-    }
-
-    fn delete(&self, id: &ObjectId) -> impl Future<Output = Result<(), StoreError>> + Send {
-        self.inner.delete(id)
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        self.inner.capabilities()
-    }
-}
-
 /// Loja que NUNCA responde ao `list`/`get` de manifests (gateway pendurado).
 #[derive(Clone)]
 struct Hanging;
@@ -370,18 +302,23 @@ async fn a_phrase_opens_through_the_get_fallback_when_the_batch_reports_out_of_m
     let (store, _setup) = store_with_a_backup().await;
     let good = store.manifest_ids();
     assert_eq!(good.len(), 1, "premise: one real manifest");
-    let bad_bytes = b"opaque manifest".to_vec();
-    let bad = ObjectId::of(ObjectKind::Manifest, &bad_bytes);
-    store.put(&bad, &bad_bytes).await.expect("put opaque manifest");
-    let ordered = OrderedBatchOutOfMemory::new(store, vec![bad, good[0]]);
-    let batch_calls = Arc::clone(&ordered.batch_calls);
+    let mut bad = Vec::new();
+    for bytes in [b"opaque manifest one".to_vec(), b"opaque manifest two".to_vec()] {
+        let id = ObjectId::of(ObjectKind::Manifest, &bytes);
+        store.put(&id, &bytes).await.expect("put opaque manifest");
+        bad.push(id);
+    }
+    let batched = Batched::new(store, 32)
+        .with_order(vec![bad[0], bad[1], good[0]])
+        .failing(StoreError::Unavailable(io::ErrorKind::OutOfMemory));
 
-    let got = phrase_opens_store_in(ordered, &key(), LONG).await;
+    let got = phrase_opens_store_in(batched.clone(), &key(), LONG).await;
 
-    assert_eq!(got, Ok(true), "the fallback get opens the second manifest");
+    assert_eq!(got, Ok(true), "the fallback get opens the third manifest");
+    assert_eq!(batched.gets(), 3, "the first id and then one get per id of the refused batch");
     assert_eq!(
-        batch_calls.load(Ordering::SeqCst),
-        1,
+        batched.batches(),
+        vec![vec![bad[1], good[0]]],
         "heads() must not run another batch after the fallback opens the phrase"
     );
 }

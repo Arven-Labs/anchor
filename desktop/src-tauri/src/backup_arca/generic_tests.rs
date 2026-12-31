@@ -424,6 +424,35 @@ async fn listing_does_not_fall_back_on_another_batch_error() {
 }
 
 #[tokio::test]
+async fn listing_does_not_swallow_an_error_of_the_fallback_get() {
+    let s = setup("data").await;
+    put(&s.data, "asset_attachments/1/a.pdf", b"A");
+    let store = FakeStore::new();
+    let dest = remote("account-oom-get");
+    let db_path = s.data.join("anchor.db");
+    let first = backup(&s.db, &s.data, &db_path, &dest, || Ok::<_, BackupError>(store.clone()), &key(), 1_000, false).await;
+    assert!(first.is_ok(), "{first:?}");
+    let first_manifest = store.manifest_ids()[0];
+    put(&s.data, "asset_attachments/1/b.pdf", b"B");
+    let second = backup(&s.db, &s.data, &db_path, &dest, || Ok::<_, BackupError>(store.clone()), &key(), 2_000, false).await;
+    assert!(second.is_ok(), "{second:?}");
+    // Fora da listagem, o ancestral só é lido por `read_versions`, não pelo `heads()`.
+    store.hide_from_list(first_manifest);
+    store.fail_batch_get_for(
+        first_manifest,
+        StoreError::Unavailable(io::ErrorKind::OutOfMemory),
+    );
+    store.fail_get_for(
+        first_manifest,
+        StoreError::Unavailable(io::ErrorKind::TimedOut),
+    );
+
+    let listed = list_backups(&dest, || Ok::<_, BackupError>(store.clone()), &key(), &s.data).await;
+
+    assert_eq!(listed, Err(BackupError::StoreServiceUnavailable));
+}
+
+#[tokio::test]
 async fn an_empty_remote_store_lists_nothing_and_has_no_backup_to_restore() {
     let s = setup("data").await;
     let store = FakeStore::new();

@@ -602,9 +602,10 @@ fn manifest_answer_opens(
 /// poderia derrubar o app. O `HubStore` limita os bytes devolvidos por `get_manifests`
 /// (`MAX_GET_MANIFESTS_BYTES`) e os ids em `OutOfMemory` são relidos com `get` um a um
 /// (`Engine` e `any_manifest_opens`); o vetor de uma chamada de `get_manifests` ainda chega
-/// inteiro antes de o `Remembered` cortar, mas o teto da chamada limita esse vetor. O pico pode
-/// chegar a cerca de 2× este teto (cache + vetor de resultados do lote, ou + um `get` individual
-/// de até `MAX_MANIFEST_OBJECT_BYTES` em voo), fora trânsito do `reqwest`/`serde_json`; não medido.
+/// inteiro antes de o `Remembered` cortar. O teto da chamada limita o que vem do `HubStore`, não
+/// os clones do que já estava em memória e vai no mesmo vetor. O pico pode chegar a cerca de 3×
+/// este teto (cache + clones do cache no vetor + bytes novos do lote ou de um `get`), fora a cópia
+/// decifrada e o trânsito do `reqwest`/`serde_json`; conta por leitura, não medido.
 pub(super) const REMEMBER_BUDGET: usize = 64 * 1024 * 1024;
 
 /// A loja com a listagem e os objetos já lidos guardados em memória, para uma conferência de
