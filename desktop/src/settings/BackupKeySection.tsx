@@ -89,7 +89,7 @@ const SERVICE_CHECK_CANCELLED_TEXT =
 
 function progressText(operation: RemoteOperation): string {
   if (operation.kind === "service_check") {
-    return "Checking the Anchor backup service...";
+    return "Checking the backup service...";
   }
   if (operation.kind === "phrase_check") {
     const backups = operation.checked === 1 ? "backup" : "backups";
