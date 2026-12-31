@@ -631,7 +631,6 @@ function BackupKeySection() {
       // Quem começou a sonda (statusQuery/begin/confirm) trata o próprio resultado; só relê o
       // status quando a tela voltou com "conta ocupada" e a sonda terminou sem cancelamento.
       if (
-        cancelledProbeRef.current !== endedId &&
         statusQuery.isError &&
         asAppError(statusQuery.error).code === "BACKUP_ACCOUNT_BUSY"
       ) {
