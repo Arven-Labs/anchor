@@ -542,7 +542,7 @@ async fn any_manifest_opens<S: BlobStore + Sync>(store: &S, key: &VaultKey) -> R
     let keys = EpochKeys::derive(key, 0);
     let ids = store.list(ObjectKind::Manifest).await.map_err(|_| KeyError::RemoteUnreadable)?;
     let Some((first, rest)) = ids.split_first() else { return Ok(false) };
-    if manifest_answer_opens(store.get(first).await, *first, &keys)? {
+    if manifest_answer_opens(Ok(None), *first, &keys)? {
         return Ok(true);
     }
     let limit = store.manifest_batch_limit().clamp(1, MAX_BATCH_IDS);
