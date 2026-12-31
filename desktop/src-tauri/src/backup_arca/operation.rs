@@ -334,7 +334,7 @@ impl<S: BlobStore + Sync> BlobStore for TrackedStore<S> {
         if self.commit_when_listed {
             // a sonda respondeu: a decisão local (gerar Pending/gravar a chave) que vem depois
             // não é interrompida; um cancelamento atrasado é recusado e o comando termina.
-            self.operation.commit().map_err(|_| self.operation.interrupt())?;
+            let _ = self.operation.commit();
         }
         Ok(listed)
     }
