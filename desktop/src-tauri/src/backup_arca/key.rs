@@ -403,7 +403,7 @@ impl<S: BlobStore + Sync> BlobStore for Timed<S> {
     }
 
     fn manifest_batch_limit(&self) -> usize {
-        self.inner.manifest_batch_limit()
+        1
     }
 
     fn get_manifests(
