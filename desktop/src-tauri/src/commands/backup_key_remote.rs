@@ -11,7 +11,11 @@
 // na sonda e na conferência da frase, com o `HubStore` único por destino de `RemoteAccount`. Cada
 // comando toma o portão da conta (`RemoteAccount::try_begin()`, o mesmo de login/desconexão/
 // `save_backup_folder`) do começo ao fim: a config não troca no meio e um `HubStore`/token em voo
-// não sobrevive a um logout (que espera o portão ou recebe `AccountBusy`).
+// não sobrevive a um logout (que espera o portão ou recebe `AccountBusy`). A operação
+// `ServiceCheck` nasce antes de `stage`/destino: caminhos que decidem sem rede (`Ready`,
+// `MustTypePhrase`, `AlreadyConfigured`, palavras erradas, config ilegível) podem aparecer por
+// instantes como "Checking the Anchor backup service..."; o Cancelar não interrompe o keyring em
+// `spawn_blocking` (o mesmo limite do `restore`).
 use std::path::PathBuf;
 use std::sync::Arc;
 

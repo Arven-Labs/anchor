@@ -2124,6 +2124,12 @@ async function ipcCalls() {
     expect(await countCalls("backup_key_status_remote")).toBe(statusCalls);
     expect(await byId("backup-key-restore-phrase").isExisting()).toBe(false);
     expect(await byId("backup-key-error").isExisting()).toBe(false);
+    // O erro em cache aqui é BACKUP_ACCOUNT_BUSY (escondido pelo aviso): o foco também não relê.
+    await browser.execute(() => window.dispatchEvent(new Event("visibilitychange")));
+    await browser.pause(1000);
+    expect(await countCalls("backup_key_status_remote")).toBe(statusCalls);
+    expect(await byId("backup-key-restore-phrase").isExisting()).toBe(false);
+    expect(await byId("backup-remote-notice").isExisting()).toBe(true);
     await byId("backup-key-refresh").waitForEnabled({ timeout: 20_000 });
     await clickCentered(byId("backup-key-refresh"));
     await byId("backup-key-restore-phrase").waitForDisplayed({ timeout: 20_000 });

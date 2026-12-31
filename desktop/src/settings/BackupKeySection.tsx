@@ -392,6 +392,7 @@ function BackupKeySection() {
   const [checkingDestination, setCheckingDestination] = useState(false);
   // Destino cuja lista está travada por arquivos mais novos (guardado para não piscar na releitura).
   const [blockedDestination, setBlockedDestination] = useState<string | null>(null);
+  const [cancelNotice, setCancelNotice] = useState<string | null>(null);
   const pendingRef = useRef(false);
   const aliveRef = useRef(true);
   const folderEditedRef = useRef(false);
@@ -445,6 +446,7 @@ function BackupKeySection() {
   const connectedAccount = remoteConfig !== null ? remoteConfig.account_id : null;
   const hasTarget =
     activeDestination === "local" ? chosenFolder !== null : remoteConnected;
+  const probeCancelledNotice = cancelNotice === SERVICE_CHECK_CANCELLED_TEXT;
 
   function accountIdle(): boolean {
     return (
@@ -467,13 +469,19 @@ function BackupKeySection() {
     enabled: hasTarget,
     // No remoto, reler com outro comando da conta em voo responde "ocupado" e derruba a seção.
     // Uma sonda de status cancelada não é relida sozinha pelo foco/reconexão: só o botão
-    // "Check service again" (ou abrir a seção de Backup de novo) começa outra sonda.
+    // "Check service again" (ou abrir a seção de Backup de novo) começa outra sonda. O erro em
+    // cache pode ser BACKUP_CANCELLED (cancelamento direto) ou BACKUP_ACCOUNT_BUSY (sonda de
+    // outra montagem cancelada, escondido pelo aviso dela).
     refetchOnWindowFocus: (query) =>
       activeDestination === "local" ||
-      (accountIdle() && asAppError(query.state.error).code !== "BACKUP_CANCELLED"),
+      (accountIdle() &&
+        !probeCancelledNotice &&
+        asAppError(query.state.error).code !== "BACKUP_CANCELLED"),
     refetchOnReconnect: (query) =>
       activeDestination === "local" ||
-      (accountIdle() && asAppError(query.state.error).code !== "BACKUP_CANCELLED"),
+      (accountIdle() &&
+        !probeCancelledNotice &&
+        asAppError(query.state.error).code !== "BACKUP_CANCELLED"),
     retry: false,
   });
 
@@ -583,7 +591,6 @@ function BackupKeySection() {
   });
   const remoteOperation =
     activeDestination === "remote" ? (progressQuery.data ?? null) : null;
-  const [cancelNotice, setCancelNotice] = useState<string | null>(null);
   // A única releitura do fim de uma operação remota. Uma de cada vez, porque status e lista disputam
   // o portão da conta, e sem abandonar uma leitura em voo (o comando abandonado segue no portão). O
   // status que ficar em erro é lido mais uma vez; a lista costuma estar desabilitada enquanto o
@@ -1268,7 +1275,6 @@ function BackupKeySection() {
   const busyByOperation = (error: unknown) =>
     (remoteOperation !== null || statusQuery.isFetching || listQuery.isFetching) &&
     asAppError(error).code === "BACKUP_ACCOUNT_BUSY";
-  const probeCancelledNotice = cancelNotice === SERVICE_CHECK_CANCELLED_TEXT;
   const statusErrorHidden = (error: unknown) => {
     if (busyByOperation(error)) return true;
     if (activeDestination !== "remote") return false;
