@@ -296,7 +296,7 @@ impl<S: BlobStore + Sync> BlobStore for TrackedStore<S> {
     }
 
     fn manifest_batch_limit(&self) -> usize {
-        self.inner.manifest_batch_limit()
+        if self.operation.kind == OperationKind::PhraseCheck { 1 } else { self.inner.manifest_batch_limit() }
     }
 
     /// Todas as operações usam o lote do `inner`, interrompido pelo mesmo `select`; na conferência
