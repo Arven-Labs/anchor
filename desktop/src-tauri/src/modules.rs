@@ -182,6 +182,8 @@ static WRITER: std::sync::LazyLock<futures::lock::Mutex<()>> =
 async fn write_all(db: &DatabaseConnection, enabled: &[Module]) -> Result<(), AppError> {
     let txn = db.begin().await?;
     app_modules::Entity::delete_many().exec(&txn).await?;
+    txn.commit().await?;
+    let txn = db.begin().await?;
     let now = chrono::Utc::now().to_rfc3339();
     for info in CATALOG.iter().filter(|info| is_stored(info)) {
         app_modules::ActiveModel {
