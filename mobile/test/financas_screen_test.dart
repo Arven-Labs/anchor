@@ -1709,6 +1709,23 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    // P30 (3): em tela pequena com o teclado aberto, o conteúdo do diálogo rola em vez de estourar.
+    testWidgets('diálogo de categoria com teclado em tela pequena não estoura e o limite é alcançável', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 480);
+      addTearDown(tester.view.reset);
+      await openNewCategoryWithMercado(tester);
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 250);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.byType(TextField).last);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, '777');
+      expect(find.widgetWithText(TextField, '777').hitTestable(), findsOneWidget);
+    });
+
     testWidgets('nome repetido: o diálogo fica aberto com o digitado e a recusa aparece nele', (tester) async {
       await openNewCategoryWithMercado(tester);
       await tester.enterText(find.byType(TextField).first, 'Mercado');
