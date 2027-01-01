@@ -68,6 +68,7 @@ class _CustodiasScreenState extends State<CustodiasScreen> {
     final saved = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(l.custodianEditTitle),
         content: Column(
           mainAxisSize: MainAxisSize.min,

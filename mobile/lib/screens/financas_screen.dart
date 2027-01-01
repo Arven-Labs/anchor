@@ -166,6 +166,7 @@ class _FinancasScreenState extends State<FinancasScreen> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
+          scrollable: true,
           title: Text(existing == null ? l.finNewAccount : l.finEditAccount),
           content: Column(
             mainAxisSize: MainAxisSize.min,

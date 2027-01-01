@@ -92,6 +92,7 @@ class _FinancasTransactionsScreenState
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
+          scrollable: true,
           title: Text(l.txNewTitle),
           content: Column(
             mainAxisSize: MainAxisSize.min,
