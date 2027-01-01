@@ -7712,3 +7712,12 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Mutações:** commit depois do delete (#1626, caiu só o 1º), insert com erro ignorado (#1627, caíram os 2) e commit a cada linha (#1628, caíram os 2, nas asserções de estado).
 - **Produto da vez:** nada (manutenção).
 - **Próximo:** o dono decide o #149; P54 e P55 esperam o dono.
+
+### Sessão 560 — A carga dos módulos que falha não é refeita (P57)
+
+- **Data:** 2027-01-01.
+- **#149:** dispensado como `not_used` com autorização do dono (o texto do aviso exige a opção `ignore`, que a chamada do `@wdio/config` não passa).
+- **Achado:** a mensagem de um teste do anchor#1625 dizia que a próxima abertura refazia a carga; por leitura, não refaz. Mensagem corrigida (a asserção não mudou) e comportamento registrado no P57, sem correção.
+- **Não verificado:** não reproduzi o cenário; o `map_err` da carga segue sem teste.
+- **Produto da vez:** nada (manutenção).
+- **Próximo:** P54, P55 e P57 esperam o dono.

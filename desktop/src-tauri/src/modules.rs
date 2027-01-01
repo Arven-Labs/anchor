@@ -665,7 +665,7 @@ mod tests {
         assert!(stored_ids(&db).await.is_empty());
         break_the_third_insert(&db).await;
         assert!(matches!(seed_existing_install(&db).await, Err(AppError::Database(_))));
-        assert!(stored_ids(&db).await.is_empty(), "a próxima abertura tem de refazer a carga");
+        assert!(stored_ids(&db).await.is_empty(), "a carga não pode ficar pela metade");
     }
 
     #[tokio::test]
