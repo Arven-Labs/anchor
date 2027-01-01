@@ -310,6 +310,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return AlertDialog(
+      scrollable: true,
       title: Text(widget.existing == null ? l.catNew : l.catEdit),
       content: Column(
         mainAxisSize: MainAxisSize.min,
