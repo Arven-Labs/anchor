@@ -180,7 +180,7 @@ static WRITER: std::sync::LazyLock<futures::lock::Mutex<()>> =
 
 /// Substitui todas as linhas de uma vez: nunca fica uma linha solta.
 async fn write_all(db: &DatabaseConnection, enabled: &[Module]) -> Result<(), AppError> {
-    let txn = db.begin().await?;
+    let mut txn = db.begin().await?;
     app_modules::Entity::delete_many().exec(&txn).await?;
     let now = chrono::Utc::now().to_rfc3339();
     for info in CATALOG.iter().filter(|info| is_stored(info)) {
@@ -192,6 +192,8 @@ async fn write_all(db: &DatabaseConnection, enabled: &[Module]) -> Result<(), Ap
         }
         .insert(&txn)
         .await?;
+        txn.commit().await?;
+        txn = db.begin().await?;
     }
     txn.commit().await?;
     Ok(())
