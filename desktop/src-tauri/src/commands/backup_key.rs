@@ -185,6 +185,15 @@ mod tests {
         assert_eq!(declared, expected, "um comando novo aqui pede registro e entrada em COMMANDS");
     }
 
+    // P44 (f): prova de texto. O comando não roda no teste, e voltar a chamar `restore` direto leria o
+    // keyring no worker do runtime sem derrubar nenhum outro teste.
+    #[test]
+    fn the_restore_command_runs_off_the_runtime_worker() {
+        let production = without_line_comments(THIS_FILE.split("#[cfg(test)]").next().unwrap_or(THIS_FILE));
+        assert!(production.contains("key_flow::restore_off_runtime("), "o comando não usa restore_off_runtime");
+        assert!(!production.contains(".restore(&"), "o comando chama o restore no worker do runtime");
+    }
+
     #[tokio::test]
     async fn the_guard_looks_at_the_backup_module_and_nothing_else() {
         let db = memory_db().await;

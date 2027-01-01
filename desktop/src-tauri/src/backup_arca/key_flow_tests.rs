@@ -356,6 +356,43 @@ async fn the_typed_phrase_restore_never_touches_the_keyring_on_the_runtime_worke
     assert!(!writes.contains(&worker), "gravação no keyring no worker do runtime");
 }
 
+/// Keyring que entra em pânico na leitura.
+struct Panicking;
+
+impl SecretStore for Panicking {
+    fn get_secret(&self) -> Result<Vec<u8>, keyring::Error> {
+        panic!("keyring de teste em pânico")
+    }
+
+    fn set_secret(&self, _secret: &[u8]) -> Result<(), keyring::Error> {
+        Ok(())
+    }
+
+    fn delete_secret(&self) -> Result<(), keyring::Error> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn the_off_runtime_restore_returns_the_refusal_and_survives_a_panic() {
+    let (key, _phrase) = RootKey::generate().expect("generate");
+    let (_other, other_phrase) = RootKey::generate().expect("generate another");
+    let with_backup = Dirs::new();
+    make_backup(&with_backup, &backup_key(&key)).await;
+    let restore = |store: Arc<dyn SecretStore + Send + Sync>| {
+        restore_off_runtime(
+            Arc::new(KeyFlow::default()),
+            store,
+            with_backup.data.clone(),
+            dir(&with_backup.store).to_string(),
+            other_phrase.expose().to_string(),
+        )
+    };
+
+    assert_eq!(restore(Arc::new(Fake::default())).await, Err(KeyError::WrongPhrase));
+    assert_eq!(restore(Arc::new(Panicking)).await, Err(KeyError::KeyringUnavailable));
+}
+
 // 11b (caracterização: o `#[tauri::command]` só exige `Send` quando o `generate_handler!` o expande)
 #[test]
 fn the_restore_future_can_be_sent_between_threads() {

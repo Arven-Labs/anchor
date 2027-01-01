@@ -7777,3 +7777,13 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** aparelho real; os limites da linha P30 do PENDING.
 - **Produto da vez:** nada (manutenção).
 - **Próximo:** P54, P55, P57 e P58 esperam o dono; P44 (`restore_backup_key` lê o keyring na thread do runtime) é área de chave e precisa da confirmação dele.
+
+### Sessão 567 — O restore da chave digitada não toca o keyring no worker do runtime (P44, anchor#1636)
+
+- **Data:** 2027-01-01. Autorizado pelo dono (área de chave).
+- **Defeito:** `restore_backup_key` lia e gravava o keyring no worker do runtime, e o keyring pode esperar um prompt de desbloqueio. O teste falhou antes do conserto na leitura (run 53182885090).
+- **Conserto:** `restore_off_runtime` roda o `restore` inteiro numa thread bloqueante.
+- **Muda:** abandonar a chamada no meio não interrompe mais o restore, que pode terminar e gravar a chave. O mesmo limite já valia no remoto. Um pânico do keyring, mesmo depois de gravar, sai como "keyring indisponível".
+- **Não verificado:** keyring real com prompt; a fiação do comando só por teste de texto.
+- **Produto da vez:** nada (manutenção).
+- **Próximo:** P54, P55, P57 e P58 esperam o dono.
