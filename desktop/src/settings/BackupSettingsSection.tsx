@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { AppError } from "../types";
 import { Button } from "@/components/ui/button";
 
@@ -31,6 +31,7 @@ function summaryText(summary: BackupSummary) {
 // `StorageProvider`, Fase 15). Sem "configuração" persistida — só as 2 ações.
 function BackupSettingsSection() {
   const [confirmingImport, setConfirmingImport] = useState(false);
+  const queryClient = useQueryClient();
 
   const exportMutation = useMutation<BackupSummary, AppError, void>({
     mutationFn: async () => {
@@ -52,7 +53,12 @@ function BackupSettingsSection() {
       if (typeof sourcePath !== "string") throw new Error("cancelled");
       return invoke("import_workspace_backup", { sourcePath });
     },
-    onSettled: () => setConfirmingImport(false),
+    onSettled: () => {
+      setConfirmingImport(false);
+      // O restore troca o banco por baixo da tela: tudo o que está em cache é do banco antigo.
+      // Também no erro, porque relê à toa no máximo e cobre uma falha depois da troca.
+      void queryClient.invalidateQueries();
+    },
   });
 
   function handleImportClick() {
