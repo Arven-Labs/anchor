@@ -4,8 +4,11 @@ import { byId, clickCentered, enterWorkspace, pickOption, sql } from "./helpers.
 // Premissas sugeridas nos valuations (ROADMAP item 33, frente 4): o crescimento
 // histórico dos dividendos aparece ao lado do campo g de Gordon e do Teto Projetado,
 // com o período, e só entra no formulário quando o usuário clica em "Use".
-// TEST3 paga 10% a mais por ano de 2020 a 2025. As regras do cálculo (histórico curto,
-// parou de pagar etc.) são cobertas pelos testes Rust.
+// TEST3 paga 10% a mais por ano nos 6 anos completos antes do atual (o app só conta ano
+// fechado e esconde a sugestão se o último não pagou). As regras do cálculo (histórico
+// curto, parou de pagar etc.) são cobertas pelos testes Rust.
+const LAST_YEAR = new Date().getUTCFullYear() - 1;
+const FIRST_YEAR = LAST_YEAR - 5;
 
 const modelSelect = () =>
   $('//label[normalize-space(.)="Valuation model"]/following-sibling::button[@role="combobox"]');
@@ -23,7 +26,7 @@ async function fill(label, value) {
 }
 
 describe("Anchor — g sugerido pelo histórico de dividendos", () => {
-  it("abre o popup New Valuation de TEST3 com proventos de 2020 a 2025", async () => {
+  it("abre o popup New Valuation de TEST3 com proventos dos 6 anos anteriores", async () => {
     await enterWorkspace("Dividend Growth E2E");
     sql(
       "INSERT INTO stock_quotes (ticker, price, source, fetched_at, name, exchange, currency) " +
@@ -33,7 +36,7 @@ describe("Anchor — g sugerido pelo histórico de dividendos", () => {
     for (const [i, amount] of amounts.entries()) {
       sql(
         "INSERT INTO stock_dividend_payments (ticker, payment_date, amount, source, fetched_at) " +
-          `VALUES ('TEST3', '${2020 + i}-06-15', ${amount}, 'e2e', '2026-11-01T00:00:00Z')`,
+          `VALUES ('TEST3', '${FIRST_YEAR + i}-06-15', ${amount}, 'e2e', '2026-11-01T00:00:00Z')`,
       );
     }
 
@@ -55,8 +58,8 @@ describe("Anchor — g sugerido pelo histórico de dividendos", () => {
     await hint.waitForDisplayed({ timeout: 20_000 });
     const text = await hint.getText();
     expect(text).toContain("10.0%");
-    expect(text).toContain("2020");
-    expect(text).toContain("2025");
+    expect(text).toContain(String(FIRST_YEAR));
+    expect(text).toContain(String(LAST_YEAR));
 
     expect(await input("Expected dividend growth — g (%)").getValue()).toBe("");
   });
