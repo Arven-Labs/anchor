@@ -342,5 +342,5 @@ pub(crate) async fn restore_off_runtime(
         runtime.block_on(flow.restore(store.as_ref(), &data_dir, &store_dir, &phrase))
     })
     .await
-    .map_err(|_| KeyError::KeyringUnavailable)?
+    .map_err(|_| KeyError::StoreUnreadable)?
 }
