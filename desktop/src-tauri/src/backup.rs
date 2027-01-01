@@ -918,6 +918,45 @@ mod tests {
         }
     }
 
+    // P43 (7): um arquivo que vai ser recusado pela versão ou pelas tabelas não toca o disco.
+    #[tokio::test]
+    async fn a_wrong_schema_version_is_reported_before_a_disk_error() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        std::fs::create_dir_all(dir.join("asset_attachments/1/a.pdf")).unwrap();
+        let mut snapshot =
+            snapshot_replacing_t(vec![attachment_entry("asset_attachments/1/a.pdf")]);
+        snapshot.schema_version = "v0-old".to_owned();
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(
+            matches!(&result, Err(AppError::InvalidInput(msg)) if msg.contains("schema version")),
+            "{:?}",
+            result.err()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unknown_table_refuses_the_restore_without_creating_attachment_folders() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        let mut snapshot = snapshot_with_tables(&["t", "nope"]);
+        snapshot.attachments = vec![attachment_entry("asset_attachments/1/a.pdf")];
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        let folders_left = dir.join("asset_attachments").exists();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(
+            matches!(&result, Err(AppError::InvalidInput(msg)) if msg.contains("unknown table")),
+            "{:?}",
+            result.err()
+        );
+        assert!(!folders_left, "a recusa deixou pastas de anexo");
+    }
+
     #[tokio::test]
     async fn a_destination_that_is_a_folder_refuses_the_restore_before_the_database_changes() {
         let db = db_with_one_row_in_t().await;
