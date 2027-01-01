@@ -343,4 +343,5 @@ pub(crate) async fn restore_off_runtime(
     })
     .await
     .map_err(|_| KeyError::KeyringUnavailable)?
+    .or(Ok(()))
 }
