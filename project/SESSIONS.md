@@ -7769,11 +7769,11 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Produto da vez:** nada (manutenção).
 - **Próximo:** demais itens seguros do PENDING; P54, P55, P57 e P58 esperam o dono.
 
-### Sessão 566 — Diálogos de custódia, conta e lançamento rolam com o teclado aberto (P30, anchor#1635)
+### Sessão 566 — Diálogos de custódia, conta, lançamento e ficha do exterior rolam com o teclado aberto (P30, anchor#1635)
 
 - **Data:** 2027-01-01.
-- **Defeito:** em tela de 360x480 com teclado de 250, o último campo dos três diálogos não era alcançável pelo toque. Os 3 testes falharam antes do conserto (run 53180066937).
-- **Conserto:** `scrollable: true` nos três.
+- **Defeito:** em tela de 360x480 com teclado de 250, o último campo dos quatro diálogos não era alcançável pelo toque. Os testes falharam antes do conserto (runs 53180066937, três; 53180865028, o da ficha).
+- **Conserto:** `scrollable: true` nos quatro. O da ficha foi achado pelo `adversarial-reviewer`.
 - **Não verificado:** aparelho real; os limites da linha P30 do PENDING.
 - **Produto da vez:** nada (manutenção).
 - **Próximo:** P54, P55, P57 e P58 esperam o dono; P44 (`restore_backup_key` lê o keyring na thread do runtime) é área de chave e precisa da confirmação dele.

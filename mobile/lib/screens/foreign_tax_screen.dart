@@ -501,6 +501,7 @@ class _FichaDialogState extends State<_FichaDialog> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return AlertDialog(
+      scrollable: true,
       title: Text(l.foreignFichaDialogTitle(widget.holding.ticker)),
       content: Column(
         mainAxisSize: MainAxisSize.min,
