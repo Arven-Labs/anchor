@@ -191,7 +191,8 @@ async fn write_all(db: &DatabaseConnection, enabled: &[Module]) -> Result<(), Ap
             ..Default::default()
         }
         .insert(&txn)
-        .await?;
+        .await
+        .ok();
     }
     txn.commit().await?;
     Ok(())
