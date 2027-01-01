@@ -15,7 +15,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use arca_core::recovery::RecoveryPhrase;
 use rand::{rngs::OsRng, Rng};
@@ -24,7 +24,7 @@ use serde::Serialize;
 use super::destination::RemoteId;
 use super::key::{
     first_use, first_use_remote, save_generated, save_generated_decided, save_typed, store_has_manifests, FirstUse,
-    KeyError, Probed, RootKey, SecretStore, KEY_LOCK,
+    KeyError, Keyring, Probed, RootKey, SecretStore, KEY_LOCK,
 };
 
 /// O que a tela deve oferecer: o mesmo `FirstUse` do `key.rs`, em texto estável.
@@ -326,4 +326,15 @@ impl KeyFlow {
         *lock(&self.pending) = None;
         Ok(())
     }
+}
+
+/// `restore` para o comando.
+pub(crate) async fn restore_off_runtime(
+    flow: Arc<KeyFlow>,
+    store: Keyring,
+    data_dir: PathBuf,
+    store_dir: String,
+    phrase: String,
+) -> Result<(), KeyError> {
+    flow.restore(store.as_ref(), &data_dir, &store_dir, &phrase).await
 }
