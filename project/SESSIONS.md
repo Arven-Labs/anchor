@@ -7692,12 +7692,14 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Produto da vez:** fecha o achado de memória do backup cifrado, o 1º serviço pago.
 - **Próximo:** triagem dos 4 alertas Dependabot de `desktop/e2e` (pedido do dono, PR separado); depois os itens abertos do PENDING (P54/P55 esperam o dono).
 
-### Sessão 558 — Triagem dos 4 alertas Dependabot de `desktop/e2e` (só proposta)
+### Sessão 558 — Os 4 alertas Dependabot de `desktop/e2e` (anchor#1622 e #1623) e o E2E na virada do ano (#1624)
 
-- **Data:** 2026-12-31.
+- **Data:** 2026-12-31 a 2027-01-01.
 - **Pedido do dono:** triar os alertas; se a correção envolver atualizar dependência, registrar a proposta e aguardar.
-- **Alertas abertos:** 4 antes e 4 depois (API do GitHub). Nada atualizado nem dispensado.
+- **Alertas abertos:** 4 na triagem (API do GitHub); nada foi atualizado nem dispensado antes da resposta do dono.
 - **Proposta e evidência:** PENDING P56.
 - **Não verificado:** não rodei `npm ls` nem instalei nada (cadeias lidas do `package-lock.json`); código de `ws` e `js-yaml` não lido.
 - **Produto da vez:** nada (manutenção).
-- **Próximo:** o dono decide o P56.
+- **Depois da proposta:** o dono autorizou. anchor#1623 atualiza `ws` e `js-yaml` só no lockfile (`npm update --package-lock-only --ignore-scripts`; `integrity` conferido contra o registro do npm), com o `ci-desktop-e2e` como prova (resultado no corpo do PR). O alerta #146 foi dispensado no GitHub como `not_used`. Os 3 alertas restantes só fecham depois do merge.
+- **E2E quebrado pela virada do ano:** o E2E do #1623 caiu em 7 testes de valuation porque dois specs semeavam proventos fixos até 2025 e o g histórico exige o ano anterior (`domain/dividend_growth.rs:29` e `:36`). Corrigido no anchor#1624 (anos relativos em UTC; e2e verde, run 53083668897).
+- **Próximo:** reler a contagem de alertas na API depois do merge; a próxima tarefa do PENDING não foi escolhida (não li os itens).
