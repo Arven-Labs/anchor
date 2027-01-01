@@ -22,6 +22,7 @@ import 'package:anchor_mobile/services/bcb_ptax_service.dart';
 import 'package:anchor_mobile/services/portfolio_repository.dart';
 import 'package:anchor_mobile/services/yahoo_quote_service.dart';
 
+import 'support/dialog_keyboard.dart';
 import 'support/localized_app.dart';
 import 'support/settle.dart' show waitFor;
 
@@ -421,6 +422,15 @@ void main() {
         await waitFor(tester, find.text(pt.foreignExportCsv), 'botão Exportar CSV');
         return names;
       }
+
+      testWidgets('ficha do ativo: com teclado em tela pequena o último campo é alcançável', (tester) async {
+        await seedHolding(tester);
+        await pumpWithSave(tester, (name, bytes) async => null);
+        await tester.tap(find.byTooltip(pt.foreignEditFichaTooltip));
+        await tester.pumpAndSettle();
+
+        await expectLastDialogFieldReachable(tester);
+      });
 
       testWidgets('F1: salva com o nome do dia e o CSV do informe, e avisa quantas linhas', (tester) async {
         await seedHolding(tester);
