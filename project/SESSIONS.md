@@ -7721,3 +7721,13 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** não reproduzi o cenário; o `map_err` da carga segue sem teste.
 - **Produto da vez:** nada (manutenção).
 - **Próximo:** P54, P55 e P57 esperam o dono.
+
+### Sessão 561 — Restaurar um backup relê os dados da tela (P43 (11), anchor#1630)
+
+- **Data:** 2027-01-01.
+- **Defeito:** o restore do backup JSON trocava o banco e nenhuma consulta era refeita. Reproduzido por E2E antes do conserto (run 53156236900, asserção final).
+- **Conserto:** depois do restore (sucesso ou erro) as consultas são invalidadas, menos as da conta do backup remoto e a de atualização. Cancelar o diálogo não relê nada. A 1ª versão invalidava tudo, inclusive no cancelar; o revisor achou, e o teste do cancelar falhou antes da correção (run 53158145001).
+- **Não verificado:** tela real; backup remoto conectado durante um restore (o filtro das consultas da conta é por leitura, sem teste).
+- **Achado:** P58 (Workspace aberto com id antigo), decisão do dono.
+- **Produto da vez:** nada (manutenção).
+- **Próximo:** P54, P55, P57 e P58 esperam o dono.

@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { AppError } from "../types";
 import { Button } from "@/components/ui/button";
+import { UPDATE_CHECK_KEY } from "./updateCheck";
 
 type BackupSummary = {
   table_count: number;
@@ -27,10 +28,20 @@ function summaryText(summary: BackupSummary) {
   return `${summary.table_count} tables, ${summary.row_count} rows, ${summary.attachment_count} attachments${skipped}`;
 }
 
+// Consultas que não leem o banco e que o restore não deve refazer. As da conta do backup remoto só
+// podem ser relidas com a conta parada (`accountIdle` em `BackupKeySection`), e a de atualização usa a rede.
+const NOT_FROM_DATABASE = [
+  "backup-key-status",
+  "encrypted-backups",
+  "encrypted-foreign-backups",
+  UPDATE_CHECK_KEY[0] as string,
+];
+
 // Fase 16 — export/import estruturado (JSON) do Workspace inteiro (banco + anexos via
 // `StorageProvider`, Fase 15). Sem "configuração" persistida — só as 2 ações.
 function BackupSettingsSection() {
   const [confirmingImport, setConfirmingImport] = useState(false);
+  const queryClient = useQueryClient();
 
   const exportMutation = useMutation<BackupSummary, AppError, void>({
     mutationFn: async () => {
@@ -52,7 +63,15 @@ function BackupSettingsSection() {
       if (typeof sourcePath !== "string") throw new Error("cancelled");
       return invoke("import_workspace_backup", { sourcePath });
     },
-    onSettled: () => setConfirmingImport(false),
+    onSettled: (_summary, error) => {
+      setConfirmingImport(false);
+      if (error?.message === "cancelled") return;
+      // O restore troca o banco por baixo da tela: o que está em cache é do banco antigo. Também no
+      // erro, porque ele pode vir depois da troca.
+      void queryClient.invalidateQueries({
+        predicate: (query) => !NOT_FROM_DATABASE.includes(query.queryKey[0] as string),
+      });
+    },
   });
 
   function handleImportClick() {
