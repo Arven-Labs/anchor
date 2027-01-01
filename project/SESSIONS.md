@@ -7740,3 +7740,12 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** tela real e disco cheio de verdade; a releitura dentro da transação não tem teste; os 2 testes ganharam asserções depois da rodada vermelha, e a versão final deles não teve rodada vermelha medida.
 - **Produto da vez:** nada (manutenção).
 - **Próximo:** demais itens seguros do PENDING; P54, P55, P57 e P58 esperam o dono.
+
+### Sessão 563 — Diálogo de categoria do celular rola com o teclado aberto (P30 (3), anchor#1632)
+
+- **Data:** 2027-01-01.
+- **Defeito:** em tela de 360x480 com teclado de 250, o campo do limite ficava abaixo dos botões e do fim do diálogo. O erro de estouro que o item previa não apareceu no teste (causa não conhecida); um diagnóstico temporário imprimiu as posições (run 53165606226).
+- **Conserto:** `scrollable: true` no `AlertDialog`.
+- **Não verificado:** aparelho real; os outros diálogos do app não foram olhados.
+- **Produto da vez:** nada (manutenção).
+- **Próximo:** demais itens seguros do PENDING; P54, P55, P57 e P58 esperam o dono.

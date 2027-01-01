@@ -1709,8 +1709,9 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    // P30 (3): em tela pequena com o teclado aberto, o conteúdo do diálogo rola em vez de estourar.
-    testWidgets('diálogo de categoria com teclado em tela pequena não estoura e o limite é alcançável', (tester) async {
+    // P30 (3): em tela pequena com o teclado aberto, o diálogo rola; sem isso o campo do limite fica
+    // abaixo dos botões, fora do alcance do toque.
+    testWidgets('diálogo de categoria com teclado em tela pequena: o limite é alcançável', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(360, 480);
       addTearDown(tester.view.reset);
@@ -1719,15 +1720,10 @@ void main() {
       tester.view.viewInsets = const FakeViewPadding(bottom: 250);
       await tester.pumpAndSettle();
 
-      final erro = tester.takeException();
+      expect(tester.takeException(), isNull);
       await tester.ensureVisible(find.byType(TextField).last);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, '777');
-      await tester.pumpAndSettle();
-      debugPrint('DIAG erro=$erro depois=${tester.takeException()}');
-      for (final f in [find.byType(AlertDialog), find.text('New category'), find.byType(TextField).first, find.byType(TextField).last, find.widgetWithText(FilledButton, 'Save')]) {
-        debugPrint('DIAG ${tester.getRect(f)}');
-      }
       expect(find.widgetWithText(TextField, '777').hitTestable(), findsOneWidget);
     });
 
