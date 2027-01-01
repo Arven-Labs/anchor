@@ -82,4 +82,20 @@ describe("Anchor — restaurar um backup atualiza a tela (P43)", () => {
 
     await byId("backup-key-section").waitForDisplayed({ timeout: 20_000 });
   });
+
+  // Reler à toa bate na conta do backup remoto, que recusa um comando enquanto outro está em voo.
+  it("cancelar o diálogo de importar não relê nada", async () => {
+    await setBackupModule(false);
+    await openSettingsSection("Backup");
+    await byId("backup-key-section").waitForExist({ reverse: true, timeout: 20_000 });
+    // Muda o banco por fora: só uma releitura faria a seção reaparecer.
+    sql("UPDATE app_modules SET enabled = 1 WHERE module = 'backup'");
+    await stubFileDialogs(null);
+
+    await clickCentered(button("Import backup"));
+    await clickCentered(button("Confirm — overwrite all data?"));
+    await button("Import backup").waitForDisplayed({ timeout: 20_000 });
+    await browser.pause(2_000);
+    expect(await byId("backup-key-section").isExisting()).toBe(false);
+  });
 });
