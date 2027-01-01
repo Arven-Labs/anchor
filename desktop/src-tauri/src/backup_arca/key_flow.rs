@@ -337,10 +337,5 @@ pub(crate) async fn restore_off_runtime(
     store_dir: String,
     phrase: String,
 ) -> Result<(), KeyError> {
-    let runtime = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || {
-        runtime.block_on(flow.restore(store.as_ref(), &data_dir, &store_dir, &phrase))
-    })
-    .await
-    .map_err(|_| KeyError::KeyringUnavailable)?
+    flow.restore(store.as_ref(), &data_dir, &store_dir, &phrase).await
 }
