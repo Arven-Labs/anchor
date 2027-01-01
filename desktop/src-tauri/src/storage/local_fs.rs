@@ -34,17 +34,27 @@ const STAGING_DIR: &str = ".anchor-restore";
 
 /// `rename`, e, quando o destino está em outro volume (uma pasta de anexos que é link ou
 /// montagem para outro disco), copia: o `write` de antes funcionava nesse layout. A origem
-/// não é apagada aqui, o `Drop` do `StagedImport` apaga a pasta de preparo inteira. Limites do
-/// ramo de outro volume, que o CI não exerce (um volume só): a cópia trunca o destino e deixa
-/// um arquivo parcial se falhar no meio (o `rename` é atômico), e escreve através de um link
-/// simbólico no destino (o `rename` o substitui).
+/// não é apagada aqui, o `Drop` do `StagedImport` apaga a pasta de preparo inteira. O CI não
+/// exerce o desvio para outro volume (um volume só); a cópia em si é testada à parte.
 fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::rename(from, to) {
-        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
-            std::fs::copy(from, to).map(|_| ())
-        }
+        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => copy_into_place(from, to),
         other => other,
     }
+}
+
+/// Copia para um temporário na pasta do destino e o renomeia por cima: uma falha no meio deixa o
+/// arquivo antigo inteiro, e um link no destino é trocado, não atravessado. O temporário tem
+/// nome fixo (um restore por vez neste processo); se o app morrer no meio, ele sobra na pasta de
+/// anexos até a próxima cópia ali.
+fn copy_into_place(from: &Path, to: &Path) -> std::io::Result<()> {
+    let tmp = to.with_file_name(".anchor-move.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let result = std::fs::copy(from, &tmp).and_then(|_| std::fs::rename(&tmp, to));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// Apaga a sobra de um restore que morreu entre o `commit` e a publicação. Um link simbólico
@@ -207,6 +217,73 @@ mod tests {
         provider.write("asset_attachments/1/a.pdf", b"hello").unwrap();
         assert_eq!(provider.read("asset_attachments/1/a.pdf").unwrap(), b"hello");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // P43 (4): a cópia entre volumes troca o arquivo, não escreve por cima dele. Um hard link
+    // para o arquivo antigo mostra a diferença: ele só muda se a cópia truncar o destino.
+    #[test]
+    fn the_cross_volume_copy_replaces_the_destination_instead_of_rewriting_it() {
+        let (_, dir) = temp_provider();
+        std::fs::create_dir_all(dir.join("d")).unwrap();
+        std::fs::write(dir.join("new"), b"new").unwrap();
+        std::fs::write(dir.join("d/a.pdf"), b"old").unwrap();
+        std::fs::hard_link(dir.join("d/a.pdf"), dir.join("witness")).unwrap();
+
+        copy_into_place(&dir.join("new"), &dir.join("d/a.pdf")).unwrap();
+
+        let dest = std::fs::read(dir.join("d/a.pdf")).unwrap();
+        let witness = std::fs::read(dir.join("witness")).unwrap();
+        let entries = std::fs::read_dir(dir.join("d")).unwrap().count();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(dest, b"new");
+        assert_eq!(witness, b"old", "o arquivo antigo foi reescrito no lugar");
+        assert_eq!(entries, 1, "sobrou arquivo temporário");
+    }
+
+    #[test]
+    fn a_cross_volume_copy_that_fails_keeps_the_old_file() {
+        let (_, dir) = temp_provider();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.pdf"), b"old").unwrap();
+
+        let result = copy_into_place(&dir.join("missing"), &dir.join("a.pdf"));
+
+        let dest = std::fs::read(dir.join("a.pdf"));
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(result.is_err());
+        assert_eq!(dest.unwrap(), b"old");
+    }
+
+    #[test]
+    fn a_cross_volume_copy_that_cannot_be_renamed_leaves_no_temporary() {
+        let (_, dir) = temp_provider();
+        std::fs::create_dir_all(dir.join("d/a.pdf")).unwrap();
+        std::fs::write(dir.join("new"), b"new").unwrap();
+
+        let result = copy_into_place(&dir.join("new"), &dir.join("d/a.pdf"));
+
+        let entries = std::fs::read_dir(dir.join("d")).unwrap().count();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(result.is_err());
+        assert_eq!(entries, 1, "sobrou arquivo temporário");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_cross_volume_copy_replaces_a_link_instead_of_writing_through_it() {
+        let (_, dir) = temp_provider();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("new"), b"new").unwrap();
+        std::fs::write(dir.join("outside"), b"keep").unwrap();
+        std::os::unix::fs::symlink(dir.join("outside"), dir.join("a.pdf")).unwrap();
+
+        copy_into_place(&dir.join("new"), &dir.join("a.pdf")).unwrap();
+
+        let outside = std::fs::read(dir.join("outside")).unwrap();
+        let is_link = std::fs::symlink_metadata(dir.join("a.pdf")).unwrap().is_symlink();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(outside, b"keep", "a cópia escreveu através do link");
+        assert!(!is_link, "o link continua no destino");
     }
 
     #[test]

@@ -7749,3 +7749,13 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** aparelho real; os outros diálogos do app não foram olhados.
 - **Produto da vez:** nada (manutenção).
 - **Próximo:** demais itens seguros do PENDING; P54, P55, P57 e P58 esperam o dono.
+
+### Sessão 564 — Restore entre volumes troca o anexo em vez de escrever por cima (P43 (4), anchor#1633)
+
+- **Data:** 2027-01-01.
+- **Defeito:** com a pasta de anexos em outro volume, o restore copiava sobre o arquivo existente: falha no meio deixava o anexo truncado, e um link no destino era atravessado. 2 testes falharam antes do conserto (run 53167858787).
+- **Conserto:** copia para `.anchor-move.tmp` na pasta do destino e renomeia por cima.
+- **Limites:** no P43 (4) do PENDING (permissão de escrita, espaço para os dois arquivos, sobra do temporário, duas instâncias). Os 2 testes acrescentados depois da revisão (falha no meio, limpeza) não tiveram rodada vermelha.
+- **Não verificado:** o desvio para outro volume (o CI tem um só) e o erro do Windows nesse caso.
+- **Produto da vez:** nada (manutenção).
+- **Próximo:** demais itens seguros do PENDING; P54, P55, P57 e P58 esperam o dono.
