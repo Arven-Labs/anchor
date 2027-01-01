@@ -334,14 +334,9 @@ pub async fn import_snapshot(
     let PreparedAttachments { files: attachments, skipped: attachments_skipped, skipped_names } =
         prepare_attachments(snapshot.attachments, cfg!(windows))?;
 
-    // Antes do `begin`: toda falha de gravação (disco cheio, nome, colisão) acontece aqui, com o
-    // banco intacto, e não segura uma conexão do pool durante o I/O. Se qualquer `?` abaixo
-    // sair antes da publicação, o `Drop` do `StagedImport` apaga o preparo.
-    let attachment_count = attachments.len();
-    let staged = provider.stage_import(attachments)?;
-
-    let txn = db.begin().await?;
-    let current_version = current_schema_version(&txn).await?;
+    // Versão e tabelas antes de preparar os anexos: um arquivo que vai ser recusado por isso não
+    // toca o disco (P43). O schema só muda na abertura do app, então ler fora da transação basta.
+    let current_version = current_schema_version(db).await?;
     if snapshot.schema_version != current_version {
         return Err(AppError::InvalidInput(format!(
             "backup was made with schema version '{}', but this Anchor install is on '{}' — \
@@ -354,7 +349,7 @@ pub async fn import_snapshot(
     // texto não confiável, só entram em `DELETE`/`INSERT`/`PRAGMA` se forem tabelas deste banco.
     // Tudo é conferido antes do primeiro `DELETE`. A chave não é ecoada no erro (pode ser lixo
     // enorme ou carregar SQL).
-    let known: std::collections::HashSet<String> = list_tables(&txn).await?.into_iter().collect();
+    let known: std::collections::HashSet<String> = list_tables(db).await?.into_iter().collect();
     let unknown = snapshot.tables.keys().filter(|t| !known.contains(*t)).count();
     if unknown > 0 {
         return Err(AppError::InvalidInput(format!(
@@ -363,6 +358,13 @@ pub async fn import_snapshot(
         )));
     }
 
+    // Antes do `begin`: toda falha de gravação (disco cheio, nome, colisão) acontece aqui, com o
+    // banco intacto, e não segura uma conexão do pool durante o I/O. Se qualquer `?` abaixo
+    // sair antes da publicação, o `Drop` do `StagedImport` apaga o preparo.
+    let attachment_count = attachments.len();
+    let staged = provider.stage_import(attachments)?;
+
+    let txn = db.begin().await?;
     txn.execute_unprepared("PRAGMA defer_foreign_keys = ON").await?;
 
     // Duas fases: primeiro apaga TODAS as tabelas, depois insere. O sqlx liga as FKs do
