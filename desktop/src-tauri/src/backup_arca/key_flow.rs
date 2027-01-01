@@ -328,7 +328,8 @@ impl KeyFlow {
     }
 }
 
-/// `restore` para o comando.
+/// `restore` para o comando, numa thread bloqueante: o keyring é síncrono e pode esperar um
+/// prompt de desbloqueio, e ele é lido e gravado no meio do `restore`, que é `async`.
 pub(crate) async fn restore_off_runtime(
     flow: Arc<KeyFlow>,
     store: Keyring,
@@ -336,5 +337,10 @@ pub(crate) async fn restore_off_runtime(
     store_dir: String,
     phrase: String,
 ) -> Result<(), KeyError> {
-    flow.restore(store.as_ref(), &data_dir, &store_dir, &phrase).await
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        runtime.block_on(flow.restore(store.as_ref(), &data_dir, &store_dir, &phrase))
+    })
+    .await
+    .map_err(|_| KeyError::KeyringUnavailable)?
 }

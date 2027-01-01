@@ -1,9 +1,8 @@
 // ADR 0012 (P44 f) — comandos Tauri da chave do backup. Camada fina sobre `backup_arca::key_flow`:
 // resolvem o `data_dir` e o keyring do sistema e repassam. Registrados no `generate_handler!`, com o
 // `KeyFlow` no `.manage`, e **guardados pelo módulo `backup`** (ADR 0009): desligado, nenhum dos 5 faz
-// nada, nem toca o keyring. Os trechos síncronos do keyring rodam em `spawn_blocking`, como o
-// `wallet_viewer`; **exceção:** `restore` é `async` (espera a trava da chave) e lê o keyring no worker
-// do runtime, limite aberto no PENDING P44 (f). O `KeyFlow` no `.manage` é um `Arc<KeyFlow>`: o
+// nada, nem toca o keyring. O keyring roda em `spawn_blocking`, como o `wallet_viewer`; o `restore`,
+// que é `async`, roda inteiro lá (`key_flow::restore_off_runtime`). O `KeyFlow` no `.manage` é um `Arc<KeyFlow>`: o
 // mesmo estado é usado pelos comandos remotos (`commands/backup_key_remote.rs`) e os clones
 // cruzam `spawn_blocking`.
 use std::path::PathBuf;
@@ -103,7 +102,7 @@ pub async fn restore_backup_key(
     require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
     let flow = app.state::<Arc<KeyFlow>>().inner().clone();
-    flow.restore(&KeyringStore, &data, &store_dir, &phrase).await?;
+    key_flow::restore_off_runtime(flow, Arc::new(KeyringStore), data, store_dir, phrase).await?;
     Ok(())
 }
 
