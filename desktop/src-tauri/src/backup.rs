@@ -294,6 +294,16 @@ fn prepare_attachments(
     Ok(prepared)
 }
 
+fn check_schema_version(backup: &str, current: String) -> Result<(), AppError> {
+    if backup == current {
+        return Ok(());
+    }
+    Err(AppError::InvalidInput(format!(
+        "backup was made with schema version '{backup}', but this Anchor install is on '{current}' — \
+         update/downgrade Anchor to a matching version before restoring"
+    )))
+}
+
 // Restaura dentro de uma única transação. `PRAGMA defer_foreign_keys = ON` (diferente de
 // `PRAGMA foreign_keys`, que não pode mudar dentro de uma transação em aberto) adia a checagem
 // de toda constraint de FK pro momento do commit — dá pra apagar+inserir todas as tabelas em
@@ -329,32 +339,21 @@ pub async fn import_snapshot(
     // com nome que ele não grava como está (`:`, `?`, ponto no fim...) também são ignorados e
     // contados (P42). O que o disco ainda pode recusar (disco cheio, colisão com o que já
     // existe, um limite de nome diferente do que a checagem supõe: eCryptfs aceita bem menos)
-    // é descoberto no preparo logo abaixo, também antes do banco (menos o que só a publicação
+    // é descoberto no preparo (`stage_import`), também antes do banco (menos o que só a publicação
     // vê: com a pasta de anexos em outro volume, o disco cheio do destino aparece depois).
     let PreparedAttachments { files: attachments, skipped: attachments_skipped, skipped_names } =
         prepare_attachments(snapshot.attachments, cfg!(windows))?;
 
-    // Antes do `begin`: toda falha de gravação (disco cheio, nome, colisão) acontece aqui, com o
-    // banco intacto, e não segura uma conexão do pool durante o I/O. Se qualquer `?` abaixo
-    // sair antes da publicação, o `Drop` do `StagedImport` apaga o preparo.
-    let attachment_count = attachments.len();
-    let staged = provider.stage_import(attachments)?;
-
-    let txn = db.begin().await?;
-    let current_version = current_schema_version(&txn).await?;
-    if snapshot.schema_version != current_version {
-        return Err(AppError::InvalidInput(format!(
-            "backup was made with schema version '{}', but this Anchor install is on '{}' — \
-             update/downgrade Anchor to a matching version before restoring",
-            snapshot.schema_version, current_version
-        )));
-    }
+    // Versão e tabelas antes de preparar os anexos: um arquivo que vai ser recusado por isso não
+    // toca o disco (P43). A versão é relida dentro da transação: outra instância do app pode
+    // migrar o banco enquanto os anexos são gravados.
+    check_schema_version(&snapshot.schema_version, current_schema_version(db).await?)?;
 
     // Nome de tabela não vira parâmetro (`?`) em SQL, então as chaves do arquivo, que é
     // texto não confiável, só entram em `DELETE`/`INSERT`/`PRAGMA` se forem tabelas deste banco.
     // Tudo é conferido antes do primeiro `DELETE`. A chave não é ecoada no erro (pode ser lixo
     // enorme ou carregar SQL).
-    let known: std::collections::HashSet<String> = list_tables(&txn).await?.into_iter().collect();
+    let known: std::collections::HashSet<String> = list_tables(db).await?.into_iter().collect();
     let unknown = snapshot.tables.keys().filter(|t| !known.contains(*t)).count();
     if unknown > 0 {
         return Err(AppError::InvalidInput(format!(
@@ -363,6 +362,14 @@ pub async fn import_snapshot(
         )));
     }
 
+    // Antes do `begin`: toda falha de gravação (disco cheio, nome, colisão) acontece aqui, com o
+    // banco intacto, e não segura uma conexão do pool durante o I/O. Se qualquer `?` abaixo
+    // sair antes da publicação, o `Drop` do `StagedImport` apaga o preparo.
+    let attachment_count = attachments.len();
+    let staged = provider.stage_import(attachments)?;
+
+    let txn = db.begin().await?;
+    check_schema_version(&snapshot.schema_version, current_schema_version(&txn).await?)?;
     txn.execute_unprepared("PRAGMA defer_foreign_keys = ON").await?;
 
     // Duas fases: primeiro apaga TODAS as tabelas, depois insere. O sqlx liga as FKs do
@@ -916,6 +923,49 @@ mod tests {
             drop(staged);
             Err(PublishError { failed: 2, first: "boom".to_owned() })
         }
+    }
+
+    // P43 (7): um arquivo que vai ser recusado pela versão ou pelas tabelas não toca o disco.
+    #[tokio::test]
+    async fn a_wrong_schema_version_is_reported_before_a_disk_error() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        std::fs::create_dir_all(dir.join("asset_attachments/1/a.pdf")).unwrap();
+        // A tabela desconhecida junto prende a ordem: a versão é dita primeiro.
+        let mut snapshot = snapshot_with_tables(&["t", "nope"]);
+        snapshot.attachments = vec![attachment_entry("asset_attachments/1/a.pdf")];
+        snapshot.schema_version = "v0-old".to_owned();
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        let staging_left = dir.join(".anchor-restore").exists();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(!staging_left, "a recusa deixou o preparo");
+        assert!(
+            matches!(&result, Err(AppError::InvalidInput(msg)) if msg.contains("schema version")),
+            "{:?}",
+            result.err()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unknown_table_refuses_the_restore_without_creating_attachment_folders() {
+        let db = db_with_one_row_in_t().await;
+        let (provider, dir) = temp_provider();
+        let mut snapshot = snapshot_with_tables(&["t", "nope"]);
+        snapshot.attachments = vec![attachment_entry("asset_attachments/1/a.pdf")];
+
+        let result = import_snapshot(&db, &provider, snapshot).await;
+
+        let folders_left =
+            dir.join("asset_attachments").exists() || dir.join(".anchor-restore").exists();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(
+            matches!(&result, Err(AppError::InvalidInput(msg)) if msg.contains("unknown table")),
+            "{:?}",
+            result.err()
+        );
+        assert!(!folders_left, "a recusa deixou pastas de anexo");
     }
 
     #[tokio::test]

@@ -7731,3 +7731,12 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Achado:** P58 (Workspace aberto com id antigo), decisão do dono.
 - **Produto da vez:** nada (manutenção).
 - **Próximo:** P54, P55, P57 e P58 esperam o dono.
+
+### Sessão 562 — Backup recusado por versão ou tabela não toca o disco (P43 (7), anchor#1631)
+
+- **Data:** 2027-01-01.
+- **Defeito:** os anexos eram preparados antes de conferir a versão do schema e as tabelas: a recusa podia sair com o erro do disco no lugar do motivo e deixava pastas vazias. Reproduzido por 2 testes antes do conserto (run 53161654981, os 2 falharam nas asserções previstas).
+- **Conserto:** as duas checagens vão para antes do preparo. A versão é relida dentro da transação, porque outra instância do app pode migrar o banco no meio (achado do `security-auditor`).
+- **Não verificado:** tela real e disco cheio de verdade; a releitura dentro da transação não tem teste; os 2 testes ganharam asserções depois da rodada vermelha, e a versão final deles não teve rodada vermelha medida.
+- **Produto da vez:** nada (manutenção).
+- **Próximo:** demais itens seguros do PENDING; P54, P55, P57 e P58 esperam o dono.
