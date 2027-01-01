@@ -7703,3 +7703,12 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Depois da proposta:** o dono autorizou. anchor#1623 atualiza `ws` e `js-yaml` só no lockfile (`npm update --package-lock-only --ignore-scripts`; `integrity` conferido contra o registro do npm), com o `ci-desktop-e2e` como prova (resultado no corpo do PR). O alerta #146 foi dispensado no GitHub como `not_used`. Os 3 alertas restantes só fecham depois do merge.
 - **E2E quebrado pela virada do ano:** o E2E do #1623 caiu em 7 testes de valuation porque dois specs semeavam proventos fixos até 2025 e o g histórico exige o ano anterior (`domain/dividend_growth.rs:29` e `:36`). Corrigido no anchor#1624 (anos relativos em UTC; e2e verde, run 53083668897).
 - **Próximo:** reler a contagem de alertas na API depois do merge; a próxima tarefa do PENDING não foi escolhida (não li os itens).
+
+### Sessão 559 — Teste da escrita atômica dos módulos (P38, anchor#1625)
+
+- **Data:** 2027-01-01.
+- **Alertas depois do #1623:** a API ainda listava #143, #145 e #147 abertos logo após o merge, e um novo, **#149** (`glob`, baixo, desenvolvimento, corrigido só na 15.0.14). Nada dispensado: decisão do dono.
+- **O que entrou:** só 2 testes em `modules.rs` (gatilho SQLite falha a 3ª linha): o toggle que falha preserva a escolha anterior, e a carga inicial que falha deixa a tabela vazia. Caracterização: o código já era atômico, sem rodada vermelha.
+- **Mutações:** commit depois do delete (#1626, caiu só o 1º), insert com erro ignorado (#1627, caíram os 2) e commit a cada linha (#1628, caíram os 2, nas asserções de estado).
+- **Produto da vez:** nada (manutenção).
+- **Próximo:** o dono decide o #149; P54 e P55 esperam o dono.
