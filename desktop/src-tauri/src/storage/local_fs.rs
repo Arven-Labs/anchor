@@ -240,6 +240,34 @@ mod tests {
         assert_eq!(entries, 1, "sobrou arquivo temporário");
     }
 
+    #[test]
+    fn a_cross_volume_copy_that_fails_keeps_the_old_file() {
+        let (_, dir) = temp_provider();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.pdf"), b"old").unwrap();
+
+        let result = copy_into_place(&dir.join("missing"), &dir.join("a.pdf"));
+
+        let dest = std::fs::read(dir.join("a.pdf"));
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(result.is_err());
+        assert_eq!(dest.unwrap(), b"old");
+    }
+
+    #[test]
+    fn a_cross_volume_copy_that_cannot_be_renamed_leaves_no_temporary() {
+        let (_, dir) = temp_provider();
+        std::fs::create_dir_all(dir.join("d/a.pdf")).unwrap();
+        std::fs::write(dir.join("new"), b"new").unwrap();
+
+        let result = copy_into_place(&dir.join("new"), &dir.join("d/a.pdf"));
+
+        let entries = std::fs::read_dir(dir.join("d")).unwrap().count();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(result.is_err());
+        assert_eq!(entries, 1, "sobrou arquivo temporário");
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_cross_volume_copy_replaces_a_link_instead_of_writing_through_it() {
