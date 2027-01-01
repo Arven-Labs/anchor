@@ -12,6 +12,7 @@ import 'package:anchor_mobile/screens/add_asset_screen.dart';
 import 'package:anchor_mobile/screens/custodias_screen.dart';
 import 'package:anchor_mobile/screens/quote_search_screen.dart';
 
+import 'support/dialog_keyboard.dart';
 import 'support/localized_app.dart';
 
 // Cadastro de ativo, busca de cotação e Custódias (ADR 0001). O português é o texto que as
@@ -195,6 +196,8 @@ void main() {
       expect(find.text('Editar custódia'), findsOneWidget);
       expect(find.text('Cancelar'), findsOneWidget);
       expect(find.text('Salvar'), findsOneWidget);
+
+      await expectLastDialogFieldReachable(tester);
     });
 
     testWidgets('Custódias em en: o mesmo fluxo em inglês', (tester) async {

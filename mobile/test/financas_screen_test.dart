@@ -26,6 +26,7 @@ import 'package:anchor_mobile/services/live_positions.dart';
 import 'package:anchor_mobile/services/quote_exceptions.dart';
 import 'package:anchor_mobile/l10n/app_localizations.dart';
 
+import 'support/dialog_keyboard.dart';
 import 'support/localized_app.dart';
 
 // A aba de Finanças montada de verdade (SQLite ffi, sem rede).
@@ -1441,6 +1442,14 @@ void main() {
       expect(all, isEmpty);
     });
 
+    testWidgets('nova conta: com teclado em tela pequena o último campo é alcançável', (tester) async {
+      await pumpScreen(tester, locale: 'en');
+      await tester.tap(find.widgetWithText(FloatingActionButton, 'Account'));
+      await tester.pumpAndSettle();
+
+      await expectLastDialogFieldReachable(tester);
+    });
+
     testWidgets('nova conta: diálogo em inglês', (tester) async {
       await pumpScreen(tester, locale: 'en');
 
@@ -1568,6 +1577,14 @@ void main() {
       for (final pt in ['Saldo', 'Receita', 'Despesa', 'ainda não']) {
         expect(find.textContaining(pt), findsNothing, reason: pt);
       }
+    });
+
+    testWidgets('novo lançamento: com teclado em tela pequena o último campo é alcançável', (tester) async {
+      await openAccount(tester, 'en');
+      await tester.tap(find.widgetWithText(FloatingActionButton, 'Transaction'));
+      await tester.pumpAndSettle();
+
+      await expectLastDialogFieldReachable(tester);
     });
 
     testWidgets('en: novo lançamento, validação e exclusão em inglês', (tester) async {
