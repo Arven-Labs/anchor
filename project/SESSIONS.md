@@ -7784,6 +7784,7 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Defeito:** `restore_backup_key` lia e gravava o keyring no worker do runtime, e o keyring pode esperar um prompt de desbloqueio. O teste falhou antes do conserto na leitura (run 53182885090).
 - **Conserto:** `restore_off_runtime` roda o `restore` inteiro numa thread bloqueante.
 - **Muda:** abandonar a chamada no meio não interrompe mais o restore, que pode terminar e gravar a chave. O mesmo limite já valia no remoto. Um pânico do keyring, mesmo depois de gravar, sai como "keyring indisponível".
+- **Provas:** os testes de fiação, recusa e pânico entraram depois do conserto, sem rodada vermelha. Quatro mutações caíram nos testes previstos (anchor#1637 a #1640, fechados): sem a thread, comando de volta ao `restore`, erro engolido e outro erro no pânico. Sem a thread, o de pânico caiu junto.
 - **Não verificado:** keyring real com prompt; a fiação do comando só por teste de texto.
 - **Produto da vez:** nada (manutenção).
 - **Próximo:** P54, P55, P57 e P58 esperam o dono.
