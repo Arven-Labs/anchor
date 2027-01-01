@@ -7691,3 +7691,13 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** app/WebKit/tela/gateway/TLS reais, RSS e tempo; lote com prefixo `Ok` e sufixo `OutOfMemory` no anchor.
 - **Produto da vez:** fecha o achado de memória do backup cifrado, o 1º serviço pago.
 - **Próximo:** triagem dos 4 alertas Dependabot de `desktop/e2e` (pedido do dono, PR separado); depois os itens abertos do PENDING (P54/P55 esperam o dono).
+
+### Sessão 558 — Triagem dos 4 alertas Dependabot de `desktop/e2e` (só proposta)
+
+- **Data:** 2026-12-31.
+- **Pedido do dono:** triar os alertas; se a correção envolver atualizar dependência, registrar a proposta e aguardar.
+- **Alertas abertos:** 4 antes e 4 depois (API do GitHub). Nada atualizado nem dispensado.
+- **Proposta e evidência:** PENDING P56.
+- **Não verificado:** não rodei `npm ls` nem instalei nada (cadeias lidas do `package-lock.json`); código de `ws` e `js-yaml` não lido.
+- **Produto da vez:** nada (manutenção).
+- **Próximo:** o dono decide o P56.
