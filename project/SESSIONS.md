@@ -7759,3 +7759,12 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** o desvio para outro volume (o CI tem um só) e o erro do Windows nesse caso.
 - **Produto da vez:** nada (manutenção).
 - **Próximo:** demais itens seguros do PENDING; P54, P55, P57 e P58 esperam o dono.
+
+### Sessão 565 — A trava do restore passa a ser provada por teste (P43 (9), anchor#1634)
+
+- **Data:** 2027-01-01.
+- **Defeito de teste:** trocar a linha da trava no comando por `let _` a soltava na hora e nenhum teste via.
+- **Mudança:** `backup::while_restoring` segura a trava durante o trabalho; o comando só a chama. Sem mudança de comportamento. Rodada vermelha com a função soltando a trava (run 53177218136).
+- **Não provado:** que o comando chama a função com o `static`.
+- **Produto da vez:** nada (manutenção).
+- **Próximo:** demais itens seguros do PENDING; P54, P55, P57 e P58 esperam o dono.

@@ -249,6 +249,15 @@ impl Drop for RestoreGuard<'_> {
     }
 }
 
+/// Roda `work` com a trava do restore presa do começo ao fim.
+pub async fn while_restoring<T>(
+    lock: &std::sync::atomic::AtomicBool,
+    work: impl std::future::Future<Output = Result<T, AppError>>,
+) -> Result<T, AppError> {
+    let _restoring = RestoreGuard::acquire(lock)?;
+    work.await
+}
+
 /// O que `prepare_attachments` devolve. Os dois tipos de ignorado são contados à parte: o que
 /// não é anexo (o `anchor.db` de backups antigos) é inofensivo, e o anexo de nome inválido é
 /// perda de dado que a pessoa precisa saber.
@@ -1195,6 +1204,40 @@ mod tests {
             errors.push(format!("the database was not restored: new={restored} keep={kept}"));
         }
         assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // P43 (9): a trava vale enquanto o trabalho roda, não só na entrada, e solta no fim, também
+    // quando o trabalho falha.
+    #[tokio::test]
+    async fn the_lock_is_held_while_the_restore_work_runs_and_released_after_it() {
+        let lock = std::sync::atomic::AtomicBool::new(false);
+
+        let held = while_restoring(&lock, async {
+            Ok(RestoreGuard::acquire(&lock).is_err())
+        })
+        .await;
+        let failed: Result<(), AppError> =
+            while_restoring(&lock, async { Err(AppError::InvalidInput("boom".to_owned())) }).await;
+        let free_after = RestoreGuard::acquire(&lock).is_ok();
+
+        assert!(matches!(held, Ok(true)), "a trava não estava presa durante o trabalho");
+        assert!(failed.is_err() && free_after, "a trava não soltou depois da falha");
+    }
+
+    #[tokio::test]
+    async fn a_busy_lock_refuses_without_running_the_work() {
+        let lock = std::sync::atomic::AtomicBool::new(false);
+        let _first = RestoreGuard::acquire(&lock).unwrap();
+        let mut ran = false;
+
+        let result = while_restoring(&lock, async {
+            ran = true;
+            Ok(())
+        })
+        .await;
+
+        assert!(matches!(result, Err(AppError::RestoreBusy)));
+        assert!(!ran, "o trabalho rodou com a trava ocupada");
     }
 
     // O trinco: uma 2ª restauração com a 1ª em andamento é recusada, e a trava solta quando o
