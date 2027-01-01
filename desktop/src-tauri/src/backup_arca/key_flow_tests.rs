@@ -5,12 +5,14 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::sync::{Arc, Mutex};
+use std::thread::ThreadId;
 
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
-use super::key::{backup_key, load, KeyError, RootKey};
-use super::key_flow::{absolute_dir, draw_positions, status, BegunKey, KeyFlow, KeyStatus};
+use super::key::{backup_key, load, KeyError, RootKey, SecretStore};
+use super::key_flow::{absolute_dir, draw_positions, restore_off_runtime, status, BegunKey, KeyFlow, KeyStatus};
 use super::key_tests::{make_backup, state_folder, Dirs, Fake};
 use crate::error::AppError;
 
@@ -301,6 +303,94 @@ async fn a_typed_phrase_is_accepted_only_for_a_folder_with_backups_it_opens() {
         Err(KeyError::NoPendingKey),
         "a restored key drops the pending one"
     );
+}
+
+/// Anota a thread de cada acesso ao keyring.
+#[derive(Default)]
+struct ThreadSpy {
+    inner: Fake,
+    reads: Mutex<Vec<ThreadId>>,
+    writes: Mutex<Vec<ThreadId>>,
+}
+
+impl SecretStore for ThreadSpy {
+    fn get_secret(&self) -> Result<Vec<u8>, keyring::Error> {
+        self.reads.lock().expect("lock reads").push(std::thread::current().id());
+        self.inner.get_secret()
+    }
+
+    fn set_secret(&self, secret: &[u8]) -> Result<(), keyring::Error> {
+        self.writes.lock().expect("lock writes").push(std::thread::current().id());
+        self.inner.set_secret(secret)
+    }
+
+    fn delete_secret(&self) -> Result<(), keyring::Error> {
+        self.inner.delete_secret()
+    }
+}
+
+// P44 (f): o keyring pode parar num prompt de desbloqueio; isso não pode prender o worker do
+// runtime. O `#[tokio::test]` roda tudo numa thread só, que é o worker.
+#[tokio::test]
+async fn the_typed_phrase_restore_never_touches_the_keyring_on_the_runtime_worker() {
+    let (key, phrase) = RootKey::generate().expect("generate");
+    let with_backup = Dirs::new();
+    make_backup(&with_backup, &backup_key(&key)).await;
+    let spy = Arc::new(ThreadSpy::default());
+
+    let result = restore_off_runtime(
+        Arc::new(KeyFlow::default()),
+        spy.clone(),
+        with_backup.data.clone(),
+        dir(&with_backup.store).to_string(),
+        phrase.expose().to_string(),
+    )
+    .await;
+
+    assert_eq!(result, Ok(()));
+    let worker = std::thread::current().id();
+    let reads = spy.reads.lock().expect("lock reads").clone();
+    let writes = spy.writes.lock().expect("lock writes").clone();
+    assert!(!reads.is_empty() && !writes.is_empty(), "premissa: o keyring foi lido e gravado");
+    assert!(!reads.contains(&worker), "leitura do keyring no worker do runtime");
+    assert!(!writes.contains(&worker), "gravação no keyring no worker do runtime");
+}
+
+/// Keyring que entra em pânico na leitura.
+struct Panicking;
+
+impl SecretStore for Panicking {
+    fn get_secret(&self) -> Result<Vec<u8>, keyring::Error> {
+        panic!("keyring de teste em pânico")
+    }
+
+    fn set_secret(&self, _secret: &[u8]) -> Result<(), keyring::Error> {
+        Ok(())
+    }
+
+    fn delete_secret(&self) -> Result<(), keyring::Error> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn the_off_runtime_restore_returns_the_refusal_and_survives_a_panic() {
+    let (key, _phrase) = RootKey::generate().expect("generate");
+    let (_other, other_phrase) = RootKey::generate().expect("generate another");
+    let with_backup = Dirs::new();
+    make_backup(&with_backup, &backup_key(&key)).await;
+    let restore = |store: Arc<dyn SecretStore + Send + Sync>| {
+        restore_off_runtime(
+            Arc::new(KeyFlow::default()),
+            store,
+            with_backup.data.clone(),
+            dir(&with_backup.store).to_string(),
+            other_phrase.expose().to_string(),
+        )
+    };
+
+    assert_eq!(restore(Arc::new(Fake::default())).await, Err(KeyError::WrongPhrase));
+    assert_eq!(restore(Arc::new(Panicking)).await, Err(KeyError::KeyringUnavailable));
 }
 
 // 11b (caracterização: o `#[tauri::command]` só exige `Send` quando o `generate_handler!` o expande)
