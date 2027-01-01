@@ -637,6 +637,37 @@ mod tests {
         assert!(matches!(require_enabled(&db, Module::WalletViewer).await, Err(AppError::Database(_))));
     }
 
+    /// Faz a 3ª linha de `app_modules` falhar: a escrita para no meio, depois de apagar tudo.
+    async fn break_the_third_insert(db: &DatabaseConnection) {
+        db.execute_unprepared(
+            "CREATE TRIGGER third_module_fails BEFORE INSERT ON app_modules \
+             WHEN (SELECT COUNT(*) FROM app_modules) = 2 BEGIN SELECT RAISE(ABORT, 'falha no meio'); END",
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_toggle_that_fails_halfway_keeps_the_previous_choice() {
+        let db = memory_db().await;
+        let before = enabled_ids(&set_enabled(&db, Module::Alertas, false).await.unwrap());
+        let rows = stored_ids(&db).await;
+        assert_eq!(rows.len(), 5);
+        break_the_third_insert(&db).await;
+        assert!(matches!(set_enabled(&db, Module::Alertas, true).await, Err(AppError::Database(_))));
+        assert_eq!(stored_ids(&db).await, rows);
+        assert_eq!(enabled_ids(&get_modules(&db).await.unwrap()), before);
+    }
+
+    #[tokio::test]
+    async fn an_initial_load_that_fails_halfway_leaves_the_table_empty() {
+        let db = memory_db().await;
+        assert!(stored_ids(&db).await.is_empty());
+        break_the_third_insert(&db).await;
+        assert!(matches!(seed_existing_install(&db).await, Err(AppError::Database(_))));
+        assert!(stored_ids(&db).await.is_empty(), "a próxima abertura tem de refazer a carga");
+    }
+
     #[tokio::test]
     async fn two_toggles_at_the_same_time_both_survive() {
         let db = memory_db().await;
