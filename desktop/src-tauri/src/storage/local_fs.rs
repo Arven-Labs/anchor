@@ -34,10 +34,8 @@ const STAGING_DIR: &str = ".anchor-restore";
 
 /// `rename`, e, quando o destino está em outro volume (uma pasta de anexos que é link ou
 /// montagem para outro disco), copia: o `write` de antes funcionava nesse layout. A origem
-/// não é apagada aqui, o `Drop` do `StagedImport` apaga a pasta de preparo inteira. Limites do
-/// ramo de outro volume, que o CI não exerce (um volume só): a cópia trunca o destino e deixa
-/// um arquivo parcial se falhar no meio (o `rename` é atômico), e escreve através de um link
-/// simbólico no destino (o `rename` o substitui).
+/// não é apagada aqui, o `Drop` do `StagedImport` apaga a pasta de preparo inteira. O CI não
+/// exerce o desvio para outro volume (um volume só); a cópia em si é testada à parte.
 fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::rename(from, to) {
         Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => copy_into_place(from, to),
@@ -45,8 +43,18 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Copia para um temporário na pasta do destino e o renomeia por cima: uma falha no meio deixa o
+/// arquivo antigo inteiro, e um link no destino é trocado, não atravessado. O temporário tem
+/// nome fixo (um restore por vez neste processo); se o app morrer no meio, ele sobra na pasta de
+/// anexos até a próxima cópia ali.
 fn copy_into_place(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::copy(from, to).map(|_| ())
+    let tmp = to.with_file_name(".anchor-move.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let result = std::fs::copy(from, &tmp).and_then(|_| std::fs::rename(&tmp, to));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// Apaga a sobra de um restore que morreu entre o `commit` e a publicação. Um link simbólico
