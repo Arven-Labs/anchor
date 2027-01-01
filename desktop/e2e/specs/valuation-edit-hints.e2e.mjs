@@ -3,8 +3,9 @@ import { byId, clickCentered, enterWorkspace, pickOption, sql, waitForStart } fr
 
 // Hints de premissa também ao EDITAR um valuation salvo: g (histórico de dividendos)
 // em Gordon e Teto Projetado, taxa livre de risco no DCF e piso do Ke. Tudo semeado
-// por SQL: TEST3 paga 10% a mais por ano de 2020 a 2025, a Selic de 10,50% é a taxa
+// por SQL: TEST3 paga 10% a mais por ano nos 6 anos completos antes do atual, a Selic de 10,50% é a taxa
 // livre (sem rede não há curva DI) e os 3 cálculos salvos têm g, Rf e Ke conhecidos.
+const FIRST_YEAR = new Date().getUTCFullYear() - 6;
 const GORDON = 201;
 const DCF = 202;
 const CEILING = 203;
@@ -21,7 +22,7 @@ function seed() {
   for (const [i, amount] of [1.0, 1.1, 1.21, 1.331, 1.4641, 1.61051].entries()) {
     sql(
       "INSERT INTO stock_dividend_payments (ticker, payment_date, amount, source, fetched_at) " +
-        `VALUES ('TEST3', '${2020 + i}-06-15', ${amount}, 'e2e', '2026-11-01T00:00:00Z')`,
+        `VALUES ('TEST3', '${FIRST_YEAR + i}-06-15', ${amount}, 'e2e', '2026-11-01T00:00:00Z')`,
     );
   }
   const valuation = (id, model, minute) =>
