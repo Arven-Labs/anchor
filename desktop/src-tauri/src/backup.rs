@@ -254,7 +254,7 @@ pub async fn while_restoring<T>(
     lock: &std::sync::atomic::AtomicBool,
     work: impl std::future::Future<Output = Result<T, AppError>>,
 ) -> Result<T, AppError> {
-    let _ = RestoreGuard::acquire(lock)?;
+    let _restoring = RestoreGuard::acquire(lock)?;
     work.await
 }
 

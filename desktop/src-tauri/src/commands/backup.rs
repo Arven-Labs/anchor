@@ -32,9 +32,11 @@ pub async fn import_workspace_backup(
     db: tauri::State<'_, DatabaseConnection>,
     source_path: String,
 ) -> Result<BackupSummary, AppError> {
-    let _restoring = backup::RestoreGuard::acquire(&RESTORING)?;
-    let provider = storage::resolve_active_provider(&app, db.inner()).await?;
-    let bytes = std::fs::read(&source_path)?;
-    let snapshot: BackupSnapshot = serde_json::from_slice(&bytes)?;
-    backup::import_snapshot(db.inner(), provider.as_ref(), snapshot).await
+    backup::while_restoring(&RESTORING, async {
+        let provider = storage::resolve_active_provider(&app, db.inner()).await?;
+        let bytes = std::fs::read(&source_path)?;
+        let snapshot: BackupSnapshot = serde_json::from_slice(&bytes)?;
+        backup::import_snapshot(db.inner(), provider.as_ref(), snapshot).await
+    })
+    .await
 }
