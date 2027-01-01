@@ -7696,9 +7696,10 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 
 - **Data:** 2026-12-31.
 - **Pedido do dono:** triar os alertas; se a correção envolver atualizar dependência, registrar a proposta e aguardar.
-- **Alertas abertos:** 4 antes e 4 depois (API do GitHub). Nada atualizado nem dispensado.
+- **Alertas abertos:** 4 na triagem (API do GitHub); nada foi atualizado nem dispensado antes da resposta do dono.
 - **Proposta e evidência:** PENDING P56.
 - **Não verificado:** não rodei `npm ls` nem instalei nada (cadeias lidas do `package-lock.json`); código de `ws` e `js-yaml` não lido.
 - **Produto da vez:** nada (manutenção).
 - **Depois da proposta:** o dono autorizou. anchor#1623 atualiza `ws` e `js-yaml` só no lockfile (`npm update --package-lock-only --ignore-scripts`; `integrity` conferido contra o registro do npm), com o `ci-desktop-e2e` como prova (resultado no corpo do PR). O alerta #146 foi dispensado no GitHub como `not_used`. Os 3 alertas restantes só fecham depois do merge.
+- **E2E quebrado pela virada do ano:** o E2E do #1623 caiu em 7 testes de valuation porque dois specs semeavam proventos fixos até 2025 e o g histórico exige o ano anterior (`dividend_growth.rs:29`). Corrigido no anchor#1624 (anos relativos em UTC; e2e verde, run 53083668897).
 - **Próximo:** itens do PENDING que não dependem do dono.
