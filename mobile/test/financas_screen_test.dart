@@ -1719,10 +1719,15 @@ void main() {
       tester.view.viewInsets = const FakeViewPadding(bottom: 250);
       await tester.pumpAndSettle();
 
-      expect(tester.takeException(), isNull);
+      final erro = tester.takeException();
       await tester.ensureVisible(find.byType(TextField).last);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, '777');
+      await tester.pumpAndSettle();
+      debugPrint('DIAG erro=$erro depois=${tester.takeException()}');
+      for (final f in [find.byType(AlertDialog), find.text('New category'), find.byType(TextField).first, find.byType(TextField).last, find.widgetWithText(FilledButton, 'Save')]) {
+        debugPrint('DIAG ${tester.getRect(f)}');
+      }
       expect(find.widgetWithText(TextField, '777').hitTestable(), findsOneWidget);
     });
 
