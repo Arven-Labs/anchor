@@ -7700,4 +7700,5 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Proposta e evidência:** PENDING P56.
 - **Não verificado:** não rodei `npm ls` nem instalei nada (cadeias lidas do `package-lock.json`); código de `ws` e `js-yaml` não lido.
 - **Produto da vez:** nada (manutenção).
-- **Próximo:** o dono decide o P56.
+- **Depois da proposta:** o dono autorizou. anchor#1623 atualiza `ws` e `js-yaml` só no lockfile (`npm update --package-lock-only --ignore-scripts`; `integrity` conferido contra o registro do npm), com o `ci-desktop-e2e` como prova (resultado no corpo do PR). O alerta #146 foi dispensado no GitHub como `not_used`. Os 3 alertas restantes só fecham depois do merge.
+- **Próximo:** itens do PENDING que não dependem do dono.
