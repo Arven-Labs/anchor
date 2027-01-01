@@ -102,7 +102,7 @@ pub async fn restore_backup_key(
     require_backup(db.inner()).await?;
     let data = data_dir(&app)?;
     let flow = app.state::<Arc<KeyFlow>>().inner().clone();
-    key_flow::restore_off_runtime(flow, Arc::new(KeyringStore), data, store_dir, phrase).await?;
+    flow.restore(&KeyringStore, &data, &store_dir, &phrase).await?;
     Ok(())
 }
 
