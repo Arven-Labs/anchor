@@ -77,7 +77,7 @@ pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
                     eprintln!("module initial load done but its mark stays: {error}");
                 }
             }
-            Err(error) if retrying => eprintln!("module initial load failed again, will retry on the next start: {error}"),
+            Err(error) if retrying || existing_install => eprintln!("module initial load failed again, will retry on the next start: {error}"),
             Err(error) => return Err(DbErr::Custom(error.to_string())),
         }
     }
