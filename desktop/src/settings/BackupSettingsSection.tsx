@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type Query } from "@tanstack/react-query";
 import type { AppError } from "../types";
 import { Button } from "@/components/ui/button";
 import { UPDATE_CHECK_KEY } from "./updateCheck";
@@ -37,9 +37,28 @@ const NOT_FROM_DATABASE = [
   UPDATE_CHECK_KEY[0] as string,
 ];
 
+// O que o restore que trocou o banco tem a dizer (P58): aparece na escolha de Workspace e se repete
+// aqui, ao lado do botão de importar, até o próximo restore que troque o banco.
+export type RestoreNotice = { failed: boolean; text: string };
+
+type RestoreMessageProps = { notice: RestoreNotice; className: string; label?: string };
+
+export function RestoreMessage({ notice, className, label }: RestoreMessageProps) {
+  return (
+    <p role="status" className={`text-sm ${className} ${notice.failed ? "text-red-600" : "text-muted-foreground"}`}>
+      {label ? `${label} ${notice.text}` : notice.text}
+    </p>
+  );
+}
+
+type BackupSettingsSectionProps = {
+  lastRestore: RestoreNotice | null;
+  onDatabaseReplaced: (notice: RestoreNotice) => void;
+};
+
 // Fase 16 — export/import estruturado (JSON) do Workspace inteiro (banco + anexos via
 // `StorageProvider`, Fase 15). Sem "configuração" persistida — só as 2 ações.
-function BackupSettingsSection() {
+function BackupSettingsSection({ lastRestore, onDatabaseReplaced }: BackupSettingsSectionProps) {
   const [confirmingImport, setConfirmingImport] = useState(false);
   const queryClient = useQueryClient();
 
@@ -63,14 +82,29 @@ function BackupSettingsSection() {
       if (typeof sourcePath !== "string") throw new Error("cancelled");
       return invoke("import_workspace_backup", { sourcePath });
     },
-    onSettled: (_summary, error) => {
+    // Nas opções do `useMutation`, não no `mutate()`: assim vale mesmo se a pessoa saiu de Settings.
+    onSettled: (summary, error) => {
       setConfirmingImport(false);
       if (error?.message === "cancelled") return;
-      // O restore troca o banco por baixo da tela: o que está em cache é do banco antigo. Também no
-      // erro, porque ele pode vir depois da troca.
-      void queryClient.invalidateQueries({
-        predicate: (query) => !NOT_FROM_DATABASE.includes(query.queryKey[0] as string),
-      });
+      // O restore troca o banco por baixo da tela: o que está em cache é do banco antigo.
+      const fromDatabase = {
+        predicate: (query: Query) => !NOT_FROM_DATABASE.includes(query.queryKey[0] as string),
+      };
+      // Banco trocado (deu certo, ou só os anexos falharam): os ids guardados na tela podem ser de
+      // outra coisa, ou de nada, no banco novo (P58). Os outros erros vêm antes da troca.
+      const replaced = summary !== undefined || error?.code === "RESTORE_INCOMPLETE";
+      if (!replaced) {
+        void queryClient.invalidateQueries(fromDatabase);
+        return;
+      }
+      // `reset` e não `invalidate`: a consulta inativa invalidada ainda entrega o dado velho na 1ª
+      // renderização, e a tela escolheria dali um id (a carteira, por exemplo).
+      void queryClient.resetQueries(fromDatabase);
+      onDatabaseReplaced(
+        summary === undefined
+          ? { failed: true, text: error?.message ?? "" }
+          : { failed: false, text: `Restored — ${summaryText(summary)}.` },
+      );
     },
   });
 
@@ -135,10 +169,10 @@ function BackupSettingsSection() {
         {importMutation.isError && importMutation.error.message !== "cancelled" && (
           <p className="mt-2 text-red-600">{importMutation.error.message}</p>
         )}
-        {importMutation.isSuccess && (
-          <p className="mt-2 text-sm text-muted-foreground">
-            Restored — {summaryText(importMutation.data)}.
-          </p>
+        {/* Durante outro restore a do anterior some, senão pareceria que este já terminou. O rótulo
+            evita que ela passe por resposta ao erro que estiver logo acima. */}
+        {lastRestore && !importMutation.isPending && (
+          <RestoreMessage notice={lastRestore} className="mt-2" label="Last restore:" />
         )}
       </div>
     </div>
