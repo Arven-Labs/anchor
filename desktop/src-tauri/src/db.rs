@@ -60,7 +60,7 @@ pub(crate) fn resolve_database_path(app: &tauri::AppHandle) -> PathBuf {
 /// migration continua impedindo sempre. Uma escolha já feita não é sobrescrita.
 ///
 /// A marca não entra no snapshot por tabelas (`backup.rs`), mas vai na cópia do arquivo do banco
-/// (backup arca e pin): ao restaurar, esta função tenta a carga na cópia.
+/// (backup arca e pin): ao restaurar um backup arca, esta função tenta a carga na cópia.
 pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
     let retrying = user_version(db).await? == MODULE_LOAD_PENDING;
     let existing_install = retrying || (has_table(db, "workspace").await? && !has_table(db, "app_modules").await?);
@@ -71,7 +71,7 @@ pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
     Migrator::up(db, None).await?;
     if existing_install {
         match crate::modules::seed_existing_install(db).await {
-            // A marca que sobrar é inofensiva: com linhas na tabela a carga não faz nada.
+            // Enquanto há linhas na tabela, a marca que sobrar é inofensiva: a carga não faz nada.
             Ok(()) => {
                 if let Err(error) = set_user_version(db, 0).await {
                     eprintln!("module initial load done but its mark stays: {error}");

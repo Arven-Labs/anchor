@@ -601,6 +601,7 @@ mod tests {
             if let Err(error) = crate::db::migrate(&db).await {
                 blocked.push(format!("escolha feita = {chosen}: {error}"));
             }
+            assert_eq!(user_version(&db).await, 1, "premissa: a escrita foi mesmo recusada e a marca sobra");
         }
         assert!(blocked.is_empty(), "{blocked:#?}");
     }
@@ -629,7 +630,7 @@ mod tests {
         workspace(&db, "Pessoal").await;
         db.execute_unprepared("CREATE TABLE seen (version INTEGER)").await.unwrap();
         db.execute_unprepared(
-            "CREATE TRIGGER spy AFTER INSERT ON seaql_migrations \
+            "CREATE TRIGGER spy AFTER INSERT ON seaql_migrations WHEN NEW.version LIKE '%create_app_modules' \
              BEGIN INSERT INTO seen SELECT user_version FROM pragma_user_version; END",
         )
         .await
