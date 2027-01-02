@@ -227,7 +227,7 @@ function App() {
         <SettingsPage
           onBack={() => setView("main")}
           workspaceId={workspaceId}
-          lastRestore={restoreNotice}
+          lastRestore={null}
           onDatabaseReplaced={handleDatabaseReplaced}
         />
       </main>
