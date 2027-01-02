@@ -269,7 +269,7 @@ fn read_cited_attachments(
                     ErrorKind::NotFound
                         | ErrorKind::NotADirectory
                         | ErrorKind::IsADirectory
-                        | ErrorKind::InvalidFilename
+                        | ErrorKind::InvalidFilename | ErrorKind::PermissionDenied
                 ) =>
             {
                 missing += 1
