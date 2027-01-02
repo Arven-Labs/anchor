@@ -7820,3 +7820,14 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** janela real; o cenário do P60, só lido.
 - **Produto da vez:** nada direto (manutenção).
 - **Próximo:** P60 espera o dono.
+
+### Sessão 572 — O export do backup só leva os anexos que o banco cita (P60, anchor#1665)
+
+- **Data:** 2027-01-02. Decisões do dono: filtrar no export (não apagar no restore) e a frase para os não achados.
+- **Defeito:** o restore não apaga arquivo, e o export levava a pasta inteira, com os anexos de Workspaces removidos.
+- **Conserto:** o export lê pelos caminhos das linhas; "não há arquivo" é contado e avisado, qualquer outro erro de leitura o faz falhar.
+- **Rodada vermelha:** f6dba9a, 8 testes do Rust e 1 de tela. Passaram de primeira e não têm vermelha: nome antigo, sem permissão, citado duas vezes, o vigia e o de formato do arquivo (este entrou depois).
+- **Revisão e auditoria:** sem crítico; três furos de teste fechados em 7923b6a.
+- **Mutações:** 11, fechadas (#1666–#1676), sobre 7923b6a.
+- **Não verificado:** janela real; Windows e macOS só compilam os testes novos.
+- **Produto da vez:** nada (manutenção).
