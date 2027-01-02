@@ -193,7 +193,6 @@ function App() {
     setRestoreNotice(notice);
     setPendingFocus(null);
     setView("main");
-    setWorkspaceId(null);
   }
 
   function enterWorkspace(id: number) {
