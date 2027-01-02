@@ -76,7 +76,7 @@ function BackupSettingsSection({ onDatabaseReplaced }: { onDatabaseReplaced: (no
       };
       // Banco trocado (deu certo, ou só os anexos falharam): os ids guardados na tela podem ser de
       // outra coisa, ou de nada, no banco novo (P58). Os outros erros vêm antes da troca.
-      const replaced = summary !== undefined || error?.code === "RESTORE_INCOMPLETE";
+      const replaced = error?.code !== "cancelled";
       if (!replaced) {
         void queryClient.invalidateQueries(fromDatabase);
         return;
