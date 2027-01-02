@@ -215,7 +215,7 @@ function App() {
     }
     return (
       <main className="mx-auto max-w-6xl p-8">
-        {noticeOnGate && restoreNotice && <RestoreMessage notice={restoreNotice} className="mx-auto max-w-md" />}
+        {noticeOnGate && restoreNotice && <RestoreMessage notice={restoreNotice} className="mx-auto max-w-md" label="Last restore:" />}
         {onboardingQuery.data === true ? <OnboardingGate /> : <WorkspaceGate onEnter={enterWorkspace} />}
       </main>
     );
