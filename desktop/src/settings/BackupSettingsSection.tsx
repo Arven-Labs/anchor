@@ -25,7 +25,7 @@ function summaryText(summary: BackupSummary) {
       `${summary.attachments_skipped_names} attachments were not restored because this system does not accept their file names; keep this backup file and restore it on Linux or macOS to recover them (any entry that refers to them shows without a file here)`,
     );
   }
-  if (summary.attachments_missing > 0) {
+  if (summary.attachments_missing > 999) {
     notes.push(
       `${summary.attachments_missing} attachments listed in Anchor were not found on disk and are not in this file`,
     );
