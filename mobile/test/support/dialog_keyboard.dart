@@ -9,8 +9,8 @@ Future<void> expectLastDialogFieldReachable(WidgetTester tester) async {
   tester.view.viewInsets = const FakeViewPadding(bottom: 250);
   addTearDown(tester.view.reset);
   await tester.pumpAndSettle();
-  // Descarta os erros de layout de encolher a janela, da tela por baixo e do próprio diálogo
-  // (o de lançamento sobra 1,6 px na horizontal): o que se prova aqui é só o alcance do campo.
+  // Descarta os erros de layout de encolher a janela, da tela por baixo e do próprio diálogo:
+  // o que se prova aqui é só o alcance do campo.
   tester.takeException();
 
   final field = find

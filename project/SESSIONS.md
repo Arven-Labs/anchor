@@ -7788,3 +7788,12 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** keyring real com prompt; a fiação do comando só por teste de texto.
 - **Produto da vez:** nada (manutenção).
 - **Próximo:** P54, P55, P57 e P58 esperam o dono.
+
+### Sessão 568 — Cota nova, recusa de categoria e lançamento em tela pequena (P30, anchor#1641)
+
+- **Data:** 2027-01-01.
+- **Defeitos, medidos em teste de widget:** com o teclado aberto em 360x480, o valor da cota nova não era alcançável e a recusa de nome repetido nascia fora da vista; em 360 de largura, o seletor de categoria do lançamento sobrava 1,6 px.
+- **Conserto:** `scrollable: true` na cota, rolagem até a recusa e `isExpanded` no seletor.
+- **Não verificado:** aparelho real; o diálogo de cota com erro (não tem mensagem: valor inválido só não salva).
+- **Produto da vez:** nada (manutenção).
+- **Próximo:** P37, P54, P55, P57 e P58 esperam o dono.

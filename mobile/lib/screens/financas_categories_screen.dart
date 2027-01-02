@@ -277,6 +277,7 @@ class _CategoryDialogState extends State<_CategoryDialog> {
   );
   String? _error;
   bool _saving = false;
+  final _errorAnchor = GlobalKey();
 
   @override
   void dispose() {
@@ -303,6 +304,11 @@ class _CategoryDialogState extends State<_CategoryDialog> {
       if (ModalRoute.of(context)?.isActive ?? false) Navigator.of(context).pop(true);
     } else {
       setState(() => _error = error);
+      // Com o teclado aberto a recusa nasce no fim do conteúdo, fora da vista: rola até ela.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final anchor = _errorAnchor.currentContext;
+        if (anchor != null) Scrollable.ensureVisible(anchor);
+      });
     }
   }
 
@@ -333,10 +339,13 @@ class _CategoryDialogState extends State<_CategoryDialog> {
           ),
           if (_error != null) ...[
             const SizedBox(height: 12),
-            Text(
-              _error!,
-              key: const Key('financas-category-error'),
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            KeyedSubtree(
+              key: _errorAnchor,
+              child: Text(
+                _error!,
+                key: const Key('financas-category-error'),
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
             ),
           ],
         ],
