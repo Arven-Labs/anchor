@@ -7797,3 +7797,16 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** aparelho real; o diálogo de cota com erro (não tem mensagem: valor inválido só não salva).
 - **Produto da vez:** nada (manutenção).
 - **Próximo:** P37, P54, P55, P57 e P58 esperam o dono.
+
+### Sessão 569 — Depois do restore do backup, o app volta à escolha de Workspace (P58, anchor#1642)
+
+- **Data:** 2027-01-02. Decisões do dono: voltar à escolha; repetir a mensagem em Settings → Backup até o próximo restore; rótulo "Last restore:" ali.
+- **Defeito:** o restore troca os ids e a tela seguia com os do banco antigo. Reproduzido em E2E (run 53228345592).
+- **Conserto:** volta à escolha e **descarta** o cache do banco antigo (`resetQueries`). Só invalidar não bastava: a aba Portfolio escolhia o id antigo da carteira na 1ª renderização (achado do `adversarial-reviewer`, reproduzido no run 53231692943).
+- **Também:** o teste do P43 deixara de provar a releitura (agora usa a aba Wallets); a mensagem antiga some durante outro restore.
+- **Rodadas vermelhas:** 50557ec (testes 1, 2, 5, 6), 79bdcfd (carteira), d6f0c68 e f0f170c (1, 4, 5, 6), cada uma sobre o código anterior à correção.
+- **Mutações:** 15, todas fechadas (#1643–#1649 sobre 292bc82; #1651–#1658 sobre 58afe8c). A P4 caiu na premissa do teste 4, e a P4b provou a asserção de que arquivo recusado não apaga a mensagem.
+- **Limites:** no P58 do PENDING.
+- **Não verificado:** janela real no PC do dono; o restore incompleto só com o erro simulado na tela.
+- **Produto da vez:** nada direto (manutenção; toca o backup manual em JSON, não o serviço pago).
+- **Próximo:** P37, P54, P55 e P57 esperam o dono.
