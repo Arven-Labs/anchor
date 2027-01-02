@@ -65,10 +65,10 @@ pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
     let retrying = user_version(db).await? == MODULE_LOAD_PENDING;
     let existing_install = retrying || (has_table(db, "workspace").await? && !has_table(db, "app_modules").await?);
     // Já marcada, não regrava: num banco que recusa escrita (disco cheio) o app não abriria mais.
+    Migrator::up(db, None).await?;
     if existing_install && !retrying {
         set_user_version(db, MODULE_LOAD_PENDING).await?;
     }
-    Migrator::up(db, None).await?;
     if existing_install {
         match crate::modules::seed_existing_install(db).await {
             // Enquanto há linhas na tabela, a marca que sobrar é inofensiva: a carga não faz nada.
