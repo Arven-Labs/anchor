@@ -42,7 +42,8 @@ pub struct BackupSummary {
     /// Só no restore, só no Windows: anexos de `pasta/id/nome` ignorados porque o nome (ou o
     /// `id`) é um que o Windows não grava como está. A linha do banco deles fica sem arquivo.
     pub attachments_skipped_names: usize,
-    /// Só no export: anexos que o Anchor lista e que não foram achados no disco (P60).
+    /// Só no export: caminhos citados pelo banco que não viraram anexo no arquivo, por não haver
+    /// arquivo ali ou por o caminho não ser `pasta/id/nome` (P60).
     pub attachments_missing: usize,
 }
 
@@ -561,6 +562,20 @@ mod tests {
         (paths, missing)
     }
 
+    // O mesmo tipo lê o arquivo no restore: a contagem do export não pode passar a ser exigida
+    // dos backups já feitos, nem gravada nos novos.
+    #[test]
+    fn the_file_format_has_the_same_five_keys_as_before() {
+        let old = r#"{"format_version":1,"schema_version":"v1","created_at":"","tables":{},"attachments":[]}"#;
+
+        let snapshot: BackupSnapshot = serde_json::from_str(old).unwrap();
+
+        let written = serde_json::to_value(&snapshot).unwrap();
+        let mut keys: Vec<&String> = written.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["attachments", "created_at", "format_version", "schema_version", "tables"]);
+    }
+
     // P60: o que o banco não cita (sobra de um restore, de um Workspace removido) não sai daqui.
     #[tokio::test]
     async fn only_the_files_the_database_cites_are_exported() {
@@ -670,7 +685,9 @@ mod tests {
         assert_eq!(result, (vec![], 1));
     }
 
-    // Os arquivos existem de propósito: só a regra `pasta/id/nome` os deixa de fora.
+    // Os arquivos existem de propósito. Os dois últimos passam por `is_attachment_file_path` e só
+    // `validate_relative_path` os segura: sem ela o provider recusaria com erro, e o export
+    // passaria a falhar.
     #[tokio::test]
     async fn a_cited_path_that_is_not_folder_id_name_is_never_read() {
         let (provider, dir) = temp_provider();
@@ -678,11 +695,19 @@ mod tests {
         std::fs::write(dir.join("anchor.db"), b"live database").unwrap();
         std::fs::write(dir.join("asset_attachments/solto.pdf"), b"x").unwrap();
         std::fs::write(dir.join("asset_attachments/1/sub/a.pdf"), b"x").unwrap();
+        std::fs::write(dir.join("asset_attachments/1/a.pdf"), b"x").unwrap();
         let outside = dir.with_extension("fora.txt");
         std::fs::write(&outside, b"outside").unwrap();
         let escape = format!("../{}", outside.file_name().unwrap().to_str().unwrap());
         let db = db_citing(
-            &["anchor.db", &escape, "asset_attachments/solto.pdf", "asset_attachments/1/sub/a.pdf"],
+            &[
+                "anchor.db",
+                &escape,
+                "asset_attachments/solto.pdf",
+                "asset_attachments/1/sub/a.pdf",
+                "asset_attachments/../anchor.db",
+                "asset_attachments/1/a.pdf/",
+            ],
             &[],
         )
         .await;
@@ -691,7 +716,7 @@ mod tests {
 
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_file(&outside).ok();
-        assert_eq!(result, (vec![], 4));
+        assert_eq!(result, (vec![], 6));
     }
 
     // Anexos das versões v0.1.x têm o nome original no disco.

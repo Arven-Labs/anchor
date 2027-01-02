@@ -1196,17 +1196,21 @@ async fn every_attachment_path_column_belongs_to_an_attachment_folder_table() {
     let rows = db
         .query_all_raw(sea_orm::Statement::from_string(
             sea_orm::DbBackend::Sqlite,
-            "SELECT m.name AS name FROM sqlite_master m, pragma_table_info(m.name) c \
-             WHERE m.type = 'table' AND c.name LIKE '%relative_path%' ORDER BY m.name"
+            "SELECT m.name || '.' || c.name AS name FROM sqlite_master m, \
+             pragma_table_info(m.name) c \
+             WHERE m.type = 'table' AND c.name LIKE '%relative_path%' ORDER BY name"
                 .to_owned(),
         ))
         .await
         .unwrap();
-    let tables: Vec<String> = rows.iter().map(|r| r.try_get_by("name").unwrap()).collect();
+    let columns: Vec<String> = rows.iter().map(|r| r.try_get_by("name").unwrap()).collect();
 
-    let mut folders = crate::storage::ATTACHMENT_FOLDERS.map(str::to_owned).to_vec();
-    folders.sort();
-    assert_eq!(tables, folders);
+    // O export lê exatamente `stored_relative_path`: outro nome sumiria sem entrar na contagem.
+    let mut expected = crate::storage::ATTACHMENT_FOLDERS
+        .map(|folder| format!("{folder}.stored_relative_path"))
+        .to_vec();
+    expected.sort();
+    assert_eq!(columns, expected);
 }
 
 #[tokio::test]

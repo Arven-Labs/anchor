@@ -24,8 +24,8 @@ impl LocalFSProvider {
     }
 }
 
-/// A pasta de preparo do restore: dentro da base, fora das pastas de anexo, então nenhuma
-/// operação do provider a alcança. Nome fixo: a trava do comando garante um restore por vez NESTE
+/// A pasta de preparo do restore: dentro da base, fora das pastas de anexo, então `read`,
+/// `write`, `list` e `delete` não a alcançam. Nome fixo: a trava do comando garante um restore por vez NESTE
 /// processo; duas instâncias do app (não há plugin de instância única) não são protegidas, e a
 /// segunda apagaria o preparo da primeira (limite escrito no PENDING).
 const STAGING_DIR: &str = ".anchor-restore";
