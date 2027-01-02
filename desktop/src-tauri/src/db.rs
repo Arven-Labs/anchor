@@ -72,11 +72,7 @@ pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
     if existing_install {
         match crate::modules::seed_existing_install(db).await {
             // Enquanto há linhas na tabela, a marca que sobrar é inofensiva: a carga não faz nada.
-            Ok(()) => {
-                if let Err(error) = set_user_version(db, 0).await {
-                    eprintln!("module initial load done but its mark stays: {error}");
-                }
-            }
+            Ok(()) => set_user_version(db, 0).await?,
             Err(error) if retrying => eprintln!("module initial load failed again, will retry on the next start: {error}"),
             Err(error) => return Err(DbErr::Custom(error.to_string())),
         }
