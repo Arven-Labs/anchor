@@ -8,7 +8,7 @@ import PortfolioPanel from "./portfolio/PortfolioPanel";
 import FinancesPanel from "./finances/FinancesPanel";
 import WorkspaceGate from "./workspace/WorkspaceGate";
 import SettingsPage from "./settings/SettingsPage";
-import type { RestoreNotice } from "./settings/BackupSettingsSection";
+import { RestoreMessage, type RestoreNotice } from "./settings/BackupSettingsSection";
 import {
   checkForUpdate,
   UPDATE_CHECK_KEY,
@@ -85,8 +85,10 @@ function App() {
   const [researchView, setResearchView] = useState<ResearchView>("asset");
   // Revisão que a aba Pending abre na chegada (vem de um import); some ao trocar de aba à mão.
   const [pendingFocus, setPendingFocus] = useState<PendingFocus | null>(null);
-  // P58 — resumo (ou erro) do restore, mostrado na escolha de Workspace até a pessoa entrar em um.
+  // P58 — resumo (ou erro) do último restore. Aparece na escolha de Workspace até a pessoa entrar em um,
+  // e em Settings → Backup até o próximo restore.
   const [restoreNotice, setRestoreNotice] = useState<RestoreNotice | null>(null);
+  const [noticeOnGate, setNoticeOnGate] = useState(false);
 
   const queryClient = useQueryClient();
   // Fase 35, entrega 6 — selo da aba Pending: soma das filas de revisão do Workspace.
@@ -191,13 +193,14 @@ function App() {
   // P58 — o restore trocou o banco: nada do que a tela guardava por id continua valendo.
   function handleDatabaseReplaced(notice: RestoreNotice) {
     setRestoreNotice(notice);
+    setNoticeOnGate(true);
     setPendingFocus(null);
     setView("main");
     setWorkspaceId(null);
   }
 
   function enterWorkspace(id: number) {
-    setRestoreNotice(null);
+    setNoticeOnGate(false);
     setWorkspaceId(id);
   }
 
@@ -212,14 +215,7 @@ function App() {
     }
     return (
       <main className="mx-auto max-w-6xl p-8">
-        {restoreNotice && (
-          <p
-            role="status"
-            className={`mx-auto max-w-md text-sm ${restoreNotice.failed ? "text-red-600" : "text-muted-foreground"}`}
-          >
-            {restoreNotice.text}
-          </p>
-        )}
+        {noticeOnGate && restoreNotice && <RestoreMessage notice={restoreNotice} className="mx-auto max-w-md" />}
         {onboardingQuery.data === true ? <OnboardingGate /> : <WorkspaceGate onEnter={enterWorkspace} />}
       </main>
     );
@@ -231,6 +227,7 @@ function App() {
         <SettingsPage
           onBack={() => setView("main")}
           workspaceId={workspaceId}
+          lastRestore={restoreNotice}
           onDatabaseReplaced={handleDatabaseReplaced}
         />
       </main>

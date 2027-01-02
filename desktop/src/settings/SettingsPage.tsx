@@ -28,10 +28,11 @@ const SECTIONS = ["TruthID", "Data sources", "Storage", "Backup", "Taxes", "Curr
 type SettingsPageProps = {
   onBack: () => void;
   workspaceId: number;
+  lastRestore: RestoreNotice | null;
   onDatabaseReplaced: (notice: RestoreNotice) => void;
 };
 
-function SettingsPage({ onBack, workspaceId, onDatabaseReplaced }: SettingsPageProps) {
+function SettingsPage({ onBack, workspaceId, lastRestore, onDatabaseReplaced }: SettingsPageProps) {
   const [section, setSection] = useState<(typeof SECTIONS)[number]>("TruthID");
   const { isEnabled } = useModules();
 
@@ -71,7 +72,7 @@ function SettingsPage({ onBack, workspaceId, onDatabaseReplaced }: SettingsPageP
             <div className="flex flex-col gap-8">
               {isEnabled("backup") && <BackupKeySection />}
               <WorkspaceFileSection workspaceId={workspaceId} />
-              <BackupSettingsSection onDatabaseReplaced={onDatabaseReplaced} />
+              <BackupSettingsSection lastRestore={lastRestore} onDatabaseReplaced={onDatabaseReplaced} />
             </div>
           )}
           {section === "Taxes" && <TaxSettingsSection />}

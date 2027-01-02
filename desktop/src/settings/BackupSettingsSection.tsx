@@ -37,12 +37,26 @@ const NOT_FROM_DATABASE = [
   UPDATE_CHECK_KEY[0] as string,
 ];
 
-// O que o restore que trocou o banco tem a dizer: aparece já na escolha de Workspace (P58).
+// O que o restore que trocou o banco tem a dizer (P58): aparece na escolha de Workspace e se repete
+// aqui, ao lado do botão de importar, até o próximo restore que troque o banco.
 export type RestoreNotice = { failed: boolean; text: string };
+
+export function RestoreMessage({ notice, className }: { notice: RestoreNotice; className: string }) {
+  return (
+    <p role="status" className={`text-sm ${className} ${notice.failed ? "text-red-600" : "text-muted-foreground"}`}>
+      {notice.text}
+    </p>
+  );
+}
+
+type BackupSettingsSectionProps = {
+  lastRestore: RestoreNotice | null;
+  onDatabaseReplaced: (notice: RestoreNotice) => void;
+};
 
 // Fase 16 — export/import estruturado (JSON) do Workspace inteiro (banco + anexos via
 // `StorageProvider`, Fase 15). Sem "configuração" persistida — só as 2 ações.
-function BackupSettingsSection({ onDatabaseReplaced }: { onDatabaseReplaced: (notice: RestoreNotice) => void }) {
+function BackupSettingsSection({ lastRestore, onDatabaseReplaced }: BackupSettingsSectionProps) {
   const [confirmingImport, setConfirmingImport] = useState(false);
   const queryClient = useQueryClient();
 
@@ -153,6 +167,7 @@ function BackupSettingsSection({ onDatabaseReplaced }: { onDatabaseReplaced: (no
         {importMutation.isError && importMutation.error.message !== "cancelled" && (
           <p className="mt-2 text-red-600">{importMutation.error.message}</p>
         )}
+        {lastRestore && <RestoreMessage notice={lastRestore} className="mt-2" />}
       </div>
     </div>
   );
