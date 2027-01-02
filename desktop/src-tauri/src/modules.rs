@@ -583,6 +583,26 @@ mod tests {
         assert_eq!(user_version(&db).await, 0, "com a escolha feita, não há o que carregar");
     }
 
+    /// Disco cheio ou somente leitura: com a carga pendente, gravar ou limpar a marca não pode
+    /// impedir a abertura. `query_only` recusa toda escrita e deixa ler.
+    #[tokio::test]
+    async fn a_pending_load_does_not_block_a_database_that_refuses_writes() {
+        let mut blocked = Vec::new();
+        for chosen in [false, true] {
+            let db = db_whose_initial_load_fails().await;
+            assert!(crate::db::migrate(&db).await.is_err(), "premissa: a 1ª abertura falha");
+            if chosen {
+                onboard(&db, &[Module::Alertas]).await.unwrap();
+            }
+            assert_eq!(user_version(&db).await, 1, "premissa: carga pendente");
+            db.execute_unprepared("PRAGMA query_only = ON").await.unwrap();
+            if let Err(error) = crate::db::migrate(&db).await {
+                blocked.push(format!("escolha feita = {chosen}: {error}"));
+            }
+        }
+        assert!(blocked.is_empty(), "{blocked:#?}");
+    }
+
     /// O processo pode morrer logo depois de `app_modules` nascer, então a marca tem de existir antes
     /// das migrations. Um índice com o mesmo nome faz a criação da tabela falhar.
     #[tokio::test]
