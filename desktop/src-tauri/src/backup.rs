@@ -267,7 +267,6 @@ fn read_cited_attachments(
                 if matches!(
                     err.kind(),
                     ErrorKind::NotFound
-                        | ErrorKind::NotADirectory
                         | ErrorKind::IsADirectory
                         | ErrorKind::InvalidFilename
                 ) =>
