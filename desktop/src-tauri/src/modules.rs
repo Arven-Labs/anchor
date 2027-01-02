@@ -275,7 +275,8 @@ pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool)
 /// Quem já usava o app antes dos módulos: tudo ligado e sem onboarding, **menos o backup**, que nasceu
 /// depois e começa desligado como numa instalação nova. O wallet viewer mantém o que
 /// tinha na tabela antiga (`wallet_viewer_settings`; sem linha, desligado). Chamado só por
-/// `db::migrate`, no run em que a tabela `app_modules` nasce num banco que já tinha dados.
+/// `db::migrate`: no run em que a tabela `app_modules` nasce num banco que já tinha dados e nos
+/// seguintes enquanto a carga estiver pendente (P57).
 /// Lê a tabela antiga só se ela ainda existir: uma migration futura que a renomeie ou apague não
 /// pode impedir o app de abrir (ausente = wallet viewer desligado). Se já houver linha, não faz nada:
 /// a carga nunca sobrescreve uma escolha.
@@ -498,6 +499,157 @@ mod tests {
         set_enabled(&db, Module::Alertas, false).await.unwrap();
         crate::db::migrate(&db).await.unwrap();
         assert!(!is_enabled(&db, Module::Alertas).await.unwrap(), "abrir o app de novo não refaz a carga inicial");
+    }
+
+    /// P57: a carga falha depois de `app_modules` nascer (aqui, a coluna que ela lê na tabela antiga
+    /// do wallet viewer muda de nome) e o app não abre. Na abertura seguinte, sem o defeito, quem já
+    /// usava o app ainda tem de receber a carga.
+    #[tokio::test]
+    async fn an_initial_load_that_failed_runs_again_on_the_next_open() {
+        let db = db_before_the_modules_migration().await;
+        workspace(&db, "Pessoal").await;
+        db.execute_unprepared("INSERT INTO wallet_viewer_settings (enabled, updated_at) VALUES (1, '2026-12-01T00:00:00Z')")
+            .await
+            .unwrap();
+        db.execute_unprepared("ALTER TABLE wallet_viewer_settings RENAME COLUMN enabled TO enabled_gone")
+            .await
+            .unwrap();
+        let first_open = crate::db::migrate(&db).await;
+        assert!(first_open.is_err(), "premissa: a carga falha na 1ª abertura, e veio {first_open:?}");
+        assert!(stored_ids(&db).await.is_empty(), "premissa: a carga que falhou não gravou nada");
+
+        db.execute_unprepared("ALTER TABLE wallet_viewer_settings RENAME COLUMN enabled_gone TO enabled")
+            .await
+            .unwrap();
+        crate::db::migrate(&db).await.unwrap();
+        assert!(!needs_onboarding(&db).await.unwrap(), "quem já usa o app não vê o onboarding depois da falha");
+        assert_eq!(
+            enabled_ids(&get_modules(&db).await.unwrap()),
+            ["teses", "carteira", "financas", "importacao", "alertas", "wallet_viewer"],
+            "o wallet viewer estava ligado e continua"
+        );
+    }
+
+    async fn user_version(db: &DatabaseConnection) -> i64 {
+        let row = db
+            .query_one_raw(Statement::from_string(DbBackend::Sqlite, "PRAGMA user_version".to_owned()))
+            .await
+            .unwrap()
+            .expect("PRAGMA user_version devolve uma linha");
+        row.try_get("", "user_version").unwrap()
+    }
+
+    /// Banco de quem já usava o app, em que a carga falha enquanto a coluna antiga não voltar.
+    async fn db_whose_initial_load_fails() -> DatabaseConnection {
+        let db = db_before_the_modules_migration().await;
+        workspace(&db, "Pessoal").await;
+        db.execute_unprepared("ALTER TABLE wallet_viewer_settings RENAME COLUMN enabled TO enabled_gone")
+            .await
+            .unwrap();
+        db
+    }
+
+    async fn repair_the_initial_load(db: &DatabaseConnection) {
+        db.execute_unprepared("ALTER TABLE wallet_viewer_settings RENAME COLUMN enabled_gone TO enabled")
+            .await
+            .unwrap();
+    }
+
+    /// Um defeito que não passa não pode trancar a pessoa fora: só a 1ª abertura falha.
+    #[tokio::test]
+    async fn a_load_that_keeps_failing_lets_the_app_open_and_still_runs_later() {
+        let db = db_whose_initial_load_fails().await;
+        assert!(crate::db::migrate(&db).await.is_err(), "premissa: a 1ª abertura falha");
+        let second_open = crate::db::migrate(&db).await;
+        assert!(second_open.is_ok(), "a 2ª abertura segue mesmo com a carga falhando: {second_open:?}");
+        assert!(needs_onboarding(&db).await.unwrap(), "premissa: a carga continua sem gravar");
+        assert_eq!(user_version(&db).await, 1, "a carga continua pendente");
+
+        repair_the_initial_load(&db).await;
+        crate::db::migrate(&db).await.unwrap();
+        assert!(!needs_onboarding(&db).await.unwrap(), "sem o defeito, a carga roda");
+        assert_eq!(user_version(&db).await, 0, "carga feita, nada mais pendente");
+    }
+
+    #[tokio::test]
+    async fn a_choice_made_while_the_load_was_pending_is_kept() {
+        let db = db_whose_initial_load_fails().await;
+        assert!(crate::db::migrate(&db).await.is_err(), "premissa: a 1ª abertura falha");
+        crate::db::migrate(&db).await.unwrap();
+        assert_eq!(user_version(&db).await, 1, "premissa: a carga está pendente na hora da escolha");
+        onboard(&db, &[Module::Alertas]).await.unwrap();
+
+        repair_the_initial_load(&db).await;
+        crate::db::migrate(&db).await.unwrap();
+        assert_eq!(enabled_ids(&get_modules(&db).await.unwrap()), ["teses", "carteira", "alertas"]);
+        assert_eq!(user_version(&db).await, 0, "com a escolha feita, não há o que carregar");
+    }
+
+    /// Disco cheio ou somente leitura: com a carga pendente, gravar ou limpar a marca não pode
+    /// impedir a abertura. `query_only` recusa toda escrita e deixa ler.
+    #[tokio::test]
+    async fn a_pending_load_does_not_block_a_database_that_refuses_writes() {
+        let mut blocked = Vec::new();
+        for chosen in [false, true] {
+            let db = db_whose_initial_load_fails().await;
+            assert!(crate::db::migrate(&db).await.is_err(), "premissa: a 1ª abertura falha");
+            if chosen {
+                onboard(&db, &[Module::Alertas]).await.unwrap();
+            }
+            assert_eq!(user_version(&db).await, 1, "premissa: carga pendente");
+            db.execute_unprepared("PRAGMA query_only = ON").await.unwrap();
+            if let Err(error) = crate::db::migrate(&db).await {
+                blocked.push(format!("escolha feita = {chosen}: {error}"));
+            }
+            assert_eq!(user_version(&db).await, 1, "premissa: a escrita foi mesmo recusada e a marca sobra");
+        }
+        assert!(blocked.is_empty(), "{blocked:#?}");
+    }
+
+    /// O processo pode morrer logo depois de `app_modules` nascer, então a marca tem de existir antes
+    /// das migrations. Um índice com o mesmo nome faz a criação da tabela falhar.
+    #[tokio::test]
+    async fn the_pending_load_is_marked_before_the_migrations_run() {
+        let db = db_before_the_modules_migration().await;
+        workspace(&db, "Pessoal").await;
+        db.execute_unprepared("CREATE INDEX app_modules ON workspace (id)").await.unwrap();
+        assert!(crate::db::migrate(&db).await.is_err(), "premissa: a migration dos módulos falha");
+        assert_eq!(user_version(&db).await, 1);
+
+        db.execute_unprepared("DROP INDEX app_modules").await.unwrap();
+        crate::db::migrate(&db).await.unwrap();
+        assert!(!needs_onboarding(&db).await.unwrap());
+        assert_eq!(user_version(&db).await, 0);
+    }
+
+    /// Morrer no meio das migrations não dá erro a tratar: a marca tem de já estar lá. Um gatilho
+    /// anota o `user_version` no instante em que a migration dos módulos é registrada.
+    #[tokio::test]
+    async fn the_mark_is_already_there_while_the_migrations_run() {
+        let db = db_before_the_modules_migration().await;
+        workspace(&db, "Pessoal").await;
+        db.execute_unprepared("CREATE TABLE seen (version INTEGER)").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER spy AFTER INSERT ON seaql_migrations WHEN NEW.version LIKE '%create_app_modules' \
+             BEGIN INSERT INTO seen SELECT user_version FROM pragma_user_version; END",
+        )
+        .await
+        .unwrap();
+        crate::db::migrate(&db).await.unwrap();
+        let rows = db
+            .query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT version FROM seen".to_owned()))
+            .await
+            .unwrap();
+        let seen: Vec<i64> = rows.iter().map(|row| row.try_get("", "version").unwrap()).collect();
+        assert_eq!(seen, [1]);
+    }
+
+    #[tokio::test]
+    async fn a_fresh_install_does_not_stay_marked_as_pending() {
+        let db = memory_db().await;
+        crate::db::migrate(&db).await.unwrap();
+        assert_eq!(user_version(&db).await, 0);
+        assert!(needs_onboarding(&db).await.unwrap());
     }
 
     // ------------------------------------------------------------------ onboarding

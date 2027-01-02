@@ -52,12 +52,53 @@ pub(crate) fn resolve_database_path(app: &tauri::AppHandle) -> PathBuf {
 /// ADR 0009: uma instalação que já existia antes dos módulos (a tabela `workspace` existe e
 /// `app_modules` ainda não) recebe, depois das migrations, a escolha "tudo ligado" e não vê o
 /// onboarding. Banco novo e banco já atualizado não recebem nada.
+///
+/// P57: a carga fica marcada como pendente em `PRAGMA user_version` antes das migrations, e a marca
+/// só sai depois que ela termina; se a abertura falha ou o processo morre no meio, a próxima tenta
+/// de novo. Com a marca já gravada, falha da carga não impede a abertura (o app mostra o onboarding e
+/// tenta depois), mesmo que a carga nunca tenha chegado a rodar; sem a marca, impede. Falha de
+/// migration continua impedindo sempre. Uma escolha já feita não é sobrescrita.
+///
+/// A marca não entra no snapshot por tabelas (`backup.rs`), mas vai na cópia do arquivo do banco
+/// (backup arca e pin): ao restaurar um backup arca, esta função tenta a carga na cópia.
 pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
-    let existing_install = has_table(db, "workspace").await? && !has_table(db, "app_modules").await?;
+    let retrying = user_version(db).await? == MODULE_LOAD_PENDING;
+    let existing_install = retrying || (has_table(db, "workspace").await? && !has_table(db, "app_modules").await?);
+    // Já marcada, não regrava: num banco que recusa escrita (disco cheio) o app não abriria mais.
+    if existing_install && !retrying {
+        set_user_version(db, MODULE_LOAD_PENDING).await?;
+    }
     Migrator::up(db, None).await?;
     if existing_install {
-        crate::modules::seed_existing_install(db).await.map_err(|error| DbErr::Custom(error.to_string()))?;
+        match crate::modules::seed_existing_install(db).await {
+            // Enquanto há linhas na tabela, a marca que sobrar é inofensiva: a carga não faz nada.
+            Ok(()) => {
+                if let Err(error) = set_user_version(db, 0).await {
+                    eprintln!("module initial load done but its mark stays: {error}");
+                }
+            }
+            Err(error) if retrying => eprintln!("module initial load failed again, will retry on the next start: {error}"),
+            Err(error) => return Err(DbErr::Custom(error.to_string())),
+        }
     }
+    Ok(())
+}
+
+/// Valor de `user_version` enquanto a carga inicial dos módulos não terminou. É o único uso do campo.
+const MODULE_LOAD_PENDING: i64 = 1;
+
+async fn user_version(db: &DatabaseConnection) -> Result<i64, DbErr> {
+    let row = db
+        .query_one_raw(Statement::from_string(DbBackend::Sqlite, "PRAGMA user_version".to_owned()))
+        .await?;
+    match row {
+        Some(row) => row.try_get("", "user_version"),
+        None => Ok(0),
+    }
+}
+
+async fn set_user_version(db: &DatabaseConnection, version: i64) -> Result<(), DbErr> {
+    db.execute_unprepared(&format!("PRAGMA user_version = {version}")).await?;
     Ok(())
 }
 

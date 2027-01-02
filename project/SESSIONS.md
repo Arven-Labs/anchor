@@ -7821,6 +7821,19 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Produto da vez:** nada direto (manutenção).
 - **Próximo:** P60 espera o dono.
 
+### Sessão 571 — A carga inicial dos módulos volta a rodar se falhar (P57, anchor#1650)
+
+- **Data:** 2027-01-02. Decisão do dono: implementar com o marcador `user_version`.
+- **Defeito:** se a carga de quem atualiza falhasse (ou o processo morresse), a abertura seguinte tratava a pessoa como instalação nova. Reproduzido (run 53240178947, 2297 passaram e 1 caiu).
+- **Conserto:** `db::migrate` marca a carga pendente antes das migrations e só apaga a marca quando ela termina; com a marca gravada, a falha não impede abrir.
+- **Achado da auditoria e da revisão:** a 1ª versão regravava a marca a cada abertura, e com o banco recusando escrita (disco cheio) o app não abria mais. Reproduzido (run 53289093739) e corrigido.
+- **Rodadas vermelhas:** c2c4af8 (reprodução), eeeb331 (3 caíram, 2 de caracterização passaram), a74d248 (escrita recusada). O teste do gatilho entrou junto do conserto e não teve rodada vermelha.
+- **Mutações:** 5, todas caíram nos testes previstos e foram fechadas (#1660–#1664 sobre 5d964d4): regravar a marca, voltar o `?` na limpeza, marcar depois das migrations, tolerar sempre, não repetir a carga. Base com 2304 testes verdes.
+- **Limites:** no P57 do PENDING.
+- **Não verificado:** janela real no PC do dono; disco cheio de verdade; restore do arca com a marca gravada.
+- **Produto da vez:** nada (manutenção).
+- **Próximo:** P37, P54 e P55 esperam o dono.
+
 ### Sessão 572 — O export do backup só leva os anexos que o banco cita (P60, anchor#1665)
 
 - **Data:** 2027-01-02. Decisões do dono: filtrar no export (não apagar no restore) e a frase para os não achados.
