@@ -41,10 +41,12 @@ const NOT_FROM_DATABASE = [
 // aqui, ao lado do botão de importar, até o próximo restore que troque o banco.
 export type RestoreNotice = { failed: boolean; text: string };
 
-export function RestoreMessage({ notice, className }: { notice: RestoreNotice; className: string }) {
+type RestoreMessageProps = { notice: RestoreNotice; className: string; label?: string };
+
+export function RestoreMessage({ notice, className, label }: RestoreMessageProps) {
   return (
     <p role="status" className={`text-sm ${className} ${notice.failed ? "text-red-600" : "text-muted-foreground"}`}>
-      {notice.text}
+      {label ? `${label} ${notice.text}` : notice.text}
     </p>
   );
 }
@@ -167,7 +169,11 @@ function BackupSettingsSection({ lastRestore, onDatabaseReplaced }: BackupSettin
         {importMutation.isError && importMutation.error.message !== "cancelled" && (
           <p className="mt-2 text-red-600">{importMutation.error.message}</p>
         )}
-        {lastRestore && <RestoreMessage notice={lastRestore} className="mt-2" />}
+        {/* Durante outro restore a do anterior some, senão pareceria que este já terminou. O rótulo
+            evita que ela passe por resposta ao erro que estiver logo acima. */}
+        {lastRestore && !importMutation.isPending && (
+          <RestoreMessage notice={lastRestore} className="mt-2" label="Last restore:" />
+        )}
       </div>
     </div>
   );
