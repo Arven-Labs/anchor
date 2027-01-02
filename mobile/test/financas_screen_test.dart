@@ -1587,6 +1587,21 @@ void main() {
       await expectLastDialogFieldReachable(tester);
     });
 
+    testWidgets('novo lançamento: o diálogo cabe numa tela de 360 de largura', (tester) async {
+      await openAccount(tester, 'en');
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 800);
+      addTearDown(tester.view.reset);
+      await tester.pumpAndSettle();
+      tester.takeException(); // o que a tela por baixo sobrar não é o assunto
+
+      await tester.tap(find.widgetWithText(FloatingActionButton, 'Transaction'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('New transaction'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('en: novo lançamento, validação e exclusão em inglês', (tester) async {
       await openAccount(tester, 'en');
 
@@ -1742,6 +1757,21 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, '777');
       expect(find.widgetWithText(TextField, '777').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('recusa com teclado em tela pequena: a mensagem aparece à vista', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 480);
+      addTearDown(tester.view.reset);
+      await openNewCategoryWithMercado(tester);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 250);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).first, 'Mercado');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await waitFor(tester, find.byKey(const Key('financas-category-error')));
+
+      expect(find.byKey(const Key('financas-category-error')).hitTestable(), findsOneWidget);
     });
 
     testWidgets('nome repetido: o diálogo fica aberto com o digitado e a recusa aparece nele', (tester) async {
