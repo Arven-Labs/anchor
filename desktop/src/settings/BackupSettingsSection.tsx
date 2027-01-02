@@ -37,9 +37,12 @@ const NOT_FROM_DATABASE = [
   UPDATE_CHECK_KEY[0] as string,
 ];
 
+// O que o restore que trocou o banco tem a dizer: aparece já na escolha de Workspace (P58).
+export type RestoreNotice = { failed: boolean; text: string };
+
 // Fase 16 — export/import estruturado (JSON) do Workspace inteiro (banco + anexos via
 // `StorageProvider`, Fase 15). Sem "configuração" persistida — só as 2 ações.
-function BackupSettingsSection() {
+function BackupSettingsSection({ onDatabaseReplaced }: { onDatabaseReplaced: (notice: RestoreNotice) => void }) {
   const [confirmingImport, setConfirmingImport] = useState(false);
   const queryClient = useQueryClient();
 
@@ -63,7 +66,8 @@ function BackupSettingsSection() {
       if (typeof sourcePath !== "string") throw new Error("cancelled");
       return invoke("import_workspace_backup", { sourcePath });
     },
-    onSettled: (_summary, error) => {
+    // Nas opções do `useMutation`, não no `mutate()`: assim vale mesmo se a pessoa saiu de Settings.
+    onSettled: (summary, error) => {
       setConfirmingImport(false);
       if (error?.message === "cancelled") return;
       // O restore troca o banco por baixo da tela: o que está em cache é do banco antigo. Também no
@@ -71,6 +75,17 @@ function BackupSettingsSection() {
       void queryClient.invalidateQueries({
         predicate: (query) => !NOT_FROM_DATABASE.includes(query.queryKey[0] as string),
       });
+      // Banco trocado (deu certo, ou só os anexos falharam): o id do Workspace aberto pode ser de
+      // outro, ou de nenhum, no banco novo (P58). Os outros erros vêm antes da troca.
+      const replaced = summary !== undefined || error?.code === "RESTORE_INCOMPLETE";
+      if (!replaced) return;
+      // Sem isto a escolha mostraria por um instante a lista do banco antigo, clicável.
+      queryClient.removeQueries({ queryKey: ["workspaces"] });
+      onDatabaseReplaced(
+        summary === undefined
+          ? { failed: true, text: error?.message ?? "" }
+          : { failed: false, text: `Restored — ${summaryText(summary)}.` },
+      );
     },
   });
 
@@ -134,11 +149,6 @@ function BackupSettingsSection() {
         </Button>
         {importMutation.isError && importMutation.error.message !== "cancelled" && (
           <p className="mt-2 text-red-600">{importMutation.error.message}</p>
-        )}
-        {importMutation.isSuccess && (
-          <p className="mt-2 text-sm text-muted-foreground">
-            Restored — {summaryText(importMutation.data)}.
-          </p>
         )}
       </div>
     </div>

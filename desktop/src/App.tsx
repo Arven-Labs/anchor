@@ -8,6 +8,7 @@ import PortfolioPanel from "./portfolio/PortfolioPanel";
 import FinancesPanel from "./finances/FinancesPanel";
 import WorkspaceGate from "./workspace/WorkspaceGate";
 import SettingsPage from "./settings/SettingsPage";
+import type { RestoreNotice } from "./settings/BackupSettingsSection";
 import {
   checkForUpdate,
   UPDATE_CHECK_KEY,
@@ -84,6 +85,8 @@ function App() {
   const [researchView, setResearchView] = useState<ResearchView>("asset");
   // Revisão que a aba Pending abre na chegada (vem de um import); some ao trocar de aba à mão.
   const [pendingFocus, setPendingFocus] = useState<PendingFocus | null>(null);
+  // P58 — resumo (ou erro) do restore, mostrado na escolha de Workspace até a pessoa entrar em um.
+  const [restoreNotice, setRestoreNotice] = useState<RestoreNotice | null>(null);
 
   const queryClient = useQueryClient();
   // Fase 35, entrega 6 — selo da aba Pending: soma das filas de revisão do Workspace.
@@ -185,6 +188,19 @@ function App() {
     setSection("lookup");
   }
 
+  // P58 — o restore trocou o banco: nada do que a tela guardava por id continua valendo.
+  function handleDatabaseReplaced(notice: RestoreNotice) {
+    setRestoreNotice(notice);
+    setPendingFocus(null);
+    setView("main");
+    setWorkspaceId(null);
+  }
+
+  function enterWorkspace(id: number) {
+    setRestoreNotice(null);
+    setWorkspaceId(id);
+  }
+
   if (workspaceId === null) {
     // Sem a resposta ainda não se sabe qual tela mostrar: esperar evita piscar a escolha de Workspace.
     if (onboardingQuery.isPending) {
@@ -196,7 +212,15 @@ function App() {
     }
     return (
       <main className="mx-auto max-w-6xl p-8">
-        {onboardingQuery.data === true ? <OnboardingGate /> : <WorkspaceGate onEnter={setWorkspaceId} />}
+        {restoreNotice && (
+          <p
+            role="status"
+            className={`mx-auto max-w-md text-sm ${restoreNotice.failed ? "text-red-600" : "text-muted-foreground"}`}
+          >
+            {restoreNotice.text}
+          </p>
+        )}
+        {onboardingQuery.data === true ? <OnboardingGate /> : <WorkspaceGate onEnter={enterWorkspace} />}
       </main>
     );
   }
@@ -204,7 +228,11 @@ function App() {
   if (view === "settings") {
     return (
       <main className="mx-auto max-w-6xl p-8">
-        <SettingsPage onBack={() => setView("main")} workspaceId={workspaceId} />
+        <SettingsPage
+          onBack={() => setView("main")}
+          workspaceId={workspaceId}
+          onDatabaseReplaced={handleDatabaseReplaced}
+        />
       </main>
     );
   }

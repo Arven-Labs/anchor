@@ -2,7 +2,7 @@ import { useState } from "react";
 import TruthIdSettingsSection from "../truthid/TruthIdSettingsSection";
 import DataSourcesSection from "./DataSourcesSection";
 import StorageSettingsSection from "./StorageSettingsSection";
-import BackupSettingsSection from "./BackupSettingsSection";
+import BackupSettingsSection, { type RestoreNotice } from "./BackupSettingsSection";
 import BackupKeySection from "./BackupKeySection";
 import { useModules } from "../modules/useModules";
 import WorkspaceFileSection from "./WorkspaceFileSection";
@@ -25,7 +25,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 // ainda sem abstração de registro de seções — só 2 itens, não vale a pena.
 const SECTIONS = ["TruthID", "Data sources", "Storage", "Backup", "Taxes", "Currency", "Modules", "Wallet viewer", "Updates", "About"] as const;
 
-function SettingsPage({ onBack, workspaceId }: { onBack: () => void; workspaceId: number }) {
+type SettingsPageProps = {
+  onBack: () => void;
+  workspaceId: number;
+  onDatabaseReplaced: (notice: RestoreNotice) => void;
+};
+
+function SettingsPage({ onBack, workspaceId, onDatabaseReplaced }: SettingsPageProps) {
   const [section, setSection] = useState<(typeof SECTIONS)[number]>("TruthID");
   const { isEnabled } = useModules();
 
@@ -65,7 +71,7 @@ function SettingsPage({ onBack, workspaceId }: { onBack: () => void; workspaceId
             <div className="flex flex-col gap-8">
               {isEnabled("backup") && <BackupKeySection />}
               <WorkspaceFileSection workspaceId={workspaceId} />
-              <BackupSettingsSection />
+              <BackupSettingsSection onDatabaseReplaced={onDatabaseReplaced} />
             </div>
           )}
           {section === "Taxes" && <TaxSettingsSection />}
