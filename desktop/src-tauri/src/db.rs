@@ -63,7 +63,7 @@ pub(crate) fn resolve_database_path(app: &tauri::AppHandle) -> PathBuf {
 /// (backup arca e pin): ao restaurar um backup arca, esta função tenta a carga na cópia.
 pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
     let retrying = user_version(db).await? == MODULE_LOAD_PENDING;
-    let existing_install = retrying || (has_table(db, "workspace").await? && !has_table(db, "app_modules").await?);
+    let existing_install = has_table(db, "workspace").await? && !has_table(db, "app_modules").await?;
     // Já marcada, não regrava: num banco que recusa escrita (disco cheio) o app não abriria mais.
     if existing_install && !retrying {
         set_user_version(db, MODULE_LOAD_PENDING).await?;
