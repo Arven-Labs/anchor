@@ -245,7 +245,7 @@ fn read_cited_attachments(
 
     let cited: BTreeSet<&str> = ATTACHMENT_FOLDERS
         .iter()
-        .filter_map(|table| tables.get(*table))
+        .filter_map(|table| tables.get(*table)).take(1)
         .flatten()
         .filter_map(|row| row.get("stored_relative_path")?.as_str())
         .collect();
