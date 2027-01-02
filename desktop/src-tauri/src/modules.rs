@@ -275,7 +275,8 @@ pub async fn set_enabled(db: &DatabaseConnection, module: Module, enabled: bool)
 /// Quem já usava o app antes dos módulos: tudo ligado e sem onboarding, **menos o backup**, que nasceu
 /// depois e começa desligado como numa instalação nova. O wallet viewer mantém o que
 /// tinha na tabela antiga (`wallet_viewer_settings`; sem linha, desligado). Chamado só por
-/// `db::migrate`, no run em que a tabela `app_modules` nasce num banco que já tinha dados.
+/// `db::migrate`: no run em que a tabela `app_modules` nasce num banco que já tinha dados e nos
+/// seguintes enquanto a carga estiver pendente (P57).
 /// Lê a tabela antiga só se ela ainda existir: uma migration futura que a renomeie ou apague não
 /// pode impedir o app de abrir (ausente = wallet viewer desligado). Se já houver linha, não faz nada:
 /// a carga nunca sobrescreve uma escolha.
@@ -575,6 +576,7 @@ mod tests {
         let db = db_whose_initial_load_fails().await;
         assert!(crate::db::migrate(&db).await.is_err(), "premissa: a 1ª abertura falha");
         crate::db::migrate(&db).await.unwrap();
+        assert_eq!(user_version(&db).await, 1, "premissa: a carga está pendente na hora da escolha");
         onboard(&db, &[Module::Alertas]).await.unwrap();
 
         repair_the_initial_load(&db).await;
@@ -619,8 +621,30 @@ mod tests {
         assert_eq!(user_version(&db).await, 0);
     }
 
+    /// Morrer no meio das migrations não dá erro a tratar: a marca tem de já estar lá. Um gatilho
+    /// anota o `user_version` no instante em que a migration dos módulos é registrada.
     #[tokio::test]
-    async fn a_fresh_install_is_never_marked_as_pending() {
+    async fn the_mark_is_already_there_while_the_migrations_run() {
+        let db = db_before_the_modules_migration().await;
+        workspace(&db, "Pessoal").await;
+        db.execute_unprepared("CREATE TABLE seen (version INTEGER)").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER spy AFTER INSERT ON seaql_migrations \
+             BEGIN INSERT INTO seen SELECT user_version FROM pragma_user_version; END",
+        )
+        .await
+        .unwrap();
+        crate::db::migrate(&db).await.unwrap();
+        let rows = db
+            .query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT version FROM seen".to_owned()))
+            .await
+            .unwrap();
+        let seen: Vec<i64> = rows.iter().map(|row| row.try_get("", "version").unwrap()).collect();
+        assert_eq!(seen, [1]);
+    }
+
+    #[tokio::test]
+    async fn a_fresh_install_does_not_stay_marked_as_pending() {
         let db = memory_db().await;
         crate::db::migrate(&db).await.unwrap();
         assert_eq!(user_version(&db).await, 0);

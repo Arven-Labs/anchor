@@ -53,21 +53,30 @@ pub(crate) fn resolve_database_path(app: &tauri::AppHandle) -> PathBuf {
 /// `app_modules` ainda não) recebe, depois das migrations, a escolha "tudo ligado" e não vê o
 /// onboarding. Banco novo e banco já atualizado não recebem nada.
 ///
-/// P57: a carga fica marcada como pendente (`PRAGMA user_version`, fora das tabelas e do snapshot
-/// do backup) antes das migrations, e a marca só sai depois que ela termina. Se a abertura falha ou
-/// o processo morre no meio, a próxima tenta de novo. Só a 1ª tentativa que falha impede a abertura:
-/// nas seguintes o app abre (com o onboarding) e a marca fica, para um defeito persistente não
-/// trancar a pessoa fora. Uma escolha já feita não é sobrescrita.
+/// P57: a carga fica marcada como pendente em `PRAGMA user_version` antes das migrations, e a marca
+/// só sai depois que ela termina; se a abertura falha ou o processo morre no meio, a próxima tenta
+/// de novo. Com a marca já gravada, falha da carga não impede a abertura (o app mostra o onboarding e
+/// tenta depois), mesmo que a carga nunca tenha chegado a rodar; sem a marca, impede. Falha de
+/// migration continua impedindo sempre. Uma escolha já feita não é sobrescrita.
+///
+/// A marca não entra no snapshot por tabelas (`backup.rs`), mas vai na cópia do arquivo do banco
+/// (backup arca e pin): ao restaurar, esta função tenta a carga na cópia.
 pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
     let retrying = user_version(db).await? == MODULE_LOAD_PENDING;
     let existing_install = retrying || (has_table(db, "workspace").await? && !has_table(db, "app_modules").await?);
-    if existing_install {
+    // Já marcada, não regrava: num banco que recusa escrita (disco cheio) o app não abriria mais.
+    if existing_install && !retrying {
         set_user_version(db, MODULE_LOAD_PENDING).await?;
     }
     Migrator::up(db, None).await?;
     if existing_install {
         match crate::modules::seed_existing_install(db).await {
-            Ok(()) => set_user_version(db, 0).await?,
+            // A marca que sobrar é inofensiva: com linhas na tabela a carga não faz nada.
+            Ok(()) => {
+                if let Err(error) = set_user_version(db, 0).await {
+                    eprintln!("module initial load done but its mark stays: {error}");
+                }
+            }
             Err(error) if retrying => eprintln!("module initial load failed again, will retry on the next start: {error}"),
             Err(error) => return Err(DbErr::Custom(error.to_string())),
         }
