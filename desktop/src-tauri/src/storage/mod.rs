@@ -21,7 +21,7 @@ pub use local_fs::LocalFSProvider;
 /// As únicas pastas que o provider gerencia. Em release o banco vivo (`anchor.db`, `-wal`,
 /// `-shm`) mora na MESMA pasta base: tudo fora destas duas fica fora do alcance de toda
 /// operação do provider local (`write`, `read`, `list`, `delete`, `delete_prefix`,
-/// `local_path`, `export_all`) (P40).
+/// `local_path`) (P40).
 pub(crate) const ATTACHMENT_FOLDERS: [&str; 2] = ["asset_attachments", "thesis_attachments"];
 
 /// Maior nome de arquivo (um componente) que o sistema de arquivos aceita: 255 bytes no Linux,
@@ -35,9 +35,9 @@ pub(crate) const ATTACHMENT_FOLDERS: [&str; 2] = ["asset_attachments", "thesis_a
 const MAX_COMPONENT_UNITS: usize = 255;
 
 /// Algum componente do caminho passa do limite de nome desta plataforma? Só o restore usa
-/// (para recusar antes do `commit` o que o disco recusaria depois); `read`, `delete`,
-/// `local_path` e `export_all` não: um anexo já gravado com um nome longo para o Windows e
-/// legítimo ali não pode deixar de abrir nem travar o export (P40).
+/// (para recusar antes do `commit` o que o disco recusaria depois); `read`, `delete` e
+/// `local_path` não: um anexo já gravado com um nome longo para o Windows e legítimo ali não
+/// pode deixar de abrir nem de entrar no export, que o lê (P40).
 pub(crate) fn has_component_too_long_for_this_platform(relative_path: &str) -> bool {
     has_component_too_long(relative_path, cfg!(any(windows, target_os = "macos")))
 }
@@ -228,8 +228,6 @@ pub trait StorageProvider: Send + Sync {
     fn local_path(&self, _relative_path: &str) -> Option<PathBuf> {
         None
     }
-
-    fn export_all(&self) -> Result<Vec<(String, Vec<u8>)>, AppError>;
 
     /// Primeira fase do restore: leva os anexos para um lugar de preparo, SEM tocar os arquivos
     /// que já existem. As falhas de gravação do preparo (disco cheio, nome acima do limite, um
@@ -425,7 +423,7 @@ mod tests {
             "asset_attachments/1/a.pdf",
             "thesis_attachments/-5/relatório final.pdf",
             "asset_attachments/1/a..b.pdf",
-            "asset_attachments", // a própria pasta: `list` e `export_all`
+            "asset_attachments", // a própria pasta: `list`
             longest_ok.as_str(),
         ];
         let deny = [
@@ -649,9 +647,6 @@ mod tests {
             Err(std::io::Error::other("disk on fire").into())
         }
         fn delete_prefix(&self, _: &str) -> Result<(), AppError> {
-            unreachable!()
-        }
-        fn export_all(&self) -> Result<Vec<(String, Vec<u8>)>, AppError> {
             unreachable!()
         }
         fn stage_import(&self, _: Vec<(String, Vec<u8>)>) -> Result<StagedImport, AppError> {

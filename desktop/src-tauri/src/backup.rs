@@ -2,9 +2,9 @@
 // estruturado (JSON) de todo o schema SQLite via introspecção (`sqlite_master`/`PRAGMA
 // table_info`), em vez de código específico por entidade — o schema já tem mais de 55 tabelas
 // (`entity/`) e cresce a cada fase nova, então uma implementação genérica cobre qualquer tabela
-// presente ou futura sem precisar ser tocada de novo. Anexos (Fase 15) entram via
-// `StorageProvider::export_all` e `stage_import`/`publish_import`.
-use std::collections::BTreeMap;
+// presente ou futura sem precisar ser tocada de novo. Anexos (Fase 15): o export lê pelo
+// `StorageProvider` só os que o banco cita (P60), e o restore usa `stage_import`/`publish_import`.
+use std::collections::{BTreeMap, BTreeSet};
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
@@ -14,7 +14,7 @@ use serde_json::{Map, Value as Json};
 use crate::error::AppError;
 use crate::storage::{
     has_component_invalid_on_windows, has_component_too_long_for_this_platform,
-    is_attachment_file_path, validate_relative_path, StorageProvider,
+    is_attachment_file_path, validate_relative_path, StorageProvider, ATTACHMENT_FOLDERS,
 };
 
 pub const FORMAT_VERSION: u32 = 1;
@@ -219,11 +219,8 @@ pub async fn export_snapshot(
         out.insert(table.clone(), table_rows);
     }
 
-    let attachments = provider
-        .export_all()?
-        .into_iter()
-        .map(|(path, bytes)| (path, B64.encode(bytes)))
-        .collect();
+    // Os caminhos saem das mesmas linhas que vão para o arquivo.
+    let (attachments, attachments_missing) = read_cited_attachments(&out, provider)?;
 
     Ok(BackupSnapshot {
         format_version: FORMAT_VERSION,
@@ -231,8 +228,55 @@ pub async fn export_snapshot(
         created_at: chrono::Utc::now().to_rfc3339(),
         tables: out,
         attachments,
-        attachments_missing: 0,
+        attachments_missing,
     })
+}
+
+/// Lê os anexos pelos caminhos que o banco cita, e não pelo que há nas pastas (P60): o restore
+/// não apaga arquivo, e o anexo de um Workspace removido sairia junto no próximo backup. As
+/// tabelas de anexo têm o nome das pastas (um teste de fluxo prende isso ao schema). Devolve
+/// também quantos caminhos citados não viraram anexo.
+fn read_cited_attachments(
+    tables: &BTreeMap<String, Vec<Map<String, Json>>>,
+    provider: &dyn StorageProvider,
+) -> Result<(Vec<(String, String)>, usize), AppError> {
+    use std::io::ErrorKind;
+
+    let cited: BTreeSet<&str> = ATTACHMENT_FOLDERS
+        .iter()
+        .filter_map(|table| tables.get(*table))
+        .flatten()
+        .filter_map(|row| row.get("stored_relative_path")?.as_str())
+        .collect();
+
+    let mut attachments = Vec::new();
+    let mut missing = 0;
+    for path in cited {
+        // O caminho vem de uma linha, que um restore pode ter trazido de um arquivo forjado.
+        if validate_relative_path(path).is_err() || !is_attachment_file_path(path) {
+            missing += 1;
+            continue;
+        }
+        match provider.read(path) {
+            Ok(bytes) => attachments.push((path.to_owned(), B64.encode(bytes))),
+            // Só o que quer dizer "não há arquivo aí". `InvalidFilename` é, entre outros, o
+            // anexo com `?` que um restore no Windows deixou sem arquivo (P42). Qualquer outro
+            // erro (permissão, disco) é "não consegui olhar", e o export falha.
+            Err(AppError::Io(err))
+                if matches!(
+                    err.kind(),
+                    ErrorKind::NotFound
+                        | ErrorKind::NotADirectory
+                        | ErrorKind::IsADirectory
+                        | ErrorKind::InvalidFilename
+                ) =>
+            {
+                missing += 1
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok((attachments, missing))
 }
 
 /// O trinco que serializa os restores: uma 2ª restauração enquanto outra roda é recusada, e o
@@ -1156,9 +1200,6 @@ mod tests {
         }
         fn delete_prefix(&self, prefix: &str) -> Result<(), AppError> {
             self.0.delete_prefix(prefix)
-        }
-        fn export_all(&self) -> Result<Vec<(String, Vec<u8>)>, AppError> {
-            self.0.export_all()
         }
         fn stage_import(&self, files: Vec<(String, Vec<u8>)>) -> Result<StagedImport, AppError> {
             self.0.stage_import(files)

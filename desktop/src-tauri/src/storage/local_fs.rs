@@ -1,8 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::{
-    validate_attachment_path, PublishError, StagedImport, StorageProvider, ATTACHMENT_FOLDERS,
-};
+use super::{validate_attachment_path, PublishError, StagedImport, StorageProvider};
 use crate::error::AppError;
 
 /// Default `StorageProvider` — grava direto num diretório do disco local (`app_data_dir()` em
@@ -26,8 +24,8 @@ impl LocalFSProvider {
     }
 }
 
-/// A pasta de preparo do restore: dentro da base, fora das pastas de anexo, então o
-/// `export_all` nunca a lista. Nome fixo: a trava do comando garante um restore por vez NESTE
+/// A pasta de preparo do restore: dentro da base, fora das pastas de anexo, então nenhuma
+/// operação do provider a alcança. Nome fixo: a trava do comando garante um restore por vez NESTE
 /// processo; duas instâncias do app (não há plugin de instância única) não são protegidas, e a
 /// segunda apagaria o preparo da primeira (limite escrito no PENDING).
 const STAGING_DIR: &str = ".anchor-restore";
@@ -125,21 +123,6 @@ impl StorageProvider for LocalFSProvider {
 
     fn local_path(&self, relative_path: &str) -> Option<PathBuf> {
         self.resolve(relative_path).ok()
-    }
-
-    fn export_all(&self) -> Result<Vec<(String, Vec<u8>)>, AppError> {
-        // Só as pastas de anexo: a base também tem o banco vivo (P40).
-        let mut paths = Vec::new();
-        for folder in ATTACHMENT_FOLDERS {
-            paths.extend(self.list(folder)?);
-        }
-        paths
-            .into_iter()
-            .map(|path| {
-                let bytes = self.read(&path)?;
-                Ok((path, bytes))
-            })
-            .collect()
     }
 
     fn stage_import(&self, files: Vec<(String, Vec<u8>)>) -> Result<StagedImport, AppError> {
@@ -303,14 +286,26 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// Tudo o que há nas pastas de anexo, com o conteúdo.
+    fn every_file(provider: &LocalFSProvider) -> Vec<(String, Vec<u8>)> {
+        crate::storage::ATTACHMENT_FOLDERS
+            .iter()
+            .flat_map(|folder| provider.list(folder).unwrap())
+            .map(|path| {
+                let bytes = provider.read(&path).unwrap();
+                (path, bytes)
+            })
+            .collect()
+    }
+
     #[test]
-    fn export_all_then_stage_and_publish_recreates_every_file() {
+    fn stage_and_publish_recreates_every_file() {
         let (source, source_dir) = temp_provider();
         source.write("asset_attachments/1/a.pdf", b"a").unwrap();
         source.write("asset_attachments/2/b.pdf", b"b").unwrap();
 
         let (target, target_dir) = temp_provider();
-        let exported = source.export_all().unwrap();
+        let exported = every_file(&source);
         let staged = target.stage_import(exported).unwrap();
         target.publish_import(staged).unwrap();
 
@@ -335,8 +330,7 @@ mod tests {
 
         let in_staging = std::fs::read(dir.join(".anchor-restore/asset_attachments/1/a.pdf")).ok();
         let destination = provider.read("asset_attachments/1/a.pdf").ok();
-        let exported: Vec<String> =
-            provider.export_all().unwrap().into_iter().map(|(path, _)| path).collect();
+        let listed: Vec<String> = every_file(&provider).into_iter().map(|(path, _)| path).collect();
         drop(staged);
         std::fs::remove_dir_all(&dir).ok();
         let mut errors = Vec::new();
@@ -346,8 +340,8 @@ mod tests {
         if destination.as_deref() != Some(b"old".as_slice()) {
             errors.push(format!("the destination was touched by stage_import: {destination:?}"));
         }
-        if exported != ["asset_attachments/1/a.pdf"] {
-            errors.push(format!("export_all lists something else: {exported:?}"));
+        if listed != ["asset_attachments/1/a.pdf"] {
+            errors.push(format!("the attachment folders list something else: {listed:?}"));
         }
         assert!(errors.is_empty(), "{errors:#?}");
     }
@@ -716,25 +710,6 @@ mod tests {
             errors.push("the valid file was not removed".to_owned());
         }
         assert!(errors.is_empty(), "{errors:#?}");
-    }
-
-    #[test]
-    fn export_all_lists_only_the_attachment_folders() {
-        let (provider, root) = nested_provider();
-        provider.write("asset_attachments/1/a.pdf", b"a").unwrap();
-        provider.write("thesis_attachments/2/b.pdf", b"b").unwrap();
-        std::fs::write(root.join("base/anchor.db"), b"the live database").unwrap();
-        std::fs::write(root.join("base/anchor.db-wal"), b"wal").unwrap();
-
-        let mut exported: Vec<String> =
-            provider.export_all().unwrap().into_iter().map(|(path, _)| path).collect();
-        exported.sort();
-        std::fs::remove_dir_all(&root).ok();
-
-        assert_eq!(
-            exported,
-            vec!["asset_attachments/1/a.pdf".to_owned(), "thesis_attachments/2/b.pdf".to_owned()]
-        );
     }
 
     #[test]

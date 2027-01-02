@@ -1297,7 +1297,7 @@ async fn backup_round_trips_the_real_schema_with_data_and_attachments() {
     let positions = list_option_positions_view(&target, pf.id).await.unwrap();
     assert_eq!(positions.len(), 1);
     assert_eq!(positions[0].series_ticker, "PETRK600");
-    assert_eq!(target_provider.export_all().unwrap().len(), 1);
+    assert_eq!(target_provider.list("asset_attachments").unwrap().len(), 1);
 
     let _ = std::fs::remove_dir_all(source_dir);
     let _ = std::fs::remove_dir_all(target_dir);
