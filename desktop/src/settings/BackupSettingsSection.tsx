@@ -12,6 +12,7 @@ type BackupSummary = {
   attachment_count: number;
   attachments_skipped: number;
   attachments_skipped_names: number;
+  attachments_missing: number;
 };
 
 function summaryText(summary: BackupSummary) {
@@ -22,6 +23,11 @@ function summaryText(summary: BackupSummary) {
   if (summary.attachments_skipped_names > 0) {
     notes.push(
       `${summary.attachments_skipped_names} attachments were not restored because this system does not accept their file names; keep this backup file and restore it on Linux or macOS to recover them (any entry that refers to them shows without a file here)`,
+    );
+  }
+  if (summary.attachments_missing > 0) {
+    notes.push(
+      `${summary.attachments_missing} attachments listed in Anchor were not found on disk and are not in this file`,
     );
   }
   const skipped = notes.length > 0 ? ` (${notes.join("; ")})` : "";
