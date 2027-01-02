@@ -28,7 +28,6 @@ pub struct BackupSnapshot {
     pub attachments: Vec<(String, String)>, // (relative_path, base64 content)
     /// Só no export: caminhos que o banco cita e que não viraram anexo no arquivo. Não é
     /// gravado no arquivo.
-    #[serde(skip)]
     pub attachments_missing: usize,
 }
 
