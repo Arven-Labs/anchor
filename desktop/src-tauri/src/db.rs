@@ -52,12 +52,44 @@ pub(crate) fn resolve_database_path(app: &tauri::AppHandle) -> PathBuf {
 /// ADR 0009: uma instalação que já existia antes dos módulos (a tabela `workspace` existe e
 /// `app_modules` ainda não) recebe, depois das migrations, a escolha "tudo ligado" e não vê o
 /// onboarding. Banco novo e banco já atualizado não recebem nada.
+///
+/// P57: a carga fica marcada como pendente (`PRAGMA user_version`, fora das tabelas e do snapshot
+/// do backup) antes das migrations, e a marca só sai depois que ela termina. Se a abertura falha ou
+/// o processo morre no meio, a próxima tenta de novo. Só a 1ª tentativa que falha impede a abertura:
+/// nas seguintes o app abre (com o onboarding) e a marca fica, para um defeito persistente não
+/// trancar a pessoa fora. Uma escolha já feita não é sobrescrita.
 pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
-    let existing_install = has_table(db, "workspace").await? && !has_table(db, "app_modules").await?;
+    let retrying = user_version(db).await? == MODULE_LOAD_PENDING;
+    let existing_install = retrying || (has_table(db, "workspace").await? && !has_table(db, "app_modules").await?);
+    if existing_install {
+        set_user_version(db, MODULE_LOAD_PENDING).await?;
+    }
     Migrator::up(db, None).await?;
     if existing_install {
-        crate::modules::seed_existing_install(db).await.map_err(|error| DbErr::Custom(error.to_string()))?;
+        match crate::modules::seed_existing_install(db).await {
+            Ok(()) => set_user_version(db, 0).await?,
+            Err(error) if retrying => eprintln!("module initial load failed again, will retry on the next start: {error}"),
+            Err(error) => return Err(DbErr::Custom(error.to_string())),
+        }
     }
+    Ok(())
+}
+
+/// Valor de `user_version` enquanto a carga inicial dos módulos não terminou. É o único uso do campo.
+const MODULE_LOAD_PENDING: i64 = 1;
+
+async fn user_version(db: &DatabaseConnection) -> Result<i64, DbErr> {
+    let row = db
+        .query_one_raw(Statement::from_string(DbBackend::Sqlite, "PRAGMA user_version".to_owned()))
+        .await?;
+    match row {
+        Some(row) => row.try_get("", "user_version"),
+        None => Ok(0),
+    }
+}
+
+async fn set_user_version(db: &DatabaseConnection, version: i64) -> Result<(), DbErr> {
+    db.execute_unprepared(&format!("PRAGMA user_version = {version}")).await?;
     Ok(())
 }
 
