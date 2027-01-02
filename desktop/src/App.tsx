@@ -192,7 +192,6 @@ function App() {
   function handleDatabaseReplaced(notice: RestoreNotice) {
     setRestoreNotice(notice);
     setPendingFocus(null);
-    setView("main");
     setWorkspaceId(null);
   }
 
