@@ -1599,11 +1599,15 @@ void main() {
       final erros = <FlutterErrorDetails>[];
       final anterior = FlutterError.onError;
       FlutterError.onError = erros.add;
-      await tester.tap(find.widgetWithText(FloatingActionButton, 'Transaction'));
-      await tester.pumpAndSettle();
-      FlutterError.onError = anterior;
+      try {
+        await tester.tap(find.widgetWithText(FloatingActionButton, 'Transaction'));
+        await tester.pumpAndSettle();
+      } finally {
+        FlutterError.onError = anterior;
+      }
 
       expect(find.text('New transaction'), findsOneWidget);
+      expect(find.byKey(const Key('financas-tx-category')), findsOneWidget, reason: 'premissa: há seletor');
       expect(erros.map((e) => e.toString()).toList(), isEmpty);
     });
 
