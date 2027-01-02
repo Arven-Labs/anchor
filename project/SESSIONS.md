@@ -7810,3 +7810,13 @@ troca (hoje seriam dois lançamentos à mão, com o valor em reais calculado pel
 - **Não verificado:** janela real no PC do dono; o restore incompleto só com o erro simulado na tela.
 - **Produto da vez:** nada direto (manutenção; toca o backup manual em JSON, não o serviço pago).
 - **Próximo:** P37, P54, P55 e P57 esperam o dono.
+
+### Sessão 570 — A tela de backup diz que vale para todos os Workspaces (P59, anchor#1659)
+
+- **Data:** 2027-01-02. Decisão do dono: a redação das duas frases.
+- **Defeito:** a tela dizia "this entire Workspace" e "in this Workspace", mas export e restore levam o banco inteiro.
+- **Conserto:** as duas frases e um teste E2E para cada uma.
+- **Achado da revisão:** os anexos de um Workspace removido ficam no disco e voltam no export (P60).
+- **Não verificado:** janela real; o cenário do P60, só lido.
+- **Produto da vez:** nada direto (manutenção).
+- **Próximo:** P60 espera o dono.

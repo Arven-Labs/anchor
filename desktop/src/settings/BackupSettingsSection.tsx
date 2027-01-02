@@ -56,7 +56,7 @@ type BackupSettingsSectionProps = {
   onDatabaseReplaced: (notice: RestoreNotice) => void;
 };
 
-// Fase 16 — export/import estruturado (JSON) do Workspace inteiro (banco + anexos via
+// Fase 16 — export/import estruturado (JSON) do banco inteiro, com todos os Workspaces (e anexos via
 // `StorageProvider`, Fase 15). Sem "configuração" persistida — só as 2 ações.
 function BackupSettingsSection({ lastRestore, onDatabaseReplaced }: BackupSettingsSectionProps) {
   const [confirmingImport, setConfirmingImport] = useState(false);
@@ -121,7 +121,7 @@ function BackupSettingsSection({ lastRestore, onDatabaseReplaced }: BackupSettin
       <div>
         <h3 className="text-sm font-semibold text-muted-foreground">Backup</h3>
         <p className="mt-1 text-sm text-muted-foreground">
-          Save or restore a snapshot of this entire Workspace (data + attachments) as a single
+          Save or restore a snapshot of all your Workspaces (data + attachments) as a single
           file on this computer. This is a manual, on-demand snapshot — different from the
           continuous multi-device sync feature.
         </p>
@@ -150,8 +150,8 @@ function BackupSettingsSection({ lastRestore, onDatabaseReplaced }: BackupSettin
       <div>
         <h4 className="mb-2 text-sm font-medium">Import backup</h4>
         <p className="mb-2 text-sm text-muted-foreground">
-          This replaces all current data in this Workspace with the contents of the backup file.
-          It cannot be undone.
+          This replaces the data of all your Workspaces with the contents of the backup file.
+          Workspaces that are not in the file are removed. It cannot be undone.
         </p>
         <Button
           type="button"

@@ -165,6 +165,23 @@ describe("Anchor — restaurar um backup atualiza a tela (P43, P58)", () => {
     expect(await restoredText().isExisting()).toBe(false);
   });
 
+  // P59 — o arquivo leva o banco inteiro, e o restore o troca inteiro: a tela não fala em um só Workspace.
+  const paragraph = (text) => $(`//p[normalize-space(.)="${text}"]`);
+
+  it("a seção de backup diz que o arquivo leva todos os Workspaces", async () => {
+    await goToBackupSettings();
+    await paragraph(
+      "Save or restore a snapshot of all your Workspaces (data + attachments) as a single file on this computer. This is a manual, on-demand snapshot — different from the continuous multi-device sync feature.",
+    ).waitForDisplayed();
+  });
+
+  it("o aviso de importar diz que troca todos os Workspaces e remove os que não estão no arquivo", async () => {
+    await goToBackupSettings();
+    await paragraph(
+      "This replaces the data of all your Workspaces with the contents of the backup file. Workspaces that are not in the file are removed. It cannot be undone.",
+    ).waitForDisplayed();
+  });
+
   // Reler à toa bate na conta do backup remoto, que recusa um comando enquanto outro está em voo.
   it("cancelar o diálogo de importar não relê nada e não sai da tela", async () => {
     await goToBackupSettings();
