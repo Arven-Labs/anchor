@@ -268,7 +268,6 @@ fn read_cited_attachments(
                     err.kind(),
                     ErrorKind::NotFound
                         | ErrorKind::NotADirectory
-                        | ErrorKind::IsADirectory
                         | ErrorKind::InvalidFilename
                 ) =>
             {
