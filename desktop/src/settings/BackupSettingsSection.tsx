@@ -87,7 +87,7 @@ function BackupSettingsSection({ onDatabaseReplaced }: { onDatabaseReplaced: (no
       onDatabaseReplaced(
         summary === undefined
           ? { failed: true, text: error?.message ?? "" }
-          : { failed: false, text: `Restored — ${summaryText(summary)}.` },
+          : { failed: false, text: `Restored — ${summaryText({ ...summary, attachments_skipped_names: 0 })}.` },
       );
     },
   });
