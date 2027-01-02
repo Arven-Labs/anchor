@@ -254,7 +254,7 @@ fn read_cited_attachments(
     let mut missing = 0;
     for path in cited {
         // O caminho vem de uma linha, que um restore pode ter trazido de um arquivo forjado.
-        if validate_relative_path(path).is_err() || !is_attachment_file_path(path) {
+        if validate_relative_path(path).is_err() {
             missing += 1;
             continue;
         }
