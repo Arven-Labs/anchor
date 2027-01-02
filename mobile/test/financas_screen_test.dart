@@ -1595,13 +1595,16 @@ void main() {
       await tester.pumpAndSettle();
       tester.takeException(); // o que a tela por baixo sobrar não é o assunto
 
+      // Guarda o detalhe do erro (qual `Row` estourou), que o `takeException` não traz.
+      final erros = <FlutterErrorDetails>[];
+      final anterior = FlutterError.onError;
+      FlutterError.onError = erros.add;
       await tester.tap(find.widgetWithText(FloatingActionButton, 'Transaction'));
       await tester.pumpAndSettle();
+      FlutterError.onError = anterior;
 
       expect(find.text('New transaction'), findsOneWidget);
-      final Object? erro = tester.takeException();
-      if (erro is FlutterError) debugPrint(erro.toStringDeep());
-      expect(erro, isNull);
+      expect(erros.map((e) => e.toString()).toList(), isEmpty);
     });
 
     testWidgets('en: novo lançamento, validação e exclusão em inglês', (tester) async {
