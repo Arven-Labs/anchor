@@ -111,6 +111,7 @@ class _FinancasTransactionsScreenState
                 const SizedBox(height: 12),
                 DropdownButtonFormField<int?>(
                   key: const Key('financas-tx-category'),
+                  isExpanded: true,
                   initialValue: categoryId,
                   decoration: InputDecoration(labelText: l.txCategory),
                   items: [

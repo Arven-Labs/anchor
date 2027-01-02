@@ -698,6 +698,7 @@ class _QuotaDialogState extends State<_QuotaDialog> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return AlertDialog(
+      scrollable: true,
       title: Text(l.fundQuotaDialogTitle(widget.ticker)),
       content: Column(
         mainAxisSize: MainAxisSize.min,

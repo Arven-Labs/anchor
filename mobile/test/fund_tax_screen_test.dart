@@ -11,6 +11,7 @@ import 'package:anchor_mobile/models/portfolio_transaction.dart';
 import 'package:anchor_mobile/screens/fund_tax_screen.dart';
 import 'package:anchor_mobile/services/portfolio_repository.dart';
 
+import 'support/dialog_keyboard.dart';
 import 'support/localized_app.dart';
 
 // A tela de IR de fundos montada de verdade (SQLite ffi, sem rede): o que as funções de
@@ -130,6 +131,20 @@ void main() {
     for (final pt in ['Tipo do fundo', 'Estrutura', 'Administradora', 'Valor da cota', 'resgat']) {
       expect(find.textContaining(pt), findsNothing, reason: pt);
     }
+  });
+
+  testWidgets('cota nova: com teclado em tela pequena o valor e a data são alcançáveis', (tester) async {
+    await pumpScreen(tester, 'en', seed: true);
+    await tester.tap(find.textContaining('Quota value (').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Enter quota').first);
+    await tester.pumpAndSettle();
+
+    await expectLastDialogFieldReachable(tester);
+    final date = find.descendant(of: find.byType(AlertDialog), matching: find.byType(ListTile));
+    await tester.ensureVisible(date);
+    await tester.pumpAndSettle();
+    expect(date.hitTestable(), findsOneWidget);
   });
 
   testWidgets('sem fundos a tela não mostra aviso nenhum', (tester) async {
