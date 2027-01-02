@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type Query } from "@tanstack/react-query";
 import type { AppError } from "../types";
 import { Button } from "@/components/ui/button";
 import { UPDATE_CHECK_KEY } from "./updateCheck";
@@ -70,17 +70,20 @@ function BackupSettingsSection({ onDatabaseReplaced }: { onDatabaseReplaced: (no
     onSettled: (summary, error) => {
       setConfirmingImport(false);
       if (error?.message === "cancelled") return;
-      // O restore troca o banco por baixo da tela: o que está em cache é do banco antigo. Também no
-      // erro, porque ele pode vir depois da troca.
-      void queryClient.invalidateQueries({
-        predicate: (query) => !NOT_FROM_DATABASE.includes(query.queryKey[0] as string),
-      });
-      // Banco trocado (deu certo, ou só os anexos falharam): o id do Workspace aberto pode ser de
-      // outro, ou de nenhum, no banco novo (P58). Os outros erros vêm antes da troca.
+      // O restore troca o banco por baixo da tela: o que está em cache é do banco antigo.
+      const fromDatabase = {
+        predicate: (query: Query) => !NOT_FROM_DATABASE.includes(query.queryKey[0] as string),
+      };
+      // Banco trocado (deu certo, ou só os anexos falharam): os ids guardados na tela podem ser de
+      // outra coisa, ou de nada, no banco novo (P58). Os outros erros vêm antes da troca.
       const replaced = summary !== undefined || error?.code === "RESTORE_INCOMPLETE";
-      if (!replaced) return;
-      // Sem isto a escolha mostraria por um instante a lista do banco antigo, clicável.
-      queryClient.removeQueries({ queryKey: ["workspaces"] });
+      if (!replaced) {
+        void queryClient.invalidateQueries(fromDatabase);
+        return;
+      }
+      // `reset` e não `invalidate`: a consulta inativa invalidada ainda entrega o dado velho na 1ª
+      // renderização, e a tela escolheria dali um id (a carteira, por exemplo).
+      void queryClient.resetQueries(fromDatabase);
       onDatabaseReplaced(
         summary === undefined
           ? { failed: true, text: error?.message ?? "" }
