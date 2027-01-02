@@ -135,6 +135,8 @@ void main() {
 
   testWidgets('cota nova: com teclado em tela pequena o valor e a data são alcançáveis', (tester) async {
     await pumpScreen(tester, 'en', seed: true);
+    await tester.tap(find.textContaining('Quota value (').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Enter quota').first);
     await tester.pumpAndSettle();
 

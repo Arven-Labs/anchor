@@ -1599,7 +1599,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('New transaction'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+      final Object? erro = tester.takeException();
+      if (erro is FlutterError) debugPrint(erro.toStringDeep());
+      expect(erro, isNull);
     });
 
     testWidgets('en: novo lançamento, validação e exclusão em inglês', (tester) async {
@@ -1771,6 +1773,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await waitFor(tester, find.byKey(const Key('financas-category-error')));
 
+      expect(find.byKey(const Key('financas-category-error')), findsOneWidget, reason: 'premissa: houve recusa');
       expect(find.byKey(const Key('financas-category-error')).hitTestable(), findsOneWidget);
     });
 
