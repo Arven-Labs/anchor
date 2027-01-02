@@ -67,6 +67,7 @@ async function openSettingsSection(name) {
 const button = (label) => $(`//button[normalize-space(.)="${label}"]`);
 const gateTitle = () => $('//*[normalize-space(text())="Choose a Workspace"]');
 const restoredText = () => $('//p[starts-with(normalize-space(.), "Restored —")]');
+const incompleteText = () => $('//p[normalize-space(.)="the database was restored, but (e2e)"]');
 
 // Chega em Settings → Backup de onde quer que o teste anterior tenha parado.
 async function goToBackupSettings() {
@@ -141,9 +142,11 @@ describe("Anchor — restaurar um backup atualiza a tela (P43, P58)", () => {
     await byId("open-settings").click();
     await openSettingsSection("Backup");
     await byId("backup-key-section").waitForDisplayed({ timeout: 20_000 });
+    // E o resumo se repete ao lado do botão de importar.
+    await restoredText().waitForDisplayed();
   });
 
-  it("o resumo do restore não volta na próxima troca de Workspace", async () => {
+  it("o resumo do restore não volta à escolha na próxima troca de Workspace", async () => {
     await goToBackupSettings();
     await stubFileDialogs(backupPath);
     await importBackup();
@@ -178,11 +181,15 @@ describe("Anchor — restaurar um backup atualiza a tela (P43, P58)", () => {
     await goToBackupSettings();
     fs.writeFileSync(brokenPath, "not a backup");
     await stubFileDialogs(brokenPath);
+    // Premissa: o resumo do último restore está na tela.
+    await restoredText().waitForDisplayed();
 
     await importBackup();
     await $('//p[starts-with(normalize-space(.), "JSON error:")]').waitForDisplayed({ timeout: 20_000 });
     expect(await byId("settings-back").isExisting()).toBe(true);
     expect(await gateTitle().isExisting()).toBe(false);
+    // Arquivo recusado não é um restore: a mensagem do último continua.
+    expect(await restoredText().isExisting()).toBe(true);
   });
 
   // Só a reação da tela: o erro é montado aqui, quem o produz é coberto pelos testes do Rust.
@@ -198,7 +205,11 @@ describe("Anchor — restaurar um backup atualiza a tela (P43, P58)", () => {
 
     await importBackup();
     await gateTitle().waitForDisplayed({ timeout: 20_000 });
-    await $('//p[normalize-space(.)="the database was restored, but (e2e)"]').waitForDisplayed();
+    await incompleteText().waitForDisplayed();
+
+    // A mensagem manda restaurar de novo: ela acompanha a pessoa até o botão de importar.
+    await goToBackupSettings();
+    await incompleteText().waitForDisplayed();
   });
 
   it("restore que termina depois de a pessoa sair de Settings também volta à escolha", async () => {
@@ -223,6 +234,11 @@ describe("Anchor — restaurar um backup atualiza a tela (P43, P58)", () => {
     await gateTitle().waitForDisplayed({ timeout: 30_000 });
     // O aviso de anexos que não entraram vai junto para a escolha.
     await waitForText(restoredText(), (text) => text.includes("2 attachments were not restored"), "sem o aviso");
+
+    // Em Settings fica só a mensagem do restore mais novo.
+    await goToBackupSettings();
+    await waitForText(restoredText(), (text) => text.includes("2 attachments were not restored"), "sem o aviso");
+    expect(await incompleteText().isExisting()).toBe(false);
   });
 
   it("não sobra na tela o id de carteira do banco antigo", async () => {
