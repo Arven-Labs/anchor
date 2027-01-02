@@ -1186,11 +1186,35 @@ async fn recording_an_indicator_without_a_threshold_is_an_error() {
 // Backup (Fase 16): exportar e restaurar o schema real, com dados e anexo
 // ---------------------------------------------------------------------------
 
+// P60: o export só leva o que o banco cita. Uma tabela de anexo fora da lista perderia os
+// arquivos dela no backup sem ninguém ver.
+#[tokio::test]
+async fn every_attachment_path_column_belongs_to_an_attachment_folder_table() {
+    use sea_orm::ConnectionTrait;
+
+    let db = memory_db().await;
+    let rows = db
+        .query_all_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Sqlite,
+            "SELECT m.name AS name FROM sqlite_master m, pragma_table_info(m.name) c \
+             WHERE m.type = 'table' AND c.name LIKE '%relative_path%' ORDER BY m.name"
+                .to_owned(),
+        ))
+        .await
+        .unwrap();
+    let tables: Vec<String> = rows.iter().map(|r| r.try_get_by("name").unwrap()).collect();
+
+    let mut folders = crate::storage::ATTACHMENT_FOLDERS.map(str::to_owned).to_vec();
+    folders.sort();
+    assert_eq!(tables, folders);
+}
+
 #[tokio::test]
 async fn backup_round_trips_the_real_schema_with_data_and_attachments() {
     use crate::backup::{export_snapshot, import_snapshot, BackupSnapshot};
     use crate::storage::{LocalFSProvider, StorageProvider};
     use rand::{rngs::OsRng, RngCore};
+    use sea_orm::ConnectionTrait;
 
     let temp_dir = |label: &str| {
         std::env::temp_dir().join(format!("anchor_flow_backup_{label}_{:08x}", OsRng.next_u32()))
@@ -1232,6 +1256,15 @@ async fn backup_round_trips_the_real_schema_with_data_and_attachments() {
     let source_dir = temp_dir("source");
     let source_provider = LocalFSProvider::new(source_dir.clone());
     source_provider.write("asset_attachments/1/nota.pdf", b"conteudo-do-anexo").unwrap();
+    source
+        .execute_unprepared(&format!(
+            "INSERT INTO asset_attachments (asset_id, original_file_name, stored_relative_path, \
+             file_size_bytes, created_at) VALUES ({}, 'nota.pdf', 'asset_attachments/1/nota.pdf', \
+             17, '2026-01-02')",
+            ivvb.id
+        ))
+        .await
+        .unwrap();
 
     // Passa pelo JSON, como no arquivo de backup de verdade.
     let snapshot = export_snapshot(&source, &source_provider).await.unwrap();

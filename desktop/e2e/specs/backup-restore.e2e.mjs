@@ -182,6 +182,29 @@ describe("Anchor — restaurar um backup atualiza a tela (P43, P58)", () => {
     ).waitForDisplayed();
   });
 
+  // P60 — só a reação da tela: a contagem é coberta pelos testes do Rust.
+  it("o resumo do export diz quantos anexos listados não foram achados", async () => {
+    await goToBackupSettings();
+    await stubFileDialogs(backupPath);
+    await stubIpc({
+      export_workspace_backup: {
+        body: {
+          table_count: 1,
+          row_count: 1,
+          attachment_count: 0,
+          attachments_skipped: 0,
+          attachments_skipped_names: 0,
+          attachments_missing: 2,
+        },
+      },
+    });
+
+    await button("Export backup").click();
+    await paragraph(
+      "Done — 1 tables, 1 rows, 0 attachments (2 attachments listed in Anchor were not found on disk and are not in this file).",
+    ).waitForDisplayed();
+  });
+
   // Reler à toa bate na conta do backup remoto, que recusa um comando enquanto outro está em voo.
   it("cancelar o diálogo de importar não relê nada e não sai da tela", async () => {
     await goToBackupSettings();

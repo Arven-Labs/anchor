@@ -26,6 +26,10 @@ pub struct BackupSnapshot {
     pub created_at: String,
     pub tables: BTreeMap<String, Vec<Map<String, Json>>>,
     pub attachments: Vec<(String, String)>, // (relative_path, base64 content)
+    /// Só no export: caminhos que o banco cita e que não viraram anexo no arquivo. Não é
+    /// gravado no arquivo.
+    #[serde(skip)]
+    pub attachments_missing: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -38,6 +42,8 @@ pub struct BackupSummary {
     /// Só no restore, só no Windows: anexos de `pasta/id/nome` ignorados porque o nome (ou o
     /// `id`) é um que o Windows não grava como está. A linha do banco deles fica sem arquivo.
     pub attachments_skipped_names: usize,
+    /// Só no export: anexos que o Anchor lista e que não foram achados no disco (P60).
+    pub attachments_missing: usize,
 }
 
 pub fn summarize(snapshot: &BackupSnapshot) -> BackupSummary {
@@ -47,6 +53,7 @@ pub fn summarize(snapshot: &BackupSnapshot) -> BackupSummary {
         attachment_count: snapshot.attachments.len(),
         attachments_skipped: 0,
         attachments_skipped_names: 0,
+        attachments_missing: snapshot.attachments_missing,
     }
 }
 
@@ -224,6 +231,7 @@ pub async fn export_snapshot(
         created_at: chrono::Utc::now().to_rfc3339(),
         tables: out,
         attachments,
+        attachments_missing: 0,
     })
 }
 
@@ -439,6 +447,7 @@ pub async fn import_snapshot(
         attachment_count,
         attachments_skipped,
         attachments_skipped_names: skipped_names,
+        attachments_missing: 0,
     })
 }
 
@@ -467,6 +476,225 @@ mod tests {
         (LocalFSProvider::new(dir.clone()), dir)
     }
 
+    async fn create_attachment_tables(db: &DatabaseConnection) {
+        for table in ["asset_attachments", "thesis_attachments"] {
+            db.execute_unprepared(&format!(
+                "CREATE TABLE {table} (id INTEGER PRIMARY KEY, stored_relative_path TEXT NOT NULL)"
+            ))
+            .await
+            .unwrap();
+        }
+    }
+
+    async fn cite(db: &DatabaseConnection, table: &str, path: &str) {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            format!("INSERT INTO {table} (stored_relative_path) VALUES (?)"),
+            [path.into()],
+        ))
+        .await
+        .unwrap();
+    }
+
+    async fn db_citing(asset: &[&str], thesis: &[&str]) -> DatabaseConnection {
+        let db = memory_db_with_schema_version("v1").await;
+        create_attachment_tables(&db).await;
+        for path in asset {
+            cite(&db, "asset_attachments", path).await;
+        }
+        for path in thesis {
+            cite(&db, "thesis_attachments", path).await;
+        }
+        db
+    }
+
+    /// Os caminhos que foram para o arquivo e o número de citados que não foram achados.
+    async fn exported(db: &DatabaseConnection, provider: &LocalFSProvider) -> (Vec<String>, usize) {
+        let snapshot = export_snapshot(db, provider).await.unwrap();
+        let missing = summarize(&snapshot).attachments_missing;
+        let mut paths: Vec<String> = snapshot.attachments.into_iter().map(|(path, _)| path).collect();
+        paths.sort();
+        (paths, missing)
+    }
+
+    // P60: o que o banco não cita (sobra de um restore, de um Workspace removido) não sai daqui.
+    #[tokio::test]
+    async fn only_the_files_the_database_cites_are_exported() {
+        let (provider, dir) = temp_provider();
+        for path in [
+            "asset_attachments/1/nota.pdf",
+            "asset_attachments/9/velho.pdf",
+            "thesis_attachments/9/velho.pdf",
+            "thesis_attachments/2/tese.pdf",
+        ] {
+            provider.write(path, b"x").unwrap();
+        }
+        let db = db_citing(&["asset_attachments/1/nota.pdf"], &["thesis_attachments/2/tese.pdf"]).await;
+
+        let result = exported(&db, &provider).await;
+
+        std::fs::remove_dir_all(&dir).ok();
+        let expected = ["asset_attachments/1/nota.pdf", "thesis_attachments/2/tese.pdf"];
+        assert_eq!(result, (expected.map(str::to_owned).to_vec(), 0));
+    }
+
+    #[tokio::test]
+    async fn an_attachment_removed_by_a_restore_does_not_come_back_in_the_next_export() {
+        let source = db_citing(&["asset_attachments/1/a.pdf"], &[]).await;
+        let (source_provider, source_dir) = temp_provider();
+        source_provider.write("asset_attachments/1/a.pdf", b"A").unwrap();
+        let snapshot = export_snapshot(&source, &source_provider).await.unwrap();
+
+        // O destino tinha outro anexo, de um Workspace que o arquivo não traz.
+        let target = db_citing(&["asset_attachments/2/b.pdf"], &[]).await;
+        let (target_provider, target_dir) = temp_provider();
+        target_provider.write("asset_attachments/2/b.pdf", b"B").unwrap();
+        import_snapshot(&target, &target_provider, snapshot).await.unwrap();
+        assert!(target_dir.join("asset_attachments/2/b.pdf").exists(), "premissa: ficou no disco");
+
+        let result = exported(&target, &target_provider).await;
+
+        std::fs::remove_dir_all(&source_dir).ok();
+        std::fs::remove_dir_all(&target_dir).ok();
+        assert_eq!(result, (vec!["asset_attachments/1/a.pdf".to_owned()], 0));
+    }
+
+    #[tokio::test]
+    async fn a_cited_file_that_does_not_exist_is_counted_as_missing() {
+        let (provider, dir) = temp_provider();
+        provider.write("asset_attachments/1/a.pdf", b"A").unwrap();
+        let db = db_citing(&["asset_attachments/1/a.pdf", "asset_attachments/1/sumiu.pdf"], &[]).await;
+
+        let result = exported(&db, &provider).await;
+
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(result, (vec!["asset_attachments/1/a.pdf".to_owned()], 1));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_broken_link_is_counted_as_missing() {
+        let (provider, dir) = temp_provider();
+        std::fs::create_dir_all(dir.join("asset_attachments/1")).unwrap();
+        std::os::unix::fs::symlink("/nonexistent/x.pdf", dir.join("asset_attachments/1/x.pdf"))
+            .unwrap();
+        let db = db_citing(&["asset_attachments/1/x.pdf"], &[]).await;
+
+        let result = exported(&db, &provider).await;
+
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(result, (vec![], 1));
+    }
+
+    #[tokio::test]
+    async fn a_file_where_the_folder_should_be_is_counted_as_missing() {
+        let (provider, dir) = temp_provider();
+        std::fs::create_dir_all(dir.join("asset_attachments")).unwrap();
+        std::fs::write(dir.join("asset_attachments/2"), b"not a folder").unwrap();
+        let db = db_citing(&["asset_attachments/2/x.pdf"], &[]).await;
+
+        let result = exported(&db, &provider).await;
+
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(result, (vec![], 1));
+    }
+
+    // Só no Unix: no Windows abrir uma pasta como arquivo dá `PermissionDenied`.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_folder_where_the_file_should_be_is_counted_as_missing() {
+        let (provider, dir) = temp_provider();
+        provider.write("asset_attachments/1/x.pdf/inner.pdf", b"x").unwrap();
+        let db = db_citing(&["asset_attachments/1/x.pdf"], &[]).await;
+
+        let result = exported(&db, &provider).await;
+
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(result, (vec![], 1));
+    }
+
+    #[tokio::test]
+    async fn a_name_too_long_for_the_disk_is_counted_as_missing() {
+        let (provider, dir) = temp_provider();
+        std::fs::create_dir_all(dir.join("asset_attachments/1")).unwrap();
+        let path = format!("asset_attachments/1/{}.pdf", "n".repeat(300));
+        let db = db_citing(&[&path], &[]).await;
+
+        let result = exported(&db, &provider).await;
+
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(result, (vec![], 1));
+    }
+
+    // Os arquivos existem de propósito: só a regra `pasta/id/nome` os deixa de fora.
+    #[tokio::test]
+    async fn a_cited_path_that_is_not_folder_id_name_is_never_read() {
+        let (provider, dir) = temp_provider();
+        std::fs::create_dir_all(dir.join("asset_attachments/1/sub")).unwrap();
+        std::fs::write(dir.join("anchor.db"), b"live database").unwrap();
+        std::fs::write(dir.join("asset_attachments/solto.pdf"), b"x").unwrap();
+        std::fs::write(dir.join("asset_attachments/1/sub/a.pdf"), b"x").unwrap();
+        let outside = dir.with_extension("fora.txt");
+        std::fs::write(&outside, b"outside").unwrap();
+        let escape = format!("../{}", outside.file_name().unwrap().to_str().unwrap());
+        let db = db_citing(
+            &["anchor.db", &escape, "asset_attachments/solto.pdf", "asset_attachments/1/sub/a.pdf"],
+            &[],
+        )
+        .await;
+
+        let result = exported(&db, &provider).await;
+
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_file(&outside).ok();
+        assert_eq!(result, (vec![], 4));
+    }
+
+    // Anexos das versões v0.1.x têm o nome original no disco.
+    #[tokio::test]
+    async fn an_old_style_name_goes_in_under_the_path_of_its_row() {
+        let (provider, dir) = temp_provider();
+        let path = "thesis_attachments/1/1_ab_Relatório ação (v2).pdf";
+        provider.write(path, b"x").unwrap();
+        let db = db_citing(&[], &[path]).await;
+
+        let result = exported(&db, &provider).await;
+
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(result, (vec![path.to_owned()], 0));
+    }
+
+    // "Não consegui olhar" não é "não está lá": o backup sairia incompleto com cara de sucesso.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cited_file_that_cannot_be_read_fails_the_export() {
+        use std::os::unix::fs::PermissionsExt;
+        let (provider, dir) = temp_provider();
+        provider.write("asset_attachments/1/a.pdf", b"A").unwrap();
+        let file = dir.join("asset_attachments/1/a.pdf");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(std::fs::read(&file).is_err(), "premissa: o usuário do teste não é root");
+        let db = db_citing(&["asset_attachments/1/a.pdf"], &[]).await;
+
+        let result = export_snapshot(&db, &provider).await;
+
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(matches!(result, Err(AppError::Io(_))), "{:?}", result.err());
+    }
+
+    #[tokio::test]
+    async fn a_file_cited_twice_is_exported_once() {
+        let (provider, dir) = temp_provider();
+        provider.write("asset_attachments/1/a.pdf", b"A").unwrap();
+        let db = db_citing(&["asset_attachments/1/a.pdf", "asset_attachments/1/a.pdf"], &[]).await;
+
+        let result = exported(&db, &provider).await;
+
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(result, (vec!["asset_attachments/1/a.pdf".to_owned()], 0));
+    }
+
     #[tokio::test]
     async fn round_trip_preserves_rows_nulls_and_respects_foreign_keys() {
         let db = memory_db_with_schema_version("v1").await;
@@ -491,14 +719,17 @@ mod tests {
             .await
             .unwrap();
 
+        create_attachment_tables(&db).await;
+        cite(&db, "asset_attachments", "asset_attachments/1/a.pdf").await;
         let (provider, dir) = temp_provider();
         provider.write("asset_attachments/1/a.pdf", b"pdf-bytes").unwrap();
 
         let snapshot = export_snapshot(&db, &provider).await.unwrap();
         let summary = summarize(&snapshot);
-        // 3 linhas de app (2 parent + 1 child) + 1 linha de `seaql_migrations` — a introspecção
-        // genérica cobre todas as tabelas do banco de propósito, ver comentário em `import_snapshot`.
-        assert_eq!(summary.row_count, 4);
+        // 3 linhas de app (2 parent + 1 child) + 1 linha de anexo + 1 linha de `seaql_migrations` —
+        // a introspecção genérica cobre todas as tabelas do banco de propósito, ver comentário em
+        // `import_snapshot`.
+        assert_eq!(summary.row_count, 5);
         assert_eq!(summary.attachment_count, 1);
 
         // Simula um banco/provider destino vazios (mesmo schema/versão).
@@ -516,12 +747,13 @@ mod tests {
             )
             .await
             .unwrap();
+        create_attachment_tables(&target_db).await;
         let (target_provider, target_dir) = temp_provider();
 
         let restore_summary = import_snapshot(&target_db, &target_provider, snapshot)
             .await
             .unwrap();
-        assert_eq!(restore_summary.row_count, 4);
+        assert_eq!(restore_summary.row_count, 5);
         assert_eq!(restore_summary.attachment_count, 1);
         assert_eq!(
             target_provider.read("asset_attachments/1/a.pdf").unwrap(),
@@ -554,6 +786,7 @@ mod tests {
             created_at: "".to_owned(),
             tables: BTreeMap::new(),
             attachments: vec![],
+            attachments_missing: 0,
         };
         let err = import_snapshot(&db, &provider, snapshot).await.unwrap_err();
         assert!(matches!(err, AppError::InvalidInput(msg) if msg.contains("format_version")));
@@ -570,6 +803,7 @@ mod tests {
             created_at: "".to_owned(),
             tables: BTreeMap::new(),
             attachments: vec![],
+            attachments_missing: 0,
         };
         let err = import_snapshot(&db, &provider, snapshot).await.unwrap_err();
         assert!(matches!(err, AppError::InvalidInput(msg) if msg.contains("schema version")));
@@ -597,6 +831,7 @@ mod tests {
             created_at: "".to_owned(),
             tables: keys.iter().map(|k| ((*k).to_owned(), vec![])).collect(),
             attachments: vec![],
+            attachments_missing: 0,
         }
     }
 
