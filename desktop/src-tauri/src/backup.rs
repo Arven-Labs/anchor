@@ -243,7 +243,7 @@ fn read_cited_attachments(
 ) -> Result<(Vec<(String, String)>, usize), AppError> {
     use std::io::ErrorKind;
 
-    let cited: BTreeSet<&str> = ATTACHMENT_FOLDERS
+    let cited: Vec<&str> = ATTACHMENT_FOLDERS
         .iter()
         .filter_map(|table| tables.get(*table))
         .flatten()
