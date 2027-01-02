@@ -529,6 +529,84 @@ mod tests {
         );
     }
 
+    async fn user_version(db: &DatabaseConnection) -> i64 {
+        let row = db
+            .query_one_raw(Statement::from_string(DbBackend::Sqlite, "PRAGMA user_version".to_owned()))
+            .await
+            .unwrap()
+            .expect("PRAGMA user_version devolve uma linha");
+        row.try_get("", "user_version").unwrap()
+    }
+
+    /// Banco de quem já usava o app, em que a carga falha enquanto a coluna antiga não voltar.
+    async fn db_whose_initial_load_fails() -> DatabaseConnection {
+        let db = db_before_the_modules_migration().await;
+        workspace(&db, "Pessoal").await;
+        db.execute_unprepared("ALTER TABLE wallet_viewer_settings RENAME COLUMN enabled TO enabled_gone")
+            .await
+            .unwrap();
+        db
+    }
+
+    async fn repair_the_initial_load(db: &DatabaseConnection) {
+        db.execute_unprepared("ALTER TABLE wallet_viewer_settings RENAME COLUMN enabled_gone TO enabled")
+            .await
+            .unwrap();
+    }
+
+    /// Um defeito que não passa não pode trancar a pessoa fora: só a 1ª abertura falha.
+    #[tokio::test]
+    async fn a_load_that_keeps_failing_lets_the_app_open_and_still_runs_later() {
+        let db = db_whose_initial_load_fails().await;
+        assert!(crate::db::migrate(&db).await.is_err(), "premissa: a 1ª abertura falha");
+        let second_open = crate::db::migrate(&db).await;
+        assert!(second_open.is_ok(), "a 2ª abertura segue mesmo com a carga falhando: {second_open:?}");
+        assert!(needs_onboarding(&db).await.unwrap(), "premissa: a carga continua sem gravar");
+        assert_eq!(user_version(&db).await, 1, "a carga continua pendente");
+
+        repair_the_initial_load(&db).await;
+        crate::db::migrate(&db).await.unwrap();
+        assert!(!needs_onboarding(&db).await.unwrap(), "sem o defeito, a carga roda");
+        assert_eq!(user_version(&db).await, 0, "carga feita, nada mais pendente");
+    }
+
+    #[tokio::test]
+    async fn a_choice_made_while_the_load_was_pending_is_kept() {
+        let db = db_whose_initial_load_fails().await;
+        assert!(crate::db::migrate(&db).await.is_err(), "premissa: a 1ª abertura falha");
+        crate::db::migrate(&db).await.unwrap();
+        onboard(&db, &[Module::Alertas]).await.unwrap();
+
+        repair_the_initial_load(&db).await;
+        crate::db::migrate(&db).await.unwrap();
+        assert_eq!(enabled_ids(&get_modules(&db).await.unwrap()), ["teses", "carteira", "alertas"]);
+        assert_eq!(user_version(&db).await, 0, "com a escolha feita, não há o que carregar");
+    }
+
+    /// O processo pode morrer logo depois de `app_modules` nascer, então a marca tem de existir antes
+    /// das migrations. Um índice com o mesmo nome faz a criação da tabela falhar.
+    #[tokio::test]
+    async fn the_pending_load_is_marked_before_the_migrations_run() {
+        let db = db_before_the_modules_migration().await;
+        workspace(&db, "Pessoal").await;
+        db.execute_unprepared("CREATE INDEX app_modules ON workspace (id)").await.unwrap();
+        assert!(crate::db::migrate(&db).await.is_err(), "premissa: a migration dos módulos falha");
+        assert_eq!(user_version(&db).await, 1);
+
+        db.execute_unprepared("DROP INDEX app_modules").await.unwrap();
+        crate::db::migrate(&db).await.unwrap();
+        assert!(!needs_onboarding(&db).await.unwrap());
+        assert_eq!(user_version(&db).await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_fresh_install_is_never_marked_as_pending() {
+        let db = memory_db().await;
+        crate::db::migrate(&db).await.unwrap();
+        assert_eq!(user_version(&db).await, 0);
+        assert!(needs_onboarding(&db).await.unwrap());
+    }
+
     // ------------------------------------------------------------------ onboarding
 
     #[tokio::test]
