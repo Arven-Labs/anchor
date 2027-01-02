@@ -193,7 +193,6 @@ function App() {
   // P58 — o restore trocou o banco: nada do que a tela guardava por id continua valendo.
   function handleDatabaseReplaced(notice: RestoreNotice) {
     setRestoreNotice(notice);
-    setNoticeOnGate(true);
     setPendingFocus(null);
     setView("main");
     setWorkspaceId(null);
