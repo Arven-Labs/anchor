@@ -500,6 +500,35 @@ mod tests {
         assert!(!is_enabled(&db, Module::Alertas).await.unwrap(), "abrir o app de novo não refaz a carga inicial");
     }
 
+    /// P57: a carga falha depois de `app_modules` nascer (aqui, a coluna que ela lê na tabela antiga
+    /// do wallet viewer muda de nome) e o app não abre. Na abertura seguinte, sem o defeito, quem já
+    /// usava o app ainda tem de receber a carga.
+    #[tokio::test]
+    async fn an_initial_load_that_failed_runs_again_on_the_next_open() {
+        let db = db_before_the_modules_migration().await;
+        workspace(&db, "Pessoal").await;
+        db.execute_unprepared("INSERT INTO wallet_viewer_settings (enabled, updated_at) VALUES (1, '2026-12-01T00:00:00Z')")
+            .await
+            .unwrap();
+        db.execute_unprepared("ALTER TABLE wallet_viewer_settings RENAME COLUMN enabled TO enabled_gone")
+            .await
+            .unwrap();
+        let first_open = crate::db::migrate(&db).await;
+        assert!(first_open.is_err(), "premissa: a carga falha na 1ª abertura, e veio {first_open:?}");
+        assert!(stored_ids(&db).await.is_empty(), "premissa: a carga que falhou não gravou nada");
+
+        db.execute_unprepared("ALTER TABLE wallet_viewer_settings RENAME COLUMN enabled_gone TO enabled")
+            .await
+            .unwrap();
+        crate::db::migrate(&db).await.unwrap();
+        assert!(!needs_onboarding(&db).await.unwrap(), "quem já usa o app não vê o onboarding depois da falha");
+        assert_eq!(
+            enabled_ids(&get_modules(&db).await.unwrap()),
+            ["teses", "carteira", "financas", "importacao", "alertas", "wallet_viewer"],
+            "o wallet viewer estava ligado e continua"
+        );
+    }
+
     // ------------------------------------------------------------------ onboarding
 
     #[tokio::test]
