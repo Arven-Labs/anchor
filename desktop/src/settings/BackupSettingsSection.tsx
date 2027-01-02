@@ -56,7 +56,7 @@ type BackupSettingsSectionProps = {
   onDatabaseReplaced: (notice: RestoreNotice) => void;
 };
 
-// Fase 16 — export/import estruturado (JSON) do Workspace inteiro (banco + anexos via
+// Fase 16 — export/import estruturado (JSON) do banco inteiro, com todos os Workspaces (e anexos via
 // `StorageProvider`, Fase 15). Sem "configuração" persistida — só as 2 ações.
 function BackupSettingsSection({ lastRestore, onDatabaseReplaced }: BackupSettingsSectionProps) {
   const [confirmingImport, setConfirmingImport] = useState(false);
