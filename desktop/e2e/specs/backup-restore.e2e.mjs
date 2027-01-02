@@ -2,7 +2,15 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { $, browser, expect } from "@wdio/globals";
-import { byId, clickCentered, enterWorkspace, sql, storedModules } from "./helpers.mjs";
+import {
+  byId,
+  clickCentered,
+  enterWorkspace,
+  sql,
+  storedModules,
+  textOf,
+  waitForText,
+} from "./helpers.mjs";
 
 // P43 (11): restaurar um backup troca o banco por baixo da tela, que precisa reler tudo.
 // P58: e o id do Workspace aberto passa a ser o do arquivo, então a tela volta à escolha de Workspace.
@@ -86,6 +94,17 @@ async function setModule(module, enabled) {
   });
 }
 
+async function setWalletViewer(enabled) {
+  await openSettingsSection("Wallet viewer");
+  const toggle = byId("wallet-viewer-toggle");
+  await toggle.waitForEnabled({ timeout: 20_000 });
+  const wanted = enabled ? "On" : "Off";
+  if ((await textOf(byId("wallet-viewer-status"))) !== wanted) await clickCentered(toggle);
+  await waitForText(byId("wallet-viewer-status"), (text) => text === wanted, `o wallet viewer não ficou ${wanted}`);
+}
+
+const selected = (name) => $(`//button[@role="combobox"][contains(normalize-space(.), "${name}")]`);
+
 describe("Anchor — restaurar um backup atualiza a tela (P43, P58)", () => {
   it("depois do restore, volta à escolha de Workspace com o resumo, e os módulos do arquivo valem", async () => {
     await enterWorkspace(WORKSPACE);
@@ -93,13 +112,19 @@ describe("Anchor — restaurar um backup atualiza a tela (P43, P58)", () => {
     await byId("open-settings").click();
 
     await setModule("backup", true);
+    await setWalletViewer(true);
     await openSettingsSection("Backup");
     await byId("backup-key-section").waitForDisplayed({ timeout: 20_000 });
     await clickCentered(button("Export backup"));
     await $('//p[starts-with(normalize-space(.), "Done —")]').waitForDisplayed({ timeout: 30_000 });
 
     await setModule("backup", false);
-    await setModule("alertas", false);
+    await setWalletViewer(false);
+    // Premissa: com o visualizador desligado, a aba não existe.
+    await byId("settings-back").click();
+    await byId("open-settings").waitForDisplayed();
+    expect(await byId("nav-wallets").isExisting()).toBe(false);
+    await byId("open-settings").click();
     await openSettingsSection("Backup");
     await byId("backup-key-section").waitForExist({ reverse: true, timeout: 20_000 });
 
@@ -107,13 +132,12 @@ describe("Anchor — restaurar um backup atualiza a tela (P43, P58)", () => {
     await gateTitle().waitForDisplayed({ timeout: 30_000 });
     await restoredText().waitForDisplayed();
     expect(await byId("settings-back").isExisting()).toBe(false);
-    // Premissa: o banco restaurado tem os dois módulos ligados.
+    // Premissa: o banco restaurado tem o módulo ligado.
     expect(sql("SELECT enabled FROM app_modules WHERE module = 'backup'")).toBe("1");
-    expect(sql("SELECT enabled FROM app_modules WHERE module = 'alertas'")).toBe("1");
 
     await clickCentered(button(WORKSPACE));
-    // A aba vem da leitura de módulos do App, que não é remontado: só a releitura do restore a traz.
-    await byId("nav-alerts").waitForDisplayed({ timeout: 20_000 });
+    // Essa leitura só é observada pelo App, que não é remontado: só a releitura do restore traz a aba.
+    await byId("nav-wallets").waitForDisplayed({ timeout: 20_000 });
     await byId("open-settings").click();
     await openSettingsSection("Backup");
     await byId("backup-key-section").waitForDisplayed({ timeout: 20_000 });
@@ -182,21 +206,50 @@ describe("Anchor — restaurar um backup atualiza a tela (P43, P58)", () => {
     await stubFileDialogs(backupPath);
     await stubIpc({
       import_workspace_backup: {
-        delayMs: 3_000,
+        delayMs: 8_000,
         body: {
           table_count: 1,
           row_count: 1,
           attachment_count: 0,
           attachments_skipped: 0,
-          attachments_skipped_names: 0,
+          attachments_skipped_names: 2,
         },
       },
     });
 
     await importBackup();
     await byId("settings-back").click();
-    await byId("nav-alerts").waitForDisplayed();
-    await gateTitle().waitForDisplayed({ timeout: 20_000 });
-    await restoredText().waitForDisplayed();
+    await byId("open-settings").waitForDisplayed();
+    await gateTitle().waitForDisplayed({ timeout: 30_000 });
+    // O aviso de anexos que não entraram vai junto para a escolha.
+    await waitForText(restoredText(), (text) => text.includes("2 attachments were not restored"), "sem o aviso");
+  });
+
+  it("não sobra na tela o id de carteira do banco antigo", async () => {
+    // A recarga limpa os stubs e o cache dos testes anteriores.
+    await browser.refresh();
+    await byId("workspace-name").waitForDisplayed({ timeout: 60_000 });
+    await clickCentered(button(WORKSPACE));
+    await byId("open-settings").waitForDisplayed({ timeout: 20_000 });
+    const workspace = sql(`SELECT id FROM workspace WHERE name = '${WORKSPACE}'`);
+    sql(`DELETE FROM portfolio WHERE workspace_id = ${workspace}`);
+    sql(
+      `INSERT INTO portfolio (workspace_id, name, created_at) VALUES (${workspace}, 'From backup', '2026-01-01T00:00:00Z')`,
+    );
+    await goToBackupSettings();
+    await stubFileDialogs(backupPath);
+    await clickCentered(button("Export backup"));
+    await $('//p[starts-with(normalize-space(.), "Done —")]').waitForDisplayed({ timeout: 30_000 });
+    // No banco atual a carteira do mesmo Workspace tem outro id.
+    sql(`UPDATE portfolio SET id = id + 1000, name = 'Old screen' WHERE workspace_id = ${workspace}`);
+    await byId("settings-back").click();
+    await byId("nav-portfolio").click();
+    await selected("Old screen").waitForDisplayed({ timeout: 20_000 });
+
+    await goToBackupSettings();
+    await importBackup();
+    await gateTitle().waitForDisplayed({ timeout: 30_000 });
+    await clickCentered(button(WORKSPACE));
+    await selected("From backup").waitForDisplayed({ timeout: 20_000 });
   });
 });
