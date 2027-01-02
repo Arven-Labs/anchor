@@ -171,7 +171,7 @@ function BackupSettingsSection({ lastRestore, onDatabaseReplaced }: BackupSettin
         )}
         {/* Durante outro restore a do anterior some, senão pareceria que este já terminou. O rótulo
             evita que ela passe por resposta ao erro que estiver logo acima. */}
-        {lastRestore && !importMutation.isPending && (
+        {lastRestore && !importMutation.isPending && !(importMutation.isError && importMutation.error.message !== "cancelled") && (
           <RestoreMessage notice={lastRestore} className="mt-2" label="Last restore:" />
         )}
       </div>
