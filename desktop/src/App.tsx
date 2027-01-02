@@ -200,7 +200,6 @@ function App() {
   }
 
   function enterWorkspace(id: number) {
-    setNoticeOnGate(false);
     setWorkspaceId(id);
   }
 
