@@ -83,7 +83,7 @@ function BackupSettingsSection({ onDatabaseReplaced }: { onDatabaseReplaced: (no
       }
       // `reset` e não `invalidate`: a consulta inativa invalidada ainda entrega o dado velho na 1ª
       // renderização, e a tela escolheria dali um id (a carteira, por exemplo).
-      void queryClient.resetQueries(fromDatabase);
+      void queryClient.invalidateQueries(fromDatabase);
       onDatabaseReplaced(
         summary === undefined
           ? { failed: true, text: error?.message ?? "" }
